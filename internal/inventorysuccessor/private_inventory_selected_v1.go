@@ -9,7 +9,6 @@ import (
 	"errors"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
-	rg "lsp-trace/internal/referencegrouping"
 	"reflect"
 	"sync"
 	"time"
@@ -51,49 +50,6 @@ func inventoryNativeConfigVersionMatchesV1(head, config string, p *InventorySele
 	}
 	return config == InventoryNativeConfigVersionV1 && p == nil
 }
-
-type InventorySelectedProfileV1 struct {
-	Schema                                    string
-	Child, Bootstrap, Allocation              [14]uint64
-	ControlBytes, AdmissionBytes, ParentLimit uint64
-}
-
-func NewInventorySelectedProfileV1() InventorySelectedProfileV1 {
-	now := time.Unix(1, 0)
-	end := now.Add(15 * time.Second)
-	m, e := privateRetainedMixedQuoteV1(now, end)
-	if e != nil {
-		panic(e)
-	}
-	p, e := selectedPreparationChargeV2(rg.AllModeMetadataPrivate{Input: rg.CompositionCommitment{ByteLength: 1 << 20}, Contributions: 1024, Custody: 2048, Predecessors: 1024}, now, end)
-	if e != nil {
-		panic(e)
-	}
-	s, e := selectedSourceChargeV2(1024, 64<<20, 64<<20, now, end)
-	if e != nil {
-		panic(e)
-	}
-	total, e := addCountersV2(m, p)
-	if e != nil {
-		panic(e)
-	}
-	total, e = addCountersV2(total, s)
-	if e != nil {
-		panic(e)
-	}
-	// Three extra verifier waves: initialization readback, owner open, final
-	// wrapper readback. M/P/S already include their reserve/execute/observe waves.
-	// Two initial-head probes and four metadata publications, as in discovery.
-	const meta = recordLimitV2 + 3*headLimitV2
-	const verify = 3*(64<<20) + 2*headLimitV2
-	bootstrap := countersV2{LogicalBytes: 32 * meta, ReadHashBytes: verify + 32*meta, WriteBytes: 8 * meta, Records: 3*4096 + 4, ParserBytes: verify + 32*meta, Work: 3*16384 + 32*meta, Calls: 3*16384 + 8, OutputBytes: meta}
-	allocation, e := addCountersV2(total, bootstrap)
-	if e != nil {
-		panic(e)
-	}
-	return InventorySelectedProfileV1{"lsp-trace.inventory-selected-profile.v1", total.vector(), bootstrap.vector(), allocation.vector(), cat.InventorySelectedControlBytesV1, cat.InventoryAdmissionBytesV4, cat.InventoryAdmissionLimitV4}
-}
-func (p InventorySelectedProfileV1) Valid() bool { return p == NewInventorySelectedProfileV1() }
 
 type InventorySelectedClaimV1 struct {
 	Schema, RunID, ParentHead, Namespace, Configuration string
