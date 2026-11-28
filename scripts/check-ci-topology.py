@@ -87,8 +87,26 @@ def validate_shard_script(script):
     return True, lines == [telemetry, command], telemetry_ok
 
 
-# Normative postchecks copied from the preserved 42698e5 workflow, not derived
-# from the candidate under validation. Their implicit success() guard is retained.
+# Normative postchecks, not derived from the candidate under validation.
+# Preserve 42698e5 ownership/conditions; current owner replaces the retired root
+# and must retain checked run evidence. Their implicit success() guard is retained.
+CURRENT_INVENTORY_POSTCHECK = """python3 - <<'PY'
+import os, runpy, tempfile
+from pathlib import Path
+runner = runpy.run_path('scripts/run-ci-shard.py')
+base = Path(tempfile.mkdtemp(prefix='go-test-current-inventory-', dir=os.environ['RUNNER_TEMP']))
+invocation = {'id': 'current-inventory', 'packages': ['lsp-trace/cmd/lsp-trace'],
+              'roots': ['TestCensusOwnedPublicCaller'], 'selector': '^TestCensusOwnedPublicCaller$'}
+argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
+        './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
+runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+invocation.update(runner['capture'](argv, base, 'current-inventory', runner['launch']))
+runner['save'](base / 'manifest.json', invocation)
+result = runner['SUMMARY'].summarize_postcheck(invocation, base)
+runner['save'](base / 'go-test-summary.json', result)
+print('Current inventory postcheck:', result['status'], result['errors'])
+raise SystemExit(0 if result['status'] == 'success' else 1)
+PY"""
 POSTCHECKS = {
     'Check controlled inventory source identity': (
         "matrix.shard.id == 'linux-1' || matrix.shard.id == 'darwin-1'",
@@ -103,7 +121,7 @@ POSTCHECKS = {
         "go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m\n"
         "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m\n"
         "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m\n"
-        "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDefaultDurableInventoryProcesses$' -count=1 -timeout=3m",
+        + CURRENT_INVENTORY_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 

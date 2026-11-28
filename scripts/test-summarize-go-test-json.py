@@ -2,6 +2,8 @@
 import json
 import hashlib
 import runpy
+import os
+import textwrap
 from unittest import mock
 import subprocess
 import tempfile
@@ -61,6 +63,112 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(result["malformed_lines"], 1)
         self.assertTrue(result["partial"])
         self.assertEqual(result["packages"], [{"package":"p/a","status":"pass","elapsed":None,"cached":False}])
+
+class PostcheckTest(unittest.TestCase):
+    def setUp(self):
+        self.module = runpy.run_path(str(SCRIPT))
+        self.root = 'TestCensusOwnedPublicCaller'
+        self.package = 'lsp-trace/cmd/lsp-trace'
+        self.invocation = {'id': 'current-inventory', 'packages': [self.package],
+                           'roots': [self.root], 'selector': '^' + self.root + '$',
+                           'stdout': 'raw.jsonl', 'state': 'finished', 'exit_code': 0}
+
+    def event(self, action, test=None, **extra):
+        result = dict(Action=action, Package=self.package, **extra)
+        if test is not None:
+            result['Test'] = test
+        return result
+
+    def passing(self):
+        return [self.event('start'), self.event('run', self.root),
+                self.event('pass', self.root), self.event('pass')]
+
+    def check_records(self, records, expected='failure', **changes):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / 'raw.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in records))
+            result = self.module['summarize_postcheck'](dict(self.invocation, **changes), base)
+        self.assertEqual(result['status'], expected, result)
+        return result
+
+    def test_expected_root_run_and_pass(self):
+        self.check_records(self.passing(), 'success')
+
+    def test_historical_zero_match_success_is_failure(self):
+        result = self.check_records([self.event('start'),
+            self.event('output', Output='testing: warning: no tests to run\n'),
+            self.event('pass', Elapsed=1.176)])
+        self.assertTrue(any('missing or extra roots' in e for e in result['errors']))
+
+    def test_missing_alternative_is_failure(self):
+        self.check_records(self.passing(), roots=[self.root, 'TestMissing'],
+                           selector='^(TestCensusOwnedPublicCaller|TestMissing)$')
+
+    def test_skip_unfinished_and_missing_run_are_failure(self):
+        for records in ([self.event('start'), self.event('run', self.root),
+                         self.event('skip', self.root), self.event('pass')],
+                        self.passing()[:2] + [self.event('pass')],
+                        [self.event('start'), self.event('pass', self.root), self.event('pass')]):
+            with self.subTest(records=records):
+                self.check_records(records)
+
+    def test_failed_then_passed_root_or_package_cannot_mask_failure(self):
+        for extra in (self.event('fail', self.root), self.event('fail')):
+            with self.subTest(extra=extra):
+                self.check_records(self.passing()[:2] + [extra] + self.passing()[2:])
+
+    def test_command_exit_and_unfinished_receipt_dominate_pass(self):
+        for changes in ({'exit_code': 1}, {'exit_code': -15}, {'exit_code': 130},
+                        {'state': 'running'}, {'capture_stability': 'quarantined-mutable'}):
+            with self.subTest(changes=changes):
+                self.check_records(self.passing(), **changes)
+
+    def test_workflow_capture_once_retains_status_and_propagates_failure(self):
+        # Execute the actual scoped workflow Python, never a Go/native command.
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        code = textwrap.dedent(workflow.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+        runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
+        expected_argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
+                         './cmd/lsp-trace', '-run', '^TestCensusOwnedPublicCaller$', '-count=1', '-timeout=3m']
+        for mode in ('pass', 'empty', 'nonzero', 'signal', 'interrupt'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                calls = []
+                def fake(argv, stdout, stderr):
+                    calls.append(argv)
+                    pending = json.loads((stdout.parent.parent / 'manifest.json').read_text())
+                    self.assertEqual(pending['roots'], [self.root])
+                    self.assertEqual(pending['state'], 'pending')
+                    records = self.passing() if mode != 'empty' else [self.event('start'), self.event('pass')]
+                    stdout.write_text(''.join(json.dumps(e) + '\n' for e in records))
+                    stderr.write_text('')
+                    if mode == 'interrupt':
+                        raise KeyboardInterrupt
+                    return {'nonzero': 1, 'signal': -15}.get(mode, 0)
+                local_runner = dict(runner, launch=fake)
+                with mock.patch.dict(os.environ, RUNNER_TEMP=td), mock.patch('runpy.run_path', return_value=local_runner):
+                    with self.assertRaises(SystemExit) as stopped:
+                        exec(compile(code, 'ci-current-inventory-postcheck', 'exec'), {})
+                self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
+                self.assertEqual(calls, [expected_argv])
+                bases = list(Path(td).glob('go-test-current-inventory-*'))
+                self.assertEqual(len(bases), 1)
+                base = bases[0]
+                receipt = json.loads((base / 'manifest.json').read_text())
+                self.assertEqual(receipt['roots'], [self.root])
+                self.assertEqual(receipt['argv'], expected_argv)
+                result = json.loads((base / 'go-test-summary.json').read_text())
+                self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
+                for name in ('stdout.jsonl', 'stderr.txt', 'command.json'):
+                    self.assertTrue((base / 'current-inventory' / name).is_file())
+                if mode in ('signal', 'interrupt'):
+                    self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
+                    self.assertNotIn('stdout_sha256', receipt)
+
+    def test_expectations_cannot_be_omitted_or_inferred(self):
+        for changes in ({'roots': []}, {'selector': None}, {'packages': []}):
+            with self.subTest(changes=changes):
+                self.check_records(self.passing(), **changes)
+
 
 class InvocationSummaryTest(unittest.TestCase):
     def setUp(self):

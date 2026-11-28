@@ -196,6 +196,36 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             data = copy.deepcopy(self.workflow); data[key] = value
             self.assertTrue(self.checker['validate'](data))
 
+    def test_current_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
+        name = 'Check durable inventory and legacy Describe across process exit'
+        mutations = [
+            ('TestCensusOwnedPublicCaller', 'TestCensusDefaultDurableInventoryProcesses'),
+            ("'roots': ['TestCensusOwnedPublicCaller']", "'roots': []"),
+            ("'-json', ", ''),
+            ("'-race', ", ''),
+            ("'-timeout=3m'", "'-timeout=30m'"),
+            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base)",
+             "result = {'status': 'success', 'errors': []}"),
+            ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
+            ("python3 - <<'PY'", "python3 - <<'PY' || true"),
+            ("python3 - <<'PY'", "python3 - <<'PY' | tee ignored.log"),
+            ("runner['save'](base / 'manifest.json', invocation)", ''),
+            ("runner['save'](base / 'go-test-summary.json', result)", ''),
+            ("prefix='go-test-current-inventory-'", "prefix='unuploaded-'"),
+        ]
+        for old, new in mutations:
+            with self.subTest(old=old, new=new):
+                def mutate(job):
+                    step = self.checker['step_by_name'](job, name)
+                    self.assertIn(old, step['run'])
+                    step['run'] = step['run'].replace(old, new)
+                self.assertTrue(self.changed(mutate))
+        def remove_guard(job):
+            step = self.checker['step_by_name'](job, name)
+            prefix = step['run'].split("python3 - <<'PY'", 1)[0]
+            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusOwnedPublicCaller$' -count=1 -timeout=3m"
+        self.assertTrue(self.changed(remove_guard))
+
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
         names = ['Check controlled inventory source identity', 'Check Go-only normal-folder caller',
                  'Check durable inventory and legacy Describe across process exit']

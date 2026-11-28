@@ -148,6 +148,23 @@ def reconcile_invocation(invocation, base):
                       for (p, t), action in sorted(ends.items()) if action == 'skip']}
 
 
+def summarize_postcheck(invocation, base):
+    """Required-root postcheck policy; ordinary shard helper skips stay supported.
+
+    Expectations come from the caller's predeclared invocation, never observed RUNs.
+    Reuse the root/terminal and command-status reconciliation without rerunning Go.
+    """
+    if (len(invocation.get('packages', [])) != 1 or not invocation.get('roots')
+            or not invocation.get('selector')):
+        return {'status': 'failure', 'errors': ['explicit package, roots and selector required']}
+    result = reconcile_invocation(invocation, base)
+    if result['skips']:
+        result['errors'].append('required postcheck emitted skipped tests')
+    result['status'] = ('success' if not result['errors']
+                        and all(p['status'] == 'pass' for p in result['packages']) else 'failure')
+    return result
+
+
 def summarize_manifest(manifest, plan, base):
     """v2 layout: never collapse repeated package terminals across invocations."""
     errors = list(manifest.get('errors', []))

@@ -127,7 +127,23 @@ jobs:
           go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m
           go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m
           go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m
-          go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDefaultDurableInventoryProcesses$' -count=1 -timeout=3m
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          base = Path(tempfile.mkdtemp(prefix='go-test-current-inventory-', dir=os.environ['RUNNER_TEMP']))
+          invocation = {'id': 'current-inventory', 'packages': ['lsp-trace/cmd/lsp-trace'],
+                        'roots': ['TestCensusOwnedPublicCaller'], 'selector': '^TestCensusOwnedPublicCaller$'}
+          argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
+                  './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
+          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+          invocation.update(runner['capture'](argv, base, 'current-inventory', runner['launch']))
+          runner['save'](base / 'manifest.json', invocation)
+          result = runner['SUMMARY'].summarize_postcheck(invocation, base)
+          runner['save'](base / 'go-test-summary.json', result)
+          print('Current inventory postcheck:', result['status'], result['errors'])
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
       - name: Upload shard timing
         if: always()
         uses: actions/upload-artifact@v4
