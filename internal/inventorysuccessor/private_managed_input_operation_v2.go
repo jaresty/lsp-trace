@@ -587,7 +587,7 @@ func issuePrivateManagedGroupingOwnedV1(ctx context.Context, m *sessionruntime.M
 	if detached != nil {
 		consume = func(f func(sessionruntime.PrivateGroupingOwnedView) error) error {
 			var err error
-			detachedEvidence, err = detached.owned.ConsumeDiscoveryGroupingOwned(ctx, detached.index, q.OccurrenceID, q.Revision, q.Privacy, f)
+			detachedEvidence, err = detached.owned.ConsumeDiscoveryGroupingMethodsOwned(ctx, detached.indices(), q.OccurrenceID, q.Revision, q.Privacy, f)
 			return err
 		}
 	}
@@ -927,6 +927,11 @@ func privateGroupingBuild(v sessionruntime.PrivateGroupingOwnedView, q PrivateMa
 			o := programcadmission.MethodOccurrenceEvidence{Identity: identity, From: from, To: to, Kind: kind, Ordinal: item.Ordinal, SourceRole: sr, TargetRole: tr, Method: pair.Method, QuerySelector: "methods/query.json", QueryDigest: privateGroupingDigest(query), QueryLength: len(query), EvidenceSelector: "methods/evidence.json", EvidenceDigest: privateGroupingDigest(pair.Result), EvidenceLength: len(pair.Result), Provider: envelope.Provider, ProviderVersion: envelope.ProviderVersion, SessionID: envelope.SessionID, Generation: envelope.Generation, Revision: envelope.Revision, Custody: envelope.Custody, PositionEncoding: envelope.PositionEncoding}
 			envelope.Occurrences = append(envelope.Occurrences, o)
 			out.Ledger = append(out.Ledger, PrivateManagedGroupingOccurrence{o.Identity, string(o.Kind), o.From, o.To, o.Ordinal})
+		}
+	}
+	if q.Operation.state != nil && q.Operation.state.binding.retained != nil {
+		if err := q.Operation.state.binding.retained.joinedMethodDisposition(out); err != nil {
+			return PrivateManagedGroupingInput{}, err
 		}
 	}
 	if len(out.Ledger) == 0 {

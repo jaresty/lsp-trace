@@ -6,6 +6,7 @@ import (
 	pa "lsp-trace/internal/programcadmission"
 	"lsp-trace/internal/publication"
 	rg "lsp-trace/internal/referencegrouping"
+	"lsp-trace/sessionruntime"
 	"slices"
 	"time"
 )
@@ -23,13 +24,31 @@ func OpenLocalFolderSelectedV1(ctx context.Context, root *publication.Root, acqu
 	return openLocalFolderSelectedV1(ctx, root, acquisition, index, native, config, nil)
 }
 
+// OpenLocalFolderSelectedMethodsV1 selects one retained query or independently
+// owned D and R slots at the same query. Optional C retains its existing separate
+// transfer and funding. This does not activate the ordinary census schedule.
+func OpenLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, indices []int, native PrivateRetainedNativeCallsV1, config PrivateSelectedConfigurationV2) (*PrivateManagedInputOwnerV2, PrivateMixedInputRequestV2, error) {
+	return openLocalFolderSelectedMethodsV1(ctx, root, acquisition, indices, native, config, nil)
+}
+
 func openLocalFolderSelectedV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int, native PrivateRetainedNativeCallsV1, config PrivateSelectedConfigurationV2, funding *inventorySelectedFundingV1) (*PrivateManagedInputOwnerV2, PrivateMixedInputRequestV2, error) {
+	return openLocalFolderSelectedMethodsV1(ctx, root, acquisition, []int{index}, native, config, funding)
+}
+
+func openLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, indices []int, native PrivateRetainedNativeCallsV1, config PrivateSelectedConfigurationV2, funding *inventorySelectedFundingV1) (*PrivateManagedInputOwnerV2, PrivateMixedInputRequestV2, error) {
 	fail := func(e error) (*PrivateManagedInputOwnerV2, PrivateMixedInputRequestV2, error) {
 		if e == nil {
 			e = ErrPrivateSelectedV2
 		}
 		return nil, PrivateMixedInputRequestV2{}, e
 	}
+	if len(indices) < 1 || len(indices) > 2 {
+		return fail(nil)
+	}
+	var selected [2]int
+	copy(selected[:], indices)
+	indices = selected[:len(indices)]
+	index := indices[0]
 	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || index < 0 || index >= 256 || !selectedConfigValidV2(config) {
 		return fail(nil)
 	}
@@ -59,7 +78,7 @@ func openLocalFolderSelectedV1(ctx context.Context, root *publication.Root, acqu
 		s.mu.Unlock()
 		return fail(nil)
 	}
-	if native.state != nil && (native.state.acquisition != s || native.state.summary.URI != descriptor.URI) {
+	if native.state != nil && (native.state.acquisition != s || native.state.index < 0 || native.state.index >= 128 || native.state.summary.URI != descriptor.URI || s.selectedClaimed[128+native.state.index]) {
 		s.mu.Unlock()
 		return fail(nil)
 	}
@@ -67,16 +86,37 @@ func openLocalFolderSelectedV1(ctx context.Context, root *publication.Root, acqu
 		s.mu.Unlock()
 		return fail(nil)
 	}
-	s.selectedClaimed[index] = true
+	var peer *sessionruntime.PrivateDiscoveryGroupingQuery
+	peerIndex := 0
+	if len(indices) == 2 {
+		peerIndex = indices[1]
+		p, ok := s.observation.OwnedMethods.GroupingQuery(peerIndex)
+		if !ok || peerIndex == index || s.selectedClaimed[peerIndex] || !privateRetainedMethodPeerV1(descriptor, p) {
+			s.mu.Unlock()
+			return fail(nil)
+		}
+		peer = &p
+	}
+	for _, i := range indices {
+		s.selectedClaimed[i] = true
+	}
+	if native.state != nil {
+		s.selectedClaimed[128+native.state.index] = true
+	}
 	start := s.construction.Start
 	start.Deadline = s.binding.Deadline // original whole-acquisition cutoff, never renewal
-	r := &privateRetainedMixedInputV1{acquisition: s, owned: s.observation.OwnedMethods, index: index, descriptor: descriptor, native: native.state, root: root, start: start, occurrence: hashLabelV2(fmt.Sprintf("folder-retained-query/%s/%d", s.attempt, index))}
+	r := &privateRetainedMixedInputV1{acquisition: s, owned: s.observation.OwnedMethods, index: index, descriptor: descriptor, peerIndex: peerIndex, peer: peer, native: native.state, root: root, start: start, occurrence: hashLabelV2(fmt.Sprintf("folder-retained-query/%s/%d", s.attempt, index))}
 	binding, originalAttempt := s.binding, s.attempt
 	s.mu.Unlock()
 	q := PrivateMixedInputRequestV2{retained: r, Root: root, Start: start, URI: descriptor.URI, OccurrenceID: r.occurrence, Revision: binding.Revision, Privacy: "PRIVATE", OccurrencePolicy: "ordinal", CompositionPolicy: "identity", Line: descriptor.Line, Character: descriptor.Character, Kinds: []pa.RelationKind{kind}}
 	q.Start.Process.Args = slices.Clone(start.Process.Args)
 	q.Start.Process.Env = slices.Clone(start.Process.Env)
 	q.Start.RelationProviders = slices.Clone(start.RelationProviders)
+	if peer != nil {
+		q.Kinds = append(q.Kinds, privateRetainedMethodKindV1(peer.Method))
+		r.occurrence = hashLabelV2(fmt.Sprintf("folder-retained-query/%s/%d/%d", originalAttempt, index, peerIndex))
+		q.OccurrenceID = r.occurrence
+	}
 	if kind != pa.TypedCalls && native.state != nil {
 		q.Kinds = append(q.Kinds, pa.TypedCalls)
 	}
@@ -113,6 +153,9 @@ func openLocalFolderSelectedV1(ctx context.Context, root *publication.Root, acqu
 	tranche := countersFromV2(maximum)
 	domain := "local-folder-selected.v1/"
 	stable := hashLabelV2(fmt.Sprintf("%s%s/%d", domain, originalAttempt, index))
+	if peer != nil {
+		stable = hashLabelV2(fmt.Sprintf("%s%s/%d/%d", domain, originalAttempt, index, peerIndex))
+	}
 	j := jobV2{Schema: jobSchemaV2, StableID: stable, Application: hashLabelV2(domain + "census"), Scope: hashLabelV2(domain + "one-retained-query-MPS"), SourceAuthorization: binding.DenominatorDigest, RevisionPolicy: hashLabelV2(domain + binding.Revision), EvidencePolicies: []string{hashLabelV2(domain + "runtime-originals")}, ProviderPolicies: []string{hashLabelV2(domain + binding.RuntimeFingerprint)}, SemanticPolicies: []string{hashLabelV2(domain + "existing-selected-MPS")}, Privacy: hashLabelV2(domain + "private"), Retention: hashLabelV2(domain + "one-shot"), ResourceRules: hashLabelV2(domain + "existing-selected-quotes-no-provider"), Origin: "NEW_EMPTY"}
 	job, e := sealV2(&j)
 	if e != nil {

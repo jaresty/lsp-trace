@@ -35,11 +35,12 @@ import (
 // No owned-method view, grant, completion token or admission is fabricated here.
 type retainedNativePipe struct {
 	*discoveryKernelChildV2
-	done     chan struct{}
-	mu       sync.Mutex
-	requests []retainedNativeWire
-	supplies []json.RawMessage
-	starts   int
+	done        chan struct{}
+	mu          sync.Mutex
+	requests    []retainedNativeWire
+	supplies    []json.RawMessage
+	starts      int
+	allFamilies bool
 }
 type retainedNativeWire struct {
 	ID             uint64
@@ -66,11 +67,14 @@ func retainedNativeRange(start, end uint32) lsp.Range {
 func retainedNativeItem(uri, name string, end uint32) lsp.CallHierarchyItem {
 	return lsp.CallHierarchyItem{Name: name, Kind: 12, URI: uri, Range: retainedNativeRange(0, end), SelectionRange: retainedNativeRange(5, 6)}
 }
-func newRetainedNativePipe(t *testing.T, a, b, symbolName string) *retainedNativePipe {
+func newRetainedNativePipe(t *testing.T, a, b, symbolName string, allFamilies ...bool) *retainedNativePipe {
 	t.Helper()
 	input, stdin := io.Pipe()
 	stdout, output := io.Pipe()
 	p := &retainedNativePipe{discoveryKernelChildV2: &discoveryKernelChildV2{input: input, stdin: stdin, stdout: stdout, output: output}, done: make(chan struct{})}
+	if len(allFamilies) == 1 {
+		p.allFamilies = allFamilies[0]
+	}
 	t.Cleanup(func() { p.Close() })
 	go func() {
 		defer close(p.done)
@@ -94,6 +98,9 @@ func newRetainedNativePipe(t *testing.T, a, b, symbolName string) *retainedNativ
 			switch m.Method {
 			case "initialize":
 				value = map[string]any{"serverInfo": map[string]any{"name": "retained-native-pipe", "version": "1"}, "capabilities": map[string]any{"positionEncoding": "utf-16", "documentSymbolProvider": true, "definitionProvider": true, "callHierarchyProvider": true}}
+				if p.allFamilies {
+					value.(map[string]any)["capabilities"].(map[string]any)["referencesProvider"] = true
+				}
 			case "shutdown":
 				value = nil
 			case "textDocument/documentSymbol":
@@ -101,6 +108,12 @@ func newRetainedNativePipe(t *testing.T, a, b, symbolName string) *retainedNativ
 			case "textDocument/definition":
 				r := bi.SelectionRange
 				value = []lsp.Location{{URI: b, Range: &r}}
+			case "textDocument/references":
+				if !p.allFamilies {
+					return
+				}
+				r := bi.SelectionRange
+				value = []lsp.Location{{URI: b, Range: &r}, {URI: b, Range: &r}}
 			case "textDocument/prepareCallHierarchy":
 				value = []lsp.CallHierarchyItem{ai}
 			case "callHierarchy/incomingCalls":
@@ -133,6 +146,9 @@ func (p *retainedNativePipe) wire(t *testing.T) []retainedNativeWire {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	expected := []string{"initialize", "textDocument/documentSymbol", "textDocument/definition", "textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls", "shutdown"}
+	if p.allFamilies {
+		expected = []string{"initialize", "textDocument/documentSymbol", "textDocument/definition", "textDocument/references", "textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls", "shutdown"}
+	}
 	if p.starts != 1 || len(p.requests) != len(expected) {
 		t.Fatalf("ASSERT_NATIVE_WIRE: starts=%d requests=%v", p.starts, p.requests)
 	}
@@ -158,13 +174,18 @@ type retainedNativeFixture struct {
 	deadline                   time.Time
 	pipe                       *retainedNativePipe
 	definition                 int
+	references                 int
 	config                     PrivateSelectedConfigurationV2
 }
 
 func newRetainedNativeFixture(t *testing.T, symbolName string) retainedNativeFixture {
+	return newRetainedNativeFamilyFixture(t, symbolName, false)
+}
+
+func newRetainedNativeFamilyFixture(t *testing.T, symbolName string, allFamilies bool) retainedNativeFixture {
 	t.Helper()
 	ctx := context.Background()
-	f := retainedNativeFixture{definition: -1}
+	f := retainedNativeFixture{definition: -1, references: -1}
 	var err error
 	f.workspace, err = filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -187,7 +208,7 @@ func newRetainedNativeFixture(t *testing.T, symbolName string) retainedNativeFix
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.pipe = newRetainedNativePipe(t, f.a, f.b, symbolName)
+	f.pipe = newRetainedNativePipe(t, f.a, f.b, symbolName, allFamilies)
 	c := sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing, NewStarter: func() (sessionruntime.Starter, error) {
 		f.pipe.mu.Lock()
 		f.pipe.starts++
@@ -214,8 +235,17 @@ func newRetainedNativeFixture(t *testing.T, symbolName string) retainedNativeFix
 		if _, e := s.DocumentSymbols(ctx, lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.a}}); e != nil {
 			return e
 		}
-		if _, e := s.Definition(ctx, f.a, lsp.Position{Line: 1, Character: 11}); e != nil {
+		character := uint32(11)
+		if allFamilies {
+			character = 5
+		}
+		if _, e := s.Definition(ctx, f.a, lsp.Position{Line: 1, Character: character}); e != nil {
 			return e
+		}
+		if allFamilies {
+			if _, e := s.References(ctx, f.a, lsp.Position{Line: 1, Character: 5}); e != nil {
+				return e
+			}
 		}
 		_, e := s.PrepareCallHierarchy(ctx, lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.a}, Position: lsp.Position{Line: 1, Character: 5}})
 		return e
@@ -266,8 +296,15 @@ func newRetainedNativeFixture(t *testing.T, symbolName string) retainedNativeFix
 	}
 	for i := 0; i < owned.GroupingQueryCount(); i++ {
 		q, ok := owned.GroupingQuery(i)
+		if ok && q.Method == "textDocument/references" {
+			f.references = i
+		}
 		if ok && q.Method == "textDocument/definition" {
-			if q.URI != f.a || q.Line != 1 || q.Character != 11 {
+			character := uint32(11)
+			if allFamilies {
+				character = 5
+			}
+			if q.URI != f.a || q.Line != 1 || q.Character != character {
 				t.Fatal("definition descriptor", q)
 			}
 			f.definition = i
@@ -296,6 +333,7 @@ func newRetainedNativeFixture(t *testing.T, symbolName string) retainedNativeFix
 }
 
 func TestRetainedNativeMixedIntegration(t *testing.T) {
+	t.Run("all-seven-originals", testRetainedNativeAllFamilies)
 	for _, mode := range []string{"success", "wrong-association", "absent-native"} {
 		t.Run(mode, func(t *testing.T) {
 			name := "A"
@@ -440,6 +478,117 @@ func TestRetainedNativeMixedIntegration(t *testing.T) {
 			t.Log("ASSERT_RETAINED_NATIVE_CD:", mode, "PASS")
 		})
 	}
+}
+
+// Hosted-only original-custody exercise: uses real controlled wire acquisition,
+// not synthetic pair DTOs. Local pure verification must not select this test.
+func testRetainedNativeAllFamilies(t *testing.T) {
+	for _, mode := range []string{"D", "R", "C", "CD", "CR", "RD", "CRD"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newRetainedNativeFamilyFixture(t, "A", true)
+			f.config.Mode = mode
+			ctx := context.Background()
+			wire := f.pipe.wire(t)
+			var native PrivateRetainedNativeCallsV1
+			var err error
+			if strings.Contains(mode, "C") {
+				native, err = TransferLocalFolderNativeCallsV1(ctx, f.root, f.acquisition, 0)
+				if err != nil {
+					t.Fatal("all-family native transfer", err)
+				}
+				for i, id := range native.state.summary.OriginalRequestIDs {
+					if id != wire[i+4].ID || native.state.native.Observations[i].Method != wire[i+4].Method || !bytes.Equal(native.state.native.Observations[i].Result, wire[i+4].Result) {
+						t.Fatal("ASSERT_FAMILY_DIRECTIONAL_ORIGINALS")
+					}
+				}
+			}
+			var indices []int
+			expected := map[pa.RelationKind]int{}
+			if strings.Contains(mode, "R") {
+				indices = append(indices, f.references)
+				expected[pa.TypedReferencesSymbol] = 2
+			}
+			if strings.Contains(mode, "D") {
+				indices = append(indices, f.definition)
+				expected[pa.TypedResolvesToDefinition] = 1
+			}
+			if strings.Contains(mode, "C") {
+				expected[pa.TypedCalls] = 2
+			}
+			if len(indices) == 0 {
+				indices = []int{128}
+			}
+			owner, q, err := OpenLocalFolderSelectedMethodsV1(ctx, f.root, f.acquisition, indices, native, f.config)
+			if err != nil {
+				t.Fatal("all-family selected open", err)
+			}
+			plan, err := NewPrivateSelectedPreparationPlanV2(owner, q, f.config)
+			if err != nil {
+				t.Fatal("all-family plan", err)
+			}
+			op, err := owner.ReserveSelectedMixedInputV2(ctx, f.config.Attempts[0], q, plan)
+			if err != nil {
+				t.Fatal("all-family reserve", err)
+			}
+			before, err := owner.k.reopen(ctx, owner.job, owner.limits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := ExecuteMixedInputV2(ctx, op, q)
+			if err != nil {
+				t.Fatal("ASSERT_ALL_FAMILIES_ORIGINAL_JOIN", err)
+			}
+			counts := map[pa.RelationKind]int{}
+			for _, occurrence := range out.TypedInput.Occurrences {
+				counts[occurrence.Kind]++
+			}
+			if !reflect.DeepEqual(counts, expected) || out.retainedCompletion == nil {
+				t.Fatal("ASSERT_ALL_FAMILIES_EXACT", counts, expected)
+			}
+			original, err := out.sourceEvidence.Snapshot(sessionruntime.PrivateGroupingQueryMaxBytes)
+			if err != nil {
+				t.Fatal("all-family source", err)
+			}
+			for _, pair := range original.Methods {
+				wi := 2
+				if pair.Method == "textDocument/references" {
+					wi = 3
+				}
+				if pair.Key.ID != wire[wi].ID || !bytes.Equal(pair.Params, wire[wi].Params) || !bytes.Equal(pair.Result, wire[wi].Result) {
+					t.Fatal("ASSERT_FAMILY_METHOD_ORIGINALS")
+				}
+			}
+			if len(original.Methods) != len(expected)-boolCountRetainedNative(native.state != nil) {
+				t.Fatal("ASSERT_FAMILY_METHOD_COUNT")
+			}
+			for _, i := range indices {
+				if _, _, err := OpenLocalFolderSelectedV1(ctx, f.root, f.acquisition, i, native, f.config); err == nil {
+					t.Fatal("ASSERT_FAMILY_SLOT_REUSE")
+				}
+			}
+			if native.state != nil {
+				// C has its own selected ownership slot, even when selected via D/R.
+				if _, _, err := OpenLocalFolderSelectedV1(ctx, f.root, f.acquisition, 128, native, f.config); err == nil {
+					t.Fatal("ASSERT_FAMILY_NATIVE_REUSE")
+				}
+			}
+			after, err := owner.k.reopen(ctx, owner.job, owner.limits)
+			if err != nil || after.Disposition != "OBSERVED" || before.Charged != after.Charged || before.Windows != after.Windows || after.Charged.ProviderRequests != 0 || after.Charged.ProviderMessages != 0 || after.Charged.WireBytes != 0 {
+				t.Fatal("ASSERT_FAMILY_ACCOUNTING", err)
+			}
+			if !reflect.DeepEqual(wire, f.pipe.wire(t)) {
+				t.Fatal("ASSERT_FAMILY_NO_REQUERY")
+			}
+			t.Log("ASSERT_ALL_FAMILIES_ORIGINAL_JOIN: PASS", mode)
+		})
+	}
+}
+
+func boolCountRetainedNative(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func retainedNativeAssertOutput(t *testing.T, f retainedNativeFixture, n PrivateRetainedNativeCallsV1, out PrivateManagedGroupingInput, wire []retainedNativeWire) {

@@ -3,6 +3,7 @@ package sessionruntime
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	methodsyntax "lsp-trace/internal/adr0011methodsyntax"
 	"lsp-trace/internal/adr0011querytarget"
@@ -57,9 +58,26 @@ func (o PrivateDiscoveryOwnedMethods) GroupingQuery(index int) (PrivateDiscovery
 // The fixed inventory producer must reserve conversion work before calling it.
 // Failure retires the slot; copies of o share that retirement.
 func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingOwned(ctx context.Context, index int, occurrence, revision, privacy string, consume func(PrivateGroupingOwnedView) error) (PrivateGroupingSourceEvidence, error) {
+	return o.ConsumeDiscoveryGroupingMethodsOwned(ctx, []int{index}, occurrence, revision, privacy, consume)
+}
+
+// ConsumeDiscoveryGroupingMethodsOwned joins at most one D and one R from this
+// same opaque acquisition. Indices select originals; they confer no authority.
+// All selected slots retire atomically before validation/disclosure, including
+// failure. The returned evidence holds original pairs, never callback snapshots.
+// C continues through its separately owned directional transfer.
+func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingMethodsOwned(ctx context.Context, indices []int, occurrence, revision, privacy string, consume func(PrivateGroupingOwnedView) error) (PrivateGroupingSourceEvidence, error) {
 	fail := func(stage string) (PrivateGroupingSourceEvidence, error) {
 		return PrivateGroupingSourceEvidence{}, fmt.Errorf("%w: retained %s", ErrPrivateGroupingOwned, stage)
 	}
+	if len(indices) < 1 || len(indices) > 2 {
+		return fail("selection")
+	}
+	// Freeze the bounded selector before invoking any caller callback.
+	var selected [2]int
+	copy(selected[:], indices)
+	indices = selected[:len(indices)]
+	index := indices[0]
 	descriptor, ok := o.GroupingQuery(index)
 	if ctx == nil || ctx.Err() != nil || !ok || consume == nil || !PrivateGroupingFieldValid(occurrence) || !PrivateGroupingFieldValid(revision) || !PrivateGroupingFieldValid(privacy) {
 		return fail("precheck")
@@ -67,13 +85,23 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingOwned(ctx context.
 	if descriptor.Method != "CALLS" && descriptor.Method != "textDocument/definition" && descriptor.Method != "textDocument/references" {
 		return fail("method")
 	}
+	if len(indices) == 2 {
+		peer, ok := o.GroupingQuery(indices[1])
+		if !ok || index == indices[1] || descriptor.URI != peer.URI || descriptor.Line != peer.Line || descriptor.Character != peer.Character || !((descriptor.Method == "textDocument/definition" && peer.Method == "textDocument/references") || (descriptor.Method == "textDocument/references" && peer.Method == "textDocument/definition")) {
+			return fail("join-binding")
+		}
+	}
 	s := o.state
 	s.nativeMu.Lock()
-	if s.groupingTaken[index] {
-		s.nativeMu.Unlock()
-		return fail("spent")
+	for _, i := range indices {
+		if s.groupingTaken[i] {
+			s.nativeMu.Unlock()
+			return fail("spent")
+		}
 	}
-	s.groupingTaken[index] = true
+	for _, i := range indices {
+		s.groupingTaken[i] = true
+	}
 	s.nativeMu.Unlock()
 	supply := s.sources[descriptor.URI]
 	if supply == nil || supply.SessionID != s.sessionID || supply.Generation != s.generation || supply.DocumentVersion <= 0 || s.metadata.ProviderName == "" || s.metadata.ProviderVersion == "" || !s.metadata.DocumentSymbolSupport {
@@ -88,13 +116,13 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingOwned(ctx context.
 			found++
 		}
 	}
-	if found != 1 {
+	if found != 1 || (len(indices) == 2 && (symbol.SessionID != s.sessionID || symbol.Generation != s.generation)) {
 		return fail("symbol-binding")
 	}
 	query := adr0011querytarget.Query{OccurrenceID: occurrence, URI: descriptor.URI, Encoding: s.metadata.PositionEncoding, DocumentVersion: strconv.Itoa(binding.Version), SourceDigest: binding.SHA256, SessionID: s.sessionID, Generation: s.generation, Line: descriptor.Line, Character: descriptor.Character}
 	target, err := adr0011querytarget.SelectDocumentSymbolCandidateV1(query, symbol.Result)
 	if err != nil {
-		if descriptor.Method != "textDocument/definition" || index >= len(s.pairs) {
+		if len(indices) != 1 || descriptor.Method != "textDocument/definition" || index >= len(s.pairs) {
 			return fail("target-selection")
 		}
 		target, err = SelectPrivateDefinitionOccurrenceV1(query, symbol.Result, s.pairs[index])
@@ -115,11 +143,29 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingOwned(ctx context.
 	}
 	v := PrivateGroupingOwnedView{Query: query, Target: target, Source: supply.Content, Supply: *supply, Metadata: s.metadata, Revision: revision, Privacy: privacy, Workspace: s.workspace, Deadline: s.deadline, Symbol: symbol}
 	if index < 128 {
-		pair := s.pairs[index]
-		if pair.Source == nil || *pair.Source != binding || pair.SessionID != s.sessionID || pair.Generation != s.generation || pair.Method != descriptor.Method {
-			return fail("method-binding")
+		for _, i := range indices {
+			if i >= len(s.pairs) {
+				return fail("method-binding")
+			}
+			pair := s.pairs[i]
+			d, ok := o.GroupingQuery(i)
+			if !ok || pair.Source == nil || *pair.Source != binding || pair.SessionID != s.sessionID || pair.Generation != s.generation || pair.Method != d.Method {
+				return fail("method-binding")
+			}
+			if len(indices) == 2 {
+				if pair.Key.Generation != s.generation || pair.Write.SessionID != s.sessionID || pair.Read.SessionID != s.sessionID || pair.Write.Generation != s.generation || pair.Read.Generation != s.generation || pair.Write.Key != pair.Key || pair.Read.Key != pair.Key || pair.Write.Method != pair.Method || pair.Write.FrameBytes < 1 || pair.Read.FrameBytes < 1 {
+					return fail("method-receipt")
+				}
+				uri, ok := ownedQueryURI(RoundTripRequest{Method: pair.Method, Params: pair.Params})
+				var p struct {
+					Position struct{ Line, Character *uint32 }
+				}
+				if !ok || uri != descriptor.URI || json.Unmarshal(pair.Params, &p) != nil || p.Position.Line == nil || p.Position.Character == nil || *p.Position.Line != descriptor.Line || *p.Position.Character != descriptor.Character || pair.Key.ID == 0 || (len(v.Methods) != 0 && pair.Key == v.Methods[0].Key) {
+					return fail("method-query")
+				}
+			}
+			v.Methods = append(v.Methods, pair)
 		}
-		v.Methods = []OwnedMethodPair{pair}
 	}
 	if _, ok := PrivateGroupingQueryEncodedBound(v); !ok {
 		return fail("bounds")

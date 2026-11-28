@@ -15,28 +15,54 @@ type privateRetainedMixedInputV1 struct {
 	owned       sessionruntime.PrivateDiscoveryOwnedMethods
 	index       int
 	descriptor  sessionruntime.PrivateDiscoveryGroupingQuery
+	peerIndex   int
+	peer        *sessionruntime.PrivateDiscoveryGroupingQuery
 	native      *privateRetainedNativeCallsV1
 	root        *publication.Root
 	start       sessionruntime.StartRequest
 	occurrence  string
 }
 
+func privateRetainedMethodKindV1(method string) programcadmission.RelationKind {
+	switch method {
+	case "textDocument/definition":
+		return programcadmission.TypedResolvesToDefinition
+	case "textDocument/references":
+		return programcadmission.TypedReferencesSymbol
+	case "CALLS":
+		return programcadmission.TypedCalls
+	}
+	return ""
+}
+
+func privateRetainedMethodPeerV1(a, b sessionruntime.PrivateDiscoveryGroupingQuery) bool {
+	return a.URI == b.URI && a.Line == b.Line && a.Character == b.Character && ((a.Method == "textDocument/definition" && b.Method == "textDocument/references") || (a.Method == "textDocument/references" && b.Method == "textDocument/definition"))
+}
+
+func (r *privateRetainedMixedInputV1) indices() []int {
+	if r.peer != nil {
+		return []int{r.index, r.peerIndex}
+	}
+	return []int{r.index}
+}
+
 func (r *privateRetainedMixedInputV1) matches(q PrivateMixedInputRequestV2) bool {
-	if r == nil || q.Manager != nil || q.Root != r.root || q.retained != r || q.Timing != nil || len(q.Kinds) == 0 || len(q.Kinds) > 2 || q.URI != r.descriptor.URI || q.Line != r.descriptor.Line || q.Character != r.descriptor.Character || q.OccurrenceID != r.occurrence || q.Revision != r.acquisition.binding.Revision || q.Privacy != "PRIVATE" || q.OccurrencePolicy != "ordinal" || q.CompositionPolicy != "identity" || !reflect.DeepEqual(q.Start, r.start) {
+	if r == nil || r.acquisition == nil || q.Manager != nil || q.Root != r.root || q.retained != r || q.Timing != nil || len(q.Kinds) == 0 || len(q.Kinds) > 3 || q.URI != r.descriptor.URI || q.Line != r.descriptor.Line || q.Character != r.descriptor.Character || q.OccurrenceID != r.occurrence || q.Revision != r.acquisition.binding.Revision || q.Privacy != "PRIVATE" || q.OccurrencePolicy != "ordinal" || q.CompositionPolicy != "identity" || !reflect.DeepEqual(q.Start, r.start) {
 		return false
 	}
-	kind := programcadmission.TypedCalls
-	if r.descriptor.Method == "textDocument/definition" {
-		kind = programcadmission.TypedResolvesToDefinition
-	}
-	if r.descriptor.Method == "textDocument/references" {
-		kind = programcadmission.TypedReferencesSymbol
-	}
-	if q.Kinds[0] != kind {
+	kind := privateRetainedMethodKindV1(r.descriptor.Method)
+	if kind == "" || q.Kinds[0] != kind {
 		return false
+	}
+	methods := 1
+	if r.peer != nil {
+		if r.index < 0 || r.index >= 128 || r.peerIndex < 0 || r.peerIndex >= 128 || r.index == r.peerIndex || !privateRetainedMethodPeerV1(r.descriptor, *r.peer) || len(q.Kinds) < 2 || q.Kinds[1] != privateRetainedMethodKindV1(r.peer.Method) {
+			return false
+		}
+		methods = 2
 	}
 	if r.native == nil {
-		return len(q.Kinds) == 1 && kind != programcadmission.TypedCalls
+		return len(q.Kinds) == methods && kind != programcadmission.TypedCalls
 	}
 	if r.native.acquisition != r.acquisition || r.native.summary.URI != q.URI {
 		return false
@@ -44,8 +70,34 @@ func (r *privateRetainedMixedInputV1) matches(q PrivateMixedInputRequestV2) bool
 	if kind == programcadmission.TypedCalls {
 		return len(q.Kinds) == 1 && r.index == 128+r.native.index
 	}
-	return len(q.Kinds) == 2 && q.Kinds[1] == programcadmission.TypedCalls
+	return len(q.Kinds) == methods+1 && q.Kinds[methods] == programcadmission.TypedCalls
 }
+
+// The new joined selection must not turn an empty selected family into the
+// nonempty peer alone. This check precedes publication; runtime custody
+// has already retired both slots. The historical single-family path is unchanged.
+func (r *privateRetainedMixedInputV1) joinedMethodDisposition(in PrivateManagedGroupingInput) error {
+	if r.peer == nil {
+		return nil
+	}
+	empty := false
+	for _, method := range []string{r.descriptor.Method, r.peer.Method} {
+		switch in.Dispositions[method] {
+		case "OBSERVED_NONEMPTY":
+		case "OBSERVED_EMPTY":
+			empty = true
+		case "UNAVAILABLE":
+			return ErrPrivateMixedInputUnavailableV2
+		default:
+			return ErrPrivateMixedInputV2 // missing is not observed empty
+		}
+	}
+	if empty {
+		return ErrPrivateMixedInputEmptyV2
+	}
+	return nil
+}
+
 func privateRetainedMixedQuoteV1(now, deadline time.Time) (countersV2, error) {
 	c, e := privateMixedChargeV2(now, deadline, sessionruntime.PrivateProviderWindowBounds{WireBytes: 1})
 	c.ProviderRequests, c.ProviderMessages, c.WireBytes = 0, 0, 0
@@ -133,6 +185,9 @@ func executeRetainedMixedInputV1(ctx context.Context, op PrivateMixedInputOperat
 	a := r.acquisition
 	a.mu.Lock()
 	confirmed := a.completed && a.executionErr == nil && !a.observation.Failed && a.observation.CleanupJoined && a.selectedClaimed[r.index] && a.observation.OwnedMethods.Available()
+	if r.peer != nil {
+		confirmed = confirmed && a.selectedClaimed[r.peerIndex]
+	}
 	session := r.owned.GroupingSession()
 	a.mu.Unlock()
 	if !confirmed {
