@@ -80,6 +80,11 @@ func censusF11Decode(t *testing.T, raw []byte, value any) {
 }
 func assertCensusOwnerStartNoAcquisition(t *testing.T, workspace, parent string, members uint64) {
 	t.Helper()
+	assertCensusOwnerStartAllowance(t, workspace, parent, members, false)
+}
+
+func assertCensusOwnerStartAllowance(t *testing.T, workspace, parent string, members uint64, funded bool) {
+	t.Helper()
 	t.Setenv(censusCallerFDEnv, "")
 	t.Setenv(censusDurableCallerEnv, "")
 	t.Setenv(censusDurableStoreEnv, "")
@@ -92,7 +97,14 @@ func assertCensusOwnerStartNoAcquisition(t *testing.T, workspace, parent string,
 	}
 	deps.runNativeCatalog = func(censusCLIOptions, censusCoreConfig, io.Writer, io.Writer) int { native++; return 1 }
 	var out, diag bytes.Buffer
-	if code := runCensusWithDependencies([]string{workspace, "--publication-root", parent, "--machine"}, &out, &diag, deps); code != 0 || native != 0 {
+	args := []string{workspace, "--publication-root", parent, "--machine"}
+	if funded {
+		// Explicit fixture allowance, not a new production default: 1 GiB H
+		// covers metadata plus the 16-query first-operation reservation; one
+		// batch supplies its native+conversion vector. No acquisition is run.
+		args = append(args, "--acquisition-bytes", "1073741824", "--acquisition-batches", "1", "--acquisition-queries", "16")
+	}
+	if code := runCensusWithDependencies(args, &out, &diag, deps); code != 0 || native != 0 {
 		t.Fatalf("ASSERT_OWNER_START_NO_ACQUISITION: code=%d native=%d out=%s diag=%s", code, native, out.String(), diag.String())
 	}
 	var v censusOwnerView
@@ -105,15 +117,26 @@ func assertCensusOwnerStartNoAcquisition(t *testing.T, workspace, parent string,
 	store := filepath.Join(parent, publication.StorageDirectoryName)
 	status := []string{"lsp-trace", "census", "durable", "status", v.RunID, "--store", store}
 	want := map[string][]string{"status": status}
-	capability := "UNSUPPORTED_SCOPE_OR_PROFILE"
-	if members == 17 {
-		capability = "BOUNDED_ACQUISITION_READY"
+	capability := "PAUSED_BUDGET_SHORTFALL"
+	if funded {
+		capability = "RETAINED_ACQUISITION_READY"
 		want["acquire"] = []string{"lsp-trace", "census", "durable", "acquire", v.RunID, v.Head, "--store", store}
 	}
 	if v.Schema != "lsp-trace.census-owner.v1" || !validApplicationDigest("sha256:"+v.RunID) || !validApplicationDigest(v.Head) || v.Store != store || v.Phase != "ReadyForAcquisition" || v.Status != "READY" || v.Capability != capability || v.JobExpiry != "NONE" || v.TaskID != "" || v.Admissions != 0 || v.Enumeration == nil || !v.Enumeration.Closed || !v.Enumeration.DenominatorComplete || v.Enumeration.UnknownRemainder || v.Enumeration.SourceContentRead || v.Enumeration.AtomicSnapshot || v.Enumeration.InventoryPublished || v.Enumeration.AcquisitionImplemented || v.Enumeration.CapabilityGap != "CLIENT_DECLARED_ELIGIBILITY_NOT_SERVER_CONFIRMED; ACQUISITION_UNAVAILABLE; metadata is not source identity; future acquisition requires paid revalidation" || v.Enumeration.Counts.Selected != members || !reflect.DeepEqual(v.Operations, want) {
 		t.Fatalf("ASSERT_OWNER_START_METADATA_NOT_COMPLETION: %s", out.Bytes())
 	}
-	if v.StoragePolicy != "OWNED_STORE_CONTENT_LENGTH_V1" || v.Storage == nil || !strings.Contains(v.Qualification, "completeness UNKNOWN") {
+	budget := v.NextOperationBudget
+	if budget == nil || budget.Operation != "acquire-retain" || budget.Required == 0 || budget.Remaining != v.Limit-v.Used {
+		t.Fatalf("ASSERT_OWNER_START_RETAINED_BUDGET: %+v", v)
+	}
+	if funded {
+		if v.Limit != 1<<30 || budget.Shortfall != 0 || budget.Remaining < budget.Required {
+			t.Fatalf("ASSERT_OWNER_START_EXPLICIT_FUNDING: %+v", v)
+		}
+	} else if v.Limit != 64<<20 || budget.Remaining >= budget.Required || budget.Shortfall != budget.Required-budget.Remaining {
+		t.Fatalf("ASSERT_OWNER_START_DEFAULT_PAUSE: %+v", v)
+	}
+	if v.StoragePolicy != "OWNED_STORE_CONTENT_LENGTH_V1" || v.Storage == nil || !strings.Contains(v.Qualification, "Retained acquisition only; no aggregate graph, semantic admission, review, publication, or native qualification.") {
 		t.Fatalf("ASSERT_OWNER_START_QUALIFICATION: %+v", v)
 	}
 	if start.Schema != "lsp-trace.census-owner-start.v1" || start.RunID != v.RunID || start.Store != store || !reflect.DeepEqual(start.StatusOperation, status) {
@@ -145,12 +168,14 @@ func assertCensusOwnerStartNoAcquisition(t *testing.T, workspace, parent string,
 }
 func TestCensusOrdinaryOwnerStartNoAcquisition(t *testing.T) {
 	for _, n := range []int{2, 17} {
-		t.Run(strconv.Itoa(n), func(t *testing.T) {
-			home := censusF11ProtectedHome(t)
-			t.Setenv("HOME", home)
-			source, parent := censusF11Source(t, n)
-			assertCensusOwnerStartNoAcquisition(t, source, parent, uint64(n))
-		})
+		for _, allowance := range []string{"default-paused", "explicitly-funded-retained"} {
+			t.Run(strconv.Itoa(n)+"/"+allowance, func(t *testing.T) {
+				home := censusF11ProtectedHome(t)
+				t.Setenv("HOME", home)
+				source, parent := censusF11Source(t, n)
+				assertCensusOwnerStartAllowance(t, source, parent, uint64(n), allowance == "explicitly-funded-retained")
+			})
+		}
 	}
 }
 

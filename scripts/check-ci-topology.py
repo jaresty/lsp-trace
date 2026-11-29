@@ -88,8 +88,14 @@ def validate_shard_script(script):
 
 
 # Normative postchecks, not derived from the candidate under validation.
-# Preserve 42698e5 ownership/conditions; current owner replaces the retired root
-# and must retain checked run evidence. Their implicit success() guard is retained.
+# Preserve ownership and commands. Strict captures are independent of unrelated
+# test failures but require real successful prerequisites and no cancellation.
+INDEPENDENT_POSTCHECK_CONDITION = (
+    "!cancelled() && matrix.shard.id == 'darwin-1'"
+    " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
+    " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
+PREREQUISITE_IDS = {'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
+                    'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
 CURRENT_INVENTORY_POSTCHECK = """python3 - <<'PY'
 import os, runpy, tempfile
 from pathlib import Path
@@ -145,11 +151,13 @@ POSTCHECKS = {
         "go test -race ./internal/inventorysuccessor/sourcecontinuation -run '^TestDurableMutationDeadline$' -count=1 -timeout=1m\n"
         "go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m\n"
         "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m\n"
-        "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m\n"
-        + CURRENT_INVENTORY_POSTCHECK,
+        "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m",
+        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
+    'Check current inventory owner': (
+        INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
     'Check retained ordinary originals across files': (
-        "matrix.shard.id == 'darwin-1'", RETAINED_NATIVE_POSTCHECK,
+        INDEPENDENT_POSTCHECK_CONDITION, RETAINED_NATIVE_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 
@@ -193,6 +201,9 @@ def validate_shard_envelope(job, platform, errors):
     expected_steps = ['actions/checkout@v4', 'actions/setup-go@v5', 'Validate manifest and resolve packages',
                       'Install pinned gopls', 'Run shard once and summarize', *POSTCHECKS, 'Upload shard timing']
     steps = job.get('steps', [])
+    ids = [s['id'] for s in steps if 'id' in s]
+    if len(ids) != len(set(ids)):
+        fail(errors, f'{name}: step IDs must be unique')
     # The first two roles are action identities, never human-facing display names.
     if [s.get('uses') if i < 2 else s.get('name', s.get('uses'))
             for i, s in enumerate(steps)] != expected_steps:
@@ -200,6 +211,8 @@ def validate_shard_envelope(job, platform, errors):
     for index, step in enumerate(steps):
         label = expected_steps[index] if index < 2 else step.get('name', step.get('uses', '<unnamed>'))
         allowed_keys = {'name', 'id', 'uses', 'with', 'run', 'if', 'env', 'shell', 'working-directory', 'continue-on-error'}
+        if label in PREREQUISITE_IDS and step.get('id') != PREREQUISITE_IDS[label]:
+            fail(errors, f'{name}: {label} prerequisite ID mismatch')
         environment = POSTCHECKS.get(label, (None, None, {}))[2]
         common_ok = (unmasked(step) and not (set(step) - allowed_keys)
                      and step.get('env', {}) == environment
@@ -207,6 +220,12 @@ def validate_shard_envelope(job, platform, errors):
                      and step.get('shell', 'bash') == 'bash')
         if label not in {*POSTCHECKS, 'Install pinned gopls', 'Upload shard timing'}:
             common_ok = common_ok and condition_matches(step)
+        if label == 'Validate manifest and resolve packages':
+            manifest_script = ('python3 scripts/check-ci-shards.py\n'
+                               'packages=$(python3 scripts/check-ci-shards.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" | tail -1)\n'
+                               'test -n "$packages"\n'
+                               'echo "packages=$packages" >> "$GITHUB_OUTPUT"')
+            common_ok = common_ok and step.get('run', '').strip() == manifest_script and 'uses' not in step
         if label == 'Run shard once and summarize':
             common_ok = common_ok and step.get('shell') == 'bash' and 'uses' not in step
         if label == 'Upload shard timing':

@@ -78,8 +78,8 @@ type InventoryNativeBatchV1 struct {
 	Counts                                                          scopejob.Counts
 	UnknownRemainder                                                bool
 	AcquisitionBudget                                               InventoryOperationBudget
-	Retained bool
-	MaxQueries uint64
+	Retained                                                        bool
+	MaxQueries                                                      uint64
 }
 
 // nativeAcquisitionBudget quotes the current native/selected live closure, not
@@ -104,7 +104,9 @@ func (s DurableStore) NativeDiscoveryBatchV1(ctx context.Context, run, expectedH
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	h, raw, e := s.headContext(ctx, run)
-	if e == nil && h.Schema == retainedAcquisitionHeadVersion { return s.retainedBatchAt(ctx,h,raw,expectedHead) }
+	if e == nil && h.Schema == retainedAcquisitionHeadVersion {
+		return s.retainedBatchAt(ctx, h, raw, expectedHead)
+	}
 	if e != nil || (h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || h.Native != nil || cat.NativeDigestV3(raw) != expectedHead || h.Enumeration == nil || h.Enumeration.Batches != 1 {
 		return InventoryNativeBatchV1{}, ErrDurableInventory
 	}
@@ -188,7 +190,9 @@ func (s DurableStore) ReserveNativeDiscoveryV1(ctx context.Context, run, expecte
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	h, old, e := s.headContext(ctx, run)
-	if e == nil && h.Schema == retainedAcquisitionHeadVersion { return s.reserveRetainedNative(ctx,h,old,expectedHead,c) }
+	if e == nil && h.Schema == retainedAcquisitionHeadVersion {
+		return s.reserveRetainedNative(ctx, h, old, expectedHead, c)
+	}
 	if e != nil || (h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Phase != "ReadyForAcquisition" || h.Status != "READY" || h.Native != nil || cat.NativeDigestV3(old) != expectedHead || h.Enumeration == nil || h.Enumeration.Batches != 1 {
 		return bad()
 	}

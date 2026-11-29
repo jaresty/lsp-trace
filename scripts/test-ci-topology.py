@@ -196,8 +196,65 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             data = copy.deepcopy(self.workflow); data[key] = value
             self.assertTrue(self.checker['validate'](data))
 
+    def test_postchecks_run_after_unrelated_failure_but_require_setup(self):
+        # Evaluate the actual workflow's bounded Actions expression vocabulary.
+        # Status functions suppress Actions' implicit success() prefix.
+        import re
+        names = ('Check retained ordinary originals across files', 'Check current inventory owner')
+        job = self.workflow['jobs']['test-darwin']
+        def eligible(expression, shard, outcomes, prior_success=True, cancelled=False):
+            expression = expression.strip()
+            if expression.startswith('${{'):
+                expression = expression[3:-2].strip()
+            explicit_status = re.search(r'\b(success|failure|cancelled|always)\(\)', expression)
+            if not explicit_status and not prior_success:
+                return False
+            expression = expression.replace('!cancelled()', str(not cancelled))
+            expression = expression.replace('success()', str(prior_success)).replace('always()', 'True')
+            expression = expression.replace('matrix.shard.id', repr(shard))
+            expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
+            return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
+        good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
+        for name in names:
+            with self.subTest(postcheck=name):
+                step = self.checker['step_by_name'](job, name)
+                self.assertIsNotNone(step, 'strict postcheck must be independent of earlier shell commands')
+                expression = step['if']
+                self.assertTrue(eligible(expression, 'darwin-1', good, prior_success=False),
+                                'earlier caller failure must not suppress strict capture')
+                self.assertTrue(eligible(expression, 'darwin-1', good))
+                self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
+                self.assertFalse(eligible(expression, 'linux-1', good))
+                self.assertFalse(eligible(expression, 'darwin-2', good))
+                for prerequisite in good:
+                    for outcome in ('failure', 'skipped', 'cancelled'):
+                        with self.subTest(prerequisite=prerequisite, outcome=outcome):
+                            bad = dict(good, **{prerequisite: outcome})
+                            self.assertFalse(eligible(expression, 'darwin-1', bad, prior_success=False))
+                for bad_expression in ("matrix.shard.id == 'darwin-1'", 'always()',
+                                       expression.replace(" && steps.gopls.outcome == 'success'", ''),
+                                       expression.replace('!cancelled()', 'always()')):
+                    def mutate(job):
+                        self.checker['step_by_name'](job, name)['if'] = bad_expression
+                    self.assertTrue(self.changed(mutate), 'topology must reject unsafe or suppressing gates')
+
+    def test_postcheck_prerequisite_ids_are_bound_to_actual_setup(self):
+        for label, expected in (('actions/checkout@v4', 'checkout'), ('actions/setup-go@v5', 'setup_go'),
+                                ('Validate manifest and resolve packages', 'packages'), ('Install pinned gopls', 'gopls')):
+            with self.subTest(prerequisite=label):
+                def mutate(job):
+                    step = next(s for s in job['steps'] if s.get('uses') == label or s.get('name') == label)
+                    step['id'] = 'unrelated'
+                self.assertTrue(self.changed(mutate))
+        def duplicate(job):
+            self.checker['step_by_name'](job, 'Run shard once and summarize')['id'] = 'gopls'
+        self.assertTrue(self.changed(duplicate))
+        def fake_manifest(job):
+            self.checker['step_by_name'](job, 'Validate manifest and resolve packages')['run'] = 'true'
+        self.assertTrue(self.changed(fake_manifest))
+
     def test_current_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
-        name = 'Check durable inventory and legacy Describe across process exit'
+        name = 'Check current inventory owner'
         mutations = [
             ('TestCensusOwnedPublicCaller', 'TestCensusDefaultDurableInventoryProcesses'),
             ("'roots': ['TestCensusOwnedPublicCaller']", "'roots': []"),
@@ -230,7 +287,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         name = 'Check retained ordinary originals across files'
         step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
         self.assertIsNotNone(step, 'retained native postcheck must exist')
-        self.assertEqual(step['if'], "matrix.shard.id == 'darwin-1'")
+        self.assertTrue(self.checker['condition_matches'](step, self.checker['INDEPENDENT_POSTCHECK_CONDITION']))
         mutations = [
             ('lsp_trace_retained_native', 'lsp_trace_controlled_describe_fixture'),
             ('^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', '^TestMissing$'),

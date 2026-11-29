@@ -126,7 +126,10 @@ class PostcheckTest(unittest.TestCase):
     def test_workflow_capture_once_retains_status_and_propagates_failure(self):
         # Execute the actual scoped workflow Python, never a Go/native command.
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        code = textwrap.dedent(workflow.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+        marker = '      - name: Check current inventory owner\n'
+        self.assertIn(marker, workflow, 'current-owner capture must be an independent step')
+        block = workflow.split(marker, 1)[1].split('      - name:', 1)[0]
+        code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
         runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
         expected_argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
                          './cmd/lsp-trace', '-run', '^TestCensusOwnedPublicCaller$', '-count=1', '-timeout=3m']
