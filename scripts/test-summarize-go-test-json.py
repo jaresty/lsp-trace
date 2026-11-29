@@ -164,6 +164,78 @@ class PostcheckTest(unittest.TestCase):
                     self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
                     self.assertNotIn('stdout_sha256', receipt)
 
+    def test_retained_native_workflow_capture_and_accounting(self):
+        # Execute only the actual embedded Python with an injected fake launcher.
+        # This is accounting evidence, never native qualification or a Go invocation.
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        marker = '      - name: Check retained ordinary originals across files\n'
+        self.assertIn(marker, workflow, 'retained native postcheck must exist')
+        block = workflow.split(marker, 1)[1].split('      - name:', 1)[0]
+        code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+        runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
+        self.root = 'TestHostedRetainedOrdinaryOriginalsAcrossFiles'
+        expected_argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
+                         './cmd/lsp-trace', '-run', '^' + self.root + '$', '-count=1', '-timeout=2m']
+        cases = {
+            'pass': self.passing(),
+            'missing': [self.event('start'), self.event('pass')],
+            'skip': [self.event('start'), self.event('run', self.root),
+                     self.event('skip', self.root), self.event('pass')],
+            'unfinished': self.passing()[:2] + [self.event('pass')],
+            'missing-run': [self.event('start'), self.event('pass', self.root), self.event('pass')],
+            'fail-then-pass': self.passing()[:2] + [self.event('fail', self.root)] + self.passing()[2:],
+            'package-fail-then-pass': self.passing()[:-1] + [self.event('fail'), self.event('pass')],
+            'extra': self.passing()[:-1] + [self.event('run', 'TestExtra'),
+                     self.event('pass', 'TestExtra'), self.event('pass')],
+        }
+        for mode in (*cases, 'nonzero', 'signal', 'interrupt', 'timeout', 'malformed'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                calls = []
+                context = {'run_id': '123', 'run_attempt': '2', 'revision': 'a' * 40,
+                           'job': 'test-darwin', 'platform': 'darwin', 'shard': 'darwin-1',
+                           'mode': 'retained-native', 'linux_ordinary': 'unavailable: Darwin-only fixture'}
+                def fake(argv, stdout, stderr):
+                    calls.append(argv)
+                    pending = json.loads((stdout.parent.parent / 'manifest.json').read_text())
+                    self.assertEqual(pending['roots'], [self.root])
+                    self.assertEqual(pending['state'], 'pending')
+                    self.assertEqual(pending['context'], dict(context, attempt=stdout.parent.parent.name))
+                    records = cases.get(mode, self.passing())
+                    stdout.write_text(''.join(json.dumps(e) + '\n' for e in records))
+                    stderr.write_text('panic: test timed out after 2m0s\n' if mode == 'timeout' else '')
+                    if mode == 'malformed': stdout.write_text('{')
+                    if mode == 'interrupt': raise KeyboardInterrupt
+                    return {'nonzero': 1, 'signal': -15}.get(mode, 0)
+                env = dict(RUNNER_TEMP=td, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
+                           GITHUB_SHA='a' * 40, GITHUB_JOB='test-darwin', PLATFORM='darwin')
+                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=dict(runner, launch=fake)):
+                    with self.assertRaises(SystemExit) as stopped:
+                        exec(compile(code, 'ci-retained-native-postcheck', 'exec'), {})
+                self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
+                self.assertEqual(calls, [expected_argv])
+                bases = list(Path(td).glob('go-test-retained-native-*'))
+                self.assertEqual(len(bases), 1)
+                base = bases[0]
+                invocation = json.loads((base / 'manifest.json').read_text())
+                result = json.loads((base / 'go-test-summary.json').read_text())
+                receipt = json.loads((base / 'retained-native/command.json').read_text())
+                self.assertEqual(invocation['argv'], expected_argv)
+                self.assertEqual(receipt['argv'], expected_argv)
+                self.assertEqual(result['id'], invocation['id'])
+                self.assertEqual(invocation['context'], dict(context, attempt=base.name))
+                self.assertEqual(result['context'], invocation['context'])
+                self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
+                for name in ('stdout.jsonl', 'stderr.txt', 'command.json'):
+                    self.assertTrue((base / 'retained-native' / name).is_file())
+                if mode in ('signal', 'interrupt', 'timeout'):
+                    self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
+                    self.assertNotIn('stdout_sha256', receipt)
+                    self.assertTrue(any('quarantined' in e for e in result['errors']))
+                elif mode == 'missing':
+                    self.assertTrue(any('missing or extra roots' in e for e in result['errors']))
+                elif mode == 'extra':
+                    self.assertTrue(any('unexpected root' in e for e in result['errors']))
+
     def test_expectations_cannot_be_omitted_or_inferred(self):
         for changes in ({'roots': []}, {'selector': None}, {'packages': []}):
             with self.subTest(changes=changes):

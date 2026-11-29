@@ -107,6 +107,31 @@ runner['save'](base / 'go-test-summary.json', result)
 print('Current inventory postcheck:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
 PY"""
+RETAINED_NATIVE_POSTCHECK = """python3 - <<'PY'
+import os, runpy, tempfile
+from pathlib import Path
+runner = runpy.run_path('scripts/run-ci-shard.py')
+base = Path(tempfile.mkdtemp(prefix='go-test-retained-native-', dir=os.environ['RUNNER_TEMP']))
+context = {'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+           'revision': os.environ['GITHUB_SHA'], 'job': os.environ['GITHUB_JOB'],
+           'platform': os.environ['PLATFORM'], 'shard': 'darwin-1', 'mode': 'retained-native',
+           'attempt': base.name, 'linux_ordinary': 'unavailable: Darwin-only fixture'}
+invocation = {'id': 'retained-native', 'packages': ['lsp-trace/cmd/lsp-trace'],
+              'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles'],
+              'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context}
+# Two sequential 15s acquisition leases, then remaining last-lease wait;
+# 2m adds setup/reopen/inspection allowance, not a measured runtime claim.
+argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
+        './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=2m']
+runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))
+runner['save'](base / 'manifest.json', invocation)
+result = runner['SUMMARY'].summarize_postcheck(invocation, base)
+result['context'] = context
+runner['save'](base / 'go-test-summary.json', result)
+print('Retained native postcheck:', result['status'], result['errors'])
+raise SystemExit(0 if result['status'] == 'success' else 1)
+PY"""
 POSTCHECKS = {
     'Check controlled inventory source identity': (
         "matrix.shard.id == 'linux-1' || matrix.shard.id == 'darwin-1'",
@@ -122,6 +147,9 @@ POSTCHECKS = {
         "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m\n"
         "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m\n"
         + CURRENT_INVENTORY_POSTCHECK,
+        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
+    'Check retained ordinary originals across files': (
+        "matrix.shard.id == 'darwin-1'", RETAINED_NATIVE_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 

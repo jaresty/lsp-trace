@@ -226,6 +226,49 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusOwnedPublicCaller$' -count=1 -timeout=3m"
         self.assertTrue(self.changed(remove_guard))
 
+    def test_retained_native_postcheck_is_exactly_once_and_fail_closed(self):
+        name = 'Check retained ordinary originals across files'
+        step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
+        self.assertIsNotNone(step, 'retained native postcheck must exist')
+        self.assertEqual(step['if'], "matrix.shard.id == 'darwin-1'")
+        mutations = [
+            ('lsp_trace_retained_native', 'lsp_trace_controlled_describe_fixture'),
+            ('^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', '^TestMissing$'),
+            ("'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles']", "'roots': []"),
+            ("'-json', ", ''),
+            ("'-count=1'", "'-count=0'"),
+            ("'-timeout=2m'", "'-timeout=20m'"),
+            ("invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))",
+             "invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))\n"
+             "runner['capture'](argv, base, 'again', runner['launch'])"),
+            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base)",
+             "result = {'status': 'success', 'errors': []}"),
+            ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
+            ("python3 - <<'PY'", "python3 - <<'PY' || true"),
+            ("runner['save'](base / 'manifest.json', invocation)", ''),
+            ("runner['save'](base / 'go-test-summary.json', result)", ''),
+            ("prefix='go-test-retained-native-'", "prefix='unuploaded-'"),
+            ("'run_attempt': os.environ['GITHUB_RUN_ATTEMPT']", "'run_attempt': 'unknown'"),
+        ]
+        for old, new in mutations:
+            with self.subTest(old=old):
+                def mutate(job):
+                    target = self.checker['step_by_name'](job, name)
+                    self.assertIn(old, target['run'])
+                    target['run'] = target['run'].replace(old, new)
+                self.assertTrue(self.changed(mutate))
+        for mode in ('delete', 'duplicate', 'linux', 'always', 'mask', 'env'):
+            with self.subTest(mode=mode):
+                def mutate(job):
+                    target = self.checker['step_by_name'](job, name)
+                    if mode == 'delete': job['steps'].remove(target)
+                    elif mode == 'duplicate': job['steps'].append(copy.deepcopy(target))
+                    elif mode == 'linux': target['if'] = "matrix.shard.id == 'linux-1'"
+                    elif mode == 'always': target['if'] = 'always()'
+                    elif mode == 'mask': target['continue-on-error'] = True
+                    elif mode == 'env': target['env']['GOTOOLCHAIN'] = 'auto'
+                self.assertTrue(self.changed(mutate))
+
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
         names = ['Check controlled inventory source identity', 'Check Go-only normal-folder caller',
                  'Check durable inventory and legacy Describe across process exit']
