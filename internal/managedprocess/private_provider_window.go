@@ -46,6 +46,9 @@ type privateProviderWindow struct {
 	stderr, censusBytes, censusLines, censusMembers, censusInvocations int
 	// Candidate engine only: no launch admission or census dispatch uses it yet.
 	linuxCensus *linuxCensusEngine
+	// Closed V1 export coordinates share this owner's mutex and lifetime.
+	// They are not a replacement or reinterpretation of census/resource costs.
+	exports linuxExportAllowanceV1
 }
 
 // PrivateProviderWindowContext binds the actual backend before command creation.

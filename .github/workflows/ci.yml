@@ -107,10 +107,65 @@ jobs:
         if: matrix.shard.needs_gopls
         run: go install golang.org/x/tools/gopls@v0.23.0
       - name: Run shard once and summarize
+        id: shard_run
         shell: bash
         run: |
           telemetry_dir=$(mktemp -d "$RUNNER_TEMP/go-test-${{ matrix.shard.id }}-XXXXXX")
+          echo "evidence=$telemetry_dir" >> "$GITHUB_OUTPUT"
           exec python3 scripts/run-ci-shard.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" --revision "$GITHUB_SHA" --output "$telemetry_dir"
+      - name: Validate Linux supervision normal witness
+        id: linux_normal
+        if: ${{ !cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' }}
+        env:
+          NORMAL_EVIDENCE: ${{ steps.shard_run.outputs.evidence }}
+        run: |
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          base = Path(tempfile.mkdtemp(prefix='go-test-linux-supervision-normal-', dir=os.environ['RUNNER_TEMP']))
+          source = os.environ.get('NORMAL_EVIDENCE', '')
+          result = (runner['SUMMARY'].summarize_linux_normal(Path(source), os.environ['GITHUB_SHA'],
+                    runner['CHECK'].POLICY['root_batching']['toolchain']) if source else
+                    {'status': 'failure', 'race_ready': False, 'errors': ['normal shard evidence path missing']})
+          result['normal_evidence'] = source
+          runner['save'](base / 'go-test-summary.json', result)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('race_ready=' + str(result['race_ready']).lower() + '\n')
+              output.write('evidence=' + str(base) + '\n')
+          print('Linux normal witness:', result['status'], result['errors'])
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
+      - name: Check Linux supervision race witness
+        if: ${{ !cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' }}
+        env:
+          NORMAL_WITNESS: ${{ steps.linux_normal.outputs.evidence }}
+        run: |
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          summary = runner['SUMMARY']
+          normal = summary.read_evidence_json(Path(os.environ['NORMAL_WITNESS']), 'go-test-summary.json')
+          if normal.get('race_ready') is not True or normal.get('status') != 'success':
+              raise SystemExit('Linux race unavailable: normal witness did not pass')
+          base = Path(tempfile.mkdtemp(prefix='go-test-linux-supervision-race-', dir=os.environ['RUNNER_TEMP']))
+          invocation = {'id': 'linux-supervision-race', 'packages': [summary.LINUX_PACKAGE],
+                        'roots': list(summary.LINUX_RACE_ROOTS), 'selector': summary.LINUX_RACE_SELECTOR,
+                        'context': normal['context'], 'normal_invocation': normal['id'],
+                        'normal_evidence': normal['normal_evidence']}
+          # 60s is a NEW provisional bound, not a measured runtime or a change to ordinary 10m.
+          argv = ['go', 'test', '-json', '-race', '-count=1', '-timeout=60s',
+                  '-run', invocation['selector'], './internal/managedprocess']
+          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+          invocation.update(runner['capture'](argv, base, invocation['id'], runner['launch']))
+          runner['save'](base / 'manifest.json', invocation)
+          result = summary.summarize_postcheck(invocation, base, summary.LINUX_REQUIRED_SUBCASES)
+          result['context'] = invocation['context']
+          runner['save'](base / 'go-test-summary.json', result)
+          print('Linux race witness:', result['status'], result['errors'])
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
       - name: Check controlled inventory source identity
         if: matrix.shard.id == 'linux-1' || matrix.shard.id == 'darwin-1'
         run: go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m

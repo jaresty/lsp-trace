@@ -65,7 +65,7 @@ def open_evidence(base, name, binary=False):
         os.close(directory)
 
 
-def reconcile_invocation(invocation, base):
+def reconcile_invocation(invocation, base, required_tests=(), required_package=None, allow_test_failure_exit=False):
     """Reconcile actual Go 1.26 root/child events, without parsing child output as JSON."""
     errors = []
     packages = invocation['packages']
@@ -95,6 +95,8 @@ def reconcile_invocation(invocation, base):
                     continue
                 if started.get(package) != 1:
                     errors.append('event without unique package start: ' + package)
+                if required_tests and package == (required_package or packages[0]) and not test and re.search(r'\(cached\)', event.get('Output', '')):
+                    errors.append('cached required-test evidence')
                 if test:
                     if not isinstance(test, str):
                         raise ValueError('invalid test name')
@@ -125,7 +127,9 @@ def reconcile_invocation(invocation, base):
                         failures.add(package)
                 elif action != 'output':
                     errors.append('unknown package event: ' + str(action))
-        if invocation.get('state') != 'finished' or invocation.get('exit_code') != 0:
+        explained_test_failure = (allow_test_failure_exit and invocation.get('exit_code') == 1
+                                  and any(action == 'fail' for action in terminal.values()))
+        if invocation.get('state') != 'finished' or (invocation.get('exit_code') != 0 and not explained_test_failure):
             errors.append('invocation failed or unfinished')
             failures.update(packages)
         if set(terminal) != set(packages) or any(started.get(p) != 1 for p in packages):
@@ -133,6 +137,13 @@ def reconcile_invocation(invocation, base):
         for key in runs.keys() | ends.keys():
             if runs.get(key) != 1 or key not in ends:
                 errors.append('unfinished test: ' + key[1])
+        target = required_package or packages[0]
+        for test in required_tests:
+            if target not in packages or runs.get((target, test)) != 1 or ends.get((target, test)) != 'pass':
+                errors.append('required test did not run and pass exactly once: ' + test)
+        required_roots = {test.split('/')[0] for test in required_tests}
+        if any(p == target and action == 'skip' and test.split('/')[0] in required_roots for (p, test), action in ends.items()):
+            errors.append('required test tree emitted skip')
         if expected is not None:
             actual = {test for (_, test) in runs if '/' not in test}
             if actual != expected:
@@ -148,7 +159,20 @@ def reconcile_invocation(invocation, base):
                       for (p, t), action in sorted(ends.items()) if action == 'skip']}
 
 
-def summarize_postcheck(invocation, base):
+def summarize_required_subset(invocation, base, required_tests, package=None):
+    """Observe ALL events; subset success never clears other packages' failures."""
+    packages = invocation.get('packages', [])
+    package = package or (packages[0] if len(packages) == 1 else None)
+    if package not in packages or not required_tests or invocation.get('selector') is not None:
+        return {'status': 'failure', 'errors': ['ordinary package and explicit required tests required']}
+    result = reconcile_invocation(invocation, base, required_tests, package, allow_test_failure_exit=True)
+    result['required_package'] = package
+    result['status'] = ('success' if not result['errors']
+                        and any(p['package'] == package and p['status'] == 'pass' for p in result['packages']) else 'failure')
+    return result
+
+
+def summarize_postcheck(invocation, base, required_tests=()):
     """Required-root postcheck policy; ordinary shard helper skips stay supported.
 
     Expectations come from the caller's predeclared invocation, never observed RUNs.
@@ -157,7 +181,7 @@ def summarize_postcheck(invocation, base):
     if (len(invocation.get('packages', [])) != 1 or not invocation.get('roots')
             or not invocation.get('selector')):
         return {'status': 'failure', 'errors': ['explicit package, roots and selector required']}
-    result = reconcile_invocation(invocation, base)
+    result = reconcile_invocation(invocation, base, tuple(invocation['roots']) + tuple(required_tests))
     if result['skips']:
         result['errors'].append('required postcheck emitted skipped tests')
     result['status'] = ('success' if not result['errors']
@@ -247,6 +271,159 @@ def summarize_manifest(manifest, plan, base):
             'finished_invocation_count': sum(i.get('state') == 'finished' for i in actual),
             'logical_package_count': len(logical), 'packages': [{'package': p, 'status': logical[p]} for p in sorted(logical)],
             'invocations': results}
+
+
+# Explicit accepted-series inventory, not inferred from RUNs or a substring selector.
+# TestOwnedLinuxFixture's ordinary parent returns PASS; it is not a native claim.
+LINUX_PACKAGE = 'lsp-trace/internal/managedprocess'
+LINUX_REQUIRED_ROOTS = (
+    'TestOwnedLinuxFixture',
+    'TestOwnedLinuxNativeExitFence',
+    'TestOwnedLinuxNativeCancelEscalation',
+    'TestOwnedLinuxNativeLeaderExitInheritedPipes',
+    'TestOwnedLinuxNativeBlockedWriterHistory',
+    'TestOwnedLinuxNativeWriteFailure',
+    'TestOwnedLinuxPrestartRefusal',
+    'TestLinuxExportV1OwnerDenialAndCleanup',
+    'TestLinuxExportV1OwnerPendingCharges',
+    'TestLinuxExportV1OwnerNoBudget',
+    'TestLinuxExportV1OwnerCachedAndGranted',
+    'TestOwnedLinuxSnapshotCompletionCoherent',
+    'TestOwnedLinuxFinalSignalReturnFence',
+    'TestOwnedLinuxFenceState',
+    'TestOwnedLinuxObserverWaitFence',
+    'TestOwnedLinuxObserverErrorPolicy',
+    'TestOwnedLinuxNativeBindingFailureOwnsCleanup',
+    'TestOwnedLinuxLostCustodyFence',
+    'TestOwnedLinuxSignalSerialization',
+    'TestLinuxHistoryPureExports',
+    'TestLinuxHistoryPurePending',
+    'TestLinuxHistoryPurePendingUnlocked',
+    'TestLinuxHistoryPureConcurrentExports',
+    'TestLinuxHistoryPureCompletion',
+    'TestLinuxHistoryPureClose',
+    'TestLinuxHistoryPurePhasesAndResources',
+    'TestOwnedLinuxReservedObservationLateV1',
+    'TestOwnedLinuxReconciliationRetainsUncertainty',
+    'TestOwnedLinuxReconciliationPhases',
+    'TestNativeLinuxCensusIdentityAndRecord',
+    'TestNativeLinuxCensusDirentABI',
+    'TestNativeLinuxCensusRefusalsAndBadFD',
+    'TestNativeLinuxCensusNoFollow',
+    'TestNativeLinuxCensusEngineRecord',
+)
+LINUX_REQUIRED_SUBCASES = (
+    'TestOwnedLinuxNativeExitFence/exit0',
+    'TestOwnedLinuxNativeExitFence/exit7',
+    'TestOwnedLinuxSnapshotCompletionCoherent/stdout-error',
+    'TestOwnedLinuxSnapshotCompletionCoherent/stderr-error',
+    'TestOwnedLinuxSnapshotCompletionCoherent/stderr-truncation',
+    'TestOwnedLinuxSnapshotCompletionCoherent/stdout-success',
+    'TestOwnedLinuxReservedObservationLateV1/cancel',
+    'TestOwnedLinuxReservedObservationLateV1/expired',
+)
+LINUX_RACE_ROOTS = (
+    'TestOwnedLinuxNativeExitFence',
+    'TestOwnedLinuxNativeCancelEscalation',
+    'TestOwnedLinuxNativeLeaderExitInheritedPipes',
+    'TestOwnedLinuxNativeBlockedWriterHistory',
+    'TestOwnedLinuxNativeWriteFailure',
+    'TestOwnedLinuxNativeBindingFailureOwnsCleanup',
+    'TestOwnedLinuxSnapshotCompletionCoherent',
+    'TestOwnedLinuxFinalSignalReturnFence',
+    'TestOwnedLinuxReservedObservationLateV1',
+    'TestOwnedLinuxReconciliationRetainsUncertainty',
+    'TestOwnedLinuxReconciliationPhases',
+    'TestNativeLinuxCensusIdentityAndRecord',
+    'TestNativeLinuxCensusDirentABI',
+    'TestNativeLinuxCensusRefusalsAndBadFD',
+    'TestNativeLinuxCensusNoFollow',
+    'TestNativeLinuxCensusEngineRecord',
+)
+LINUX_RACE_SELECTOR = ('^(TestOwnedLinux(Native(ExitFence|CancelEscalation|LeaderExitInheritedPipes|'
+                       'BlockedWriterHistory|WriteFailure|BindingFailureOwnsCleanup)|SnapshotCompletionCoherent|'
+                       'FinalSignalReturnFence|ReservedObservationLateV1|Reconciliation(RetainsUncertainty|Phases))|'
+                       'TestNativeLinuxCensus(IdentityAndRecord|DirentABI|RefusalsAndBadFD|NoFollow|EngineRecord))$')
+
+
+def read_evidence_json(base, name):
+    with open_evidence(base, name) as stream:
+        return json.load(stream)
+
+
+def checked_capture(base, receipt, argv, allowed_exit_codes=(0,)):
+    """Verify existing capture metadata, including context commands; no execution."""
+    if (receipt.get('argv') != argv or receipt.get('state') != 'finished'
+            or type(receipt.get('exit_code')) is not int or receipt['exit_code'] not in allowed_exit_codes
+            or receipt.get('capture_stability') != 'parent-exit-observation'):
+        raise ValueError('unsuccessful or mismatched capture identity')
+    data = {}
+    for name in ('stdout', 'stderr'):
+        with open_evidence(base, receipt[name], binary=True) as stream:
+            data[name] = stream.read()
+        if hashlib.sha256(data[name]).hexdigest() != receipt.get(name + '_sha256'):
+            raise ValueError('capture stream identity mismatch')
+    return data['stdout'].decode('utf-8')
+
+
+def summarize_linux_normal(base, revision, toolchain):
+    """Find the ordinary package in its checked plan, never guess a raw filename.
+
+    Whole-package success is deliberately stricter than required-root success.
+    Unrelated ordinary FAIL is allowed; ANY quarantine blocks further native work.
+    This does not renew historical qualification or certify descendant cleanup.
+    """
+    result = {'status': 'failure', 'race_ready': False, 'errors': []}
+    try:
+        manifest = read_evidence_json(base, 'manifest.json')
+        plan = read_evidence_json(base, 'plan.json')
+        if (manifest.get('state') != 'finished' or manifest.get('errors')
+                or manifest.get('cleanup_status') == 'externally-unresolved'
+                or manifest.get('evidence_qualification') != 'parent-exit-observation'
+                or any(i.get('state') != 'finished' or i.get('capture_stability') != 'parent-exit-observation'
+                       for i in manifest['invocations'])):
+            raise ValueError('normal shard incomplete or quarantined; race blocked')
+        context = read_evidence_json(base, 'context.json')
+        env = context.get('go_env', {})
+        if (plan.get('shard') != 'linux-4' or plan.get('context') != context or manifest.get('context') != context
+                or context.get('revision') != revision or not re.fullmatch('[0-9a-f]{40}', revision)
+                or context.get('platform') != 'linux' or context.get('goarch') != 'amd64'
+                or context.get('toolchain') != toolchain or context.get('goflags') != ''
+                or context.get('cgo_enabled') != '1'
+                or any(env.get(k) != v for k, v in {'GOOS': 'linux', 'GOARCH': 'amd64', 'GOVERSION': toolchain,
+                                                  'GOFLAGS': '', 'CGO_ENABLED': '1'}.items())):
+            raise ValueError('normal revision/toolchain/architecture context mismatch')
+        revision_receipt = read_evidence_json(base, 'context/revision/command.json')
+        if checked_capture(base, revision_receipt, ['git', 'rev-parse', 'HEAD']).strip() != revision:
+            raise ValueError('normal revision receipt mismatch')
+        env_argv = ['go', 'env', '-json', 'GOOS', 'GOARCH', 'GOVERSION', 'GOFLAGS', 'CGO_ENABLED', 'GOTOOLCHAIN',
+                    'GOEXPERIMENT', 'GOAMD64', 'GOARM64', 'CGO_CFLAGS', 'CGO_CPPFLAGS', 'CGO_CXXFLAGS',
+                    'CGO_FFLAGS', 'CGO_LDFLAGS', 'CC', 'CXX']
+        env_receipt = read_evidence_json(base, 'context/toolchain/command.json')
+        if json.loads(checked_capture(base, env_receipt, env_argv)) != env:
+            raise ValueError('normal toolchain receipt mismatch')
+        for name in ('checker.json', 'checker-final.json'):
+            checked = read_evidence_json(base, name)
+            if checked.get('state') != 'checked' or checked.get('errors') != []:
+                raise ValueError('normal plan validation missing or failed')
+        definitions = [i for i in plan['invocations'] if LINUX_PACKAGE in i['packages']]
+        actual = [i for i in manifest['invocations'] if LINUX_PACKAGE in i['packages']]
+        if len(definitions) != 1 or len(actual) != 1:
+            raise ValueError('normal package must have exactly one planned/captured invocation')
+        definition, invocation = definitions[0], actual[0]
+        if (definition['packages'].count(LINUX_PACKAGE) != 1 or definition['selector'] is not None or definition['roots'] != []
+                or {k: invocation.get(k) for k in ('id', 'packages', 'roots', 'selector')} != definition):
+            raise ValueError('normal package invocation differs from plan')
+        command = read_evidence_json(base, str(Path(invocation['stdout']).parent / 'command.json'))
+        if any(invocation.get(k) != v for k, v in command.items()):
+            raise ValueError('normal command receipt differs from manifest')
+        checked_capture(base, command, ['go', 'test', '-json', '-timeout=10m'] + definition['packages'], (0, 1))
+        result = summarize_required_subset(invocation, base, LINUX_REQUIRED_ROOTS + LINUX_REQUIRED_SUBCASES, LINUX_PACKAGE)
+        result.update(context=context, required_roots=list(LINUX_REQUIRED_ROOTS),
+                      required_subcases=list(LINUX_REQUIRED_SUBCASES), race_ready=result['status'] == 'success')
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        result['errors'].append(str(exc))
+    return result
 
 
 def main():

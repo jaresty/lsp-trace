@@ -188,7 +188,7 @@ func (w *privateDiscoveryWindow) quoteRequest(params int) bool {
 	return w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Requests, 1}, privateDiscoveryCharge{&w.remaining.Work, 16 * (uint64(params) + 4096)})
 }
 func (w *privateDiscoveryWindow) frame(c wireChild) (lspwire.Message, lspwire.ReadFrameObservation, []byte, bool, error) {
-	dc, ok := c.(*privateDiscoveryChild)
+	dc, ok := privateDiscoveryBase(c)
 	if !ok {
 		w.mu.Lock()
 		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryFrame})
@@ -223,6 +223,11 @@ func (s privateDiscoveryStarter) Start(ctx context.Context, spec managedprocess.
 		s.window.mu.Lock()
 		s.window.child = d
 		s.window.mu.Unlock()
+		// Only the actual managed process may expose the closed grant path.
+		// Interface presence (or merely a Linux lifecycle) is not an allowance.
+		if p, ok := c.(*managedprocess.Process); ok && p.LinuxExportReservationBoundV1() {
+			return &privateDiscoveryGrantedChild{privateDiscoveryChild: d, delegate: p}, o
+		}
 		return d, o
 	}
 	return c, o
@@ -235,6 +240,84 @@ type privateDiscoveryChild struct {
 	teardownOnce, closeOnce sync.Once
 	teardown                managedprocess.TeardownObservation
 	resources               managedprocess.ResourceObservation
+}
+
+// privateDiscoveryGrantedChild preserves the ordinary/Darwin method set. The
+// named delegate prevents accidental optional-method promotion. The base remains
+// window.child and owns the one teardown/close cache.
+type privateDiscoveryGrantedChild struct {
+	*privateDiscoveryChild
+	delegate *managedprocess.Process
+	// Immutable after publication under Manager.mu; never lazily rebound.
+	manager    *Manager
+	session    *runtimeSession
+	id         string
+	generation uint64
+}
+
+// Closed exact-type classification: arbitrary wrappers cannot opt into private
+// discovery accounting by implementing an unwrap interface.
+func privateDiscoveryBase(child Child) (*privateDiscoveryChild, bool) {
+	switch c := child.(type) {
+	case *privateDiscoveryChild:
+		return c, c != nil
+	case *privateDiscoveryGrantedChild:
+		if c != nil {
+			return c.privateDiscoveryChild, c.privateDiscoveryChild != nil
+		}
+	}
+	return nil, false
+}
+
+// Called only at publication, under Manager.mu. The runtime retains the original
+// variant so replacing both process and reap.child cannot regain legacy fallback.
+func (m *Manager) bindDiscoveryGrantLocked(id string, r *runtimeSession) {
+	r.discoveryGrant = nil
+	if c, ok := r.process.(*privateDiscoveryGrantedChild); ok {
+		if c.manager == nil {
+			c.manager, c.session, c.id, c.generation = m, r, id, r.record.Generation
+		}
+		r.discoveryGrant = c
+	}
+}
+
+func (c *privateDiscoveryGrantedChild) exactOwnerLocked(m *Manager, r *runtimeSession, id string) bool {
+	if c == nil || c.manager != m || c.session != r || c.id != id ||
+		r == nil || r.record.SessionID != id || r.record.Generation != c.generation ||
+		m.sessions[id] != r || r.process != c || c.privateDiscoveryChild == nil ||
+		c.window == nil || c.wireChild != c.delegate {
+		return false
+	}
+	c.window.mu.Lock()
+	sameBase := c.window.child == c.privateDiscoveryChild
+	c.window.mu.Unlock()
+	// No window lock is held when acquiring the allowance mutex.
+	return sameBase && c.delegate.LinuxExportReservationBoundV1()
+}
+
+// Once selected, denial must never fall back to public reconciliation.
+func (*privateDiscoveryGrantedChild) LinuxExportReservationV1() bool { return true }
+func (c *privateDiscoveryGrantedChild) ReserveReapExportV1(generation uint64) (managedprocess.ReapExportGrantV1, error) {
+	if c.manager == nil || generation != c.generation {
+		return managedprocess.ReapExportGrantV1{}, ErrPrivateDiscovery
+	}
+	return c.delegate.ReserveReapExportV1(generation)
+}
+func (c *privateDiscoveryGrantedChild) ReconcileReapGrantedV1(ctx context.Context, generation uint64, grant managedprocess.ReapExportGrantV1) managedprocess.TeardownObservation {
+	if c.manager == nil || generation != c.generation {
+		return managedprocess.TeardownObservation{}
+	}
+	// Manager admitted this exact dispatch under its lock. A replacement after
+	// admission may not revoke old-owner cleanup; completion publication is still
+	// independently guarded by Manager. Do not consult window.ctx or its deadline.
+	observed := c.delegate.ReconcileReapGrantedV1(ctx, generation, grant)
+	if observed.Death.Reap.Kind == managedprocess.ReapComplete &&
+		(observed.Death.Kind == managedprocess.DeathExited || observed.Death.Kind == managedprocess.DeathSignaled) {
+		c.observationMu.Lock()
+		c.teardown = observed
+		c.observationMu.Unlock()
+	}
+	return observed
 }
 
 func (c *privateDiscoveryChild) Stdin() io.WriteCloser {

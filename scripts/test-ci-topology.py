@@ -326,6 +326,68 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                     elif mode == 'env': target['env']['GOTOOLCHAIN'] = 'auto'
                 self.assertTrue(self.changed(mutate))
 
+    def test_linux_witness_gates_use_boolean_output_and_real_setup(self):
+        import re
+        job = self.workflow['jobs']['test-linux']
+        normal = self.checker['step_by_name'](job, 'Validate Linux supervision normal witness')
+        race = self.checker['step_by_name'](job, 'Check Linux supervision race witness')
+        good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'linux_normal'), 'success')
+        def eligible(step, outcomes=good, ready='true', shard='linux-4', cancelled=False):
+            expression = step['if'][3:-2].strip()
+            self.assertIn('!cancelled()', expression, 'must override implicit success() after unrelated failures')
+            expression = expression.replace('!cancelled()', str(not cancelled))
+            expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(ready))
+            expression = expression.replace('matrix.shard.id', repr(shard))
+            expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
+            return eval(expression.replace('&&', ' and '), {'__builtins__': {}}, {})
+        self.assertTrue(eligible(normal))
+        self.assertTrue(eligible(race))
+        for value in ('false', '', 'False', None, True):
+            self.assertFalse(eligible(race, ready=value), 'only the exact true output string admits race')
+        for step in (normal, race):
+            self.assertFalse(eligible(step, cancelled=True))
+            for shard in ('linux-1', 'linux-5', 'darwin-1'):
+                self.assertFalse(eligible(step, shard=shard))
+            for prerequisite in ('checkout', 'setup_go', 'packages'):
+                for outcome in ('failure', 'skipped', 'cancelled'):
+                    self.assertFalse(eligible(step, outcomes=dict(good, **{prerequisite: outcome})))
+        for outcome in ('failure', 'skipped', 'cancelled'):
+            self.assertFalse(eligible(race, outcomes=dict(good, linux_normal=outcome)))
+        # A failed ordinary shard does not itself suppress the non-executing witness.
+        self.assertTrue(eligible(normal, outcomes=dict(good, shard_run='failure')))
+        self.assertTrue(eligible(race, outcomes=dict(good, shard_run='failure')))
+
+    def test_linux_witness_contract_mutants_are_rejected(self):
+        normal_name = 'Validate Linux supervision normal witness'
+        race_name = 'Check Linux supervision race witness'
+        for name in (normal_name, race_name):
+            for mode in ('delete', 'duplicate', 'condition', 'mask', 'environment', 'status', 'save'):
+                with self.subTest(name=name, mode=mode):
+                    def mutate(job):
+                        step = self.checker['step_by_name'](job, name)
+                        if mode == 'delete': job['steps'].remove(step)
+                        elif mode == 'duplicate': job['steps'].append(copy.deepcopy(step))
+                        elif mode == 'condition': step['if'] = "!cancelled() && matrix.shard.id == 'linux-4'"
+                        elif mode == 'mask': step['continue-on-error'] = True
+                        elif mode == 'environment': step['env']['GOFLAGS'] = '-run=NoTests'
+                        elif mode == 'status': step['run'] = step['run'].replace("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)')
+                        elif mode == 'save': step['run'] = step['run'].replace("runner['save'](base / 'go-test-summary.json', result)", '')
+                    self.assertTrue(self.changed(mutate))
+        for old, new in [("'-race', ", ''), ("'-count=1'", "'-count=0'"),
+                         ("'-timeout=60s'", "'-timeout=10m'"), ('summary.LINUX_RACE_ROOTS', '[]'),
+                         ('summary.LINUX_REQUIRED_SUBCASES', '()'),
+                         ("invocation.update(runner['capture'](argv, base, invocation['id'], runner['launch']))",
+                          "invocation.update(runner['capture'](argv, base, invocation['id'], runner['launch']))\nrunner['capture'](argv, base, 'again', runner['launch'])")]:
+            with self.subTest(old=old):
+                def mutate(job):
+                    step = self.checker['step_by_name'](job, race_name)
+                    self.assertIn(old, step['run']); step['run'] = step['run'].replace(old, new)
+                self.assertTrue(self.changed(mutate))
+        def wrong_output(job):
+            step = self.checker['step_by_name'](job, 'Run shard once and summarize')
+            step['run'] = step['run'].replace('echo "evidence=$telemetry_dir" >> "$GITHUB_OUTPUT"', 'true')
+        self.assertTrue(self.changed(wrong_output))
+
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
         names = ['Check controlled inventory source identity', 'Check Go-only normal-folder caller',
                  'Check durable inventory and legacy Describe across process exit']

@@ -84,7 +84,8 @@ def validate_shard_script(script):
     command = ('exec python3 scripts/run-ci-shard.py --platform "$PLATFORM" '
                '--shard "${{ matrix.shard.id }}" --revision "$GITHUB_SHA" --output "$telemetry_dir"')
     telemetry_ok = telemetry in lines and '--output "$telemetry_dir"' in runners[0] and lines.index(telemetry) < lines.index(runners[0])
-    return True, lines == [telemetry, command], telemetry_ok
+    output = 'echo "evidence=$telemetry_dir" >> "$GITHUB_OUTPUT"'
+    return True, lines == [telemetry, output, command], telemetry_ok
 
 
 # Normative postchecks, not derived from the candidate under validation.
@@ -94,7 +95,9 @@ INDEPENDENT_POSTCHECK_CONDITION = (
     "!cancelled() && matrix.shard.id == 'darwin-1'"
     " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
     " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
-PREREQUISITE_IDS = {'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
+PREREQUISITE_IDS = {'Run shard once and summarize': 'shard_run',
+                    'Validate Linux supervision normal witness': 'linux_normal',
+                    'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
 CURRENT_INVENTORY_POSTCHECK = """python3 - <<'PY'
 import os, runpy, tempfile
@@ -138,7 +141,57 @@ runner['save'](base / 'go-test-summary.json', result)
 print('Retained native postcheck:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
 PY"""
+LINUX_NORMAL_CONDITION = "!cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success'"
+LINUX_RACE_CONDITION = "!cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true'"
+LINUX_NORMAL_POSTCHECK = r"""python3 - <<'PY'
+import os, runpy, tempfile
+from pathlib import Path
+runner = runpy.run_path('scripts/run-ci-shard.py')
+base = Path(tempfile.mkdtemp(prefix='go-test-linux-supervision-normal-', dir=os.environ['RUNNER_TEMP']))
+source = os.environ.get('NORMAL_EVIDENCE', '')
+result = (runner['SUMMARY'].summarize_linux_normal(Path(source), os.environ['GITHUB_SHA'],
+          runner['CHECK'].POLICY['root_batching']['toolchain']) if source else
+          {'status': 'failure', 'race_ready': False, 'errors': ['normal shard evidence path missing']})
+result['normal_evidence'] = source
+runner['save'](base / 'go-test-summary.json', result)
+with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+    output.write('race_ready=' + str(result['race_ready']).lower() + '\n')
+    output.write('evidence=' + str(base) + '\n')
+print('Linux normal witness:', result['status'], result['errors'])
+raise SystemExit(0 if result['status'] == 'success' else 1)
+PY"""
+LINUX_RACE_POSTCHECK = r"""python3 - <<'PY'
+import os, runpy, tempfile
+from pathlib import Path
+runner = runpy.run_path('scripts/run-ci-shard.py')
+summary = runner['SUMMARY']
+normal = summary.read_evidence_json(Path(os.environ['NORMAL_WITNESS']), 'go-test-summary.json')
+if normal.get('race_ready') is not True or normal.get('status') != 'success':
+    raise SystemExit('Linux race unavailable: normal witness did not pass')
+base = Path(tempfile.mkdtemp(prefix='go-test-linux-supervision-race-', dir=os.environ['RUNNER_TEMP']))
+invocation = {'id': 'linux-supervision-race', 'packages': [summary.LINUX_PACKAGE],
+              'roots': list(summary.LINUX_RACE_ROOTS), 'selector': summary.LINUX_RACE_SELECTOR,
+              'context': normal['context'], 'normal_invocation': normal['id'],
+              'normal_evidence': normal['normal_evidence']}
+# 60s is a NEW provisional bound, not a measured runtime or a change to ordinary 10m.
+argv = ['go', 'test', '-json', '-race', '-count=1', '-timeout=60s',
+        '-run', invocation['selector'], './internal/managedprocess']
+runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+invocation.update(runner['capture'](argv, base, invocation['id'], runner['launch']))
+runner['save'](base / 'manifest.json', invocation)
+result = summary.summarize_postcheck(invocation, base, summary.LINUX_REQUIRED_SUBCASES)
+result['context'] = invocation['context']
+runner['save'](base / 'go-test-summary.json', result)
+print('Linux race witness:', result['status'], result['errors'])
+raise SystemExit(0 if result['status'] == 'success' else 1)
+PY"""
 POSTCHECKS = {
+    'Validate Linux supervision normal witness': (
+        LINUX_NORMAL_CONDITION, LINUX_NORMAL_POSTCHECK,
+        {'NORMAL_EVIDENCE': '${{ steps.shard_run.outputs.evidence }}'}),
+    'Check Linux supervision race witness': (
+        LINUX_RACE_CONDITION, LINUX_RACE_POSTCHECK,
+        {'NORMAL_WITNESS': '${{ steps.linux_normal.outputs.evidence }}'}),
     'Check controlled inventory source identity': (
         "matrix.shard.id == 'linux-1' || matrix.shard.id == 'darwin-1'",
         "go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m", {}),

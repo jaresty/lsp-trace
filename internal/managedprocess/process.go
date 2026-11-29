@@ -543,6 +543,49 @@ type boundedBuffer struct {
 	truncated bool
 }
 
+// prepareOwnedLinuxStart contains only the candidate's existing pre-effect
+// checks and command factory. Keeping this seam platform-independent permits
+// pure factory-spy tests; it never starts a command or grants Linux admission.
+func prepareOwnedLinuxStart(m *Manager, ctx context.Context, spec Spec) (*privateProviderWindow, *boundedBuffer, *exec.Cmd, error) {
+	b := privateProviderWindowFrom(ctx)
+	if ctx == nil || ctx.Err() != nil || b == nil || !b.valid(m) || !m.linuxCandidate {
+		return nil, nil, nil, ErrPrivateProviderWindow
+	}
+	stderr, err := newFixedBoundedBuffer(b.profile.StderrRetention)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cmd, err := m.factory(ctx, spec)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// No inherited factory authority, namespace/ptrace flags, extra descriptors,
+	// prestarted commands, custom stdio or custom wait watcher can enter this path.
+	if cmd == nil || cmd.SysProcAttr != nil || cmd.Process != nil || cmd.ProcessState != nil || len(cmd.ExtraFiles) != 0 || cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
+		return nil, nil, nil, ErrPrivateProviderWindow
+	}
+	return b, stderr, cmd, nil
+}
+
+// newFixedBoundedBuffer is private to the unadmitted Linux candidate. Configured
+// retention has no upper admission cap. Actual window constructors initialize
+// the total stderr read allowance to PrivateProviderStderrReadLimit; readStderr
+// reserves before reading and never refunds, and Linux copyOutput routes every
+// stderr write through copyStderr. Thus no reachable stream exceeds that total.
+// Clipping the effective buffer limit preserves reachable bytes and truncation
+// without changing the configured manager/window profile. A future read-budget
+// increase or bypass must revisit this bound, not silently reuse this constructor.
+func newFixedBoundedBuffer(limit int) (*boundedBuffer, error) {
+	if limit < 0 {
+		return nil, ErrPrivateProviderWindow
+	}
+	limit = min(limit, PrivateProviderStderrReadLimit)
+	// Write appends at most limit-len(bytes), so this backing array never grows,
+	// even for artificial direct writes beyond the production read allowance.
+	// snapshot still allocates a detached copy; this bounds retention only.
+	return &boundedBuffer{limit: limit, bytes: make([]byte, 0, limit)}, nil
+}
+
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -558,6 +601,26 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		b.truncated = true
 	}
 	return len(p), nil
+}
+
+// boundedBufferPrefix contains no borrowed bytes. Retained bytes are append-only,
+// so a captured prefix stays valid even while later writes change truncation.
+// A prefix belongs only to the buffer that captured it.
+type boundedBufferPrefix struct {
+	length    int
+	truncated bool
+}
+
+func (b *boundedBuffer) capturePrefix() boundedBufferPrefix {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return boundedBufferPrefix{length: len(b.bytes), truncated: b.truncated}
+}
+
+func (b *boundedBuffer) exportPrefix(prefix boundedBufferPrefix) StderrObservation {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return StderrObservation{Bytes: append([]byte(nil), b.bytes[:prefix.length]...), Truncated: prefix.truncated}
 }
 
 func (b *boundedBuffer) snapshot() StderrObservation {

@@ -69,7 +69,7 @@ type ownedLinux struct {
 	mu                     sync.Mutex   // results only; NEVER held across external Write or native work
 	fault                  error
 	viewMu                 sync.Mutex // serializes phase/history, never the window mutex
-	history                [2]TeardownObservation
+	history                [2]linuxObservationRecord
 	used                   [2]bool
 	closeOnce              sync.Once
 	resources              ResourceObservation
@@ -96,25 +96,26 @@ func startOwnedLinux(m *Manager, ctx context.Context, spec Spec, dst io.Writer) 
 	fail := func(err error) (*Process, StartObservation) {
 		return nil, StartObservation{Kind: StartFailed, Reason: "Linux candidate start refused", Err: err, Evidence: linuxOwnedEvidence, Limitations: linuxOwnedLimitations}
 	}
-	b := privateProviderWindowFrom(ctx)
-	if ctx == nil || ctx.Err() != nil || b == nil || !b.valid(m) || !m.linuxCandidate {
-		return fail(ErrPrivateProviderWindow)
+	// Old fixtures/receipts without explicit V1 construction funding cannot
+	// allocate a candidate buffer or invoke the command factory as a fallback.
+	window := privateProviderWindowFrom(ctx)
+	if window == nil || !window.exports.configured {
+		return fail(errLinuxExportV1)
 	}
-	cmd, err := m.factory(ctx, spec)
+	b, stderr, cmd, err := prepareOwnedLinuxStart(m, ctx, spec)
 	if err != nil {
 		return fail(err)
-	}
-	// No inherited factory authority, namespace/ptrace flags, extra descriptors,
-	// prestarted commands, custom stdio or custom wait watcher can enter this path.
-	if cmd == nil || cmd.SysProcAttr != nil || cmd.Process != nil || cmd.ProcessState != nil || len(cmd.ExtraFiles) != 0 || cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
-		return fail(ErrPrivateProviderWindow)
 	}
 	cmd.Cancel = nil
 	cmd.WaitDelay = 0
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: 0}
-	p := &Process{cmd: cmd, stderr: &boundedBuffer{limit: m.options.StderrLimit}, gracePeriod: m.options.GracePeriod, done: make(chan struct{}), privateWindow: b, evidence: linuxOwnedEvidence}
+	p := &Process{cmd: cmd, stderr: stderr, gracePeriod: m.options.GracePeriod, done: make(chan struct{}), privateWindow: b, evidence: linuxOwnedEvidence}
 	s := &ownedLinux{p: p, ctx: ctx, deadline: b.deadline, stop: make(chan struct{}), stopStarted: make(chan struct{}), observed: make(chan struct{}), fenced: make(chan struct{}), stdoutDone: make(chan struct{}), stderrDone: make(chan struct{}), finished: make(chan struct{}), signal: syscall.Kill, observeExit: observeOwnedLinuxExit, waitChild: cmd.Wait}
 	p.linux = s
+	// Closed fixtures must explicitly fund this version before any pipe/start.
+	if !b.bindLinuxExportProcessV1(p) {
+		return fail(errLinuxExportV1)
+	}
 	for i := 0; i < 6; i += 2 {
 		r, w, e := os.Pipe()
 		if e != nil {
@@ -393,40 +394,73 @@ func (s *ownedLinux) await(ctx context.Context) bool {
 }
 func (s *ownedLinux) snapshot() DeathObservation { return s.snapshotAt(nil) }
 
-// snapshotAt is the production snapshot body. The optional, non-retained result
-// barrier is used only by the closed deterministic publication regression.
+// snapshotAt reserves and consumes authority even for the closed publication
+// barrier; it is not an unmetered export escape.
 func (s *ownedLinux) snapshotAt(afterResults func()) DeathObservation {
+	g, binding, err := s.p.reserveLinuxExportV1(linuxExportWaitV1)
+	if err != nil || !g.consume(binding, linuxExportChildV1) {
+		return deniedLinuxExportV1().Death
+	}
+	o := s.captureAt(afterResults)
+	o.Death.Stderr = s.p.stderr.exportPrefix(o.prefix)
+	return o.Death
+}
+
+// captureAt retains only metadata, never a detached stderr or phase slice.
+func (s *ownedLinux) captureAt(afterResults func()) linuxObservationRecord {
+	return captureLinuxStatus(s.completion, func(completion ownedLinuxCompletion) linuxObservationRecord {
+		d := DeathObservation{Kind: DeathUnknown, ExitCode: -1, Evidence: linuxOwnedEvidence, Reap: ReapObservation{Kind: ReapFailed, Err: errLinuxJoin, Evidence: linuxOwnedEvidence}}
+		if completion.wait {
+			d = s.p.death
+		}
+		// Even a future publisher carrying stderr cannot put borrowed bytes in history.
+		d.Stderr = StderrObservation{}
+		prefix := s.p.stderr.capturePrefix()
+		d.StdoutDelivery = s.p.stdoutDelivery.snapshot()
+		d.StderrDelivery = s.p.stderrDelivery.snapshot()
+		return linuxObservationRecord{Death: d, prefix: prefix}
+	}, afterResults, func() error {
+		s.mu.Lock()
+		fault := s.fault
+		s.mu.Unlock()
+		return errors.Join(fault, s.pipeFailures())
+	})
+}
+
+// Dependencies are invocation-local; no test callback is retained by the owner.
+func captureLinuxStatus(sample func() ownedLinuxCompletion, results func(ownedLinuxCompletion) linuxObservationRecord, afterResults func(), failures func() error) linuxObservationRecord {
 	// Acquire completion BEFORE reading results. A closed channel synchronizes
 	// with its publisher's final result writes. Any open channel makes THIS
 	// snapshot incomplete even if it closes while the results are being read.
-	completion := s.completion()
-	d := DeathObservation{Kind: DeathUnknown, ExitCode: -1, Evidence: linuxOwnedEvidence, Reap: ReapObservation{Kind: ReapFailed, Err: errLinuxJoin, Evidence: linuxOwnedEvidence}}
-	if completion.wait {
-		d = s.p.death
-	}
-	d.Stderr = s.p.stderr.snapshot()
-	d.StdoutDelivery = s.p.stdoutDelivery.snapshot()
-	d.StderrDelivery = s.p.stderrDelivery.snapshot()
+	completion := sample()
+	o := results(completion)
+	d := &o.Death
 	if afterResults != nil {
 		afterResults()
 	}
-	s.mu.Lock()
-	fault := s.fault
-	s.mu.Unlock()
-	fault = errors.Join(fault, s.pipeFailures())
+	fault := failures()
 	if !completion.all() {
 		fault = errors.Join(fault, errLinuxJoin)
 	}
-	if d.Stderr.Truncated || d.StdoutDelivery.Err != nil || d.StderrDelivery.Err != nil {
+	if o.prefix.truncated || d.StdoutDelivery.Err != nil || d.StderrDelivery.Err != nil {
 		fault = errors.Join(fault, errLinuxJoin, d.StdoutDelivery.Err, d.StderrDelivery.Err)
 	}
 	if fault != nil {
 		d.Reap.Kind = ReapFailed
 		d.Reap.Err = errors.Join(d.Reap.Err, fault)
 	}
-	return d
+	return o
 }
-func (s *ownedLinux) wait(ctx context.Context) DeathObservation { s.await(ctx); return s.snapshot() }
+func (s *ownedLinux) wait(ctx context.Context) DeathObservation {
+	g, binding, err := s.p.reserveLinuxExportV1(linuxExportWaitV1)
+	if err != nil || !g.consume(binding, linuxExportChildV1) {
+		return deniedLinuxExportV1().Death
+	}
+	s.await(ctx)
+	o := s.captureAt(nil)
+	o.Death.Stderr = s.p.stderr.exportPrefix(o.prefix)
+	return o.Death
+}
 func (s *ownedLinux) observe() SurvivorObservation {
 	kind := SurvivorRunning
 	// SurvivorObservation is leader-only, never a delivery/cleanup claim.
@@ -435,63 +469,125 @@ func (s *ownedLinux) observe() SurvivorObservation {
 	}
 	return SurvivorObservation{Kind: kind, Evidence: linuxOwnedEvidence}
 }
-func cloneLinuxObservation(o TeardownObservation) TeardownObservation {
-	o.Phases = append([]TeardownPhase(nil), o.Phases...)
-	o.Death.Stderr.Bytes = append([]byte(nil), o.Death.Stderr.Bytes...)
-	return o
+
+// This replaces, rather than supplements, the owner's two history slots.
+// Death.Stderr is empty: prefix alone refers to append-only retained storage.
+type linuxObservationRecord struct {
+	Death      DeathObservation
+	Census     GroupCensusObservation
+	phases     [4]TeardownPhase
+	phaseCount int
+	prefix     boundedBufferPrefix
 }
-func (s *ownedLinux) observation(ctx context.Context, reconcile bool) TeardownObservation {
-	finished := s.await(ctx)
-	pending := TeardownObservation{Phases: []TeardownPhase{PhaseWait}, Death: s.snapshot(), Census: GroupCensusObservation{Bounded: true, Truncated: true, Err: errLinuxJoin, Evidence: linuxOwnedEvidence}}
-	// Do not queue callers behind a native census syscall. Kernel completion is
-	// not a hard deadline guarantee. The in-flight owner retains the phase result.
-	if !finished || !s.viewMu.TryLock() {
-		pending.Death.Reap.Kind = ReapFailed
-		pending.Death.Reap.Err = errors.Join(pending.Death.Reap.Err, errLinuxJoin)
-		return pending
+
+func exportLinuxObservation(o linuxObservationRecord, prefix func(boundedBufferPrefix) StderrObservation) TeardownObservation {
+	d := o.Death
+	d.Stderr = prefix(o.prefix)
+	return TeardownObservation{Death: d, Census: o.Census, Phases: append([]TeardownPhase(nil), o.phases[:o.phaseCount]...)}
+}
+
+func pendingLinuxCensus() GroupCensusObservation {
+	return GroupCensusObservation{Bounded: true, Truncated: true, Err: errLinuxJoin, Evidence: linuxOwnedEvidence}
+}
+
+// settleLinuxHistory has no exporter. Cached records incur no capture, census or
+// error recomposition. External pending calls require a fresh V1 reservation;
+// history captures and the one Close contingency use construction prepayment.
+func settleLinuxHistory(finished bool, viewMu *sync.Mutex, history *[2]linuxObservationRecord, used *[2]bool, phase linuxCensusPhase, capture func() linuxObservationRecord, finish func(linuxCensusPhase, *linuxObservationRecord)) linuxObservationRecord {
+	// Never queue behind census; only the pending branch captures pending status.
+	if !finished || !viewMu.TryLock() {
+		o := capture()
+		o.phases, o.phaseCount = [4]TeardownPhase{PhaseWait}, 1
+		o.Census = pendingLinuxCensus()
+		o.Death.Reap.Kind = ReapFailed
+		o.Death.Reap.Err = errors.Join(o.Death.Reap.Err, errLinuxJoin)
+		return o
 	}
-	defer s.viewMu.Unlock()
+	defer viewMu.Unlock()
+	for i := linuxTerminal; i <= phase; i++ {
+		if used[i] {
+			continue
+		}
+		o := capture()
+		finish(i, &o)
+		if i == linuxReconciliation && history[linuxTerminal].Death.Reap.Kind == ReapFailed {
+			o.Death.Reap.Kind = ReapFailed
+			o.Death.Reap.Err = errors.Join(o.Death.Reap.Err, history[linuxTerminal].Death.Reap.Err)
+		}
+		history[i] = o
+		used[i] = true
+	}
+	return history[phase]
+}
+
+func linuxRecordPhases(phase linuxCensusPhase, attempted [2]bool, reaped bool) (phases [4]TeardownPhase, count int) {
+	if phase == linuxTerminal && attempted[0] {
+		phases[count] = PhaseInterrupt
+		count++
+	}
+	phases[count] = PhaseWait
+	count++
+	if phase == linuxTerminal && attempted[1] {
+		phases[count] = PhaseKill
+		count++
+	}
+	if reaped {
+		phases[count] = PhaseReap
+		count++
+	}
+	return
+}
+
+func (s *ownedLinux) finishRecord(phase linuxCensusPhase, o *linuxObservationRecord) {
+	s.authority.Lock()
+	attempted := s.attempted
+	s.authority.Unlock()
+	o.phases, o.phaseCount = linuxRecordPhases(phase, attempted, channelClosed(s.p.done))
+	qualifiedAbsence := false
+	if s.engine == nil {
+		o.Census = pendingLinuxCensus()
+	} else {
+		result := s.engine.observe(s.engine.binding, phase) // original engine/residual
+		o.Census = result.Group
+		qualifiedAbsence = result.cleanupReady()
+	}
+	if !qualifiedAbsence {
+		o.Death.Reap.Kind = ReapFailed
+		o.Death.Reap.Err = errors.Join(o.Death.Reap.Err, errLinuxCensus)
+	}
+}
+
+func (s *ownedLinux) settle(ctx context.Context, reconcile bool) linuxObservationRecord {
+	finished := s.await(ctx)
 	phase := linuxTerminal
 	if reconcile {
 		phase = linuxReconciliation
 	}
-	for i := linuxTerminal; i <= phase; i++ {
-		if s.used[i] {
-			continue
-		}
-		o := TeardownObservation{Death: s.snapshot()}
-		s.authority.Lock()
-		if i == linuxTerminal && s.attempted[0] {
-			o.Phases = append(o.Phases, PhaseInterrupt)
-		}
-		o.Phases = append(o.Phases, PhaseWait)
-		if i == linuxTerminal && s.attempted[1] {
-			o.Phases = append(o.Phases, PhaseKill)
-		}
-		s.authority.Unlock()
-		if channelClosed(s.p.done) {
-			o.Phases = append(o.Phases, PhaseReap)
-		}
-		qualifiedAbsence := false
-		if s.engine == nil {
-			o.Census = pending.Census
-		} else {
-			result := s.engine.observe(s.engine.binding, i) // observe owns window.mu
-			o.Census = result.Group
-			qualifiedAbsence = result.cleanupReady()
-		}
-		if !qualifiedAbsence {
-			o.Death.Reap.Kind = ReapFailed
-			o.Death.Reap.Err = errors.Join(o.Death.Reap.Err, errLinuxCensus)
-		}
-		if i == linuxReconciliation && s.history[linuxTerminal].Death.Reap.Kind == ReapFailed {
-			o.Death.Reap.Kind = ReapFailed
-			o.Death.Reap.Err = errors.Join(o.Death.Reap.Err, s.history[linuxTerminal].Death.Reap.Err)
-		}
-		s.history[i] = o
-		s.used[i] = true
+	return settleLinuxHistory(finished, &s.viewMu, &s.history, &s.used, phase, func() linuxObservationRecord { return s.captureAt(nil) }, s.finishRecord)
+}
+
+func (s *ownedLinux) observation(ctx context.Context, reconcile bool) TeardownObservation {
+	kind := linuxExportTeardownV1
+	if reconcile {
+		kind = linuxExportReconcileV1
 	}
-	return cloneLinuxObservation(s.history[phase])
+	g, binding, err := s.p.reserveLinuxExportV1(kind)
+	if err != nil {
+		return deniedLinuxExportV1()
+	}
+	return s.observationGrantedV1(ctx, reconcile, binding, g)
+}
+func (s *ownedLinux) observationGrantedV1(ctx context.Context, reconcile bool, binding linuxExportBindingV1, g ReapExportGrantV1) TeardownObservation {
+	if binding.process != s.p || !g.consume(binding, linuxExportChildV1) {
+		return deniedLinuxExportV1()
+	}
+	return exportLinuxObservation(s.settle(ctx, reconcile), s.p.stderr.exportPrefix)
+}
+func (s *ownedLinux) reconcileGrantedV1(ctx context.Context, binding linuxExportBindingV1, g ReapExportGrantV1) TeardownObservation {
+	if binding.kind != linuxExportCoordinatedV1 {
+		return deniedLinuxExportV1()
+	}
+	return s.observationGrantedV1(ctx, true, binding, g)
 }
 func (s *ownedLinux) teardown(ctx context.Context) TeardownObservation {
 	s.requestStop()
@@ -500,15 +596,26 @@ func (s *ownedLinux) teardown(ctx context.Context) TeardownObservation {
 func (s *ownedLinux) reconcile(ctx context.Context) TeardownObservation {
 	return s.observation(ctx, true)
 }
-func (s *ownedLinux) close() ResourceObservation {
-	s.closeOnce.Do(func() {
-		s.requestStop()
-		o := s.observation(context.Background(), false)
-		s.resources = ResourceObservation{Kind: ResourcesClosed, Evidence: linuxOwnedEvidence}
-		if o.Death.Reap.Kind != ReapComplete {
-			s.resources.Kind = ResourcesCloseFailed
-			s.resources.Err = o.Death.Reap.Err
-		}
+func linuxRecordResources(o linuxObservationRecord) ResourceObservation {
+	r := ResourceObservation{Kind: ResourcesClosed, Evidence: linuxOwnedEvidence}
+	if o.Death.Reap.Kind != ReapComplete {
+		r.Kind, r.Err = ResourcesCloseFailed, o.Death.Reap.Err
+	}
+	return r
+}
+
+// Close consumes only settled metadata. The callbacks are synchronous and are
+// not retained; neither this seam nor its production caller accepts an exporter.
+func closeLinuxResources(once *sync.Once, resources *ResourceObservation, stop func(), settle func() linuxObservationRecord) ResourceObservation {
+	once.Do(func() {
+		stop()
+		*resources = linuxRecordResources(settle())
 	})
-	return s.resources
+	return *resources
+}
+
+func (s *ownedLinux) close() ResourceObservation {
+	return closeLinuxResources(&s.closeOnce, &s.resources, s.requestStop, func() linuxObservationRecord {
+		return s.settle(context.Background(), false)
+	})
 }

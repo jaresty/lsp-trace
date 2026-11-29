@@ -1,0 +1,135 @@
+//go:build discovery_grant_overlay
+
+// Overlay-only qualification fixture. Not a production Go source file.
+// Real allowance/configuration/binding/reservation/consumption; inert lifecycle.
+package managedprocess
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"sync/atomic"
+	"time"
+)
+
+type DiscoveryGrantOverlayFixture struct {
+	Process              *Process
+	window               *privateProviderWindow
+	Entered              chan struct{}
+	Release              chan struct{}
+	Deny                 atomic.Bool
+	Calls, Stops, Closes atomic.Int32
+}
+
+type discoveryOverlayWriter struct{ bytes.Buffer }
+
+func (*discoveryOverlayWriter) Close() error { return nil }
+
+func NewDiscoveryGrantOverlayFixture(ctx context.Context, attempts uint64) *DiscoveryGrantOverlayFixture {
+	m := &Manager{available: true, linuxCandidate: true}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		panic("fixture requires deadline")
+	}
+	b := &privateProviderWindow{ctx: ctx, manager: m, profile: m.PrivateProviderWindowProfile(), deadline: deadline}
+	storage, ok := linuxExportStorageV1(attempts)
+	if !ok {
+		panic("fixture capacity")
+	}
+	q, h := linuxExportQuoteV1(linuxExportCoordinatedV1).values(), linuxExportHistoryQuoteV1().values()
+	for i := range q {
+		h[i] += attempts * q[i]
+	}
+	if err := b.configureLinuxExportsV1(linuxExportFixtureV1{Version: linuxExportVersionV1, Attempts: attempts, StorageBytes: storage, Operations: linuxExportOperationsFromV1(h), Generation: 1, Policy: 1}); err != nil {
+		panic(err)
+	}
+	f := &DiscoveryGrantOverlayFixture{window: b, Entered: make(chan struct{}, 8), Release: make(chan struct{})}
+	f.Process = &Process{privateWindow: b, linux: f, stdin: &discoveryOverlayWriter{}, stdout: io.NopCloser(bytes.NewReader([]byte("Content-Length: 38\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}")))}
+	if !b.bindLinuxExportProcessV1(f.Process) {
+		panic("fixture binding")
+	}
+	return f
+}
+
+// SetStdout is construction-only: callers must set memory input before Start.
+func (f *DiscoveryGrantOverlayFixture) SetStdout(raw []byte) {
+	f.Process.stdout = io.NopCloser(bytes.NewReader(raw))
+}
+
+// CorruptBinding changes only an inert fixture, never a production owner.
+func (f *DiscoveryGrantOverlayFixture) CorruptBinding(kind string) func() {
+	b := f.window
+	b.mu.Lock()
+	original := b.exports
+	profile, manager := b.profile, b.manager
+	switch kind {
+	case "configured":
+		b.exports.configured = false
+	case "process":
+		b.exports.process = &Process{}
+	case "profile":
+		b.profile.StderrRetention++
+	case "issuer-profile":
+		b.exports.profile.StderrRetention++
+	case "manager":
+		b.manager = nil
+	case "generation":
+		b.exports.generation = 0
+	case "policy":
+		b.exports.policy = 0
+	default:
+		panic("unknown fixture corruption")
+	}
+	b.mu.Unlock()
+	return func() { b.mu.Lock(); b.exports, b.profile, b.manager = original, profile, manager; b.mu.Unlock() }
+}
+
+func (f *DiscoveryGrantOverlayFixture) Snapshot() (uint64, uint8, time.Time) {
+	f.window.mu.Lock()
+	defer f.window.mu.Unlock()
+	var stages uint8
+	if f.window.exports.next != 0 {
+		stages = f.window.exports.cells[f.window.exports.next-1].stages
+	}
+	return f.window.exports.next, stages, f.window.deadline
+}
+func (f *DiscoveryGrantOverlayFixture) Expire() {
+	f.window.mu.Lock()
+	f.window.deadline = time.Now().Add(-time.Second)
+	f.window.mu.Unlock()
+}
+func (f *DiscoveryGrantOverlayFixture) Unbind() {
+	f.window.mu.Lock()
+	f.window.exports.process = nil
+	f.window.mu.Unlock()
+}
+func (f *DiscoveryGrantOverlayFixture) wait(context.Context) DeathObservation {
+	panic("inert fixture wait not permitted")
+}
+func (f *DiscoveryGrantOverlayFixture) observe() SurvivorObservation {
+	return SurvivorObservation{Kind: SurvivorRunning}
+}
+func (f *DiscoveryGrantOverlayFixture) teardown(context.Context) TeardownObservation {
+	f.Stops.Add(1)
+	return deniedLinuxExportV1()
+}
+func (f *DiscoveryGrantOverlayFixture) close() ResourceObservation {
+	f.Closes.Add(1)
+	return ResourceObservation{Kind: ResourcesClosed}
+}
+func (f *DiscoveryGrantOverlayFixture) reconcile(context.Context) TeardownObservation {
+	panic("V1 legacy fallback")
+}
+func (f *DiscoveryGrantOverlayFixture) reconcileGrantedV1(ctx context.Context, binding linuxExportBindingV1, grant ReapExportGrantV1) TeardownObservation {
+	f.Calls.Add(1)
+	f.Entered <- struct{}{}
+	select {
+	case <-f.Release:
+	case <-ctx.Done():
+		return deniedLinuxExportV1()
+	}
+	if f.Deny.Load() || !grant.consume(binding, linuxExportChildV1) {
+		return deniedLinuxExportV1()
+	}
+	return TeardownObservation{Death: DeathObservation{Kind: DeathExited, Reap: ReapObservation{Kind: ReapComplete}}, Census: GroupCensusObservation{Bounded: true}}
+}

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import json
+import re
+import copy
 import hashlib
 import runpy
 import os
@@ -243,6 +245,268 @@ class PostcheckTest(unittest.TestCase):
         for changes in ({'roots': []}, {'selector': None}, {'packages': []}):
             with self.subTest(changes=changes):
                 self.check_records(self.passing(), **changes)
+
+
+class RequiredSubsetTest(unittest.TestCase):
+    setUp = PostcheckTest.setUp
+    event = PostcheckTest.event
+    passing = PostcheckTest.passing
+
+    def check_records(self, records, expected='failure', **changes):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / 'raw.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in records))
+            invocation = dict(self.invocation, selector=None, roots=[])
+            invocation.update(changes)
+            result = self.module['summarize_required_subset'](invocation, base, [self.root])
+        self.assertEqual(result['status'], expected, result)
+        return result
+
+    def test_subset_controls(self):
+        passing = self.passing()
+        self.check_records(passing, 'success')
+        self.check_records(passing[:-1] + [self.event('run', 'TestExtra'),
+                           self.event('pass', 'TestExtra'), self.event('pass')], 'success')
+        for label, records in {
+            'missing': [self.event('start'), self.event('pass')],
+            'missing-run': [self.event('start'), self.event('pass', self.root), self.event('pass')],
+            'skip': [dict(e, Action='skip') if e.get('Test') and e['Action']=='pass' else e for e in passing],
+            'unfinished': passing[:2] + passing[-1:],
+            'duplicate': passing[:2] + passing[1:],
+            'duplicate-pass': passing[:-1] + [passing[-2], passing[-1]],
+            'fail-then-pass': passing[:2] + [self.event('fail', self.root)] + passing[2:],
+            'package-fail-then-pass': passing[:-1] + [self.event('fail'), self.event('pass')],
+            'extra-fail': passing[:-1] + [self.event('run', 'TestExtra'), self.event('fail', 'TestExtra'), self.event('pass')],
+            'cached-replay': passing[:-1] + [self.event('output', Output='ok  \t' + self.package + '\t(cached)\n'), self.event('pass')],
+            'wrong-package': [dict(e, Package='wrong') for e in passing],
+        }.items():
+            with self.subTest(label=label):
+                self.check_records(records)
+        for changes in ({'state': 'pending'}, {'exit_code': 1}, {'capture_stability': 'quarantined-mutable'}):
+            self.check_records(passing, **changes)
+
+    def test_expected_subcase_and_child_output_not_cache(self):
+        self.root += '/expected'
+        self.check_records(self.passing(), 'success')
+        self.check_records([self.event('start'), self.event('pass')])
+        self.check_records(self.passing()[:-1] + [self.event('output', self.root, Output='ok  \tp/a\t(cached)\n'), self.event('pass')], 'success')
+
+
+class LinuxWitnessTest(unittest.TestCase):
+    def setUp(self):
+        self.runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
+        self.summary = self.runner['SUMMARY']
+        self.revision = 'a' * 40
+        self.toolchain = self.runner['CHECK'].POLICY['root_batching']['toolchain']
+
+    def records(self, roots=None, subcases=None, package=None):
+        package = package or self.summary.LINUX_PACKAGE
+        roots = self.summary.LINUX_REQUIRED_ROOTS if roots is None else roots
+        subcases = self.summary.LINUX_REQUIRED_SUBCASES if subcases is None else subcases
+        events = [{'Action': 'start', 'Package': package}]
+        for root in roots:
+            events.append({'Action': 'run', 'Package': package, 'Test': root})
+            for child in subcases:
+                if child.startswith(root + '/'):
+                    events.extend({'Action': a, 'Package': package, 'Test': child} for a in ('run', 'pass'))
+            events.append({'Action': 'pass', 'Package': package, 'Test': root})
+        events.append({'Action': 'pass', 'Package': package})
+        return events
+
+    def fixture(self, base, records=None, exit_code=0):
+        save = self.runner['save']
+        env = {'GOOS': 'linux', 'GOARCH': 'amd64', 'GOVERSION': self.toolchain, 'GOFLAGS': '', 'CGO_ENABLED': '1'}
+        context = dict(platform='linux', goarch='amd64', revision=self.revision,
+                       toolchain=self.toolchain, goflags='', cgo_enabled='1', go_env=env)
+        def capture(name, argv, content, code=0):
+            def launch(argv, out, err):
+                out.write_text(content); err.write_text(''); return code
+            return self.runner['capture'](argv, base, name, launch)
+        capture('context/revision', ['git', 'rev-parse', 'HEAD'], self.revision + '\n')
+        env_argv = ['go', 'env', '-json', 'GOOS', 'GOARCH', 'GOVERSION', 'GOFLAGS', 'CGO_ENABLED', 'GOTOOLCHAIN',
+                    'GOEXPERIMENT', 'GOAMD64', 'GOARM64', 'CGO_CFLAGS', 'CGO_CPPFLAGS', 'CGO_CXXFLAGS',
+                    'CGO_FFLAGS', 'CGO_LDFLAGS', 'CC', 'CXX']
+        capture('context/toolchain', env_argv, json.dumps(env))
+        # Actual generator groups ordinary packages; arbitrary filename guesses are wrong.
+        definition = dict(id='ordinary', packages=['other/package', self.summary.LINUX_PACKAGE], roots=[], selector=None)
+        events = self.records(['TestOther'], [], 'other/package') + (self.records() if records is None else records)
+        receipt = capture('invocations/ordinary', ['go', 'test', '-json', '-timeout=10m'] + definition['packages'],
+                          ''.join(json.dumps(e) + '\n' for e in events), exit_code)
+        save(base / 'context.json', context)
+        save(base / 'plan.json', dict(shard='linux-4', context=context, invocations=[definition]))
+        save(base / 'manifest.json', dict(state='finished', errors=[], context=context,
+             evidence_qualification='parent-exit-observation', cleanup_status='not_observed',
+             invocations=[dict(definition, **receipt)]))
+        for name in ('checker.json', 'checker-final.json'):
+            save(base / name, dict(state='checked', errors=[]))
+        return context
+
+    def normal(self, base):
+        return self.summary.summarize_linux_normal(base, self.revision, self.toolchain)
+
+    def mutate_json(self, base, name, mutate):
+        value = json.loads((base / name).read_text()); mutate(value)
+        self.runner['save'](base / name, value)
+
+    def test_inventory_matches_all_named_declarations_and_exact_race_selector(self):
+        sources = [ROOT / 'internal/managedprocess' / name for name in
+                   ('process_linux_supervision_test.go', 'linux_census_adapter_linux_test.go')]
+        declarations = [re.findall(r'^func (Test\w+)\(t \*testing.T\)', p.read_text(), re.M) for p in sources]
+        self.assertEqual(list(map(len, declarations)), [29, 5])
+        self.assertEqual(set(sum(declarations, [])), set(self.summary.LINUX_REQUIRED_ROOTS))
+        self.assertEqual(len(self.summary.LINUX_REQUIRED_ROOTS), 34)
+        roots = self.summary.LINUX_REQUIRED_ROOTS
+        groups = [sum(r == 'TestOwnedLinuxFixture' for r in roots),
+                  sum(r.startswith('TestOwnedLinuxNative') for r in roots),
+                  sum(r.startswith('TestOwnedLinux') and r != 'TestOwnedLinuxFixture' and not r.startswith('TestOwnedLinuxNative') for r in roots),
+                  sum(r.startswith('TestLinuxExportV1Owner') for r in roots),
+                  sum(r.startswith('TestLinuxHistoryPure') for r in roots),
+                  sum(r.startswith('TestNativeLinuxCensus') for r in roots)]
+        self.assertEqual(groups, [1, 6, 11, 4, 7, 5])
+        selected = {r for r in roots if re.fullmatch(self.summary.LINUX_RACE_SELECTOR, r)}
+        self.assertEqual(selected, set(self.summary.LINUX_RACE_ROOTS))
+        self.assertEqual(len(self.summary.LINUX_RACE_ROOTS), 16)
+        for r in roots:
+            self.assertIsNone(re.fullmatch(self.summary.LINUX_RACE_SELECTOR, r + 'Extra'))
+        text = sources[0].read_text()
+        for child in self.summary.LINUX_REQUIRED_SUBCASES:
+            root, case = child.split('/')
+            body = re.search(r'^func ' + root + r'\(.*?(?=^func |\Z)', text, re.M | re.S)[0]
+            self.assertIn('"' + case + '"', body)
+            self.assertIn('t.Run(', body)
+        self.assertEqual(len(self.summary.LINUX_REQUIRED_SUBCASES), 8)
+
+    def test_normal_complete_and_every_missing_root_or_subcase(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td); self.fixture(base)
+            self.assertTrue(self.normal(base)['race_ready'])
+            for test in self.summary.LINUX_REQUIRED_ROOTS + self.summary.LINUX_REQUIRED_SUBCASES:
+                records = [e for e in self.records() if e.get('Test') != test]
+                self.fixture(base, records)
+                result = self.normal(base)
+                self.assertEqual(result['status'], 'failure', test)
+                self.assertFalse(result['race_ready'], test)
+
+    def test_normal_identity_and_quarantine_gates(self):
+        mutations = [
+            ('manifest.json', lambda v: v.update(state='quarantined')),
+            ('manifest.json', lambda v: v.update(evidence_qualification='quarantined-mutable')),
+            ('manifest.json', lambda v: v.update(cleanup_status='externally-unresolved')),
+            ('manifest.json', lambda v: v['invocations'][0].update(capture_stability='quarantined-mutable')),
+            ('manifest.json', lambda v: v.update(invocations=[])),
+            ('manifest.json', lambda v: v['invocations'].append(copy.deepcopy(v['invocations'][0]))),
+            ('manifest.json', lambda v: v['invocations'][0].update(id='wrong')),
+            ('manifest.json', lambda v: v['invocations'][0].update(stdout='missing.jsonl')),
+            ('manifest.json', lambda v: v['invocations'][0].update(stdout_sha256='wrong')),
+            ('manifest.json', lambda v: v['invocations'][0].update(state='running')),
+            ('manifest.json', lambda v: v['invocations'].append(dict(id='unrelated', packages=['unrelated'], state='running'))),
+            ('plan.json', lambda v: v.update(shard='linux-3')),
+            ('plan.json', lambda v: v['invocations'][0].update(selector='^TestMissing$')),
+            ('plan.json', lambda v: v['invocations'][0].update(packages=['wrong/package'])),
+            ('context.json', lambda v: v.update(revision='b' * 40)),
+            ('context.json', lambda v: v.update(toolchain='wrong')),
+            ('context.json', lambda v: v.update(goarch='arm64')),
+            ('context.json', lambda v: v.update(cgo_enabled='0')),
+            ('context/toolchain/command.json', lambda v: v.update(stdout_sha256='wrong')),
+            ('context/revision/command.json', lambda v: v.update(argv=['wrong'])),
+            ('invocations/ordinary/command.json', lambda v: v.update(argv=['wrong'])),
+            ('checker-final.json', lambda v: v.update(state='not_run')),
+        ]
+        for name, mutate in mutations:
+            with self.subTest(file=name, mutate=mutate), tempfile.TemporaryDirectory() as td:
+                base = Path(td); self.fixture(base); self.mutate_json(base, name, mutate)
+                result = self.normal(base)
+                self.assertEqual(result['status'], 'failure', result)
+                self.assertFalse(result['race_ready'], result)
+        with tempfile.TemporaryDirectory() as td:
+            self.assertFalse(self.normal(Path(td))['race_ready'])
+
+    def test_other_package_failure_retained_but_own_failure_blocks(self):
+        for failed_package in ('other/package', self.summary.LINUX_PACKAGE):
+            with self.subTest(package=failed_package), tempfile.TemporaryDirectory() as td:
+                base = Path(td); self.fixture(base)
+                raw = base / 'invocations/ordinary/stdout.jsonl'
+                events = [json.loads(line) for line in raw.read_text().splitlines()]
+                for event in events:
+                    if event['Package'] == failed_package and event['Action'] == 'pass': event['Action'] = 'fail'
+                raw.write_text(''.join(json.dumps(e) + '\n' for e in events))
+                digest = hashlib.sha256(raw.read_bytes()).hexdigest()
+                self.mutate_json(base, 'invocations/ordinary/command.json', lambda v: v.update(stdout_sha256=digest, exit_code=1))
+                self.mutate_json(base, 'manifest.json', lambda v: v['invocations'][0].update(stdout_sha256=digest, exit_code=1))
+                result = self.normal(base)
+                self.assertEqual(result['race_ready'], failed_package != self.summary.LINUX_PACKAGE, result)
+                self.assertIn({'package': failed_package, 'status': 'fail'}, result['packages'])
+                self.mutate_json(base, 'manifest.json', lambda v: v.update(cleanup_status='externally-unresolved'))
+                self.assertFalse(self.normal(base)['race_ready'])
+
+    def workflow_code(self, name):
+        text = (ROOT / '.github/workflows/ci.yml').read_text()
+        block = text.split('      - name: ' + name + '\n', 1)[1].split('      - name:', 1)[0]
+        return textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+
+    def test_normal_workflow_nonexecuting_and_missing_is_failure(self):
+        code = self.workflow_code('Validate Linux supervision normal witness')
+        for valid in (True, False):
+            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as td:
+                base = Path(td) / 'normal'; self.fixture(base)
+                env = dict(RUNNER_TEMP=td, GITHUB_SHA=self.revision, GITHUB_OUTPUT=str(Path(td)/'outputs'),
+                           NORMAL_EVIDENCE=str(base) if valid else '')
+                runner = dict(self.runner, launch=mock.Mock(side_effect=AssertionError('normal must not execute')))
+                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=runner):
+                    with self.assertRaises(SystemExit) as stopped: exec(compile(code, 'normal-workflow', 'exec'), {})
+                self.assertEqual(stopped.exception.code, 0 if valid else 1)
+                runner['launch'].assert_not_called()
+                outputs = dict(line.split('=', 1) for line in Path(env['GITHUB_OUTPUT']).read_text().splitlines())
+                self.assertEqual(outputs['race_ready'], str(valid).lower())
+                self.assertEqual(json.loads((Path(outputs['evidence'])/'go-test-summary.json').read_text())['race_ready'], valid)
+
+    def test_race_workflow_capture_exactly_once_and_fail_closed(self):
+        code = self.workflow_code('Check Linux supervision race witness')
+        roots = self.summary.LINUX_RACE_ROOTS
+        passing = self.records(roots)
+        cases = {
+            'pass': passing,
+            'missing': [e for e in passing if e.get('Test') != roots[0]],
+            'subcase': [e for e in passing if e.get('Test') != self.summary.LINUX_REQUIRED_SUBCASES[0]],
+            'skip': [dict(e, Action='skip') if e.get('Test') == roots[0] and e['Action']=='pass' else e for e in passing],
+            'extra': self.records(roots + ('TestExtra',)),
+            'missing-run': [e for e in passing if not(e.get('Test') == roots[0] and e['Action']=='run')],
+            'fail-then-pass': passing[:2] + [dict(passing[1], Action='fail')] + passing[2:],
+        }
+        for mode in (*cases, 'nonzero', 'timeout', 'signal', 'blocked'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                base = Path(td)/'normal'; self.fixture(base)
+                normal = self.normal(base); normal['normal_evidence'] = str(base)
+                if mode == 'blocked': normal['race_ready'] = False
+                self.runner['save'](base/'go-test-summary.json', normal)
+                calls = []
+                def fake(argv, out, err):
+                    calls.append(argv)
+                    pending = json.loads((out.parent.parent/'manifest.json').read_text())
+                    self.assertEqual(pending['state'], 'pending')
+                    out.write_text(''.join(json.dumps(e)+'\n' for e in cases.get(mode, passing)))
+                    err.write_text('panic: test timed out after 1m0s\n' if mode == 'timeout' else '')
+                    return {'nonzero': 1, 'signal': -15}.get(mode, 0)
+                env = dict(RUNNER_TEMP=td, NORMAL_WITNESS=str(base))
+                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=dict(self.runner, launch=fake)):
+                    with self.assertRaises(SystemExit) as stopped: exec(compile(code, 'race-workflow', 'exec'), {})
+                self.assertEqual(stopped.exception.code == 0, mode == 'pass')
+                if mode == 'blocked':
+                    self.assertEqual(calls, []); continue
+                self.assertEqual(calls, [['go', 'test', '-json', '-race', '-count=1', '-timeout=60s',
+                                         '-run', self.summary.LINUX_RACE_SELECTOR, './internal/managedprocess']])
+                racebase, = Path(td).glob('go-test-linux-supervision-race-*')
+                receipt = json.loads((racebase/'manifest.json').read_text())
+                result = json.loads((racebase/'go-test-summary.json').read_text())
+                self.assertEqual(receipt['roots'], list(roots))
+                self.assertEqual(receipt['context'], normal['context'])
+                self.assertEqual(result['context'], normal['context'])
+                self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
+                for file in ('stdout.jsonl', 'stderr.txt', 'command.json'):
+                    self.assertTrue((racebase/'linux-supervision-race'/file).is_file())
+                if mode in ('timeout', 'signal'):
+                    self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
+                    self.assertNotIn('stdout_sha256', receipt)
 
 
 class InvocationSummaryTest(unittest.TestCase):

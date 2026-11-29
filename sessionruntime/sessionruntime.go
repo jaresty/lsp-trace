@@ -122,6 +122,14 @@ type reapReconciler interface {
 	ReconcileReap(context.Context) managedprocess.TeardownObservation
 }
 
+// Optional, versioned CLOSED Linux seam. Darwin and ordinary fake children
+// retain the existing reconciler path. No callback runs under allowance locks.
+type linuxReapExportReserverV1 interface {
+	LinuxExportReservationV1() bool
+	ReserveReapExportV1(uint64) (managedprocess.ReapExportGrantV1, error)
+	ReconcileReapGrantedV1(context.Context, uint64, managedprocess.ReapExportGrantV1) managedprocess.TeardownObservation
+}
+
 // wireChild resources must be interruptible by Close/Teardown, without acquiring
 // Manager.mu. Starter implementations own that primitive contract.
 type wireChild interface {
@@ -1172,7 +1180,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		return RoundTripResult{Failure: session.ToolNotImplemented}
 	}
 	responseFactsIndex := -1
-	if dc, ok := child.(*privateDiscoveryChild); ok {
+	if dc, ok := privateDiscoveryBase(child); ok {
 		var admitted bool
 		responseFactsIndex, admitted = dc.window.beginResponseFacts(privateCorrelation(parent, req.Method))
 		if !admitted {
@@ -1355,7 +1363,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			return err
 		}
 	}
-	if dc, ok := child.(*privateDiscoveryChild); ok {
+	if dc, ok := privateDiscoveryBase(child); ok {
 		write := writeRequest
 		writeRequest = func() error {
 			err := write()
@@ -1426,7 +1434,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		}
 	}
 	var discoverySlots *privateDiscoverySlots
-	if dc, ok := child.(*privateDiscoveryChild); ok {
+	if dc, ok := privateDiscoveryBase(child); ok {
 		// The only additional capture path is the actual runtime-created
 		// directional companion. Ordinary/manual capture remains refused.
 		directional := req.directionalV5 != nil && dc.window.ownedDirectionalRequest(parent, m, req) && transaction != nil && transaction.directionalV5 == req.directionalV5 && private == nil
@@ -1489,7 +1497,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		}
 		result.privateProviderMessages.admitted()
 		go func() {
-			if dc, ok := child.(*privateDiscoveryChild); ok && req.directionalV5 == nil {
+			if dc, ok := privateDiscoveryBase(child); ok && req.directionalV5 == nil {
 				f, err := dc.window.frameRecord(dc, key.ID)
 				if f == nil {
 					reads <- readResult{err: err}
@@ -1520,7 +1528,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			}
 			if req.directionalV5 != nil {
 				bound := maxBytes
-				if dc, ok := child.(*privateDiscoveryChild); ok {
+				if dc, ok := privateDiscoveryBase(child); ok {
 					var admitted bool
 					bound, admitted = dc.window.quoteDirectionalFrame(dc, maxBytes)
 					if !admitted {
@@ -2130,7 +2138,8 @@ type runtimeSession struct {
 	attemptID              manageddiagnostic.StartupAttemptID
 	attemptStarted         time.Time
 	process                Child
-	retired                *ownedTransport // joined exact-child retirement, never a replacement lookup
+	discoveryGrant         *privateDiscoveryGrantedChild // original publication binding
+	retired                *ownedTransport               // joined exact-child retirement, never a replacement lookup
 	reap                   *reapReconciliation
 	spec                   managedprocess.Spec
 	pending                *lspwire.Pending
@@ -2737,6 +2746,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest) (result StartResu
 	// observable through the runtime map, diagnostics, or startup observation.
 	r.transientIdentity = transientIdentity
 	r.diagnosticGeneration = m.newDiagnosticGeneration(attemptID, id, 1)
+	m.bindDiscoveryGrantLocked(id, r)
 	m.sessions[id] = r
 	if w := privateProviderWindowFrom(ctx); w != nil {
 		w.mu.Lock()
@@ -2809,6 +2819,9 @@ func (m *Manager) failTransientIdentityStartLocked(id string, r *runtimeSession,
 		result.transientFailure.Cleanup = session.SessionReapIncomplete
 	}
 	r.record.State = session.Poisoned
+	// A failed-start record can also reach reconciliation. Bind before visibility,
+	// without manufacturing a successful transient identity or renewing funding.
+	m.bindDiscoveryGrantLocked(id, r)
 	m.sessions[id] = r
 	m.observe(id, 1, "startup-failed", session.Poisoned, result.transientFailure.Cleanup)
 	result.Generation, result.State = 1, session.Poisoned
@@ -2957,7 +2970,7 @@ func (m *Manager) runReadiness(parent context.Context, deadline time.Time, child
 	}{{URI: workspaceURI, Name: "workspace"}}}
 	initializeParams.Capabilities.TextDocument.DocumentSymbol.HierarchicalDocumentSymbolSupport = true
 	initializeParams.Capabilities.Workspace.Symbol.DynamicRegistration = false
-	if dc, ok := child.(*privateDiscoveryChild); ok && (!dc.window.quoteRequest(16384) || len(workspace) > 4096) {
+	if dc, ok := privateDiscoveryBase(child); ok && (!dc.window.quoteRequest(16384) || len(workspace) > 4096) {
 		m.abortReadiness(child, opID, session.ResourceExhausted)
 		return
 	}
@@ -2990,7 +3003,7 @@ func (m *Manager) runReadiness(parent context.Context, deadline time.Time, child
 			var canonicalBytes int64
 			var discovery *privateDiscoveryFrame
 			var err error
-			if dc, ok := child.(*privateDiscoveryChild); ok {
+			if dc, ok := privateDiscoveryBase(child); ok {
 				discovery, err = dc.window.frameRecord(dc)
 				if err == nil {
 					message, exactFrame, canonicalBytes = discovery.message, discovery.raw, int64(discovery.canonical)
@@ -3503,6 +3516,14 @@ func (m *Manager) reconcileFailedReap(ctx context.Context, id string) session.Fa
 		return ""
 	}
 	state := r.reap
+	if granted, ok := state.child.(*privateDiscoveryGrantedChild); ok && r.discoveryGrant != granted {
+		m.mu.Unlock()
+		return session.SessionReapIncomplete
+	}
+	if r.discoveryGrant != nil && !r.discoveryGrant.exactOwnerLocked(m, r, id) {
+		m.mu.Unlock()
+		return session.SessionReapIncomplete
+	}
 	if state.generation != r.record.Generation || state.child != r.process {
 		m.mu.Unlock()
 		return session.SessionReapIncomplete
@@ -3522,12 +3543,33 @@ func (m *Manager) reconcileFailedReap(ctx context.Context, id string) session.Fa
 		m.mu.Unlock()
 		return session.SessionReapIncomplete
 	}
+	// Existing-running waiters returned above without reserving. New attempts
+	// reserve under manager -> allowance lock order, before coordination effects.
+	var grant managedprocess.ReapExportGrantV1
+	reserved, useGrant := state.child.(linuxReapExportReserverV1)
+	useGrant = useGrant && reserved.LinuxExportReservationV1()
+	if useGrant {
+		var err error
+		grant, err = reserved.ReserveReapExportV1(state.generation)
+		if err != nil {
+			m.mu.Unlock()
+			return session.SessionReapIncomplete
+		}
+	}
+	// Dispatch admission linearizes here, under the same Manager lock as exact
+	// ownership validation and reservation. Replacement before admission refuses
+	// without debit; replacement after admission may finish old cleanup only.
 	state.running = true
 	state.done = make(chan struct{})
 	m.mu.Unlock()
 
 	joinCtx, cancel := context.WithTimeout(ctx, reapReconciliationTimeout)
-	observation := reconciler.ReconcileReap(joinCtx)
+	var observation managedprocess.TeardownObservation
+	if useGrant {
+		observation = reserved.ReconcileReapGrantedV1(joinCtx, state.generation, grant)
+	} else {
+		observation = reconciler.ReconcileReap(joinCtx)
+	}
 	cancel()
 	complete := observation.Death.Reap.Kind == managedprocess.ReapComplete &&
 		(observation.Death.Kind == managedprocess.DeathExited || observation.Death.Kind == managedprocess.DeathSignaled)
@@ -3862,6 +3904,8 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 		return
 	}
 	r.process, r.record.Generation, r.record.State = next, completed.Generation, session.Initializing
+	// This is a new child/generation publication, never reconciliation-time repair.
+	m.bindDiscoveryGrantLocked(operation.SessionID, r)
 	r.readinessHistory = nextHistory
 	r.attemptID = attemptID
 	r.attemptStarted = attemptStarted
@@ -3909,7 +3953,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	if private, ok := child.(*privateProviderWindowChild); ok {
 		return m.privateProviderWindowShutdown(private, pending, generation)
 	}
-	if dc, ok := child.(*privateDiscoveryChild); ok && !dc.window.quoteRequest(1024) {
+	if dc, ok := privateDiscoveryBase(child); ok && !dc.window.quoteRequest(1024) {
 		return shutdownObservation{}
 	}
 	key := pending.Begin(generation)
@@ -3948,7 +3992,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		}
 		cancelled = budget.ctx.Done()
 	}
-	if dc, ok := child.(*privateDiscoveryChild); ok {
+	if dc, ok := privateDiscoveryBase(child); ok {
 		deadline, _ := dc.window.ctx.Deadline()
 		remaining = max(time.Duration(0), time.Until(deadline))
 		cancelled = dc.window.ctx.Done()
@@ -3979,7 +4023,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			var message lspwire.Message
 			var frame lspwire.ReadFrameObservation
 			var err error
-			if dc, ok := child.(*privateDiscoveryChild); ok {
+			if dc, ok := privateDiscoveryBase(child); ok {
 				var f *privateDiscoveryFrame
 				f, err = dc.window.frameRecord(dc)
 				if err == nil {
@@ -4007,7 +4051,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			}
 			facts.ShutdownRead = ShutdownUnexpectedPrivateV2
 			idMatches := false
-			if _, private := child.(*privateDiscoveryChild); private {
+			if _, private := privateDiscoveryBase(child); private {
 				idMatches = privateDiscoveryIDEqual(message.ID, id)
 			} else {
 				idMatches = string(message.ID) == id
