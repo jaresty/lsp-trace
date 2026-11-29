@@ -4,6 +4,8 @@ package inventorysuccessor_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	app "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/managedprocess"
@@ -17,14 +19,113 @@ import (
 	"time"
 )
 
+func controlledRetainedChainDirectory(t *testing.T, parent string) string {
+	t.Helper()
+	// TempDir's returned child inherits the invocation's umask. Create our
+	// own fresh owner-only publication child; never relax store admission or
+	// chmod/reuse the parent's directory.
+	child := filepath.Join(parent, "publication")
+	if e := os.Mkdir(child, 0700); e != nil {
+		t.Fatal(e)
+	}
+	directory, e := filepath.EvalSymlinks(child)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return directory
+}
+
+func controlledRetainedChainConfig(t *testing.T, workspace string) app.OwnedInventoryConfig {
+	t.Helper()
+	limits := app.InventoryAcquisitionLimits{MaxQueriesPerOperation: 16, MaxOperations: 2}
+	for i := range limits.Vector {
+		limits.Vector[i] = 1 << 40
+	}
+	policy := is.InventoryLinuxConfigV1{Version: managedprocess.OrdinaryLinuxPolicyV1, Backend: managedprocess.OrdinaryLinuxBackendV1, Target: managedprocess.OrdinaryLinuxQualifiedTargetV1, ExportAttempts: 1, PreparationH: 8 << 20}
+	config, e := app.RetainedLinuxAcquisitionConfig(scopejob.Config{Workspace: workspace, Roots: []string{"."}, Profile: "gopls", Language: "go", Budget: scopejob.DefaultBudget()}, 1<<40, limits, policy)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return config
+}
+
+func TestOrdinaryLinuxControlledCreateRootPermissions(t *testing.T) {
+	workspace, e := filepath.EvalSymlinks(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	config := controlledRetainedChainConfig(t, workspace)
+	raw, e := json.Marshal(config)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range []struct {
+		name string
+		mode os.FileMode
+	}{{"0700", 0700}, {"0755", 0755}, {"0777", 0777}} {
+		t.Run(c.name, func(t *testing.T) {
+			parent, e := filepath.EvalSymlinks(t.TempDir())
+			if e != nil {
+				t.Fatal(e)
+			}
+			// Test-owned directory only: deterministic modes, never the global umask.
+			if e = os.Chmod(parent, c.mode); e != nil {
+				t.Fatal(e)
+			}
+			direct, e := publication.OpenRoot(parent)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer direct.Close()
+			privateErr := direct.ValidatePrivate()
+			store := app.DurableStore{Root: direct, Directory: parent}
+			status, createErr := store.Create(context.Background(), config)
+			t.Logf("direct parent_mode=%04o private_admitted=%t config_bytes=%d operation_window_ns=%d create_ok=%t run_id_present=%t", c.mode, privateErr == nil, len(raw), config.OperationWindow, createErr == nil, status.RunID != "")
+			if c.mode == 0700 {
+				if privateErr != nil || createErr != nil || status.RunID == "" {
+					t.Fatal("private positive control failed")
+				}
+				return
+			}
+			if !errors.Is(privateErr, publication.ErrRootPrivacy) || !errors.Is(createErr, app.ErrDurableInventory) || status.RunID != "" {
+				t.Fatal("permissive direct root did not refuse before claim")
+			}
+			entries, e := os.ReadDir(parent)
+			if e != nil || len(entries) != 0 {
+				t.Fatal("direct refusal published state")
+			}
+			directory := controlledRetainedChainDirectory(t, parent)
+			root, e := publication.OpenRoot(directory)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer root.Close()
+			info, e := os.Stat(directory)
+			if e != nil {
+				t.Fatal(e)
+			}
+			store = app.DurableStore{Root: root, Directory: directory}
+			status, createErr = store.Create(context.Background(), config)
+			t.Logf("fixture parent_mode=%04o root_mode=%04o private_admitted=%t create_ok=%t run_id_present=%t", c.mode, info.Mode().Perm(), root.ValidatePrivate() == nil, createErr == nil, status.RunID != "")
+			if createErr != nil {
+				t.Fatalf("fixture Create refused: parent_mode=%04o root_mode=%04o error_class=%T", c.mode, info.Mode().Perm(), createErr)
+			}
+			parentInfo, e := os.Stat(parent)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if directory == parent || filepath.Dir(directory) != parent || info.Mode().Perm() != 0700 || parentInfo.Mode().Perm() != c.mode || status.RunID == "" {
+				t.Fatal("fixture did not preserve parent and use a fresh private child")
+			}
+		})
+	}
+}
+
 func TestOrdinaryLinuxControlledRetainedChain(t *testing.T) {
 	for _, variant := range []string{"valid", "absolute-linux", "config", "profile", "source-policy"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx := context.Background()
-			directory, e := filepath.EvalSymlinks(t.TempDir())
-			if e != nil {
-				t.Fatal(e)
-			}
+			directory := controlledRetainedChainDirectory(t, t.TempDir())
 			root, e := publication.OpenRoot(directory)
 			if e != nil {
 				t.Fatal(e)
@@ -40,15 +141,7 @@ func TestOrdinaryLinuxControlledRetainedChain(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			limits := app.InventoryAcquisitionLimits{MaxQueriesPerOperation: 16, MaxOperations: 2}
-			for i := range limits.Vector {
-				limits.Vector[i] = 1 << 40
-			}
-			policy := is.InventoryLinuxConfigV1{Version: managedprocess.OrdinaryLinuxPolicyV1, Backend: managedprocess.OrdinaryLinuxBackendV1, Target: managedprocess.OrdinaryLinuxQualifiedTargetV1, ExportAttempts: 1, PreparationH: 8 << 20}
-			config, e := app.RetainedLinuxAcquisitionConfig(scopejob.Config{Workspace: workspace, Roots: []string{"."}, Profile: "gopls", Language: "go", Budget: scopejob.DefaultBudget()}, 1<<40, limits, policy)
-			if e != nil {
-				t.Fatal(e)
-			}
+			config := controlledRetainedChainConfig(t, workspace)
 			store := app.DurableStore{Root: root, Directory: directory}
 			status, e := store.Create(ctx, config)
 			if e != nil {
