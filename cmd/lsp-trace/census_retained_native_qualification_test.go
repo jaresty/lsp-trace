@@ -33,7 +33,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 	var out, diagnostic bytes.Buffer
-	options := censusCLIOptions{Workspace: workspace, Profile: "gopls", Sources: []string{"."}, StorageBytes: 4 << 30, AcquisitionBytes: 8 << 30, AcquisitionBatches: 6, AcquisitionQueries: 16, InventoryInterpreter: "unused", InventoryReviewer: "unused-reviewer", PublicationRoot: filepath.Join(t.TempDir(), "inventory")}
+	options := hostedRetainedFixtureOptions(t, workspace)
 	if code := runCensusOwnerStart(options, &out, &diagnostic); code != 0 {
 		t.Fatal("ordinary start", code, diagnostic.String())
 	}
