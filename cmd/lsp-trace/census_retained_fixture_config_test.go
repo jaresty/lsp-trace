@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 
@@ -16,6 +18,17 @@ import (
 // Shared by the compile-only hosted fixture and the non-provider regression.
 func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptions {
 	t.Helper()
+	// Call once per fresh test-owned workspace, from nonparallel tests only:
+	// ordinary profile discovery must never merge an inherited user config.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	config, err := os.OpenFile(filepath.Join(workspace, ".lsp-trace.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatalf("fixture profile create_ok=false error_class=%T", err)
+	}
+	_, writeErr := config.WriteString("[profiles.gopls]\ncommand = \"gopls\"\nargs = []\nenv = []\nlanguage_ids = [\"go\"]\n")
+	if err := errors.Join(writeErr, config.Close()); err != nil {
+		t.Fatalf("fixture profile write_close_ok=false error_class=%T", err)
+	}
 	root := hostedRetainedFixturePrivateRoot(t, t.TempDir())
 	// Frozen explicit test allowance, checked below against production quotes.
 	// H includes 64MiB creation/enumeration, two batches, one prefix check and
@@ -102,6 +115,90 @@ func TestHostedRetainedFixturePrivateRootUnderPublicParent(t *testing.T) {
 	}
 	if root == canonicalParent || filepath.Dir(root) != canonicalParent {
 		t.Fatal("fixture root fresh_child=false")
+	}
+}
+
+// Configuration-only: an empty PATH prevents accidental executable discovery.
+// Neither this test nor the shared setup constructs or starts a provider.
+func TestHostedRetainedFixtureProfileSelection(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, inherited := range []string{"absent", "malformed"} {
+		t.Run(inherited, func(t *testing.T) {
+			userConfig := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", userConfig)
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadRequestedProfile(workspace, profileFlags{Name: "gopls"}); !errors.Is(err, errProfileNotFound) {
+				t.Fatalf("absent project profile: got %v, want errProfileNotFound", err)
+			}
+			if inherited == "malformed" {
+				if err := os.Mkdir(filepath.Join(userConfig, "lsp-trace"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(userConfig, "lsp-trace", "config.toml"), []byte("[invalid"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, body := range map[string]string{
+				"a.go":   "package retained\nfunc One() {}\nfunc Two() {}\n",
+				"b.go":   "package retained\nfunc Three() {}\nfunc Four() {}\n",
+				"go.mod": "module retained.test\n\ngo 1.26\n",
+			} {
+				if err := os.WriteFile(filepath.Join(workspace, name), []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o := hostedRetainedFixtureOptions(t, workspace)
+			if o.ConfigPath != "" {
+				t.Fatal("fixture profile must use ordinary discovery, not ConfigPath")
+			}
+			profile, err := loadRequestedProfile(workspace, profileFlags{Name: o.Profile})
+			if err != nil {
+				t.Fatalf("fixture profile resolution: %v", err)
+			}
+			if profile.Command != "gopls" || len(profile.Args) != 0 || len(profile.Environment) != 0 || profile.LanguageID != "go" || !slices.Equal(profile.LanguageIDs, []string{"go"}) {
+				t.Fatalf("fixture profile fields: %+v", profile)
+			}
+			if os.Getenv("XDG_CONFIG_HOME") == userConfig {
+				t.Fatal("fixture inherited user configuration")
+			}
+			if entries, err := os.ReadDir(os.Getenv("XDG_CONFIG_HOME")); err != nil || len(entries) != 0 {
+				t.Fatalf("fixture user config must be empty: entries=%d err=%v", len(entries), err)
+			}
+			info, err := os.Stat(filepath.Join(workspace, ".lsp-trace.toml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+				t.Fatalf("fixture profile mode=%v want regular 0600", info.Mode())
+			}
+			name, selection, err := freezeCensusSelection(workspace, o.Profile)
+			if err != nil || name != "gopls" || selection == nil {
+				t.Fatalf("fixture selection identity: name=%q err=%v", name, err)
+			}
+			if selection.DefaultLanguage != "go" || !slices.Equal(selection.LanguageIDs, []string{"go"}) {
+				t.Fatalf("fixture Go eligibility: %+v", selection)
+			}
+			entries, err := os.ReadDir(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var selected []string
+			for _, entry := range entries {
+				language, err := selection.Resolve(entry.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.Contains(selection.LanguageIDs, language) {
+					selected = append(selected, entry.Name())
+				}
+			}
+			if !slices.Equal(selected, []string{"a.go", "b.go"}) {
+				t.Fatalf("fixture selected denominator=%v want [a.go b.go]", selected)
+			}
+		})
 	}
 }
 
