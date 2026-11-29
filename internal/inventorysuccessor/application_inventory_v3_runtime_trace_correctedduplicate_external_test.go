@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/trace"
+	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -225,8 +227,8 @@ func traceCorrectedDuplicateReleaseValid(q traceCorrectedDuplicateRelease, pre [
 }
 
 // The accepted05 clone and09 predecessor-repair postimages are mandatory, even when a release hashes a
-// syntactically valid but incomplete preflight. Actual source hashes are also
-// checked by the separately bound parent controller before every launch.
+// syntactically valid but incomplete preflight. The local opt-in controller also
+// checks actual source bytes before entering any campaign/release/effect code.
 func traceCorrectedDuplicateSourceFrameValid(pre []byte) bool {
 	var p struct {
 		DiagnosticCodes []string `json:"diagnostic_codes"`
@@ -252,10 +254,28 @@ func traceCorrectedDuplicateSourceFrameValid(pre []byte) bool {
 			return false
 		}
 	}
+	want := traceCorrectedDuplicateSourcePins()
+	seen := map[string]bool{}
+	for _, entry := range p.SourceFrame {
+		if seen[entry.Path] {
+			return false
+		}
+		seen[entry.Path] = true
+		if h, ok := want[entry.Path]; ok {
+			if h != entry.SHA {
+				return false
+			}
+			delete(want, entry.Path)
+		}
+	}
+	return len(want) == 0
+}
+
+func traceCorrectedDuplicateSourcePins() map[string]string {
 	// Current accepted frame, not renewed historical release authority. The phase14
 	// baseline supersedes the unavailable old pin; it does not recover old history
 	// or assert old/new byte equivalence.
-	want := map[string]string{
+	return map[string]string{
 		"internal/inventorysuccessor/private_managed_input_operation_v2.go":                             "650f79f91b5ccef3194937cdb57aa4ffdceea84027c85ca3b9b1309b5c0f7eba",
 		"internal/referencegrouping/input.go":                                                           "36f784ae1465eb2477799c610fa6e95226e5f5b40fe2d596984a9c19e912d316",
 		"internal/inventorytracediag/trace.go":                                                          "0c6fd9cfddf9576a758d08ab62494c039b95bcce8acdea6847d36bd876cb3613",
@@ -273,20 +293,81 @@ func traceCorrectedDuplicateSourceFrameValid(pre []byte) bool {
 		"internal/inventorysuccessor/application_inventory_v3_configuration_responder_external_test.go": "dad5a60f35373681d97d693d69f91b230089a02b6123b5aaf3dead880e2ef086",
 		"internal/inventorysuccessor/application_inventory_v3_duplicate_literal_pure_external_test.go":  "e136357f229ab23d00e74d290138584bd16fe324f28447b90e10c5e1548882fe",
 	}
-	seen := map[string]bool{}
-	for _, entry := range p.SourceFrame {
-		if seen[entry.Path] {
+}
+
+const traceCorrectedDuplicateSourceLimit int64 = 2 << 20
+
+type traceCorrectedDuplicateSourceReader func(string, int64) ([]byte, error)
+
+// Source matching is necessary, never sufficient campaign authority. The caller
+// supplies trusted expectations separately from the reader's claimant bytes.
+// Validate the entire bounded frame before requesting any named source.
+func traceCorrectedDuplicateSourcesMatch(want map[string]string, read traceCorrectedDuplicateSourceReader) bool {
+	if read == nil || len(want) == 0 || len(want) > 16 {
+		return false
+	}
+	paths := make([]string, 0, len(want))
+	for path, digest := range want {
+		if !strings.HasPrefix(path, "internal/") || !strings.HasSuffix(path, ".go") || strings.Contains(path, "\\") || filepath.ToSlash(filepath.Clean(path)) != path {
 			return false
 		}
-		seen[entry.Path] = true
-		if h, ok := want[entry.Path]; ok {
-			if h != entry.SHA {
+		for _, part := range strings.Split(path, "/") {
+			if strings.HasPrefix(part, ".") {
 				return false
 			}
-			delete(want, entry.Path)
+		}
+		h, err := hex.DecodeString(digest)
+		if err != nil || len(h) != sha256.Size || hex.EncodeToString(h) != digest {
+			return false
+		}
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		raw, err := read(path, traceCorrectedDuplicateSourceLimit)
+		if err != nil || int64(len(raw)) > traceCorrectedDuplicateSourceLimit || traceCorrectedDuplicateSHA(raw) != want[path] {
+			return false
 		}
 	}
-	return len(want) == 0
+	return true
+}
+
+// All release evaluation and slot/trace/native effects belong in next. Pure
+// tests inject counters here; they never enter the native controller body.
+func traceCorrectedDuplicateWithSources(want map[string]string, read traceCorrectedDuplicateSourceReader, next func()) bool {
+	if next == nil || !traceCorrectedDuplicateSourcesMatch(want, read) {
+		return false
+	}
+	next()
+	return true
+}
+
+func traceCorrectedDuplicateCampaign(read traceCorrectedDuplicateSourceReader, next func()) bool {
+	return traceCorrectedDuplicateWithSources(traceCorrectedDuplicateSourcePins(), read, next)
+}
+
+// Called only for validated, fixed campaign paths, relative to the package test
+// directory. No directory enumeration, private evidence, or unbounded read.
+func traceCorrectedDuplicateReadSource(path string, limit int64) ([]byte, error) {
+	name := filepath.Join("../..", filepath.FromSlash(path))
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errTraceCorrectedDuplicateIO
+	}
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errTraceCorrectedDuplicateIO
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, errTraceCorrectedDuplicateIO
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(raw)) > limit {
+		return nil, errTraceCorrectedDuplicateIO
+	}
+	return raw, nil
 }
 
 func traceCorrectedDuplicateReleased() bool {
@@ -315,6 +396,15 @@ func TestConfigurationV3RuntimeTraceCorrectedDuplicate(t *testing.T) {
 	if os.Getenv("LSP_TRACE_CORRECTEDDUPLICATE_ENABLE") != "PARENT_RELEASED_PHASE21" {
 		t.Skip("TRACE_CORRECTEDDUPLICATE_OFF")
 	}
+	if !traceCorrectedDuplicateCampaign(traceCorrectedDuplicateReadSource, func() {
+		traceCorrectedDuplicateRunReleased(t)
+	}) {
+		t.Fatal("TRACE_CORRECTEDDUPLICATE_CURRENT_SOURCES_REFUSED")
+	}
+}
+
+// Only the guarded continuation above may enter this side-effecting body.
+func traceCorrectedDuplicateRunReleased(t *testing.T) {
 	id := os.Getenv("LSP_TRACE_CORRECTEDDUPLICATE_CASE")
 	if t.Name() != "TestConfigurationV3RuntimeTraceCorrectedDuplicate" || !traceCorrectedDuplicateSelection(id, flag.Lookup("test.run").Value.String(), os.Getenv("CONFIGURATION_V3_COUNT_FILE"), os.Getenv("CONFIGURATION_V3_RUN"), os.Args[1:]) || flag.Lookup("test.trace").Value.String() != "" || !traceCorrectedDuplicateReleased() {
 		t.Fatal("TRACE_CORRECTEDDUPLICATE_PREFLIGHT_REFUSED")

@@ -4,9 +4,12 @@ package inventorysuccessor_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"io"
 	"lsp-trace/internal/programcadmission"
 	"os"
@@ -244,7 +247,9 @@ func traceCorrectedDuplicatePurePreflight() []byte {
 	return []byte(`{"source_frame":[{"path":"internal/inventorysuccessor/private_managed_input_operation_v2.go","sha256":"650f79f91b5ccef3194937cdb57aa4ffdceea84027c85ca3b9b1309b5c0f7eba"},{"path":"internal/referencegrouping/input.go","sha256":"36f784ae1465eb2477799c610fa6e95226e5f5b40fe2d596984a9c19e912d316"},{"path":"internal/inventorytracediag/trace.go","sha256":"0c6fd9cfddf9576a758d08ab62494c039b95bcce8acdea6847d36bd876cb3613"},{"path":"internal/programcadmission/typed_boundary.go","sha256":"5293bca9a78339c7a371cd34970c7da26dfe0088ac5260c94cb2b2861b41a4bb"},{"path":"internal/programcadmission/empty_admission_clone_regression_test.go","sha256":"dad4edd1d508beb6fb533c313ab9268270ffa53f68b50e2313b85aa67a9b7f23"},{"path":"internal/referencegrouping/empty_calls_predecessors_pure_test.go","sha256":"961d30c5afcdebd4885a7f076f057a8622795682e19e329c83d50069baa43478"},{"path":"internal/referencegrouping/empty_calls_native_codec_pure_test.go","sha256":"f43aaa6f6381e7d4155251577b4c6ddd9b4378c7454099cb69adeb028477912e"},{"path":"internal/inventorysuccessor/duplicate_calls_assembly_pure_test.go","sha256":"072eebe3e282f24236c121e15eb7fbd9aa85707a468a85dbcfeecd7c9beb094a"},{"path":"internal/inventorytracediag/phase14_test.go","sha256":"5cf132be68a897f637a6c3534543fbf58e66c54bfbe464896f8f3e953fd08bfc"},{"path":"internal/programcadmission/leiden_projection.go","sha256":"58fe6b796c6541723cf64f7d246b895449bb2974a7e151cbbd6f2553ab921ee1"},{"path":"internal/programcadmission/private_binding_budget.go","sha256":"fc3d091e6ce07b8896abab51067b2fcad15e4374094cbd28f77ad5901589cfd8"},{"path":"internal/programcadmission/private_binding_budget_test.go","sha256":"b7e4dae5d6a31971fe069036b86270336dd68ae7c64e1a24b98519300201c865"},{"path":"internal/inventorysuccessor/sealed_binding_budget_18_pure_test.go","sha256":"18cc95541c0d717874df238bd2b1809871b790f842d190488e29c775076f3a75"},{"path":"internal/inventorysuccessor/application_inventory_v3_configuration_external_test.go","sha256":"76bf3fc9142309665287702d46ca015c79d4266ec543fd2be0ad7982f44ce4e3"},{"path":"internal/inventorysuccessor/application_inventory_v3_configuration_responder_external_test.go","sha256":"dad5a60f35373681d97d693d69f91b230089a02b6123b5aaf3dead880e2ef086"},{"path":"internal/inventorysuccessor/application_inventory_v3_duplicate_literal_pure_external_test.go","sha256":"e136357f229ab23d00e74d290138584bd16fe324f28447b90e10c5e1548882fe"}],"diagnostic_codes":["COMPOSITE_BINDING_BOUND_REFUSED","COMPOSITE_BINDING_JSON_REFUSED","NATIVE_PREDECESSOR_COUNT_REFUSED","NATIVE_PREDECESSOR_BYTES_REFUSED","NATIVE_AGGREGATE_BOUND_REFUSED"]}`)
 }
 
-// Source binding is pure; it does not claim native DTO raw multiplicity.
+// Frozen frame and canonical behavior only; arbitrary future HEAD is not required
+// to reproduce a retired campaign. The opt-in controller still refuses source
+// substitution through the separately exercised pre-effect guard below.
 func TestTraceCorrectedDuplicateCurrent20(t *testing.T) {
 	t.Run("Canonical", func(t *testing.T) {
 		t.Log("PROCEDURE ASSERT_PHASE21_CANONICAL: helper accepts exactly two unique nonempty CALLS; rejects four, duplicate and empty")
@@ -327,29 +332,6 @@ func TestTraceCorrectedDuplicateCurrent20(t *testing.T) {
 		}
 		t.Log("ASSERT_PHASE21_OLD_RELEASE PASS")
 	})
-	t.Run("CurrentSources", func(t *testing.T) {
-		t.Log("PROCEDURE ASSERT_PHASE21_CURRENT_SOURCES: current20 and owner-budget source hashes must match mandatory pins")
-		var p struct {
-			SourceFrame []struct {
-				Path string `json:"path"`
-				SHA  string `json:"sha256"`
-			} `json:"source_frame"`
-		}
-		if json.Unmarshal(traceCorrectedDuplicatePurePreflight(), &p) != nil {
-			t.Fatal("fixture")
-		}
-		for _, e := range p.SourceFrame {
-			raw, err := os.ReadFile(filepath.Join("../..", e.Path))
-			if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != e.SHA {
-				t.Fatal("ASSERT_PHASE21_CURRENT_SOURCES FAIL", e.Path)
-			}
-		}
-		raw, err := os.ReadFile("application_inventory_v3_configuration_external_test.go")
-		if err != nil || !strings.Contains(string(raw), "configurationDuplicateCanonicalV3(input.TypedInput)") {
-			t.Fatal("ASSERT_PHASE21_CURRENT_SOURCES FAIL canonical seam")
-		}
-		t.Log("ASSERT_PHASE21_CURRENT_SOURCES PASS")
-	})
 	t.Run("Release600", func(t *testing.T) {
 		t.Log("PROCEDURE ASSERT_PHASE21_RELEASE600: equality600 accepts and601 refuses")
 		pre := traceCorrectedDuplicatePurePreflight()
@@ -363,4 +345,210 @@ func TestTraceCorrectedDuplicateCurrent20(t *testing.T) {
 		}
 		t.Log("ASSERT_PHASE21_RELEASE600 PASS")
 	})
+}
+
+// Independent standard SHA-256 vectors, not hashes computed from reader output.
+// These tiny fixtures are matcher evidence, never a campaign source frame.
+func traceCorrectedDuplicateFixturePins() map[string]string {
+	return map[string]string{
+		"internal/fixture/a.go": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		"internal/fixture/b.go": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+	}
+}
+
+func TestTraceCorrectedDuplicateSourceReader(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "internal", "fixture")
+	if err := os.MkdirAll(pkg, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(pkg)
+	name := filepath.Join(pkg, "a.go")
+	if err := os.WriteFile(name, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := traceCorrectedDuplicateReadSource("internal/fixture/a.go", 3)
+	if err != nil || string(raw) != "abc" {
+		t.Fatal("ASSERT_PHASE21_SOURCE_READER FAIL equality", err)
+	}
+	if _, err = traceCorrectedDuplicateReadSource("internal/fixture/a.go", 2); err == nil {
+		t.Fatal("ASSERT_PHASE21_SOURCE_READER FAIL overflow")
+	}
+	if _, err = traceCorrectedDuplicateReadSource("internal/fixture/missing.go", 3); err == nil {
+		t.Fatal("ASSERT_PHASE21_SOURCE_READER FAIL missing")
+	}
+	if _, err = traceCorrectedDuplicateReadSource("internal/fixture", 3); err == nil {
+		t.Fatal("ASSERT_PHASE21_SOURCE_READER FAIL directory")
+	}
+	if err = os.Symlink(name, filepath.Join(pkg, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = traceCorrectedDuplicateReadSource("internal/fixture/link.go", 3); err == nil {
+		t.Fatal("ASSERT_PHASE21_SOURCE_READER FAIL symlink")
+	}
+	t.Log("ASSERT_PHASE21_SOURCE_READER PASS")
+}
+
+// A deliberately tiny structural wiring contract, not a whole-file source pin:
+// the only enabled path enters the guarded continuation before release/effects.
+// Behavioral rejection is exercised with spies below, never this native body.
+func TestTraceCorrectedDuplicateControllerSourceGate(t *testing.T) {
+	fs := token.NewFileSet()
+	file, err := parser.ParseFile(fs, "application_inventory_v3_runtime_trace_correctedduplicate_external_test.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "TestConfigurationV3RuntimeTraceCorrectedDuplicate" {
+			if err := format.Node(&got, fs, fn); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := `func TestConfigurationV3RuntimeTraceCorrectedDuplicate(t *testing.T) {
+	if os.Getenv("LSP_TRACE_CORRECTEDDUPLICATE_ENABLE") != "PARENT_RELEASED_PHASE21" {
+		t.Skip("TRACE_CORRECTEDDUPLICATE_OFF")
+	}
+	if !traceCorrectedDuplicateCampaign(traceCorrectedDuplicateReadSource, func() {
+		traceCorrectedDuplicateRunReleased(t)
+	}) {
+		t.Fatal("TRACE_CORRECTEDDUPLICATE_CURRENT_SOURCES_REFUSED")
+	}
+}`
+	if got.String() != want {
+		t.Fatal("ASSERT_PHASE21_CONTROLLER_GATE FAIL unguarded controller wiring")
+	}
+	t.Log("ASSERT_PHASE21_CONTROLLER_GATE PASS")
+}
+
+func TestTraceCorrectedDuplicateSourceGuard(t *testing.T) {
+	for _, kind := range []string{"matching", "changed-first", "changed-last", "missing", "read-error", "wrong-source", "oversize"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Log("PROCEDURE ASSERT_PHASE21_SOURCE_GUARD: independently pinned bytes gate all release/slot/trace/native effects")
+			reads := 0
+			read := func(path string, limit int64) ([]byte, error) {
+				reads++
+				if limit != 2<<20 || (path != "internal/fixture/a.go" && path != "internal/fixture/b.go") {
+					t.Fatal("ASSERT_PHASE21_SOURCE_GUARD unbounded read", path, limit)
+				}
+				raw := []byte("abc")
+				if path == "internal/fixture/b.go" {
+					raw = []byte("hello")
+				}
+				switch kind {
+				case "changed-first":
+					if path == "internal/fixture/a.go" {
+						raw[0] = 'x'
+					}
+				case "changed-last":
+					if path == "internal/fixture/b.go" {
+						raw[0] = 'x'
+					}
+				case "missing":
+					return nil, os.ErrNotExist
+				case "read-error":
+					return raw, io.ErrUnexpectedEOF
+				case "wrong-source":
+					if path == "internal/fixture/a.go" {
+						return []byte("hello"), nil
+					}
+				case "oversize":
+					return make([]byte, limit+1), nil
+				}
+				return raw, nil
+			}
+			var release, slot, traceFile, traceStart, native int
+			ok := traceCorrectedDuplicateWithSources(traceCorrectedDuplicateFixturePins(), read, func() {
+				release++
+				slot++
+				traceFile++
+				traceStart++
+				native++
+			})
+			want := 0
+			if kind == "matching" {
+				want = 1
+			}
+			if ok != (want == 1) || release != want || slot != want || traceFile != want || traceStart != want || native != want || reads == 0 || reads > 2 {
+				t.Fatalf("ASSERT_PHASE21_SOURCE_GUARD FAIL ok=%v effects=%v reads=%d", ok, []int{release, slot, traceFile, traceStart, native}, reads)
+			}
+			if (kind == "matching" || kind == "changed-last") && reads != 2 {
+				t.Fatal("ASSERT_PHASE21_SOURCE_GUARD FAIL incomplete frame")
+			}
+			t.Log("ASSERT_PHASE21_SOURCE_GUARD PASS")
+		})
+	}
+}
+
+func TestTraceCorrectedDuplicateSourceGuardFrameBounds(t *testing.T) {
+	for _, kind := range []string{"empty", "too-many", "absolute", "traversal", "hidden", "backslash", "bad-hash", "nil-reader", "nil-continuation"} {
+		t.Run(kind, func(t *testing.T) {
+			want := traceCorrectedDuplicateFixturePins()
+			hash := want["internal/fixture/a.go"]
+			switch kind {
+			case "empty":
+				want = nil
+			case "too-many":
+				for i := 0; i < 17; i++ {
+					want[fmt.Sprintf("internal/fixture/%d.go", i)] = hash
+				}
+			case "absolute":
+				want["/internal/fixture/a.go"] = hash
+			case "traversal":
+				want["internal/../fixture/a.go"] = hash
+			case "hidden":
+				want["internal/.private/a.go"] = hash
+			case "backslash":
+				want["internal/fixture\\a.go"] = hash
+			case "bad-hash":
+				want["internal/fixture/a.go"] = "not-a-digest"
+			}
+			reads, effects := 0, 0
+			read := traceCorrectedDuplicateSourceReader(func(string, int64) ([]byte, error) { reads++; return []byte("abc"), nil })
+			next := func() { effects++ }
+			if kind == "nil-reader" {
+				read = nil
+			}
+			if kind == "nil-continuation" {
+				next = nil
+			}
+			if traceCorrectedDuplicateWithSources(want, read, next) || reads != 0 || effects != 0 {
+				t.Fatal("ASSERT_PHASE21_SOURCE_BOUNDS FAIL", reads, effects)
+			}
+			t.Log("ASSERT_PHASE21_SOURCE_BOUNDS PASS")
+		})
+	}
+}
+
+func TestTraceCorrectedDuplicateCampaignSourceRefusal(t *testing.T) {
+	// No campaign environment or native controller entry: this is the very same
+	// frozen-frame continuation boundary used by the opt-in controller.
+	for _, kind := range []string{"missing", "read-error", "changed-bytes", "wrong-source"} {
+		t.Run(kind, func(t *testing.T) {
+			reads := 0
+			read := func(path string, limit int64) ([]byte, error) {
+				reads++
+				if _, ok := traceCorrectedDuplicateSourcePins()[path]; !ok || limit != 2<<20 {
+					t.Fatal("unexpected source", path, limit)
+				}
+				switch kind {
+				case "missing":
+					return nil, os.ErrNotExist
+				case "read-error":
+					return []byte("abc"), io.ErrUnexpectedEOF
+				case "changed-bytes":
+					return []byte("changed campaign source"), nil
+				default:
+					return []byte("hello"), nil
+				}
+			}
+			var release, slot, traceFile, traceStart, native int
+			ok := traceCorrectedDuplicateCampaign(read, func() { release++; slot++; traceFile++; traceStart++; native++ })
+			if ok || reads != 1 || release != 0 || slot != 0 || traceFile != 0 || traceStart != 0 || native != 0 {
+				t.Fatal("ASSERT_PHASE21_CAMPAIGN_REFUSAL FAIL", ok, reads, release, slot, traceFile, traceStart, native)
+			}
+			t.Log("ASSERT_PHASE21_CAMPAIGN_REFUSAL PASS zero release/slot/trace/native effects")
+		})
+	}
 }
