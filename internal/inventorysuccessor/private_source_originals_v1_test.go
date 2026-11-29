@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1305,7 +1306,9 @@ func testSuppliedOp(t *testing.T, binary string) {
 			return time.Now().Add(time.Duration(timingShift.Load()))
 		})
 	}
-	publisherCtx, publisherCancel := context.WithCancel(ctx)
+	publisherParent := ctx // retain the original publisher deadline even if ctx narrows later
+	publisherCtx, publisherStop := context.WithCancel(publisherParent)
+	publisherCancel := sync.OnceFunc(publisherStop)
 	defer publisherCancel()
 	done := make(chan error, 1)
 	connectedEntry := make(chan struct{})
@@ -1644,8 +1647,12 @@ assert os.path.exists(c['Base']+'/operator-finished.json')
 			runErr = json.Unmarshal(stdout.Bytes(), &out)
 		}
 	}
-	publisherCancel()
-	publisherErr := <-done // always drain before Fatal
+	publisherErr, publisherJoined := finishSuppliedPublisher(publisherParent, runErr, publisherCancel, func(parent context.Context) (error, bool) {
+		return awaitSuppliedPublisher(parent, done)
+	})
+	if !publisherJoined {
+		t.Fatal("ASSERT_PUBLISHER_JOIN_INCOMPLETE", publisherErr)
+	}
 	if timingCase != "" {
 		disposition, debit := inv.ControlledRPrepDebitForTest(t, owner)
 		if pre := beforeHOST.Load(); pre != nil {
