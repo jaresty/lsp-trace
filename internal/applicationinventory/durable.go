@@ -41,6 +41,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	Linux                                                *is.InventoryLinuxStateV1      `json:",omitempty"`
 	SemanticPolicy                                       *cat.InventorySemanticPolicyV1 `json:",omitempty"`
 	TaskIssuedNS                                         int64                          `json:",omitempty"`
 	Schema, RunID, TaskID, PreviousTaskID, Phase, Status string

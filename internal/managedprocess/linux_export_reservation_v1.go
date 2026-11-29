@@ -250,6 +250,15 @@ func (p *Process) ReserveReapExportV1(generation uint64) (ReapExportGrantV1, err
 	if !p.LinuxExportReservationV1() || p.privateWindow == nil {
 		return ReapExportGrantV1{}, errLinuxExportV1
 	}
+	if b := p.privateWindow; b.manager != nil && b.manager.ordinaryLinux {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if generation != b.exports.generation || b.exports.process != p || b.profile != b.manager.PrivateProviderWindowProfile() || b.ordinaryCleanup.cell == nil || b.ordinaryCleanupTaken {
+			return ReapExportGrantV1{}, errLinuxExportV1
+		}
+		b.ordinaryCleanupTaken = true
+		return b.ordinaryCleanup, nil
+	}
 	binding := p.linuxExportBindingV1(linuxExportCoordinatedV1, generation)
 	g, err := p.privateWindow.reserveLinuxExportV1(binding, time.Time{})
 	if err != nil || !g.consume(binding, linuxExportCoordinationV1) {

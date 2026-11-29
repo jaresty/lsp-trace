@@ -1,4 +1,4 @@
-//go:build darwin && lsp_trace_retained_native
+//go:build (darwin || linux) && lsp_trace_retained_native
 
 package main
 
@@ -10,15 +10,20 @@ import (
 	"context"
 	"encoding/json"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
+	if runtime.GOOS == "linux" && (runtime.GOARCH != "amd64" || !filepath.IsAbs(os.Getenv("LSP_TRACE_RETAINED_GOPLS"))) {
+		t.Fatal("hosted Linux/amd64 pinned gopls prerequisite required")
+	}
 	workspace, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
@@ -50,9 +55,9 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	store := ai.DurableStore{Root: root, Directory: view.Store}
 	ctx := context.Background()
 	var originalDeadline time.Time
-	construction := func(batch ai.InventoryNativeBatchV1, end time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
+	construction := func(batch ai.InventoryNativeBatchV1, end time.Time, account *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 		originalDeadline = end
-		return censusProductionInventoryConstruction(batch, end)
+		return censusProductionInventoryConstruction(batch, end, account)
 	}
 	for i := 0; i < 2; i++ {
 		status, e := store.JobStatus(ctx, view.RunID)
@@ -76,7 +81,9 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 	store = ai.DurableStore{}
-	time.Sleep(time.Until(originalDeadline) + time.Millisecond)
+	expired, cancelExpiry := context.WithDeadline(ctx, originalDeadline)
+	<-expired.Done()
+	cancelExpiry()
 	root, e = publication.OpenRoot(view.Store)
 	if e != nil {
 		t.Fatal(e)
@@ -112,6 +119,9 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			}
 			counts[f.Family]++
 			if f.Family == "INCOMING" || f.Family == "OUTGOING" {
+				if !f.Proof.Valid() || !f.Composite.Valid() || f.ConversionUnavailable {
+					t.Fatal("native proof/composite missing", f.Family)
+				}
 				var original sessionruntime.PrivateDirectionalEvidenceViewV2
 				if json.Unmarshal(raw, &original) != nil || len(original.Requests) != 3 || original.Session.Generation != f.Generation || original.Request.URI != f.URI {
 					t.Fatal("native original identity absent")

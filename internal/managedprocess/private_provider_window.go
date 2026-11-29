@@ -23,6 +23,7 @@ const PrivateProviderCensusReadLimit = 4096
 type PrivateProviderWindowProfile struct {
 	owner                                           *Manager
 	Available, LocalDarwin                          bool
+	OrdinaryLinux                                   bool
 	LinuxOwnedGroupCandidate                        bool // comparable quote only; not admission
 	StderrRetention                                 int
 	StderrReadLimit, StderrScratch, CensusReadLimit int
@@ -33,7 +34,7 @@ func (m *Manager) PrivateProviderWindowProfile() PrivateProviderWindowProfile {
 	if m == nil {
 		return PrivateProviderWindowProfile{}
 	}
-	return PrivateProviderWindowProfile{owner: m, Available: m.available, LocalDarwin: m.localDarwin, LinuxOwnedGroupCandidate: m.linuxCandidate, StderrRetention: m.options.StderrLimit, StderrReadLimit: PrivateProviderStderrReadLimit, StderrScratch: PrivateProviderStderrScratch, CensusReadLimit: PrivateProviderCensusReadLimit, GracePeriod: m.options.GracePeriod}
+	return PrivateProviderWindowProfile{owner: m, Available: m.available, LocalDarwin: m.localDarwin, OrdinaryLinux: m.ordinaryLinux, LinuxOwnedGroupCandidate: m.linuxCandidate, StderrRetention: m.options.StderrLimit, StderrReadLimit: PrivateProviderStderrReadLimit, StderrScratch: PrivateProviderStderrScratch, CensusReadLimit: PrivateProviderCensusReadLimit, GracePeriod: m.options.GracePeriod}
 }
 
 type privateProviderWindowKey struct{}
@@ -48,7 +49,10 @@ type privateProviderWindow struct {
 	linuxCensus *linuxCensusEngine
 	// Closed V1 export coordinates share this owner's mutex and lifetime.
 	// They are not a replacement or reinterpretation of census/resource costs.
-	exports linuxExportAllowanceV1
+	exports              linuxExportAllowanceV1
+	ordinaryQuote        OrdinaryLinuxQuoteV1
+	ordinaryCleanup      ReapExportGrantV1
+	ordinaryCleanupTaken bool
 }
 
 // PrivateProviderWindowContext binds the actual backend before command creation.

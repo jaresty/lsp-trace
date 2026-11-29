@@ -43,9 +43,9 @@ func retainedBatchFunding(h durableInventoryHead, c OwnedInventoryConfig) (Inven
 	if e := budget.requireFunding(); e != nil {
 		return budget, v, e
 	}
-	var spent [14]uint64
-	if h.Acquisition != nil {
-		spent = h.Acquisition.Charged
+	spent, valid := retainedLinuxSpent(h)
+	if !valid {
+		return budget, v, ErrDurableInventory
 	}
 	for i, n := range v {
 		b, ok := quoteInventoryOperation("acquire-retain", fmt.Sprintf("NATIVE_VECTOR_%02d", i), spent[i], c.AcquisitionLimits.Vector[i], n)

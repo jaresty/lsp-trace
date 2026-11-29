@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
 )
@@ -62,6 +63,7 @@ type PrivateDiscoveryOwnerV2 struct {
 	uncertain bool
 }
 type PrivateDiscoveryBindingV2 struct {
+	OrdinaryLinuxPolicy                                                                                  managedprocess.OrdinaryLinuxQuoteV1 `json:",omitzero"`
 	Revision, PlanIdentity, DenominatorDigest, MemberDigest, Workspace, RuntimeFingerprint, PolicyDigest string
 	Ordinal                                                                                              int
 	Deadline                                                                                             time.Time
@@ -123,6 +125,12 @@ func PrivateDiscoveryPolicyDigestV2(raw []byte) string {
 	return hashLabelV2(string(raw))
 }
 func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryConstruction) (members, runtime string) {
+	if c.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		q, ok := OrdinaryLinuxConstructionQuoteV1(c, c.OrdinaryLinuxPolicy.Request.ExportAttempts, c.OrdinaryLinuxPolicy.Request.Input.StderrRetention)
+		if !ok || q != c.OrdinaryLinuxPolicy || c.Start.Process.Env == nil {
+			return "", ""
+		}
+	}
 	if len(c.Members) == 0 || len(c.Members) > 16 || c.Start.SeedBinding != nil || !reflect.ValueOf(c.Start.ProviderIdentity).IsZero() || len(c.Start.RelationProviders) > 16 || len(c.Start.LanguageID) > 64 || len(c.Start.BootstrapAlias) > 4096 || len(c.Start.Profile.Workspace().String()) > 4096 || len(c.Start.Process.Path) > 4096 || len(c.Start.Process.Dir) > 4096 || len(c.Start.Process.Args) > 128 || len(c.Start.Process.Env) > 256 {
 		return "", ""
 	}
@@ -175,14 +183,72 @@ func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryCon
 		Process                                any
 		Providers                              []string
 		StartDeadline                          time.Time
+		OrdinaryLinuxPolicy                    managedprocess.OrdinaryLinuxQuoteV1  `json:",omitzero"`
 		CaptureOwnedMethods                    bool                                 `json:",omitempty"`
 		CaptureCallDirections                  sessionruntime.PrivateCallDirections `json:",omitempty"`
-	}{c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.CaptureOwnedMethods, c.CaptureCallDirections})
+	}{c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.OrdinaryLinuxPolicy, c.CaptureOwnedMethods, c.CaptureCallDirections})
 	if e != nil || len(r) > 4<<20 {
 		return "", ""
 	}
 	return hashLabelV2(string(m)), hashLabelV2(string(r))
 }
+
+// OrdinaryLinuxConstructionQuoteV1 derives input dimensions from the actual
+// bounded construction, never from caller-asserted byte totals. Callers must fund
+// preparation before entering this scan. It performs no serialization, environment
+// acquisition, factory call, or admission. The identity consumers are exactly
+// OpenInventoryFundedDiscoveryV1 and operation.Execute. Preparation prepays the
+// earlier freeze/claim identities separately, before their first serialization.
+func OrdinaryLinuxConstructionQuoteV1(c sessionruntime.PrivateDiscoveryConstruction, attempts, stderr uint64) (managedprocess.OrdinaryLinuxQuoteV1, bool) {
+	bad := func() (managedprocess.OrdinaryLinuxQuoteV1, bool) {
+		return managedprocess.OrdinaryLinuxQuoteV1{}, false
+	}
+	if len(c.Members) == 0 || len(c.Members) > 16 || c.Start.Process.Env == nil || len(c.Start.Process.Args) > 128 || len(c.Start.Process.Env) > 256 || len(c.Start.RelationProviders) > 16 {
+		return bad()
+	}
+	input, escaped := uint64(0), uint64(4096)
+	take := func(s string, limit int) bool {
+		if len(s) > limit {
+			return false
+		}
+		n := uint64(len(s))
+		cost := 6*n + 32
+		if cost > 4<<20-escaped {
+			return false
+		}
+		escaped += cost
+		input += n
+		return true
+	}
+	for _, m := range c.Members {
+		if !take(m.Path, 4096) || !take(m.URI, 4096) || !take(m.LanguageID, 64) {
+			return bad()
+		}
+	}
+	if !take(c.Start.Profile.Workspace().String(), 4096) || !take(c.Start.Profile.SessionKey().String(), 256) || !take(c.Start.LanguageID, 64) || !take(c.Start.BootstrapAlias, 4096) || !take(c.Start.Process.Path, 4096) || !take(c.Start.Process.Dir, 4096) {
+		return bad()
+	}
+	for _, s := range c.Start.Process.Args {
+		if !take(s, 4096) {
+			return bad()
+		}
+	}
+	for _, s := range c.Start.Process.Env {
+		if !take(s, 8192) {
+			return bad()
+		}
+	}
+	for _, s := range c.Start.RelationProviders {
+		if !take(s, 256) {
+			return bad()
+		}
+	}
+	return managedprocess.QuoteOrdinaryLinuxV1(managedprocess.OrdinaryLinuxPolicyRequestV1{
+		Version: managedprocess.OrdinaryLinuxPolicyV1, Backend: managedprocess.OrdinaryLinuxBackendV1, Target: managedprocess.OrdinaryLinuxQualifiedTargetV1, ExportAttempts: attempts,
+		Input: managedprocess.OrdinaryLinuxInputV1{MemberEntries: uint64(len(c.Members)), ProviderEntries: uint64(len(c.Start.RelationProviders)), ArgumentEntries: uint64(len(c.Start.Process.Args)), EnvironmentEntries: uint64(len(c.Start.Process.Env)), InputBytes: input, SerializedBytes: escaped, IdentityPasses: 2, StderrRetention: stderr},
+	})
+}
+
 func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (countersV2, error) {
 	if b.Revision != "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73" || !hashV2(b.PlanIdentity) || !hashV2(b.DenominatorDigest) || !hashV2(b.MemberDigest) || !hashV2(b.RuntimeFingerprint) || !hashV2(b.PolicyDigest) || len(b.Workspace) == 0 || len(b.Workspace) > 4096 || b.Ordinal < 0 || !b.Limits.Valid() || !now.Before(b.Deadline) || b.Deadline.Sub(now) > 15*time.Second {
 		return countersV2{}, ErrPrivateDiscoveryOperationV2
@@ -194,7 +260,16 @@ func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (count
 	const verification = 2 * (64 << 20)
 	const metadata = 32 << 20
 	data := l.SourceBytes + l.RequestBytes + l.ResponseBytes + l.RetainedBytes + metadata
-	return countersV2{LogicalBytes: 32 * data, ReadHashBytes: verification + 32*data, WriteBytes: 8*metadata + 2*(recordLimitV2+2*headLimitV2), Records: 8192 + 65536, ParserBytes: verification + 32*data, ProviderRequests: l.Requests, ProviderMessages: l.Messages, Work: 32768 + 32*data + l.Work, ActiveNS: uint64(b.Deadline.Sub(now)), Calls: 32768 + 65536 + l.Requests + l.Messages, RequestBytes: l.RequestBytes, ResponseBytes: l.ResponseBytes, WireBytes: l.WireBytes, OutputBytes: l.RetainedBytes + metadata}, nil
+	charge := countersV2{LogicalBytes: 32 * data, ReadHashBytes: verification + 32*data, WriteBytes: 8*metadata + 2*(recordLimitV2+2*headLimitV2), Records: 8192 + 65536, ParserBytes: verification + 32*data, ProviderRequests: l.Requests, ProviderMessages: l.Messages, Work: 32768 + 32*data + l.Work, ActiveNS: uint64(b.Deadline.Sub(now)), Calls: 32768 + 65536 + l.Requests + l.Messages, RequestBytes: l.RequestBytes, ResponseBytes: l.ResponseBytes, WireBytes: l.WireBytes, OutputBytes: l.RetainedBytes + metadata}
+	if b.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		v, ok := InventoryLinuxBackendVectorV1(b.OrdinaryLinuxPolicy)
+		if !ok {
+			return countersV2{}, ErrPrivateDiscoveryOperationV2
+		}
+		// Actual one-shot kernel reservation, not merely a larger child ceiling.
+		return addCountersV2(charge, countersFromV2(v))
+	}
+	return charge, nil
 }
 func (o *PrivateDiscoveryOwnerV2) ReservePartition(ctx context.Context, b PrivateDiscoveryBindingV2, attempt string) (PrivateDiscoveryOperationV2, error) {
 	if o == nil || ctx == nil || !hashV2(attempt) {
@@ -252,7 +327,7 @@ func (op PrivateDiscoveryOperationV2) Execute(ctx context.Context, c sessionrunt
 	c.Start.RelationProviders = slices.Clone(c.Start.RelationProviders)
 	members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
 	b := s.binding
-	if members != b.MemberDigest || runtime != b.RuntimeFingerprint || c.Start.Profile.Workspace().String() != b.Workspace || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits {
+	if c.OrdinaryLinuxPolicy != b.OrdinaryLinuxPolicy || members != b.MemberDigest || runtime != b.RuntimeFingerprint || c.Start.Profile.Workspace().String() != b.Workspace || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits {
 		s.mu.Lock()
 		s.executed = true
 		s.executionErr = ErrPrivateDiscoveryOperationV2

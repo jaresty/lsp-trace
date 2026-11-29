@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package main
 
@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -34,7 +35,7 @@ import (
 // reservations are independent of execution authority. All effects and exact
 // transitions belong to the existing inventory owner. The constructor callback
 // is process-local dependency injection, never a caller DTO or exported handle.
-type censusInventoryConstruction func(ai.InventoryNativeBatchV1, time.Time) (sessionruntime.PrivateDiscoveryConstruction, error)
+type censusInventoryConstruction func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error)
 type censusOwnerView struct {
 	StoragePolicy                                                string
 	Storage                                                      *publication.StorageStatus `json:",omitempty"`
@@ -68,7 +69,7 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	if e != nil {
 		return censusOwnerView{}, e
 	}
-	if st.Schema == "lsp-trace.inventory-retained-status.v1" {
+	if st.Schema == "lsp-trace.inventory-retained-status.v1" || st.Schema == "lsp-trace.inventory-retained-linux-status.v1" {
 		v.Capability = "RETAINED_ACQUISITION_CONTINUATION_UNAVAILABLE"
 		if st.InspectionBudget != nil && st.InspectionBudget.Shortfall == 0 {
 			v.Operations["inspect-retained"] = censusOwnerArgv(s.Directory, "inspect-retained", run, st.Head)
@@ -120,6 +121,9 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 }
 func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	fail := func(e error) int { return writeCensusFailure(diagnostic, censusStageConfig, true, e) }
+	if runtime.GOOS == "linux" && !managedprocess.OrdinaryLinuxSupportedV1() {
+		return fail(errCensusCallerHostUnavailable)
+	}
 	if o.StorageBytes < 128<<10 || o.StorageBytes > 1<<50 {
 		return fail(publication.ErrStorageIntegrity)
 	}
@@ -180,7 +184,11 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 				limits.Vector[i] = n * o.AcquisitionBatches
 			}
 		}
-		config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
+		if runtime.GOOS == "linux" {
+			config, e = ai.RetainedLinuxAcquisitionConfig(enumeration, logical, limits, censusOrdinaryLinuxPolicyV1())
+		} else {
+			config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
+		}
 		if e != nil {
 			return fail(e)
 		}
@@ -331,7 +339,17 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 		}
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	c, e := construct(batch, deadline)
+	status, e := s.JobStatus(ctx, run)
+	if e != nil {
+		return e
+	}
+	if status.Schema == "lsp-trace.inventory-retained-linux-status.v1" {
+		return censusAcquireOrdinaryLinuxV1(ctx, s, run, expected, batch, deadline, construct)
+	}
+	if runtime.GOOS == "linux" {
+		return ai.ErrDurableInventory
+	} // no legacy Linux grant reinterpretation
+	c, e := construct(batch, deadline, nil)
 	if e != nil {
 		return e
 	}
@@ -419,8 +437,17 @@ func censusInventorySelectedPolicy(run, denominator string) (is.PrivateSelectedC
 	}
 	return is.PrivateSelectedConfigurationV2{RunID: run, SeedNamespace: "inventory-selected-v1", Lineage: "ordinary-census-owned", Mode: "R", Seed: 7, Attempts: [3]string{cat.NativeDigestV3([]byte(run + "/M")), cat.NativeDigestV3([]byte(run + "/P")), cat.NativeDigestV3([]byte(run + "/S"))}, Contract: contract, ContractInput: input, SourceLimits: tp.PrivateSourceLimits{MaxDocumentBytes: 1 << 20, MaxTotalBytes: 8 << 20, MaxObjects: 1000, MaxWork: 10000}, ExpectedSourceAuthorization: denominator}, nil
 }
-func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, deadline time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
-	profile, e := loadRequestedProfile(batch.Workspace, profileFlags{Name: "gopls"})
+func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, deadline time.Time, preparation *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
+	var profile resolvedProfile
+	var snapshot []string
+	var e error
+	if preparation != nil {
+		profile, snapshot, e = loadOrdinaryProfileV1(batch.Workspace, preparation, os.Environ)
+	} else if runtime.GOOS == "linux" {
+		return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
+	} else {
+		profile, e = loadRequestedProfile(batch.Workspace, profileFlags{Name: "gopls"})
+	}
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
 	}
@@ -428,13 +455,20 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	if command == "" {
 		command = "gopls"
 	}
-	command, e = exec.LookPath(command)
+	if preparation != nil {
+		command, e = ordinaryLookPathV1(command, snapshot)
+	} else {
+		command, e = exec.LookPath(command)
+	}
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
 	}
 	command, e = filepath.Abs(command)
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
+	}
+	if preparation != nil && len(command) > 4096 {
+		return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
 	}
 	selected, e := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "public-acquisition", Workspace: batch.Workspace, Profile: "gopls", EnvironmentReference: "cli"})
 	if e != nil {
@@ -444,5 +478,15 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	if batch.Retained {
 		directions = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
 	}
-	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: append(os.Environ(), profile.Environment...)}, Deadline: deadline}, NewStarter: productionCensusRunnerDependencies().newStarter}, nil
+	env := profile.Environment
+	starter := productionCensusRunnerDependencies().newStarter
+	if runtime.GOOS == "linux" {
+		starter = censusOrdinaryLinuxStarterV1
+		env = make([]string, 0, len(snapshot)+len(profile.Environment))
+		env = append(env, snapshot...)
+		env = append(env, profile.Environment...)
+	} else {
+		env = append(os.Environ(), profile.Environment...)
+	}
+	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: env}, Deadline: deadline}, NewStarter: starter}, nil
 }

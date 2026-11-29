@@ -33,7 +33,7 @@ const ownedCreateMinimum uint64 = 32*(ownedBootstrapMaxBytes+16384) + 32768
 // 32768 covers fixed IDs, descriptors and scalar bookkeeping. All multiplication
 // is range-checked before use; no future admission or semantic work is included.
 func ownedCreationReserve(c OwnedInventoryConfig) uint64 {
-	if c.Schema == retainedAcquisitionConfigVersion {
+	if c.Schema == retainedAcquisitionConfigVersion || c.Schema == is.InventoryLinuxConfigVersionV1 {
 		// Acquisition is separately charged per operation, not prepaid semantic work.
 		return enumerationFixed + scopejob.BatchBytes
 	}
@@ -78,7 +78,7 @@ func inventoryHeadLimit(h durableInventoryHead) int {
 	if is.InventoryConnectedHead(h.Schema) && h.Phase == "Sealing" {
 		return ownedBootstrapMaxBytes
 	}
-	if (h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && h.Phase == "Creating" {
+	if (h.Schema == is.InventoryLinuxHeadVersionV1 || h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && h.Phase == "Creating" {
 		return ownedBootstrapMaxBytes
 	}
 	return 16384
@@ -87,7 +87,7 @@ func ownedConfigReference(raw []byte) publication.StoredObject {
 	return publication.StoredObject{ID: cat.NativeDigestV3(raw)[7:], Bytes: len(raw)}
 }
 func ownedCreationValid(h durableInventoryHead) bool {
-	if (h.Schema != retainedAcquisitionHeadVersion && h.Schema != ownedHeadVersion && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || (h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.NativeProfile != nil) || (h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.SelectedProfile != nil) || h.Phase != "Creating" || h.Status != "CLAIMED" || h.Creation == nil || h.Creation.Model != ownedCreateModel || !validDurableID(h.RunID) || !ownedConfigValid(h.Creation.Config) || h.Issued <= 0 || h.Deadline <= h.Issued || h.Deadline-h.Issued > int64(h.Creation.Config.OperationWindow) {
+	if (h.Schema != is.InventoryLinuxHeadVersionV1 && h.Schema != retainedAcquisitionHeadVersion && h.Schema != ownedHeadVersion && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || (h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.NativeProfile != nil) || (h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.SelectedProfile != nil) || h.Phase != "Creating" || h.Status != "CLAIMED" || h.Creation == nil || h.Creation.Model != ownedCreateModel || !validDurableID(h.RunID) || !ownedConfigValid(h.Creation.Config) || h.Issued <= 0 || h.Deadline <= h.Issued || h.Deadline-h.Issued > int64(h.Creation.Config.OperationWindow) {
 		return false
 	}
 	raw, e := json.Marshal(h.Creation.Config)
@@ -171,6 +171,9 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	}
 	if c.Schema == retainedAcquisitionConfigVersion {
 		schema = retainedAcquisitionHeadVersion
+	}
+	if c.Schema == is.InventoryLinuxConfigVersionV1 {
+		schema = is.InventoryLinuxHeadVersionV1
 	}
 	h := durableInventoryHead{Schema: schema, RunID: run, TaskID: run, Phase: "Creating", Status: "CLAIMED", State: ownedConfigReference(raw), Issued: time.Now().UnixNano(), Deadline: deadline.UnixNano(), Used: quote, Work: quote * 32, Packets: 1, Limit: c.BudgetBytes, Creation: &ownedCreationIntent{Model: ownedCreateModel, Config: c}}
 	fail := func(err error) (InventoryJobStatus, error) {

@@ -116,6 +116,11 @@ func startOwnedLinux(m *Manager, ctx context.Context, spec Spec, dst io.Writer) 
 	if !b.bindLinuxExportProcessV1(p) {
 		return fail(errLinuxExportV1)
 	}
+	// Reserve and consume coordination BEFORE any pipe/start effect. The runtime
+	// can later take this exact grant even after the original lease expires.
+	if m.ordinaryLinux && !p.prepareOrdinaryCleanupV1() {
+		return fail(errLinuxExportV1)
+	}
 	for i := 0; i < 6; i += 2 {
 		r, w, e := os.Pipe()
 		if e != nil {

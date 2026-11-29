@@ -95,7 +95,7 @@ INDEPENDENT_POSTCHECK_CONDITION = (
     "!cancelled() && matrix.shard.id == 'darwin-1'"
     " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
     " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
-PREREQUISITE_IDS = {'Run shard once and summarize': 'shard_run',
+PREREQUISITE_IDS = {'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
                     'Validate Linux supervision normal witness': 'linux_normal',
                     'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
@@ -111,32 +111,62 @@ argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_
 runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
 invocation.update(runner['capture'](argv, base, 'current-inventory', runner['launch']))
 runner['save'](base / 'manifest.json', invocation)
-result = runner['SUMMARY'].summarize_postcheck(invocation, base)
+result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
 runner['save'](base / 'go-test-summary.json', result)
 print('Current inventory postcheck:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
+PY"""
+RETAINED_NATIVE_CONDITION = INDEPENDENT_POSTCHECK_CONDITION.replace("matrix.shard.id == 'darwin-1'", "(matrix.shard.id == 'darwin-1' || (matrix.shard.id == 'linux-4' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' && steps.linux_race.outcome == 'success'))")
+PINNED_GOPLS_INSTALL = r"""go install golang.org/x/tools/gopls@v0.23.0
+GOPLS_INSTALL_PATH="$(go env GOPATH)/bin/gopls" python3 - <<'PY'
+import os, runpy, tempfile
+from pathlib import Path
+runner = runpy.run_path('scripts/run-ci-shard.py')
+base = Path(tempfile.mkdtemp(prefix='go-test-gopls-identity-', dir=os.environ['RUNNER_TEMP']))
+receipt = runner['SUMMARY'].retain_gopls_identity(os.environ['GOPLS_INSTALL_PATH'], base, runner['capture'], runner['launch'])
+with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+    output.write('binary=' + receipt['path'] + '\nidentity=' + str(base) + '\n')
 PY"""
 RETAINED_NATIVE_POSTCHECK = """python3 - <<'PY'
 import os, runpy, tempfile
 from pathlib import Path
 runner = runpy.run_path('scripts/run-ci-shard.py')
 base = Path(tempfile.mkdtemp(prefix='go-test-retained-native-', dir=os.environ['RUNNER_TEMP']))
+identity_base = Path(os.environ['GOPLS_IDENTITY'])
+try:
+    identity = runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS'])
+except (OSError, ValueError, KeyError) as error:
+    print('gopls identity prerequisite refused:', error)
+    raise SystemExit(1)
+def checked_launch(argv, stdout, stderr):
+    if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
+        raise ValueError('gopls identity changed before launch')
+    return runner['launch'](argv, stdout, stderr)
 context = {'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
            'revision': os.environ['GITHUB_SHA'], 'job': os.environ['GITHUB_JOB'],
-           'platform': os.environ['PLATFORM'], 'shard': 'darwin-1', 'mode': 'retained-native',
-           'attempt': base.name, 'linux_ordinary': 'unavailable: Darwin-only fixture'}
+           'platform': os.environ['PLATFORM'], 'shard': os.environ['RETAINED_SHARD'], 'mode': 'retained-native',
+           'attempt': base.name, 'gopls_binary': os.environ['LSP_TRACE_RETAINED_GOPLS'],
+           'gopls_pin': identity['version'], 'backend': 'ordinary-linux-v1' if os.environ['PLATFORM'] == 'linux' else 'retained-darwin-v1'}
 invocation = {'id': 'retained-native', 'packages': ['lsp-trace/cmd/lsp-trace'],
               'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles'],
-              'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context}
+              'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context, 'gopls_identity': identity}
 # Two sequential 15s acquisition leases, then remaining last-lease wait;
 # 2m adds setup/reopen/inspection allowance, not a measured runtime claim.
 argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
         './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=2m']
 runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))
+invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))
 runner['save'](base / 'manifest.json', invocation)
-result = runner['SUMMARY'].summarize_postcheck(invocation, base)
+result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
+if invocation.get('capture_stability') != 'quarantined-mutable':
+    try:
+        if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
+            raise ValueError('gopls identity changed after capture')
+    except (OSError, ValueError, KeyError) as error:
+        result['status'] = 'failure'
+        result['errors'].append(str(error))
 result['context'] = context
+result['gopls_identity'] = identity
 runner['save'](base / 'go-test-summary.json', result)
 print('Retained native postcheck:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
@@ -179,7 +209,7 @@ argv = ['go', 'test', '-json', '-race', '-count=1', '-timeout=60s',
 runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
 invocation.update(runner['capture'](argv, base, invocation['id'], runner['launch']))
 runner['save'](base / 'manifest.json', invocation)
-result = summary.summarize_postcheck(invocation, base, summary.LINUX_REQUIRED_SUBCASES)
+result = summary.summarize_postcheck(invocation, base, summary.LINUX_REQUIRED_SUBCASES, expected_argv=argv)
 result['context'] = invocation['context']
 runner['save'](base / 'go-test-summary.json', result)
 print('Linux race witness:', result['status'], result['errors'])
@@ -210,8 +240,9 @@ POSTCHECKS = {
         INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
     'Check retained ordinary originals across files': (
-        INDEPENDENT_POSTCHECK_CONDITION, RETAINED_NATIVE_POSTCHECK,
-        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
+        RETAINED_NATIVE_CONDITION, RETAINED_NATIVE_POSTCHECK,
+        {'RETAINED_SHARD': '${{ matrix.shard.id }}', 'LSP_TRACE_RETAINED_GOPLS': '${{ steps.gopls.outputs.binary }}', 'GOPLS_IDENTITY': '${{ steps.gopls.outputs.identity }}',
+         'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 
 
@@ -319,8 +350,8 @@ def validate(data):
         if [entry.get("id") for entry in matrix] != expected_ids:
             fail(errors, f"{name}: shard matrix mismatch")
         marked = [entry for entry in matrix if entry.get("needs_gopls") is True]
-        if platform == "linux" and marked:
-            fail(errors, "test-linux: gopls must not be enabled")
+        if platform == "linux" and [entry.get("id") for entry in marked] != ["linux-4"]:
+            fail(errors, "test-linux: only linux-4 may own gopls")
         if platform == "darwin" and [entry.get("id") for entry in marked] != ["darwin-1"]:
             fail(errors, "test-darwin: only darwin-1 may own gopls")
         run_step = step_by_name(job, "Run shard once and summarize") or {}
@@ -341,7 +372,7 @@ def validate(data):
         if 'timeout-minutes' in job:
             fail(errors, f'{name}: job timeout policy must remain unchanged')
         install = step_by_name(job, "Install pinned gopls") or {}
-        if install.get("if") != "matrix.shard.needs_gopls" or install.get("run") != "go install golang.org/x/tools/gopls@v0.23.0":
+        if install.get("if") != "matrix.shard.needs_gopls" or install.get("run", "").strip() != PINNED_GOPLS_INSTALL:
             fail(errors, f"{name}: gopls step mismatch")
     elixir = jobs.get("elixir-companion", {})
     if elixir.get("runs-on") != "ubuntu-22.04":

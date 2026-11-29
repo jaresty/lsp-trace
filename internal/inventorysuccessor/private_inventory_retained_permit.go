@@ -42,6 +42,7 @@ type retainedProgressV1 struct {
 	Inspection                             *InventoryRetainedInspectionClaimV1 `json:",omitempty"`
 }
 type retainedConfigV1 struct {
+	LinuxPolicy                   *InventoryLinuxConfigV1 `json:",omitempty"`
 	Schema, Scope, ResourcePolicy string
 	BudgetBytes                   uint64
 	Enumeration                   *scopejob.Config
@@ -86,13 +87,13 @@ func VerifyRetainedEnumerationMemberV1(ctx context.Context, root *publication.Ro
 func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, run string, rawHead []byte) ([]retainedEnumeratedMemberV1, error) {
 	bad := func() ([]retainedEnumeratedMemberV1, error) { return nil, ErrPrivateDiscoveryOperationV2 }
 	h, fields, e := inventoryParentDecodeV1(rawHead)
-	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != run {
+	if e != nil || (h.Schema != InventoryRetainedHeadVersionV1 && h.Schema != InventoryLinuxHeadVersionV1) || h.RunID != run {
 		return bad()
 	}
 	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, 65536)
 	var c retainedConfigV1
 	var en retainedEnumerationV1
-	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || c.Schema != InventoryRetainedConfigVersionV1 || c.Enumeration == nil || c.Scope != c.Enumeration.Workspace || c.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || !en.Closed || en.Config != h.State || en.Claims != en.Batches || en.Batches < 1 || en.Batches > 2 || en.Reason != "" {
+	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || c.Enumeration == nil || c.Scope != c.Enumeration.Workspace || c.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || !en.Closed || en.Config != h.State || en.Claims != en.Batches || en.Batches < 1 || en.Batches > 2 || en.Reason != "" {
 		return bad()
 	}
 	canonical, e := scopejob.Canonical(*c.Enumeration)
@@ -264,6 +265,28 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 // validation. Relative history charges cannot establish the creation/enumeration
 // baseline. No IO, authority creation, new currency, or additional allowance.
 func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1, en retainedEnumerationV1, c retainedConfigV1, configBytes int) bool {
+	if p.Schema == InventoryLinuxHeadVersionV1 {
+		if !linuxAggregateFitsV1(p, a, c) {
+			return false
+		}
+		if p.Linux == nil {
+			if a.Batches != 0 {
+				return false
+			}
+		} else if p.Linux.Preparations != a.Batches || p.Linux.Preparation.Stage != "NATIVE" {
+			return false
+		}
+		extra, packets, _, ok := InventoryLinuxTotalsV1(p.Linux)
+		if !ok || extra > p.Used || packets > p.Packets {
+			return false
+		}
+		p.Used -= extra
+		p.Work = 32 * p.Used
+		p.Packets -= packets
+		p.Schema = InventoryRetainedHeadVersionV1
+		p.Linux = nil
+		c = linuxLegacyConfigV1(c)
+	}
 	if c.AcquisitionLimits == nil || c.Schema != InventoryRetainedConfigVersionV1 || c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || p.Limit != c.BudgetBytes || p.Used > p.Limit || p.Work != p.Used*32 || p.Packets == 0 || p.Packets > 1<<20 || !p.State.Valid() || configBytes != p.State.Bytes || configBytes > 65536 || en.Config != p.State || !en.Closed || en.Claims < 1 || en.Claims > 2 || en.Batches != en.Claims || en.Reason != "" {
 		return false
 	}

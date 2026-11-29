@@ -36,6 +36,9 @@ func (l PrivateDiscoveryLimits) Valid() bool {
 }
 
 type PrivateDiscoveryConstruction struct {
+	// OrdinaryLinuxPolicy is a new, explicit logical policy binding. Zero retains
+	// legacy semantics; nonzero must be matched by a successor committed permit.
+	OrdinaryLinuxPolicy managedprocess.OrdinaryLinuxQuoteV1
 	// Bound into the execution fingerprint; retention spends the existing pools.
 	CaptureOwnedMethods   bool
 	CaptureCallDirections PrivateCallDirections
@@ -82,6 +85,7 @@ type privateDiscoveryWindow struct {
 	backendOwner      *managedprocess.Manager
 	backendProfile    managedprocess.PrivateProviderWindowProfile
 	backendPaid       bool
+	ordinaryLinux     managedprocess.OrdinaryLinuxQuoteV1
 	responseFacts     *PrivateDiscoveryResponseFacts
 	capture           *privateDiscoveryCapture
 	// Preparation uncertainty exists independently of a capture owner, the
@@ -100,6 +104,32 @@ func (w *privateDiscoveryWindow) prepayBackend() bool {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryBackend})
 		return false
 	}
+	if w.ordinaryLinux != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		q, ok := managedprocess.QuoteOrdinaryLinuxV1(w.ordinaryLinux.Request)
+		if !ok || q != w.ordinaryLinux {
+			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryBackend})
+			return false
+		}
+		// Admission checks the exact policy and managed backend before effects.
+		// Byte read and retention-append passes use the base discovery pool; fixed storage,
+		// named operation sites, copies and census use their distinct policy pools.
+		// No legacy 65536 work slack or Darwin census allowance is recycled here.
+		raw := uint64(managedprocess.PrivateProviderStderrReadLimit) + q.CensusResponse
+		retained := q.Request.Input.StderrRetention + managedprocess.PrivateProviderStderrScratch + q.CensusRetained
+		work := 32 * (uint64(managedprocess.PrivateProviderStderrReadLimit) + q.Request.Input.StderrRetention)
+		for _, n := range []uint64{q.Work, q.CensusWork} {
+			if n > ^uint64(0)-work {
+				w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryBackend})
+				return false
+			}
+			work += n
+		}
+		if !w.reserveLocked(PrivateDiscoveryBackend, privateDiscoveryCharge{&w.remaining.ResponseBytes, raw}, privateDiscoveryCharge{&w.remaining.WireBytes, raw}, privateDiscoveryCharge{&w.remaining.RetainedBytes, retained}, privateDiscoveryCharge{&w.remaining.Work, work}) {
+			return false
+		}
+		w.backendPaid = true
+		return true
+	}
 	raw := uint64(managedprocess.PrivateProviderStderrReadLimit + managedprocess.PrivateProviderCensusReadLimit)
 	retained := uint64(managedprocess.PrivateProviderStderrReadLimit + managedprocess.PrivateProviderStderrScratch + 16384)
 	work := 32*(raw+retained) + 65536
@@ -108,6 +138,26 @@ func (w *privateDiscoveryWindow) prepayBackend() bool {
 	}
 	w.backendPaid = true
 	return true
+}
+
+// Adds only the already-parent-funded backend vector. This is arithmetic, not
+// backend admission; the public runner's explicit nonzero-policy refusal stays.
+func ordinaryLinuxBackendPoolsV1(base PrivateDiscoveryLimits, q managedprocess.OrdinaryLinuxQuoteV1) (PrivateDiscoveryLimits, bool) {
+	expected, ok := managedprocess.QuoteOrdinaryLinuxV1(q.Request)
+	if !ok || expected != q {
+		return base, false
+	}
+	add := func(dst *uint64, n uint64) bool {
+		if n > ^uint64(0)-*dst {
+			return false
+		}
+		*dst += n
+		return true
+	}
+	if !add(&base.ResponseBytes, q.CensusResponse) || !add(&base.WireBytes, q.CensusWire) || !add(&base.RetainedBytes, q.CensusRetained) || !add(&base.Work, q.Work) || !add(&base.Work, q.CensusWork) {
+		return PrivateDiscoveryLimits{}, false
+	}
+	return base, true
 }
 
 // bindManaged is reached from the actual concrete ManagedStarter before its
@@ -122,7 +172,9 @@ func (w *privateDiscoveryWindow) bindManaged(ctx context.Context, m *managedproc
 		return nil, ErrPrivateDiscovery
 	}
 	p := m.PrivateProviderWindowProfile()
-	if !p.Available || !p.LocalDarwin || p.StderrReadLimit != managedprocess.PrivateProviderStderrReadLimit || p.StderrScratch != managedprocess.PrivateProviderStderrScratch || p.CensusReadLimit != managedprocess.PrivateProviderCensusReadLimit || p.StderrRetention < 0 || p.StderrRetention > managedprocess.PrivateProviderStderrReadLimit {
+	ordinary := w.ordinaryLinux != (managedprocess.OrdinaryLinuxQuoteV1{})
+	backendMatch := !ordinary && p.LocalDarwin && !p.OrdinaryLinux || ordinary && p.OrdinaryLinux && p.LinuxOwnedGroupCandidate && !p.LocalDarwin && uint64(p.StderrRetention) == w.ordinaryLinux.Request.Input.StderrRetention
+	if !p.Available || !backendMatch || p.StderrReadLimit != managedprocess.PrivateProviderStderrReadLimit || p.StderrScratch != managedprocess.PrivateProviderStderrScratch || p.CensusReadLimit != managedprocess.PrivateProviderCensusReadLimit || p.StderrRetention < 0 || p.StderrRetention > managedprocess.PrivateProviderStderrReadLimit {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryUnknownStage})
 		return nil, ErrPrivateDiscovery
 	}
@@ -133,7 +185,13 @@ func (w *privateDiscoveryWindow) bindManaged(ctx context.Context, m *managedproc
 		}
 		return w.backendCtx, nil
 	}
-	bound, e := m.PrivateProviderWindowContext(w.ctx, p, d)
+	var bound context.Context
+	var e error
+	if ordinary {
+		bound, e = m.OrdinaryLinuxPrepaidContextV1(w.ctx, p, d, w.ordinaryLinux)
+	} else {
+		bound, e = m.PrivateProviderWindowContext(w.ctx, p, d)
+	}
 	if e != nil {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryUnknownStage})
 		return nil, ErrPrivateDiscovery
@@ -226,6 +284,14 @@ func (s privateDiscoveryStarter) Start(ctx context.Context, spec managedprocess.
 		// Only the actual managed process may expose the closed grant path.
 		// Interface presence (or merely a Linux lifecycle) is not an allowance.
 		if p, ok := c.(*managedprocess.Process); ok && p.LinuxExportReservationBoundV1() {
+			if o.Kind != managedprocess.StartStarted && s.window.ordinaryLinux != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+				// Failed startup has no published runtime session to own cleanup.
+				// Consume the pre-start ticket; this does not renew native time.
+				if grant, e := p.ReserveReapExportV1(1); e == nil {
+					d.teardown = p.ReconcileReapGrantedV1(context.Background(), 1, grant)
+				}
+				d.Close()
+			}
 			return &privateDiscoveryGrantedChild{privateDiscoveryChild: d, delegate: p}, o
 		}
 		return d, o
@@ -423,6 +489,14 @@ func (x privateDiscoveryReader) Read(p []byte) (int, error) {
 // The runner itself creates no funding, kernel records, native proof or grants.
 func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction, consume func(context.Context, *PrivateDiscoverySession) error) (observation PrivateDiscoveryObservation, err error) {
 	observation.Failed = true
+	// The independently reserved operation validates both construction identities
+	// before this runner. Never reinterpret a legacy/Darwin policy as Linux.
+	if c.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		q, ok := managedprocess.QuoteOrdinaryLinuxV1(c.OrdinaryLinuxPolicy.Request)
+		if !ok || q != c.OrdinaryLinuxPolicy || !managedprocess.OrdinaryLinuxSupportedV1() || c.Start.Process.Env == nil || q.Request.Input.IdentityPasses != 2 || q.Request.Input.MemberEntries != uint64(len(c.Members)) || q.Request.Input.ProviderEntries != uint64(len(c.Start.RelationProviders)) || q.Request.Input.ArgumentEntries != uint64(len(c.Start.Process.Args)) || q.Request.Input.EnvironmentEntries != uint64(len(c.Start.Process.Env)) || !c.Start.Deadline.Equal(c.Deadline) {
+			return observation, ErrPrivateDiscovery
+		}
+	}
 	now := time.Now()
 	if !c.Fingerprints.Valid() || !c.DiagnosticAnchor.IsZero() && (c.DiagnosticAnchor == c.DiagnosticAnchor.Round(0) || c.DiagnosticAnchor.After(now) || !c.Deadline.After(c.DiagnosticAnchor) || c.Deadline.Sub(c.DiagnosticAnchor) > 15*time.Second) {
 		return observation, ErrPrivateDiscovery
@@ -440,7 +514,15 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	ctx, cancel := context.WithDeadline(parent, c.Deadline)
 	defer cancel()
-	w := &privateDiscoveryWindow{ctx: ctx, limits: c.Limits, remaining: c.Limits, expectedSpec: c.Start.Process}
+	remaining := c.Limits
+	if c.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		var ok bool
+		remaining, ok = ordinaryLinuxBackendPoolsV1(remaining, c.OrdinaryLinuxPolicy)
+		if !ok {
+			return observation, ErrPrivateDiscovery
+		}
+	}
+	w := &privateDiscoveryWindow{ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy}
 	ctx = context.WithValue(ctx, privateDiscoveryContextKey{}, w)
 	w.ctx = ctx
 	var suppliedDocuments PrivateDiscoverySuppliedDocuments
@@ -478,6 +560,12 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		return observation, ErrPrivateDiscovery
 	}
 	starter, e := c.NewStarter()
+	if w.ordinaryLinux != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		managed, ok := starter.(ManagedStarter)
+		if !ok || managed.Manager == nil || !managed.Manager.PrivateProviderWindowProfile().OrdinaryLinux {
+			return observation, ErrPrivateDiscovery
+		}
+	}
 	if e != nil || starter == nil {
 		return observation, ErrPrivateDiscovery
 	}

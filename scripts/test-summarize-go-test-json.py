@@ -66,11 +66,26 @@ class SummaryTest(unittest.TestCase):
         self.assertTrue(result["partial"])
         self.assertEqual(result["packages"], [{"package":"p/a","status":"pass","elapsed":None,"cached":False}])
 
+def fake_gopls_identity(module, runner, base):
+    base.mkdir()
+    binary = base / 'gopls'
+    binary.write_bytes(b'fake executable; never executed')
+    binary.chmod(0o700)
+    def build(argv, stdout, stderr):
+        assert argv == ['go', 'version', '-m', str(binary.resolve())]
+        stdout.write_text(str(binary.resolve()) + ': go1.26.5\n\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.23.0\th1:fixture\n')
+        stderr.write_text('')
+        return 0
+    receipt = module['retain_gopls_identity'](str(binary), base, runner['capture'], build)
+    return binary, receipt
+
+
 class PostcheckTest(unittest.TestCase):
     def setUp(self):
         self.module = runpy.run_path(str(SCRIPT))
         self.root = 'TestCensusOwnedPublicCaller'
         self.package = 'lsp-trace/cmd/lsp-trace'
+        self.expected_argv = ['go', 'test', '-json', './cmd/lsp-trace', '-run', '^' + self.root + '$', '-count=1']
         self.invocation = {'id': 'current-inventory', 'packages': [self.package],
                            'roots': [self.root], 'selector': '^' + self.root + '$',
                            'stdout': 'raw.jsonl', 'state': 'finished', 'exit_code': 0}
@@ -89,7 +104,12 @@ class PostcheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             (base / 'raw.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in records))
-            result = self.module['summarize_postcheck'](dict(self.invocation, **changes), base)
+            (base / 'err.txt').write_text('')
+            receipt = dict(self.invocation, argv=self.expected_argv[:], stderr='err.txt', capture_stability='parent-exit-observation',
+                           stdout_sha256=hashlib.sha256((base/'raw.jsonl').read_bytes()).hexdigest(), stderr_sha256=hashlib.sha256(b'').hexdigest())
+            receipt.update(changes)
+            (base / 'command.json').write_text(json.dumps(receipt))
+            result = self.module['summarize_postcheck'](receipt, base, expected_argv=self.expected_argv)
         self.assertEqual(result['status'], expected, result)
         return result
 
@@ -193,12 +213,30 @@ class PostcheckTest(unittest.TestCase):
             'extra': self.passing()[:-1] + [self.event('run', 'TestExtra'),
                      self.event('pass', 'TestExtra'), self.event('pass')],
         }
-        for mode in (*cases, 'nonzero', 'signal', 'interrupt', 'timeout', 'malformed'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+        for platform, mode in ((p, m) for p in ('darwin', 'linux') for m in (*cases, 'nonzero', 'signal', 'interrupt', 'timeout', 'malformed', 'missing-hash', 'wrong-hash', 'missing-stderr-hash', 'wrong-stderr-hash', 'altered-stream', 'altered-stderr', 'wrong-argv', 'command-argv', 'binary-replaced', 'identity-missing', 'identity-version', 'identity-path', 'identity-digest', 'identity-build-version')):
+            with self.subTest(platform=platform, mode=mode), tempfile.TemporaryDirectory() as td:
                 calls = []
+                identity_base = Path(td) / 'identity'
+                binary, identity = fake_gopls_identity(self.module, runner, identity_base)
+                if mode.startswith('identity-'):
+                    path = identity_base / 'gopls-identity.json'
+                    if mode == 'identity-missing': path.unlink()
+                    elif mode == 'identity-build-version':
+                        changed = copy.deepcopy(identity)
+                        build = changed['build_capture']
+                        source = identity_base / build['stdout']
+                        source.write_text(source.read_text().replace('v0.23.0', 'v0.22.0'))
+                        build['stdout_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+                        (identity_base / 'gopls-build/command.json').write_text(json.dumps(build))
+                        path.write_text(json.dumps(changed))
+                    else:
+                        changed = dict(identity)
+                        changed[{'identity-version': 'version', 'identity-path': 'path', 'identity-digest': 'sha256'}[mode]] = 'wrong'
+                        path.write_text(json.dumps(changed))
                 context = {'run_id': '123', 'run_attempt': '2', 'revision': 'a' * 40,
-                           'job': 'test-darwin', 'platform': 'darwin', 'shard': 'darwin-1',
-                           'mode': 'retained-native', 'linux_ordinary': 'unavailable: Darwin-only fixture'}
+                           'job': 'test-' + platform, 'platform': platform, 'shard': 'linux-4' if platform == 'linux' else 'darwin-1',
+                           'mode': 'retained-native', 'gopls_binary': str(binary.resolve()), 'gopls_pin': 'v0.23.0',
+                           'backend': 'ordinary-linux-v1' if platform == 'linux' else 'retained-darwin-v1'}
                 def fake(argv, stdout, stderr):
                     calls.append(argv)
                     pending = json.loads((stdout.parent.parent / 'manifest.json').read_text())
@@ -208,15 +246,34 @@ class PostcheckTest(unittest.TestCase):
                     records = cases.get(mode, self.passing())
                     stdout.write_text(''.join(json.dumps(e) + '\n' for e in records))
                     stderr.write_text('panic: test timed out after 2m0s\n' if mode == 'timeout' else '')
+                    if mode == 'binary-replaced': binary.write_bytes(b'replaced during capture')
                     if mode == 'malformed': stdout.write_text('{')
                     if mode == 'interrupt': raise KeyboardInterrupt
                     return {'nonzero': 1, 'signal': -15}.get(mode, 0)
-                env = dict(RUNNER_TEMP=td, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
-                           GITHUB_SHA='a' * 40, GITHUB_JOB='test-darwin', PLATFORM='darwin')
-                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=dict(runner, launch=fake)):
+                def corrupt_capture(argv, base, label, launch):
+                    receipt = runner['capture'](argv, base, label, launch)
+                    if mode == 'missing-hash': receipt.pop('stdout_sha256', None)
+                    if mode == 'wrong-hash': receipt['stdout_sha256'] = '0' * 64
+                    if mode == 'missing-stderr-hash': receipt.pop('stderr_sha256', None)
+                    if mode == 'wrong-stderr-hash': receipt['stderr_sha256'] = '0' * 64
+                    if mode == 'wrong-argv': receipt['argv'] = ['go', 'test', 'wrong']
+                    if mode == 'altered-stream':
+                        path = base / receipt['stdout']; path.write_text(path.read_text().replace('"Action":', '"Action" :'))
+                    if mode == 'altered-stderr': (base / receipt['stderr']).write_text('altered')
+                    command = dict(receipt)
+                    if mode == 'command-argv': command['argv'] = ['go', 'test', 'wrong']
+                    (base / label / 'command.json').write_text(json.dumps(command))
+                    return receipt
+                env = dict(RUNNER_TEMP=td, GITHUB_RUN_ID='123', GOPLS_IDENTITY=str(identity_base), GITHUB_RUN_ATTEMPT='2',
+                           GITHUB_SHA='a' * 40, GITHUB_JOB=context['job'], PLATFORM=platform,
+                           RETAINED_SHARD=context['shard'], LSP_TRACE_RETAINED_GOPLS=context['gopls_binary'])
+                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=dict(runner, launch=fake, capture=corrupt_capture)):
                     with self.assertRaises(SystemExit) as stopped:
                         exec(compile(code, 'ci-retained-native-postcheck', 'exec'), {})
                 self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
+                if mode.startswith('identity-'):
+                    self.assertEqual(calls, [])
+                    continue
                 self.assertEqual(calls, [expected_argv])
                 bases = list(Path(td).glob('go-test-retained-native-*'))
                 self.assertEqual(len(bases), 1)
@@ -224,8 +281,8 @@ class PostcheckTest(unittest.TestCase):
                 invocation = json.loads((base / 'manifest.json').read_text())
                 result = json.loads((base / 'go-test-summary.json').read_text())
                 receipt = json.loads((base / 'retained-native/command.json').read_text())
-                self.assertEqual(invocation['argv'], expected_argv)
-                self.assertEqual(receipt['argv'], expected_argv)
+                self.assertEqual(invocation['argv'], ['go', 'test', 'wrong'] if mode == 'wrong-argv' else expected_argv)
+                self.assertEqual(receipt['argv'], ['go', 'test', 'wrong'] if mode in ('wrong-argv', 'command-argv') else expected_argv)
                 self.assertEqual(result['id'], invocation['id'])
                 self.assertEqual(invocation['context'], dict(context, attempt=base.name))
                 self.assertEqual(result['context'], invocation['context'])

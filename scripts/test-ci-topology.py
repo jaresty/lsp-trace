@@ -211,6 +211,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                 return False
             expression = expression.replace('!cancelled()', str(not cancelled))
             expression = expression.replace('success()', str(prior_success)).replace('always()', 'True')
+            expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(outcomes.get('race_ready', 'missing')))
             expression = expression.replace('matrix.shard.id', repr(shard))
             expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
             return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
@@ -226,6 +227,16 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                 self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
                 self.assertFalse(eligible(expression, 'linux-1', good))
                 self.assertFalse(eligible(expression, 'darwin-2', good))
+                native_good = dict(good, linux_normal='success', linux_race='success', race_ready='true')
+                self.assertEqual(eligible(expression, 'linux-4', native_good, prior_success=False), name == names[0])
+                for key in ('linux_normal', 'linux_race', 'race_ready'):
+                    for outcome in ('missing', 'failure', 'skipped', 'cancelled', 'quarantined', 'false'):
+                        self.assertFalse(eligible(expression, 'linux-4', dict(native_good, **{key: outcome}), prior_success=False))
+                        self.assertTrue(eligible(expression, 'darwin-1', dict(native_good, **{key: outcome}), prior_success=False))
+                self.assertFalse(eligible(expression, 'linux-4', good, cancelled=True))
+                for prerequisite in good:
+                    for outcome in ('failure', 'skipped', 'cancelled'):
+                        self.assertFalse(eligible(expression, 'linux-4', dict(good, **{prerequisite: outcome}), prior_success=False))
                 for prerequisite in good:
                     for outcome in ('failure', 'skipped', 'cancelled'):
                         with self.subTest(prerequisite=prerequisite, outcome=outcome):
@@ -261,7 +272,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             ("'-json', ", ''),
             ("'-race', ", ''),
             ("'-timeout=3m'", "'-timeout=30m'"),
-            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base)",
+            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)",
              "result = {'status': 'success', 'errors': []}"),
             ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
             ("python3 - <<'PY'", "python3 - <<'PY' || true"),
@@ -283,22 +294,39 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusOwnedPublicCaller$' -count=1 -timeout=3m"
         self.assertTrue(self.changed(remove_guard))
 
+    def test_linux_retained_uses_actual_pinned_gopls(self):
+        job = self.workflow['jobs']['test-linux']
+        self.assertEqual([e['id'] for e in job['strategy']['matrix']['shard'] if e['needs_gopls']], ['linux-4'])
+        self.assertEqual(self.checker['step_by_name'](job, 'Install pinned gopls')['run'].strip(), self.checker['PINNED_GOPLS_INSTALL'])
+        for index in range(5):
+            data = copy.deepcopy(self.workflow)
+            matrix = data['jobs']['test-linux']['strategy']['matrix']['shard']
+            matrix[index]['needs_gopls'] = not matrix[index]['needs_gopls']
+            self.assertTrue(self.checker['validate'](data))
+        for wrong in ('go install golang.org/x/tools/gopls@latest', 'go install golang.org/x/tools/gopls@v0.23.0', 'true'):
+            def mutate(job):
+                self.checker['step_by_name'](job, 'Install pinned gopls')['run'] = wrong
+            self.assertTrue(self.changed(mutate))
+
     def test_retained_native_postcheck_is_exactly_once_and_fail_closed(self):
         name = 'Check retained ordinary originals across files'
         step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
         self.assertIsNotNone(step, 'retained native postcheck must exist')
-        self.assertTrue(self.checker['condition_matches'](step, self.checker['INDEPENDENT_POSTCHECK_CONDITION']))
+        self.assertTrue(self.checker['condition_matches'](step, self.checker['RETAINED_NATIVE_CONDITION']))
         mutations = [
+            ("'shard': os.environ['RETAINED_SHARD']", "'shard': 'darwin-1'"),
+            ("os.environ['LSP_TRACE_RETAINED_GOPLS']", "'gopls'"),
+            ("'ordinary-linux-v1'", "'controlled-fixture'"),
             ('lsp_trace_retained_native', 'lsp_trace_controlled_describe_fixture'),
             ('^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', '^TestMissing$'),
             ("'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles']", "'roots': []"),
             ("'-json', ", ''),
             ("'-count=1'", "'-count=0'"),
             ("'-timeout=2m'", "'-timeout=20m'"),
-            ("invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))",
-             "invocation.update(runner['capture'](argv, base, 'retained-native', runner['launch']))\n"
+            ("invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))",
+             "invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))\n"
              "runner['capture'](argv, base, 'again', runner['launch'])"),
-            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base)",
+            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)",
              "result = {'status': 'success', 'errors': []}"),
             ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
             ("python3 - <<'PY'", "python3 - <<'PY' || true"),

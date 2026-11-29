@@ -342,6 +342,22 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 			err = e
 		}
 	}()
+	// Replay the closed denominator at its enumeration boundary. The full Linux
+	// head is validated first; only this local view removes preparation debits.
+	// Neither persisted accounting nor the status projection is rewritten.
+	if h.Schema == is.InventoryLinuxHeadVersionV1 && h.Linux != nil && h.Phase == "ReadyForAcquisition" {
+		if !retainedLinuxHeadValid(h) {
+			return out, ErrDurableInventory
+		}
+		r := h.Linux.Preparation
+		h.Used -= r.H
+		h.Work = 32 * h.Used
+		h.Packets--
+		if r.Stage == "PREPARED" {
+			h.Packets--
+		}
+		h.Status, h.TaskID, h.Deadline, h.Linux = "READY", "", 0, nil
+	}
 	if !enumerationHeadValid(h) {
 		return out, ErrDurableInventory
 	}

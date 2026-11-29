@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"time"
 
@@ -146,7 +147,10 @@ type commandFactory func(context.Context, Spec) (*exec.Cmd, error)
 type Manager struct {
 	available      bool
 	localDarwin    bool
-	linuxCandidate bool // package-private, never selected by a public constructor
+	linuxCandidate bool // exact owned-group lifecycle, never a containment grant
+	ordinaryLinux  bool // only qualified-target constructor plus prepaid context
+	ordinaryMu     sync.Mutex
+	ordinaryWindow *privateProviderWindow
 	options        Options
 	factory        commandFactory
 }
@@ -197,7 +201,8 @@ func commandFromSpec(ctx context.Context, spec Spec) (*exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, path, spec.Args...)
 	cmd.Dir = spec.Dir
 	if spec.Env != nil {
-		cmd.Env = append([]string(nil), spec.Env...)
+		cmd.Env = make([]string, len(spec.Env))
+		copy(cmd.Env, spec.Env)
 	}
 	return cmd, nil
 }
@@ -231,6 +236,9 @@ func (m *Manager) start(ctx context.Context, spec Spec, stdoutWriter io.Writer) 
 	window := privateProviderWindowFrom(ctx)
 	if window != nil && !window.valid(m) {
 		return nil, StartObservation{Kind: StartUnavailable, Reason: "private provider window unavailable", Evidence: evidence, Limitations: limitations}
+	}
+	if m.ordinaryLinux && stdoutWriter != nil {
+		return nil, StartObservation{Kind: StartUnavailable, Reason: "ordinary Linux requires direct stdout"}
 	}
 	if m.linuxCandidate {
 		return startOwnedLinux(m, ctx, spec, stdoutWriter)
@@ -551,6 +559,9 @@ func prepareOwnedLinuxStart(m *Manager, ctx context.Context, spec Spec) (*privat
 	if ctx == nil || ctx.Err() != nil || b == nil || !b.valid(m) || !m.linuxCandidate {
 		return nil, nil, nil, ErrPrivateProviderWindow
 	}
+	if m.ordinaryLinux && (!b.exports.configured || b.ordinaryQuote.Request.Version != OrdinaryLinuxPolicyV1 || spec.Env == nil) {
+		return nil, nil, nil, ErrPrivateProviderWindow
+	}
 	stderr, err := newFixedBoundedBuffer(b.profile.StderrRetention)
 	if err != nil {
 		return nil, nil, nil, err
@@ -561,7 +572,7 @@ func prepareOwnedLinuxStart(m *Manager, ctx context.Context, spec Spec) (*privat
 	}
 	// No inherited factory authority, namespace/ptrace flags, extra descriptors,
 	// prestarted commands, custom stdio or custom wait watcher can enter this path.
-	if cmd == nil || cmd.SysProcAttr != nil || cmd.Process != nil || cmd.ProcessState != nil || len(cmd.ExtraFiles) != 0 || cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
+	if cmd == nil || m.ordinaryLinux && (spec.Env == nil || cmd.Env == nil || !slices.Equal(spec.Env, cmd.Env)) || cmd.SysProcAttr != nil || cmd.Process != nil || cmd.ProcessState != nil || len(cmd.ExtraFiles) != 0 || cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
 		return nil, nil, nil, ErrPrivateProviderWindow
 	}
 	return b, stderr, cmd, nil

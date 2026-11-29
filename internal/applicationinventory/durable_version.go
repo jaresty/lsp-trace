@@ -47,8 +47,11 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	if json.Unmarshal(fields["Schema"], &version) != nil {
 		return ErrDurableInventory
 	}
+	if _, present := fields["Linux"]; present && version != is.InventoryLinuxHeadVersionV1 {
+		return ErrDurableInventory
+	}
 	// New acquisition state cannot be smuggled into a legacy semantic format.
-	if _, present := fields["Acquisition"]; present && version != retainedAcquisitionHeadVersion {
+	if _, present := fields["Acquisition"]; present && version != retainedAcquisitionHeadVersion && version != is.InventoryLinuxHeadVersionV1 {
 		return ErrDurableInventory
 	}
 	if version != is.InventorySemanticHeadVersionV1 {
@@ -59,7 +62,7 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 			return ErrDurableInventory
 		}
 	}
-	if _, present := fields["Native"]; present && version != retainedAcquisitionHeadVersion && version != is.InventoryNativeHeadVersionV1 && version != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(version) {
+	if _, present := fields["Native"]; present && version != is.InventoryLinuxHeadVersionV1 && version != retainedAcquisitionHeadVersion && version != is.InventoryNativeHeadVersionV1 && version != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(version) {
 		return ErrDurableInventory
 	}
 	if _, present := fields["Checkpoint"]; present && !is.InventoryResumableHeadV1(version) {
@@ -92,7 +95,7 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 			return ErrDurableInventory
 		}
 		return ErrUnsupportedStoredVersion
-	case retainedAcquisitionHeadVersion, ownedHeadVersion, is.InventoryNativeHeadVersionV1, is.InventorySelectedHeadVersionV1, is.InventoryResumeHeadVersionV1, is.InventoryConnectedHeadVersionV1, is.InventoryReferenceHeadVersionV1, is.InventorySemanticHeadVersionV1:
+	case is.InventoryLinuxHeadVersionV1, retainedAcquisitionHeadVersion, ownedHeadVersion, is.InventoryNativeHeadVersionV1, is.InventorySelectedHeadVersionV1, is.InventoryResumeHeadVersionV1, is.InventoryConnectedHeadVersionV1, is.InventoryReferenceHeadVersionV1, is.InventorySemanticHeadVersionV1:
 		var h durableInventoryHead
 		if strictInventory(raw, &h) != nil || (!ownedPhase(h) && h.Completion.Version != durableQuoteVersion) {
 			return ErrDurableInventory

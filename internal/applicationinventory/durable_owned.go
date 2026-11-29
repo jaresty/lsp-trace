@@ -31,6 +31,7 @@ const ownedSealCost uint64 = 2 << 20
 // provisional admitted-evidence byte ceiling, not a physical directory quota
 // (orphans and semantic objects are excluded). It cannot enlarge logical work.
 type OwnedInventoryConfig struct {
+	LinuxPolicy                                           *is.InventoryLinuxConfigV1     `json:",omitempty"`
 	SemanticPolicy                                        *cat.InventorySemanticPolicyV1 `json:",omitempty"`
 	Schema                                                string
 	Scope, Provenance, Interpreter                        string
@@ -50,6 +51,7 @@ type OwnedInventoryConfig struct {
 }
 
 type InventoryJobStatus struct {
+	Linux                                         *is.InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Head, Phase, Status, JobExpiry string
 	Used, Limit, Packets                          uint64
 	Admissions                                    int
@@ -89,6 +91,9 @@ type ownedAdmissionOperation struct {
 }
 
 func ownedPhase(h durableInventoryHead) bool {
+	if h.Schema == is.InventoryLinuxHeadVersionV1 {
+		return true
+	}
 	if h.Schema == retainedAcquisitionHeadVersion {
 		return true
 	}
@@ -122,6 +127,12 @@ func validInventoryDeadlines(h durableInventoryHead) bool {
 	return h.RunDeadline > h.Issued && h.RunDeadline-h.Issued <= int64(180*time.Second) && h.Deadline <= h.RunDeadline && h.AcceptanceDeadline <= h.RunDeadline
 }
 func ownedConfigValid(c OwnedInventoryConfig) bool {
+	if c.Schema == is.InventoryLinuxConfigVersionV1 {
+		return retainedLinuxConfigValid(c)
+	}
+	if c.LinuxPolicy != nil {
+		return false
+	}
 	if c.Schema == retainedAcquisitionConfigVersion {
 		return retainedAcquisitionConfigValid(c)
 	}
@@ -189,6 +200,12 @@ func ownedConfigValid(c OwnedInventoryConfig) bool {
 	return true // Encoded-length quote and funding are validated before effects.
 }
 func ownedHeadValid(h durableInventoryHead) bool {
+	if h.Schema == is.InventoryLinuxHeadVersionV1 {
+		return retainedLinuxHeadValid(h)
+	}
+	if h.Linux != nil {
+		return false
+	}
 	if h.Schema == retainedAcquisitionHeadVersion {
 		return retainedAcquisitionHeadValid(h)
 	}
@@ -321,8 +338,42 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 			result.NextOperationBudget = &q
 		}
 	}
-	if h.Schema == retainedAcquisitionHeadVersion {
-		result.Schema = "lsp-trace.inventory-retained-status.v1"
+	if h.Schema == is.InventoryLinuxHeadVersionV1 {
+		result.Schema = "lsp-trace.inventory-retained-linux-status.v1"
+		result.Linux, result.Native, result.Acquisition = h.Linux, h.Native, h.Acquisition
+		result.AcquisitionVerification = "NO_RETAINED_PREFIX"
+		if h.Acquisition != nil && h.Acquisition.Slot != nil && h.Acquisition.Slot.Disposition == "CLAIMED" {
+			copy := *h.Acquisition
+			slot := *copy.Slot
+			slot.Disposition = "UNCERTAIN_SPENT"
+			copy.Slot = &slot
+			result.Acquisition = &copy
+		}
+		// Informational budgets never recreate preparation/native authority.
+		if h.Phase == "ReadyForAcquisition" && h.Linux == nil || h.Linux != nil && h.Linux.Preparation.Stage == "PREPARED" || h.Phase == "RetainedAcquisition" && h.Status == "PARTIAL" && h.Acquisition != nil && !h.Acquisition.Done {
+			c, e := s.ownedConfig(h)
+			if e != nil || c.LinuxPolicy == nil {
+				return InventoryJobStatus{}, ErrDurableInventory
+			}
+			var q InventoryOperationBudget
+			if h.Linux != nil && h.Linux.Preparation.Stage == "PREPARED" {
+				q, _, _, e = retainedLinuxNativeFunding(h, c)
+			} else {
+				q, _, e = retainedLinuxPreparationFunding(h, c)
+			}
+			var shortage *InventoryBudgetShortfall
+			if errors.As(e, &shortage) {
+				q = shortage.Budget
+			} else if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			result.NextOperationBudget = &q
+		}
+	}
+	if h.Schema == retainedAcquisitionHeadVersion || h.Schema == is.InventoryLinuxHeadVersionV1 {
+		if h.Schema == retainedAcquisitionHeadVersion {
+			result.Schema = "lsp-trace.inventory-retained-status.v1"
+		}
 		result.Acquisition = h.Acquisition
 		result.AcquisitionVerification = "NO_RETAINED_PREFIX"
 		if h.Acquisition != nil && h.Acquisition.Retained > 0 {
@@ -342,7 +393,7 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 			}
 			result.InspectionBudget = &q
 		}
-		if h.Status != "CLAIMED" && h.Status != "INSPECTING" && (h.Phase == "ReadyForAcquisition" || h.Phase == "RetainedAcquisition") && (h.Acquisition == nil || !h.Acquisition.Done) {
+		if h.Schema != is.InventoryLinuxHeadVersionV1 && h.Status != "CLAIMED" && h.Status != "INSPECTING" && (h.Phase == "ReadyForAcquisition" || h.Phase == "RetainedAcquisition") && (h.Acquisition == nil || !h.Acquisition.Done) {
 			c, e := s.ownedConfig(h)
 			if e != nil {
 				return InventoryJobStatus{}, e

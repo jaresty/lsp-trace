@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import json
 import hashlib
+import io
 import re
 import os
 import stat
@@ -65,7 +66,7 @@ def open_evidence(base, name, binary=False):
         os.close(directory)
 
 
-def reconcile_invocation(invocation, base, required_tests=(), required_package=None, allow_test_failure_exit=False):
+def reconcile_invocation(invocation, base, required_tests=(), required_package=None, allow_test_failure_exit=False, capture_text=None):
     """Reconcile actual Go 1.26 root/child events, without parsing child output as JSON."""
     errors = []
     packages = invocation['packages']
@@ -75,7 +76,7 @@ def reconcile_invocation(invocation, base, required_tests=(), required_package=N
     try:
         if invocation.get('capture_stability') == 'quarantined-mutable':
             raise ValueError('capture quarantined; external cleanup unobserved')
-        with open_evidence(base, invocation['stdout']) as stream:
+        with (io.StringIO(capture_text) if capture_text is not None else open_evidence(base, invocation['stdout'])) as stream:
             for line in stream:
                 event = json.loads(line)
                 if not isinstance(event, dict):
@@ -172,7 +173,77 @@ def summarize_required_subset(invocation, base, required_tests, package=None):
     return result
 
 
-def summarize_postcheck(invocation, base, required_tests=()):
+# CI instrumentation only, never product/native grant accounting. Only the one
+# named installed executable is hashed; inputs have explicit finite CI bounds.
+def _gopls_digest(path):
+    if not isinstance(path, str) or len(path) > 4096 or not Path(path).is_absolute() or str(Path(path).resolve(strict=True)) != path:
+        raise ValueError('gopls path must be the canonical absolute installed file')
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 512 * 1024 * 1024:
+            raise ValueError('gopls executable size/type refused')
+        digest = hashlib.sha256()
+        left = before.st_size
+        while left:
+            block = stream.read(min(left, 65536))
+            if not block:
+                raise ValueError('gopls executable shortened')
+            digest.update(block)
+            left -= len(block)
+        if stream.read(1):
+            raise ValueError('gopls executable grew')
+        after = os.fstat(stream.fileno())
+        current = os.stat(path, follow_symlinks=False)
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        if identity(before) != identity(after) or identity(after) != identity(current):
+            raise ValueError('gopls executable changed while observed')
+        return digest.hexdigest()
+
+
+def _gopls_build_identity(text, path):
+    lines = text.splitlines()
+    modules = [line.split() for line in lines if line.split()[:1] == ['mod']]
+    if (not lines or lines[0] != path + ': go1.26.5' or len(modules) != 1
+            or modules[0][:3] != ['mod', 'golang.org/x/tools/gopls', 'v0.23.0']
+            or [line.split() for line in lines if line.split()[:1] == ['path']] != [['path', 'golang.org/x/tools/gopls']]
+            or any(line.strip().startswith('=>') for line in lines)):
+        raise ValueError('gopls checked module/version/toolchain identity mismatch')
+
+
+def retain_gopls_identity(binary, base, capture, launch):
+    path = str(Path(binary).resolve(strict=True))
+    before = _gopls_digest(path)
+    argv = ['go', 'version', '-m', path]
+    command = capture(argv, base, 'gopls-build', launch)
+    text = checked_capture(base, command, argv, max_bytes=65536)
+    _gopls_build_identity(text, path)
+    if _gopls_digest(path) != before:
+        raise ValueError('gopls changed during build identification')
+    receipt = {'schema': 'gopls-ci-identity.v1', 'path': path, 'sha256': before,
+               'version': 'v0.23.0', 'build_capture': command}
+    Path(base, 'gopls-identity.json').write_text(json.dumps(receipt, sort_keys=True) + '\n')
+    return receipt
+
+
+def verify_gopls_identity(base, expected_path):
+    with open_evidence(base, 'gopls-identity.json') as stream:
+        raw = stream.read(32769)
+    if len(raw) > 32768:
+        raise ValueError('gopls identity receipt over bound')
+    receipt = json.loads(raw)
+    if (receipt.get('schema') != 'gopls-ci-identity.v1' or receipt.get('path') != expected_path
+            or receipt.get('version') != 'v0.23.0' or _gopls_digest(expected_path) != receipt.get('sha256')):
+        raise ValueError('gopls executable receipt mismatch')
+    command = read_evidence_json(base, 'gopls-build/command.json')
+    if command != receipt.get('build_capture'):
+        raise ValueError('gopls build receipt mismatch')
+    text = checked_capture(base, command, ['go', 'version', '-m', expected_path], max_bytes=65536)
+    _gopls_build_identity(text, expected_path)
+    return receipt
+
+
+def summarize_postcheck(invocation, base, required_tests=(), *, expected_argv=None):
     """Required-root postcheck policy; ordinary shard helper skips stay supported.
 
     Expectations come from the caller's predeclared invocation, never observed RUNs.
@@ -181,7 +252,19 @@ def summarize_postcheck(invocation, base, required_tests=()):
     if (len(invocation.get('packages', [])) != 1 or not invocation.get('roots')
             or not invocation.get('selector')):
         return {'status': 'failure', 'errors': ['explicit package, roots and selector required']}
-    result = reconcile_invocation(invocation, base, tuple(invocation['roots']) + tuple(required_tests))
+    try:
+        if not isinstance(expected_argv, list) or not expected_argv:
+            raise ValueError('independent expected argv required')
+        if invocation.get('capture_stability') == 'quarantined-mutable':
+            raise ValueError('capture quarantined; external cleanup unobserved')
+        command = read_evidence_json(base, str(Path(invocation['stdout']).parent / 'command.json'))
+        for key in ('argv', 'state', 'exit_code', 'capture_stability', 'stdout', 'stderr', 'stdout_sha256', 'stderr_sha256'):
+            if key not in invocation or command.get(key) != invocation[key]:
+                raise ValueError('command receipt identity mismatch: ' + key)
+        capture_text = checked_capture(base, invocation, expected_argv)
+    except (KeyError, OSError, ValueError, TypeError) as exc:
+        return {'id': invocation.get('id'), 'status': 'failure', 'errors': [str(exc)]}
+    result = reconcile_invocation(invocation, base, tuple(invocation['roots']) + tuple(required_tests), capture_text=capture_text)
     if result['skips']:
         result['errors'].append('required postcheck emitted skipped tests')
     result['status'] = ('success' if not result['errors']
@@ -351,7 +434,7 @@ def read_evidence_json(base, name):
         return json.load(stream)
 
 
-def checked_capture(base, receipt, argv, allowed_exit_codes=(0,)):
+def checked_capture(base, receipt, argv, allowed_exit_codes=(0,), max_bytes=None):
     """Verify existing capture metadata, including context commands; no execution."""
     if (receipt.get('argv') != argv or receipt.get('state') != 'finished'
             or type(receipt.get('exit_code')) is not int or receipt['exit_code'] not in allowed_exit_codes
@@ -360,7 +443,9 @@ def checked_capture(base, receipt, argv, allowed_exit_codes=(0,)):
     data = {}
     for name in ('stdout', 'stderr'):
         with open_evidence(base, receipt[name], binary=True) as stream:
-            data[name] = stream.read()
+            data[name] = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+            if max_bytes is not None and len(data[name]) > max_bytes:
+                raise ValueError('capture exceeds declared identity bound')
         if hashlib.sha256(data[name]).hexdigest() != receipt.get(name + '_sha256'):
             raise ValueError('capture stream identity mismatch')
     return data['stdout'].decode('utf-8')

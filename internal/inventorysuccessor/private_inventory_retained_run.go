@@ -27,6 +27,7 @@ type InventoryRetainedFamilyV1 struct {
 	ConversionUnavailable      bool
 }
 type InventoryRetainedBatchEvidenceV1 struct {
+	LinuxPreparation                       *InventoryLinuxPreparationHistoryV1 `json:",omitempty"`
 	Schema, RunID, ParentHead, Denominator string
 	BatchOrdinal                           int
 	Families                               []InventoryRetainedFamilyV1
@@ -224,7 +225,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		}
 		return InventoryRetainedResultV1{}, e
 	}
-	if o.state == nil || o.state.permit.schema != InventoryRetainedHeadVersionV1 || len(c.Members) != 1 {
+	if o.state == nil || (o.state.permit.schema != InventoryRetainedHeadVersionV1 && o.state.permit.schema != InventoryLinuxHeadVersionV1) || len(c.Members) != 1 {
 		return bad(nil)
 	}
 	s := o.state
@@ -415,6 +416,6 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 	if ctx.Err() != nil || !time.Now().Before(s.permit.claim.Binding.Deadline) {
 		return bad(nil)
 	}
-	result := InventoryRetainedBatchEvidenceV1{Schema: "lsp-trace.inventory-retained-batch.v1", RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
+	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: "lsp-trace.inventory-retained-batch.v1", RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
 	return InventoryRetainedResultV1{&inventoryRetainedResultV1{root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
 }

@@ -23,7 +23,7 @@ func (s DurableStore) CompleteRetainedAcquisition(ctx context.Context, run, expe
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
 	h, old, e := s.headContext(ctx, run)
-	if e != nil || h.Schema != retainedAcquisitionHeadVersion || cat.NativeDigestV3(old) != expected || h.Status != "CLAIMED" || h.Native == nil || h.Acquisition == nil || h.Acquisition.Slot == nil {
+	if e != nil || (h.Schema != retainedAcquisitionHeadVersion && h.Schema != is.InventoryLinuxHeadVersionV1) || cat.NativeDigestV3(old) != expected || h.Status != "CLAIMED" || h.Native == nil || h.Acquisition == nil || h.Acquisition.Slot == nil {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
@@ -107,7 +107,7 @@ func (s DurableStore) InspectRetainedAcquisition(ctx context.Context, run, expec
 		return is.InventoryRetainedInspectionDataV1{}, ErrDurableInventory
 	}
 	h, old, e := s.headContext(ctx, run)
-	if e != nil || h.Schema != retainedAcquisitionHeadVersion || cat.NativeDigestV3(old) != expected || h.Acquisition == nil || h.Status != "PARTIAL" || h.Acquisition.Slot != nil || h.Acquisition.Inspection != nil || h.Native != nil || h.Acquisition.Retained == 0 || requested != (publication.StoredObject{}) && !requested.Valid() {
+	if e != nil || (h.Schema != retainedAcquisitionHeadVersion && h.Schema != is.InventoryLinuxHeadVersionV1) || cat.NativeDigestV3(old) != expected || h.Acquisition == nil || h.Status != "PARTIAL" || h.Acquisition.Slot != nil || h.Acquisition.Inspection != nil || h.Native != nil || h.Acquisition.Retained == 0 || requested != (publication.StoredObject{}) && !requested.Valid() {
 		return bad()
 	}
 	c, e := s.ownedConfig(h)
@@ -216,11 +216,15 @@ func retainedInspectionFunding(h durableInventoryHead, c OwnedInventoryConfig) (
 	if e := b.requireFunding(); e != nil {
 		return b, v, e
 	}
+	spent, valid := retainedLinuxSpent(h)
+	if !valid {
+		return b, v, ErrDurableInventory
+	}
 	for i, n := range v {
 		if n > ^uint64(0)-a.HistoryVector[i] {
 			return b, v, ErrDurableInventory
 		}
-		x, ok := quoteInventoryOperation("inspect-retained", fmt.Sprintf("NATIVE_VECTOR_%02d", i), a.Charged[i], c.AcquisitionLimits.Vector[i], n)
+		x, ok := quoteInventoryOperation("inspect-retained", fmt.Sprintf("NATIVE_VECTOR_%02d", i), spent[i], c.AcquisitionLimits.Vector[i], n)
 		if !ok {
 			return b, v, ErrDurableInventory
 		}

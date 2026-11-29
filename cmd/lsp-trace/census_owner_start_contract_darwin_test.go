@@ -20,6 +20,7 @@ import (
 
 	ai "lsp-trace/internal/applicationinventory"
 	pilot "lsp-trace/internal/censuslineagepilot"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
 )
@@ -155,7 +156,7 @@ func assertCensusOwnerStartAllowance(t *testing.T, workspace, parent string, mem
 	t.Logf("OWNER_START_DIAGNOSTIC: %s", diag.Bytes())
 	out.Reset()
 	diag.Reset()
-	code := runCensusOwnerOperationWithFactory(status[3:], nil, &out, &diag, func(ai.InventoryNativeBatchV1, time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
+	code := runCensusOwnerOperationWithFactory(status[3:], nil, &out, &diag, func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 		native++
 		return sessionruntime.PrivateDiscoveryConstruction{}, errors.New("status cannot acquire")
 	})
@@ -268,7 +269,7 @@ func TestCensusOwnerEmptyStoreBeforeEffects(t *testing.T) {
 			before := censusF11Tree(t, home)
 			constructors := 0
 			var out, diag bytes.Buffer
-			code := runCensusOwnerOperationWithFactory(args, nil, &out, &diag, func(ai.InventoryNativeBatchV1, time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
+			code := runCensusOwnerOperationWithFactory(args, nil, &out, &diag, func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 				constructors++
 				return sessionruntime.PrivateDiscoveryConstruction{}, errors.New("must not construct")
 			})

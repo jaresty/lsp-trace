@@ -29,6 +29,7 @@ type InventoryRetainedInspectionDataV1 struct {
 	Artifacts                  map[string][]byte
 }
 type retainedInspectionCaptureV1 struct {
+	now       func() time.Time // optional existing meter clock; production leaves nil
 	requested publication.StoredObject
 	found     bool
 	data      InventoryRetainedInspectionDataV1
@@ -101,7 +102,7 @@ func retainedInspectionClaimFieldsV1(ctx context.Context, before, claimed []byte
 	if e != nil {
 		return a, bad
 	}
-	if c.AcquisitionLimits == nil || p.Schema != InventoryRetainedHeadVersionV1 || p.Schema != h.Schema || p.RunID != h.RunID || p.State != h.State || p.Native != nil || h.Native != nil || p.Selected != nil || h.Selected != nil || p.Sequence != 0 || h.Sequence != 0 || p.Phase != "RetainedAcquisition" || h.Phase != p.Phase || p.Status != "PARTIAL" || h.Status != "INSPECTING" || p.Deadline != 0 || p.TaskID != "" || p.RunDeadline != 0 || h.RunDeadline != 0 || a.Slot != nil || a.Inspection != nil || a.Retained == 0 || a.Inspections > ^uint64(0)-a.Retained || b.Inspection == nil {
+	if c.AcquisitionLimits == nil || !inventoryRetainedConfigMatchesHeadV1(p.Schema, c) || p.Schema != h.Schema || p.RunID != h.RunID || p.State != h.State || p.Native != nil || h.Native != nil || p.Selected != nil || h.Selected != nil || p.Sequence != 0 || h.Sequence != 0 || p.Phase != "RetainedAcquisition" || h.Phase != p.Phase || p.Status != "PARTIAL" || h.Status != "INSPECTING" || p.Deadline != 0 || p.TaskID != "" || p.RunDeadline != 0 || h.RunDeadline != 0 || a.Slot != nil || a.Inspection != nil || a.Retained == 0 || a.Inspections > ^uint64(0)-a.Retained || b.Inspection == nil {
 		return a, bad
 	}
 	// Establish absolute prior spending before relative funding can authorize
@@ -119,8 +120,12 @@ func retainedInspectionClaimFieldsV1(ctx context.Context, before, claimed []byte
 		return a, bad
 	}
 	a.HistoryH += q
+	_, _, linuxSpent, valid := InventoryLinuxTotalsV1(p.Linux)
+	if !valid {
+		return a, bad
+	}
 	for i, n := range v {
-		if a.Charged[i] > c.AcquisitionLimits.Vector[i] || n > c.AcquisitionLimits.Vector[i]-a.Charged[i] || n > ^uint64(0)-a.HistoryVector[i] {
+		if linuxSpent[i] > c.AcquisitionLimits.Vector[i] || a.Charged[i] > c.AcquisitionLimits.Vector[i]-linuxSpent[i] || n > c.AcquisitionLimits.Vector[i]-linuxSpent[i]-a.Charged[i] || n > ^uint64(0)-a.HistoryVector[i] {
 			return a, bad
 		}
 		a.Charged[i] += n
@@ -196,7 +201,7 @@ func VerifyRetainedInspectionFromCommitV1(ctx context.Context, proof publication
 	defer cancel()
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "inventory-owned-config-"+h.State.ID+".json", int64(h.State.Bytes))
 	var c retainedConfigV1
-	if e != nil || len(raw) != h.State.Bytes || cat.NativeDigestV3(raw) != "sha256:"+h.State.ID || retainedDecodeContextV1(ctx, raw, &c, false) != nil || c.Schema != InventoryRetainedConfigVersionV1 {
+	if e != nil || len(raw) != h.State.Bytes || cat.NativeDigestV3(raw) != "sha256:"+h.State.ID || retainedDecodeContextV1(ctx, raw, &c, false) != nil || !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) {
 		return bad()
 	}
 	if _, e = retainedInspectionClaimFieldsV1(ctx, before, after, c); e != nil {

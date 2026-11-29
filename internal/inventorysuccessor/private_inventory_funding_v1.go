@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/scopejob"
 	"net/url"
 	"path/filepath"
@@ -37,6 +38,19 @@ type InventoryNativeClaimV1 struct {
 }
 
 func (c InventoryNativeClaimV1) Valid() bool {
+	// Stored V1/V2/V3 claims never acquire new Linux policy semantics. A successor
+	// issuer/consumer must validate its own config/profile before admitting one.
+	if c.Schema == InventoryLinuxClaimVersionV1 {
+		if !c.Profile.Valid() || c.Profile.Schema != InventoryLinuxProfileVersionV1 || c.Profile.Linux != c.Binding.OrdinaryLinuxPolicy || c.Allocated != c.Profile.Allocation {
+			return false
+		}
+		c.Schema = "lsp-trace.inventory-native-claim.v3"
+		c.Binding.OrdinaryLinuxPolicy = managedprocess.OrdinaryLinuxQuoteV1{}
+		c.Profile = NewInventoryNativeProfileV1()
+		c.Allocated = c.Profile.Allocation
+	} else if c.Binding.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) || c.Profile.Linux != (managedprocess.OrdinaryLinuxQuoteV1{}) {
+		return false
+	}
 	if c.Schema == "lsp-trace.inventory-native-claim.v3" {
 		if c.Ordinal < 0 || c.Ordinal >= 1<<20 || c.Binding.Ordinal != c.Ordinal || c.ChildNamespace != InventoryNamespaceV1("native", c.RunID, c.Ordinal) {
 			return false
@@ -72,6 +86,7 @@ func (c InventoryNativeClaimV1) Valid() bool {
 }
 
 type inventoryParentViewV1 struct {
+	Linux                                *InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Phase, Status, TaskID string
 	Deadline, RunDeadline                int64
 	Sequence                             int
@@ -95,13 +110,16 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 	var env inventoryParentEnvelopeV1
 	var h inventoryParentViewV1
 	var fields map[string]json.RawMessage
-	if len(raw) == 0 || len(raw) > 16384 || retainedDecodeContextV1(ctx, raw, &env, true) != nil || ctx.Err() != nil || cat.NativeDigestV3(env.Content) != env.Digest || retainedDecodeContextV1(ctx, env.Content, &fields, true) != nil || retainedDecodeContextV1(ctx, env.Content, &h, false) != nil || (h.Schema != InventoryNativeHeadVersionV1 && h.Schema != InventorySelectedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && h.Schema != InventoryRetainedHeadVersionV1) {
+	if len(raw) == 0 || len(raw) > 16384 || retainedDecodeContextV1(ctx, raw, &env, true) != nil || ctx.Err() != nil || cat.NativeDigestV3(env.Content) != env.Digest || retainedDecodeContextV1(ctx, env.Content, &fields, true) != nil || retainedDecodeContextV1(ctx, env.Content, &h, false) != nil || (h.Schema != InventoryNativeHeadVersionV1 && h.Schema != InventorySelectedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && h.Schema != InventoryRetainedHeadVersionV1 && h.Schema != InventoryLinuxHeadVersionV1) {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	if _, present := fields["Closure"]; present {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	} // semantic closure is never acquisition authority
-	if h.Schema != InventoryRetainedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && (h.Checkpoint != nil || h.Native != nil && h.Native.Schema != "lsp-trace.inventory-native-claim.v1" || h.Selected != nil && h.Selected.Schema != "lsp-trace.inventory-selected-claim.v1") {
+	if h.Schema != InventoryLinuxHeadVersionV1 && h.Linux != nil {
+		return h, nil, ErrPrivateDiscoveryOperationV2
+	}
+	if h.Schema != InventoryLinuxHeadVersionV1 && h.Schema != InventoryRetainedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && (h.Checkpoint != nil || h.Native != nil && h.Native.Schema != "lsp-trace.inventory-native-claim.v1" || h.Selected != nil && h.Selected.Schema != "lsp-trace.inventory-selected-claim.v1") {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	return h, fields, nil
@@ -111,6 +129,7 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 // Only a fresh successful parent CAS can supply its consumed publication proof.
 type InventoryNativePermitV1 struct{ state *inventoryNativePermitV1 }
 type inventoryNativePermitV1 struct {
+	linuxHistory    *InventoryLinuxPreparationHistoryV1
 	used            atomic.Bool
 	root            *publication.Root
 	selector        string
@@ -131,6 +150,9 @@ func InventoryNativePermitFromCommitV1(ctx context.Context, proof publication.Bo
 		return InventoryNativePermitV1{}, e
 	}
 	h, fields, e := inventoryParentDecodeV1(after)
+	if e == nil && h.Schema == InventoryLinuxHeadVersionV1 {
+		return InventoryNativePermitV1{}, ErrPrivateDiscoveryOperationV2
+	} // requires live preparation issuer
 	if e == nil && h.Schema == InventoryRetainedHeadVersionV1 {
 		return inventoryRetainedNativePermitV1(ctx, root, selector, before, after, old, h, oldFields, fields)
 	}
@@ -291,12 +313,12 @@ func OpenInventoryFundedDiscoveryV1(ctx context.Context, p InventoryNativePermit
 		return InventoryFundedDiscoveryV1{}, ErrPrivateDiscoveryOperationV2
 	}
 	s := p.state
-	if s.schema == InventoryRetainedHeadVersionV1 && (!c.CaptureOwnedMethods || c.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing) {
+	if (s.schema == InventoryRetainedHeadVersionV1 || s.schema == InventoryLinuxHeadVersionV1) && (!c.CaptureOwnedMethods || c.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing) {
 		return InventoryFundedDiscoveryV1{}, ErrPrivateDiscoveryOperationV2
 	}
 	b := s.claim.Binding
 	members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
-	if ctx == nil || ctx.Err() != nil || !time.Now().Before(b.Deadline) || time.Until(b.Deadline) > 15*time.Second || c.Start.Deadline.After(b.Deadline) || members != b.MemberDigest || runtime != b.RuntimeFingerprint || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits || c.Start.Profile.Workspace().String() != b.Workspace {
+	if c.OrdinaryLinuxPolicy != b.OrdinaryLinuxPolicy || ctx == nil || ctx.Err() != nil || !time.Now().Before(b.Deadline) || time.Until(b.Deadline) > 15*time.Second || c.Start.Deadline.After(b.Deadline) || members != b.MemberDigest || runtime != b.RuntimeFingerprint || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits || c.Start.Profile.Workspace().String() != b.Workspace {
 		return InventoryFundedDiscoveryV1{}, ErrPrivateDiscoveryOperationV2
 	}
 	ctx, cancel := context.WithDeadline(ctx, b.Deadline)
@@ -402,7 +424,7 @@ func (o InventoryFundedDiscoveryV1) Complete(ctx context.Context) error {
 	if head.Disposition != "OBSERVED" && head.Disposition != "FAILED" && head.Disposition != "INDETERMINATE" {
 		return ErrPrivateDiscoveryOperationV2
 	}
-	if s.permit.schema == InventoryRetainedHeadVersionV1 {
+	if s.permit.schema == InventoryRetainedHeadVersionV1 || s.permit.schema == InventoryLinuxHeadVersionV1 {
 		// Acquisition completion does not clear the parent's spent claim. Only
 		// retained-original readback and the owner terminal CAS may do that.
 		s.mu.Lock()

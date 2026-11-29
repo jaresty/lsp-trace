@@ -309,6 +309,9 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		return bad
 	}
 	meter := retainedHistoryMeterV1{bytes: a.HistoryBytes, objects: a.HistoryObjects, parser: quoted[4]}
+	if len(captures) == 1 && captures[0] != nil {
+		meter.now = captures[0].now
+	}
 	if meter.parseEffect(ctx, 32*16384, func() error { return nil }) != nil {
 		return bad
 	}
@@ -356,7 +359,16 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		if e != nil || prior.State != h.State || prior.RunID != h.RunID {
 			return bad
 		}
-		if retainedHistoricalClaimV1(ctx, ev.ReservationBefore, ev.ReservationClaim, c, members[count-1], count-1) != nil {
+		if prior.Schema == InventoryLinuxHeadVersionV1 {
+			if ev.LinuxPreparation == nil || linuxHistoricalOperationV1(ctx, ev.LinuxPreparation.Before, ev.LinuxPreparation.Claimed, ev.ReservationBefore, ev.ReservationClaim, c, members[count-1], count-1) != nil {
+				return bad
+			}
+			// Walk to the actual prior terminal, not the already-spent preparation.
+			prior, pf, e = inventoryParentDecodeContextV1(ctx, ev.LinuxPreparation.Before)
+			if e != nil || prior.State != h.State || prior.RunID != h.RunID {
+				return bad
+			}
+		} else if ev.LinuxPreparation != nil || retainedHistoricalClaimV1(ctx, ev.ReservationBefore, ev.ReservationClaim, c, members[count-1], count-1) != nil {
 			return bad
 		}
 		claim, cf, e := inventoryParentDecodeContextV1(ctx, ev.ReservationClaim)

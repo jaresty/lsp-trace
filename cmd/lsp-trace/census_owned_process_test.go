@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/sessionruntime"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func TestCensusOwnedProcess(t *testing.T) {
 			}
 		}
 		deps.runOwnedOperation = func(a []string, in io.Reader, out, diag io.Writer) int {
-			return runCensusOwnerOperationWithFactory(a, in, out, diag, func(batch ai.InventoryNativeBatchV1, end time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
+			return runCensusOwnerOperationWithFactory(a, in, out, diag, func(batch ai.InventoryNativeBatchV1, end time.Time, _ *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 				if fixture == nil {
 					t.Fatal("fixture setup missing")
 				}

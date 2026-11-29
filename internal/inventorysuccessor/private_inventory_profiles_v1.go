@@ -3,6 +3,7 @@ package inventorysuccessor
 // Pure accounting profiles only. Construction and validation confer no native
 // execution authority; platform-specific permits remain in their original files.
 import (
+	"lsp-trace/internal/managedprocess"
 	"time"
 
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
@@ -24,6 +25,7 @@ const InventoryNativeControlBytesV1 uint64 = 6*(4<<20) + 4*32*16384 + 4*8*32768 
 // Child is the unchanged discovery quote; Bootstrap covers additional bounded
 // kernel verification and initial publication, not a second charge for Child.
 type InventoryNativeProfileV1 struct {
+	Linux                        managedprocess.OrdinaryLinuxQuoteV1 `json:",omitzero"`
 	Schema                       string
 	Limits                       sessionruntime.PrivateDiscoveryLimits
 	Child, Bootstrap, Allocation [14]uint64
@@ -51,9 +53,15 @@ func NewInventoryNativeProfileV1() InventoryNativeProfileV1 {
 	if err != nil {
 		panic("closed inventory profile overflow")
 	}
-	return InventoryNativeProfileV1{inventoryNativeProfileVersionV1, l, child.vector(), bootstrap.vector(), total.vector(), InventoryNativeControlBytesV1}
+	return InventoryNativeProfileV1{Schema: inventoryNativeProfileVersionV1, Limits: l, Child: child.vector(), Bootstrap: bootstrap.vector(), Allocation: total.vector(), ControlBytes: InventoryNativeControlBytesV1}
 }
-func (p InventoryNativeProfileV1) Valid() bool { return p == NewInventoryNativeProfileV1() }
+func (p InventoryNativeProfileV1) Valid() bool {
+	if p.Schema == InventoryLinuxProfileVersionV1 {
+		want, ok := NewInventoryNativeLinuxProfileV1(p.Linux)
+		return ok && p == want
+	}
+	return p == NewInventoryNativeProfileV1()
+}
 
 type InventorySelectedProfileV1 struct {
 	Schema                                    string

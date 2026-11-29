@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/sessionruntime"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func TestCensusOwnedEmptyStoreRepair(t *testing.T) {
 				args = append(args, "--store", "")
 				var out, diag bytes.Buffer
 				constructors := 0
-				code := runCensusOwnerOperationWithFactory(args, bytes.NewReader(nil), &out, &diag, func(ai.InventoryNativeBatchV1, time.Time) (sessionruntime.PrivateDiscoveryConstruction, error) {
+				code := runCensusOwnerOperationWithFactory(args, bytes.NewReader(nil), &out, &diag, func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 					constructors++
 					return sessionruntime.PrivateDiscoveryConstruction{}, errors.New("constructor must not be reached")
 				})

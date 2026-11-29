@@ -104,7 +104,7 @@ func (s DurableStore) NativeDiscoveryBatchV1(ctx context.Context, run, expectedH
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	h, raw, e := s.headContext(ctx, run)
-	if e == nil && h.Schema == retainedAcquisitionHeadVersion {
+	if e == nil && (h.Schema == retainedAcquisitionHeadVersion || h.Schema == is.InventoryLinuxHeadVersionV1) {
 		return s.retainedBatchAt(ctx, h, raw, expectedHead)
 	}
 	if e != nil || (h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || h.Native != nil || cat.NativeDigestV3(raw) != expectedHead || h.Enumeration == nil || h.Enumeration.Batches != 1 {

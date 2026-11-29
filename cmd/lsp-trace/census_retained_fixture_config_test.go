@@ -1,11 +1,14 @@
-//go:build darwin
+//go:build darwin || linux
 
 package main
 
 import (
 	"errors"
+	"fmt"
+	"lsp-trace/internal/managedprocess"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"testing"
@@ -25,7 +28,14 @@ func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptio
 	if err != nil {
 		t.Fatalf("fixture profile create_ok=false error_class=%T", err)
 	}
-	_, writeErr := config.WriteString("[profiles.gopls]\ncommand = \"gopls\"\nargs = []\nenv = []\nlanguage_ids = [\"go\"]\n")
+	command := "gopls"
+	if pinned := os.Getenv("LSP_TRACE_RETAINED_GOPLS"); pinned != "" {
+		if !filepath.IsAbs(pinned) {
+			t.Fatal("pinned gopls path must be absolute")
+		}
+		command = pinned
+	}
+	_, writeErr := fmt.Fprintf(config, "[profiles.gopls]\ncommand = %q\nargs = []\nenv = []\nlanguage_ids = [\"go\"]\n", command)
 	if err := errors.Join(writeErr, config.Close()); err != nil {
 		t.Fatalf("fixture profile write_close_ok=false error_class=%T", err)
 	}
@@ -34,7 +44,8 @@ func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptio
 	// H includes 64MiB creation/enumeration, two batches, one prefix check and
 	// two inspections. 72 is the least whole batch-vector multiplier covering
 	// that complete sum (work is the limiting coordinate), not 72 acquisitions.
-	return censusCLIOptions{Workspace: workspace, Profile: "gopls", Sources: []string{"."}, StorageBytes: 4 << 30, AcquisitionBytes: 374426828800, AcquisitionBatches: 72, AcquisitionQueries: 16, InventoryInterpreter: "unused", InventoryReviewer: "unused-reviewer", PublicationRoot: root}
+	h, _, units := hostedRetainedFixtureFunding(t, 16)
+	return censusCLIOptions{Workspace: workspace, Profile: "gopls", Sources: []string{"."}, StorageBytes: 4 << 30, AcquisitionBytes: h, AcquisitionBatches: units, AcquisitionQueries: 16, InventoryInterpreter: "unused", InventoryReviewer: "unused-reviewer", PublicationRoot: root}
 }
 
 // The parent seam lets the pure regression control parent permissions without
@@ -55,7 +66,7 @@ func hostedRetainedFixturePrivateRoot(t *testing.T, parent string) string {
 }
 
 // Metadata only: no publication.OpenRoot, storage discovery, or owner start.
-// This Darwin-only fixture uses the same UID comparison as validateRootOwner.
+// Both hosted Unix targets use the same UID comparison as validateRootOwner.
 func assertHostedRetainedFixtureRoot(t *testing.T, root, workspace string) {
 	t.Helper()
 	info, err := os.Stat(root)
@@ -121,6 +132,7 @@ func TestHostedRetainedFixturePrivateRootUnderPublicParent(t *testing.T) {
 // Configuration-only: an empty PATH prevents accidental executable discovery.
 // Neither this test nor the shared setup constructs or starts a provider.
 func TestHostedRetainedFixtureProfileSelection(t *testing.T) {
+	t.Setenv("LSP_TRACE_RETAINED_GOPLS", "")
 	t.Setenv("PATH", t.TempDir())
 	for _, inherited := range []string{"absent", "malformed"} {
 		t.Run(inherited, func(t *testing.T) {
@@ -206,7 +218,7 @@ func TestHostedRetainedFixtureProfileSelection(t *testing.T) {
 // Two flat functions/file: 1 SYMBOLS + 2*(D,R,INCOMING,OUTGOING) = 9
 // families, each with at most three 16MiB objects, plus an 8MiB record.
 // Repeated references are counted again, as required by the history contract.
-func hostedRetainedFixtureFunding(t *testing.T, queries uint64) (uint64, [14]uint64, uint64) {
+func hostedRetainedFixtureFunding(t *testing.T, queries uint64, linux ...bool) (uint64, [14]uint64, uint64) {
 	t.Helper()
 	const recordBytes = uint64(8<<20) + 9*3*(16<<20)
 	const recordObjects = uint64(1 + 9*3)
@@ -231,6 +243,25 @@ func hostedRetainedFixtureFunding(t *testing.T, queries uint64) (uint64, [14]uin
 	add(is.InventoryRetainedHistoryQuoteV1(1, recordBytes, recordObjects))
 	add(is.InventoryRetainedInspectionQuoteV1(2, 2*recordBytes, 2*recordObjects))
 	add(is.InventoryRetainedInspectionQuoteV1(3, 2*recordBytes+is.InventoryInspectionReceiptBytesV1, 2*recordObjects+1))
+	isLinux := runtime.GOOS == "linux"
+	if len(linux) == 1 {
+		isLinux = linux[0]
+	}
+	if isLinux {
+		policy := censusOrdinaryLinuxPolicyV1()
+		// The fixed accepted input bounds, not an ambient-size/heap guess. The
+		// actual prepared quote must fit this componentwise maximum.
+		quote, ok := managedprocess.QuoteOrdinaryLinuxV1(managedprocess.OrdinaryLinuxPolicyRequestV1{Version: policy.Version, Backend: policy.Backend, Target: policy.Target, ExportAttempts: policy.ExportAttempts, Input: managedprocess.OrdinaryLinuxInputV1{MemberEntries: 16, ProviderEntries: 16, ArgumentEntries: 128, EnvironmentEntries: 256, InputBytes: (4<<20 - 4096) / 6, SerializedBytes: 4 << 20, IdentityPasses: 2, StderrRetention: 65536}})
+		if !ok {
+			t.Fatal("Linux fixture maximum quote")
+		}
+		pv, ok := is.InventoryLinuxPreparationVectorV1(policy.PreparationH)
+		add(policy.PreparationH, pv, ok)
+		add(policy.PreparationH, pv, ok)
+		bv, ok := is.InventoryLinuxBackendVectorV1(quote)
+		add(quote.H, bv, ok)
+		add(quote.H, bv, ok)
+	}
 	// CLI units multiply the batch vector; find the smallest integer dominating
 	// the complete componentwise sum. Units are capacity, not executed batches.
 	units := uint64(2)
@@ -289,7 +320,11 @@ func TestHostedRetainedFixtureConfigEligibility(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		config, err := ai.RetainedAcquisitionConfig(c, o.AcquisitionBytes, ai.InventoryAcquisitionLimits{MaxQueriesPerOperation: o.AcquisitionQueries, MaxOperations: o.AcquisitionBatches, Vector: vector})
+		limits := ai.InventoryAcquisitionLimits{MaxQueriesPerOperation: o.AcquisitionQueries, MaxOperations: o.AcquisitionBatches, Vector: vector}
+		config, err := ai.RetainedAcquisitionConfig(c, o.AcquisitionBytes, limits)
+		if runtime.GOOS == "linux" {
+			config, err = ai.RetainedLinuxAcquisitionConfig(c, o.AcquisitionBytes, limits, censusOrdinaryLinuxPolicyV1())
+		}
 		if err != nil {
 			t.Fatal("exact fixture retained constructor rejected", err)
 		}

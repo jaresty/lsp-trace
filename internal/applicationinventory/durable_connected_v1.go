@@ -108,7 +108,7 @@ func (h durableInventoryHead) runLimit() uint64 {
 	return durableRunLimit
 }
 func (h durableInventoryHead) independentTaskLeases() bool {
-	return h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || is.InventoryConnectedHead(h.Schema)
+	return h.Schema == is.InventoryLinuxHeadVersionV1 || h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || is.InventoryConnectedHead(h.Schema)
 }
 func (h durableInventoryHead) sliceBudget(deadline time.Time, amount, prior uint64, semantic time.Duration) (*cat.CallerBudgetV3, error) {
 	if h.Schema == is.InventorySemanticHeadVersionV1 && !ownedPhase(h) {
