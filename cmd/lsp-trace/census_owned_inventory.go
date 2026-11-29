@@ -9,12 +9,9 @@ import (
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	cc "lsp-trace/internal/censuscontinuation"
-	dw "lsp-trace/internal/describeworker"
 	is "lsp-trace/internal/inventorysuccessor"
-	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/managedprocess"
-	product "lsp-trace/internal/privatehostproductv3"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/retainedprojection"
@@ -28,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -43,7 +41,10 @@ type censusOwnerView struct {
 	Schema, Store, RunID, Head, TaskID, Phase, Status, JobExpiry string
 	Used, Limit, Packets                                         uint64
 	Admissions                                                   int
-	Enumeration                                                  *ai.InventoryEnumerationStatus `json:",omitempty"`
+	Enumeration                                                  *ai.InventoryEnumerationStatus   `json:",omitempty"`
+	NextOperationBudget                                          *ai.InventoryOperationBudget     `json:",omitempty"`
+	Acquisition                                                  *ai.InventoryRetainedAcquisition `json:",omitempty"`
+	InspectionBudget                                             *ai.InventoryOperationBudget     `json:",omitempty"`
 	Capability, Qualification                                    string
 	Operations                                                   map[string][]string
 }
@@ -56,6 +57,9 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 		return censusOwnerView{}, e
 	}
 	v := censusOwnerView{Schema: "lsp-trace.census-owner.v1", Store: s.Directory, RunID: st.RunID, Head: st.Head, TaskID: st.TaskID, Phase: st.Phase, Status: st.Status, JobExpiry: st.JobExpiry, Used: st.Used, Limit: st.Limit, Packets: st.Packets, Admissions: st.Admissions, Enumeration: st.Enumeration, Capability: "UNSUPPORTED_SCOPE_OR_PROFILE", Qualification: censusOwnerQualification, Operations: map[string][]string{"status": censusOwnerArgv(s.Directory, "status", run)}}
+	v.NextOperationBudget = st.NextOperationBudget
+	v.Acquisition = st.Acquisition
+	v.InspectionBudget = st.InspectionBudget
 	v.StoragePolicy = "HISTORICAL_NO_STORAGE_QUOTA"
 	v.Storage, e = publication.ReadStorageStatus(ctx, s.Root)
 	if v.Storage != nil {
@@ -63,6 +67,29 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	}
 	if e != nil {
 		return censusOwnerView{}, e
+	}
+	if st.Schema == "lsp-trace.inventory-retained-status.v1" {
+		v.Capability = "RETAINED_ACQUISITION_CONTINUATION_UNAVAILABLE"
+		if st.InspectionBudget != nil && st.InspectionBudget.Shortfall == 0 {
+			v.Operations["inspect-retained"] = censusOwnerArgv(s.Directory, "inspect-retained", run, st.Head)
+		}
+		v.Qualification = "Retained acquisition only; no aggregate graph, semantic admission, review, publication, or native qualification. Unattempted families are not observed-empty. Reopened claims are uncertain-spent and cannot be replayed. Status and batch previews do not verify retained history; acquire must first pay and pass the independent prefix check."
+		if st.Status == "PARTIAL_UNCERTAIN" {
+			v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
+			return v, nil
+		}
+		if st.NextOperationBudget != nil && st.NextOperationBudget.Shortfall != 0 {
+			v.Capability = "PAUSED_BUDGET_SHORTFALL"
+			return v, nil
+		}
+		if st.Enumeration != nil && st.Enumeration.Closed && st.Enumeration.Counts.Selected > 0 && (st.Acquisition == nil || !st.Acquisition.Done) {
+			v.Capability = "RETAINED_ACQUISITION_READY"
+			if st.Acquisition != nil && st.Acquisition.Retained > 0 {
+				v.Capability = "RETAINED_PREFIX_CHECK_REQUIRED"
+			}
+			v.Operations["acquire"] = censusOwnerArgv(s.Directory, "acquire", run, st.Head)
+		}
+		return v, nil
 	}
 	if st.Status == "PARTIAL_UNCERTAIN" {
 		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
@@ -82,6 +109,10 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 		return v, nil
 	}
 	if st.Phase == "ReadyForAcquisition" && st.Status == "READY" && st.Enumeration != nil && st.Enumeration.Closed && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected == 17 {
+		if st.NextOperationBudget != nil && st.NextOperationBudget.Shortfall != 0 {
+			v.Capability = "PAUSED_BUDGET_SHORTFALL"
+			return v, nil
+		}
 		v.Capability = "BOUNDED_ACQUISITION_READY"
 		v.Operations["acquire"] = censusOwnerArgv(s.Directory, "acquire", run, st.Head)
 	}
@@ -97,10 +128,6 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	}
 	if o.InventoryInterpreter == "" || o.InventoryReviewer == "" || o.InventoryInterpreter == o.InventoryReviewer {
 		return fail(ai.ErrDurableInventory)
-	}
-	timing, e := cat.NewInventorySemanticPolicyV1(o.SemanticWindow)
-	if e != nil {
-		return fail(e)
 	}
 	workspace, e := filepath.Abs(o.Workspace)
 	if e != nil {
@@ -132,9 +159,28 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	// Unsupported explicit runtime overrides remain metadata-only; never silently
 	// replace their requested backend or drop eligible files to fit this profile.
 	if profile == "gopls" && o.Server == "" && o.ConfigPath == "" && len(o.ServerArgs) == 0 {
-		pin := cat.NativeDigestV3([]byte("UNSPECIFIED_CALLER_DECLARATION_NO_EXECUTION_AUTHENTICATION"))
-		a := ai.OwnedInventoryConfig{Provenance: "ordinary census bounded original-R admission; not complete feature coverage", Interpreter: o.InventoryInterpreter, Policy: sc.DurableDescribePolicyV1{Reviewer: o.InventoryReviewer, RolePrompts: [2]string{product.InventoryRolePromptV3("interpreter"), product.InventoryRolePromptV3("reviewer")}}, Pins: dw.HostPinsV2{ModelSHA256: pin, WorkerSHA256: pin, GrammarSHA256: pin}, ResponseLimits: dw.SuppliedResponseLimits{MaxAdapterBytes: cat.InventoryConnectedAdapterV1, MaxSemanticBytes: cat.InventoryConnectedSemanticV1}, TaskWindow: 30 * time.Second}
-		config, e = ai.SemanticAdmissionConfigV1(enumeration, a, timing)
+		queries := o.AcquisitionQueries
+		if queries == 0 {
+			queries = 16
+		}
+		logical := o.AcquisitionBytes
+		if logical == 0 {
+			logical = 64 << 20
+		}
+		limits := ai.InventoryAcquisitionLimits{MaxQueriesPerOperation: queries, MaxOperations: max(uint64(1), o.AcquisitionBatches), Vector: is.NewInventoryNativeProfileV1().Allocation}
+		if o.AcquisitionBatches > 0 {
+			_, allocation, ok := is.InventoryRetainedBatchQuoteV1(queries)
+			if !ok || o.AcquisitionBatches > 1<<20 {
+				return fail(ai.ErrDurableInventory)
+			}
+			for i, n := range allocation {
+				if n != 0 && o.AcquisitionBatches > ^uint64(0)/n {
+					return fail(ai.ErrDurableInventory)
+				}
+				limits.Vector[i] = n * o.AcquisitionBatches
+			}
+		}
+		config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		if e != nil {
 			return fail(e)
 		}
@@ -182,7 +228,7 @@ func runCensusOwnerOperation(args []string, input io.Reader, out, diagnostic io.
 	return runCensusOwnerOperationWithFactory(args, input, out, diagnostic, censusProductionInventoryConstruction)
 }
 func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, diagnostic io.Writer, construct censusInventoryConstruction) int {
-	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal") {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained") {
 		return runCensusDurable(args, input, out, diagnostic)
 	}
 	fail := func(e error) int {
@@ -190,13 +236,21 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 		if errors.Is(e, publication.ErrStorageCapacity) {
 			status = "STORAGE_CAPACITY_REFUSED_OR_UNCERTAIN"
 		}
+		var shortfall *ai.InventoryBudgetShortfall
+		if errors.As(e, &shortfall) {
+			_ = json.NewEncoder(diagnostic).Encode(struct {
+				Schema, Status string
+				Budget         ai.InventoryOperationBudget
+			}{"lsp-trace.census-owner-refusal.v1", "PAUSED_BUDGET_SHORTFALL", shortfall.Budget})
+			return 1
+		}
 		_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", status, "Configuration, custody, integrity, lease or accounting refused/unconfirmed. Observe the previously returned status/current-task operation and Storage accounting; exhaustion may preserve an accepted prefix or leave an attempt spent. No replay, reset, capacity extension or automatic retry."})
 		return 1
 	}
 	// Closed public grammar. No caller manifest, executable, capability or source
 	// object is accepted. All non-status mutation requires the exact head token.
 	n := len(args)
-	if n < 4 || args[n-2] != "--store" || args[n-1] == "" || (args[0] == "status" && n != 4) || (args[0] != "status" && n != 5) {
+	if n < 4 || args[n-2] != "--store" || args[n-1] == "" || (args[0] == "status" && n != 4) || (args[0] != "status" && n != 5 && !(args[0] == "inspect-retained" && n == 7)) {
 		return fail(ai.ErrDurableInventory)
 	}
 	root, dir, e := openSelectedCensusStore("", args[n-1])
@@ -209,6 +263,34 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	defer cancel()
 	run := args[1]
 	switch args[0] {
+	case "inspect-retained":
+		requested := publication.StoredObject{}
+		if n == 7 {
+			size, err := strconv.Atoi(args[4])
+			if err != nil {
+				return fail(err)
+			}
+			requested = publication.StoredObject{ID: args[3], Bytes: size}
+			if !requested.Valid() {
+				return fail(ai.ErrDurableInventory)
+			}
+		}
+		data, err := s.InspectRetainedAcquisition(ctx, run, args[2], requested)
+		err = errors.Join(err, root.Close())
+		if err != nil {
+			return fail(err)
+		}
+		operations := map[string][]string{"status": censusOwnerArgv(dir, "status", run)}
+		if data.Previous.Valid() {
+			operations["inspect-previous"] = censusOwnerArgv(dir, "inspect-retained", run, data.Head, data.Previous.ID, strconv.Itoa(data.Previous.Bytes))
+		}
+		if err = json.NewEncoder(out).Encode(struct {
+			Inspection is.InventoryRetainedInspectionDataV1
+			Operations map[string][]string
+		}{data, operations}); err != nil {
+			return fail(err)
+		}
+		return 0
 	case "acquire":
 		e = censusAcquireInventoryBatch(ctx, s, run, args[2], construct)
 	case "seal":
@@ -262,6 +344,18 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 	discovery, e := is.OpenInventoryFundedDiscoveryV1(ctx, permit, c)
 	if e != nil {
 		return e
+	}
+	if batch.Retained {
+		result, err := is.AcquireRetainedInventoryBatchV1(ctx, discovery, c)
+		if err != nil {
+			return err
+		}
+		st, err := s.JobStatus(ctx, run)
+		if err != nil {
+			return err
+		}
+		_, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
+		return err
 	}
 	var queryURI string
 	e = discovery.Execute(ctx, c, func(ctx context.Context, r *sessionruntime.PrivateDiscoverySession) error {
@@ -346,5 +440,9 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
 	}
-	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: append(os.Environ(), profile.Environment...)}, Deadline: deadline}, NewStarter: productionCensusRunnerDependencies().newStarter}, nil
+	var directions sessionruntime.PrivateCallDirections
+	if batch.Retained {
+		directions = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
+	}
+	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: append(os.Environ(), profile.Environment...)}, Deadline: deadline}, NewStarter: productionCensusRunnerDependencies().newStarter}, nil
 }

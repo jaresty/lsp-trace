@@ -1,0 +1,300 @@
+//go:build darwin || linux
+
+package inventorysuccessor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
+	"lsp-trace/sessionruntime"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"time"
+)
+
+type retainedCursorV1 struct {
+	Segment, Member, Symbol int
+	Family                  string
+	Ordinal                 uint64
+}
+type retainedSlotV1 struct {
+	Cursor                                                retainedCursorV1
+	ParentHead, Denominator, URI, Generation, Disposition string
+	Original                                              json.RawMessage `json:",omitempty"`
+}
+type retainedProgressV1 struct {
+	Denominator                            string
+	Next                                   retainedCursorV1
+	Prefix                                 publication.StoredObject
+	Retained, Operations                   uint64
+	Charged                                [14]uint64
+	Slot                                   *retainedSlotV1 `json:",omitempty"`
+	Batches, BatchQueries                  uint64
+	Unknown, Done                          bool
+	HistoryBytes, HistoryObjects, HistoryH uint64
+	HistoryVector                          [14]uint64
+	Inspections                            uint64                              `json:",omitempty"`
+	Inspection                             *InventoryRetainedInspectionClaimV1 `json:",omitempty"`
+}
+type retainedConfigV1 struct {
+	Schema, Scope, ResourcePolicy string
+	BudgetBytes                   uint64
+	Enumeration                   *scopejob.Config
+	AcquisitionLimits             *struct {
+		MaxQueriesPerOperation, MaxOperations uint64
+		Vector                                [14]uint64
+	}
+}
+type retainedEnumerationV1 struct {
+	Policy                           string
+	Config                           publication.StoredObject
+	Claims, Batches                  int
+	Steps, PolicyWork, MetadataBytes uint64
+	Last                             string
+	Closed                           bool
+	Reason                           string
+}
+
+// VerifyRetainedEnumerationMemberV1 replays the frozen metadata chain. It never
+// enumerates the workspace or reads source. The independent permit verifier and
+// parent owner both call this with their separately decoded persisted bindings.
+type retainedEnumeratedMemberV1 struct {
+	Segment, Member int
+	Value           sessionruntime.PrivateDiscoveryMember
+}
+
+func VerifyRetainedEnumerationMemberV1(ctx context.Context, root *publication.Root, run string, rawHead []byte, startSegment, startMember int) (int, int, sessionruntime.PrivateDiscoveryMember, bool, error) {
+	members, e := retainedEnumerationMembersV1(ctx, root, run, rawHead)
+	if startSegment < 0 || startMember < 0 {
+		e = ErrPrivateDiscoveryOperationV2
+	}
+	if e != nil {
+		return 0, 0, sessionruntime.PrivateDiscoveryMember{}, false, e
+	}
+	for _, m := range members {
+		if m.Segment > startSegment || m.Segment == startSegment && m.Member >= startMember {
+			return m.Segment, m.Member, m.Value, true, nil
+		}
+	}
+	return 0, 0, sessionruntime.PrivateDiscoveryMember{}, false, nil
+}
+func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, run string, rawHead []byte) ([]retainedEnumeratedMemberV1, error) {
+	bad := func() ([]retainedEnumeratedMemberV1, error) { return nil, ErrPrivateDiscoveryOperationV2 }
+	h, fields, e := inventoryParentDecodeV1(rawHead)
+	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != run {
+		return bad()
+	}
+	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, 65536)
+	var c retainedConfigV1
+	var en retainedEnumerationV1
+	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || c.Schema != InventoryRetainedConfigVersionV1 || c.Enumeration == nil || c.Scope != c.Enumeration.Workspace || c.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || !en.Closed || en.Config != h.State || en.Claims != en.Batches || en.Batches < 1 || en.Batches > 2 || en.Reason != "" {
+		return bad()
+	}
+	canonical, e := scopejob.Canonical(*c.Enumeration)
+	if e != nil || !reflect.DeepEqual(canonical, *c.Enumeration) || c.Enumeration.JobDeadline != nil || c.Enumeration.Budget.LogicalBytes > 64<<20 {
+		return bad()
+	}
+	policy, schema := "lsp-trace.inventory-enumeration-resource.v1", "lsp-trace.inventory-scope-segment.v1"
+	if c.Enumeration.Selection != nil {
+		policy, schema = "lsp-trace.inventory-enumeration-resource.v2", "lsp-trace.inventory-scope-segment.v2"
+	}
+	if c.ResourcePolicy != policy || en.Policy != policy {
+		return bad()
+	}
+	var replay scopejob.EnumerationReplay
+	var steps, work, total uint64
+	previous := ""
+	var members []retainedEnumeratedMemberV1
+	seen := map[string]bool{}
+	for i := 0; i < en.Batches; i++ {
+		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, fmt.Sprintf("inventory-scope-%s/segment-%08d.json", run, i), int64(scopejob.SegmentBytes))
+		var seg struct {
+			Schema, RunID, Previous string
+			Index                   int
+			Steps                   uint64
+			Batch                   scopejob.EnumerationBatch
+		}
+		if e != nil || retainedDecodeContextV1(ctx, b, &seg, true) != nil || seg.Schema != schema || seg.RunID != run || seg.Previous != previous || seg.Index != i || steps >= c.Enumeration.Budget.Steps || seg.Steps != min(scopejob.BatchSteps, c.Enumeration.Budget.Steps-steps) || replay.Apply(ctx, *c.Enumeration, seg.Batch, seg.Steps) != nil || seg.Batch.Done != (i == en.Batches-1) || seg.Batch.Reason != "" {
+			return bad()
+		}
+		w, ok := scopejob.EnumerationWork(*c.Enumeration, seg.Steps)
+		if !ok {
+			return bad()
+		}
+		steps += seg.Steps
+		work += w
+		total += uint64(len(b))
+		previous = cat.NativeDigestV3(b)[7:]
+		for j, r := range seg.Batch.Records {
+			if r.Role != "SUPPORTED_UNACQUIRED" {
+				continue
+			}
+			language := r.LanguageID
+			if c.Enumeration.Selection == nil {
+				language = c.Enumeration.Language
+			}
+			if !filepath.IsLocal(r.Path) || language == "" {
+				return bad()
+			}
+			path := filepath.Join(c.Scope, r.Path)
+			member := sessionruntime.PrivateDiscoveryMember{Path: path, URI: (&url.URL{Scheme: "file", Path: path}).String(), LanguageID: language}
+			if seen[member.URI] {
+				return bad()
+			}
+			seen[member.URI] = true
+			members = append(members, retainedEnumeratedMemberV1{i, j, member})
+		}
+	}
+	if previous != en.Last || steps != en.Steps || work != en.PolicyWork || total != en.MetadataBytes {
+		return bad()
+	}
+	return members, nil
+}
+
+func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root, selector string, before, after []byte, old, h inventoryParentViewV1, oldFields, fields map[string]json.RawMessage) (InventoryNativePermitV1, error) {
+	bad := func() (InventoryNativePermitV1, error) {
+		return InventoryNativePermitV1{}, ErrPrivateDiscoveryOperationV2
+	}
+	if ctx == nil || ctx.Err() != nil || old.Schema != h.Schema || old.Native != nil || h.Native == nil || !h.Native.Valid() || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.Outcome != "CLAIMED" || h.Native.RunID != h.RunID || h.RunID != old.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || selector != "inventory-run-"+h.RunID+".json" || old.Selected != nil || h.Selected != nil || h.Sequence != 0 || old.Sequence != 0 || h.RunDeadline != 0 || old.Deadline != 0 || old.TaskID != "" || h.Phase != "RetainedAcquisition" || h.Status != "CLAIMED" || (old.Phase != "ReadyForAcquisition" && old.Phase != "RetainedAcquisition") || (old.Status != "READY" && old.Status != "PARTIAL") || !hashV2("sha256:"+h.TaskID) || h.Deadline != h.Native.Binding.Deadline.UnixNano() || !time.Now().Before(h.Native.Binding.Deadline) || time.Until(h.Native.Binding.Deadline) > 15*time.Second {
+		return bad()
+	}
+	ctx, cancel := retainedVerificationContextV1(ctx, h.Native.Binding.Deadline)
+	defer cancel()
+	// Immutable grant/config/denominator fields must agree BEFORE any variable
+	// verification read, not merely before returning provider authority.
+	stable := func(src map[string]json.RawMessage) map[string]json.RawMessage {
+		out := make(map[string]json.RawMessage, len(src))
+		for k, v := range src {
+			switch k {
+			case "Native", "Acquisition", "Phase", "Status", "TaskID", "Deadline", "Used", "Work", "Packets":
+			default:
+				out[k] = v
+			}
+		}
+		return out
+	}
+	if !retainedFieldsEqualV1(stable(oldFields), stable(fields)) {
+		return bad()
+	}
+	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, 65536)
+	var c retainedConfigV1
+	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || c.Schema != InventoryRetainedConfigVersionV1 || c.AcquisitionLimits == nil || c.BudgetBytes != h.Limit || h.Limit > 1<<40 || c.AcquisitionLimits.MaxOperations == 0 || c.AcquisitionLimits.MaxOperations > 1<<20 {
+		return bad()
+	}
+	var a, b retainedProgressV1
+	if v := oldFields["Acquisition"]; len(v) != 0 {
+		if cat.DecodeNativeV3(v, &a) != nil {
+			return bad()
+		}
+	}
+	if cat.DecodeNativeV3(fields["Acquisition"], &b) != nil || b.Slot == nil || a.Slot != nil || a.Inspection != nil || b.Inspection != nil || b.Inspections != a.Inspections || a.Inspections > ^uint64(0)-a.Retained || b.BatchQueries != c.AcquisitionLimits.MaxQueriesPerOperation || b.Batches != a.Batches+1 || b.Batches > c.AcquisitionLimits.MaxOperations || h.Native.Ordinal != int(a.Batches) || b.Operations != a.Operations || b.Prefix != a.Prefix || b.Retained != a.Retained || b.Unknown != a.Unknown || a.Done || b.Done {
+		return bad()
+	}
+	q, allocation, ok := InventoryRetainedBatchQuoteV1(b.BatchQueries)
+	hq, hv, valid := InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	if !ok || !valid || hq > ^uint64(0)-q || hq > ^uint64(0)-a.HistoryH || b.HistoryH != a.HistoryH+hq || b.HistoryBytes != a.HistoryBytes || b.HistoryObjects != a.HistoryObjects {
+		return bad()
+	}
+	q += hq
+	for i, n := range hv {
+		if n > ^uint64(0)-allocation[i] || n > ^uint64(0)-a.HistoryVector[i] || b.HistoryVector[i] != a.HistoryVector[i]+n {
+			return bad()
+		}
+		allocation[i] += n
+	}
+	if !ok || old.Used > h.Limit || q > h.Limit-old.Used || h.Used != old.Used+q || h.Work != h.Used*32 || h.Packets != old.Packets+1 {
+		return bad()
+	}
+	for i, v := range allocation {
+		if a.Charged[i] > c.AcquisitionLimits.Vector[i] || v > c.AcquisitionLimits.Vector[i]-a.Charged[i] || b.Charged[i] != a.Charged[i]+v {
+			return bad()
+		}
+	}
+	start := a.Next
+	if a.Batches == 0 && a.Operations == 0 {
+		start = retainedCursorV1{Family: "SYMBOLS"}
+	}
+	members, e := retainedEnumerationMembersV1(ctx, root, h.RunID, before)
+	si, mi, member, found := 0, 0, sessionruntime.PrivateDiscoveryMember{}, false
+	for _, m := range members {
+		if m.Segment > start.Segment || m.Segment == start.Segment && m.Member >= start.Member {
+			si, mi, member, found = m.Segment, m.Member, m.Value, true
+			break
+		}
+	}
+	if e != nil || !found || !reflect.DeepEqual(h.Native.Members, []sessionruntime.PrivateDiscoveryMember{member}) || b.Next != (retainedCursorV1{Segment: si, Member: mi, Family: "SYMBOLS", Ordinal: start.Ordinal}) || b.Slot.Cursor != b.Next || b.Slot.URI != member.URI || b.Slot.ParentHead != cat.NativeDigestV3(before) || b.Slot.Disposition != "CLAIMED" || len(b.Slot.Original) != 0 || b.Slot.Generation != "" || b.Denominator != h.Native.Binding.DenominatorDigest || b.Slot.Denominator != b.Denominator {
+		return bad()
+	}
+	var en retainedEnumerationV1
+	if cat.DecodeNativeV3(fields["Enumeration"], &en) != nil || b.Denominator != "sha256:"+en.Last || h.Native.Policy != en.Policy+"/"+h.State.ID || h.Native.Binding.Workspace != c.Scope || h.Native.Binding.PlanIdentity != hashLabelV2("inventory-retained-plan.v1/"+h.RunID+"/"+en.Last) {
+		return bad()
+	}
+	// Reconstruct prior spending independently, not merely a positive balance.
+	// The ordinary batch path cannot borrow a legacy standalone conversion claim.
+	if a.Operations != 0 || a.Retained != a.Batches || (a.Retained == 0) != (a.Prefix == (publication.StoredObject{})) || a.Retained > 0 && !a.Prefix.Valid() || a.Batches > 0 && a.BatchQueries != b.BatchQueries {
+		return bad()
+	}
+	if !retainedAbsolutePredecessorV1(old, a, en, c, len(raw)) {
+		return bad()
+	}
+	// The fresh CAS has already paid the exact declared traversal ceiling.
+	// No prefix object is opened until all H/vector checks above succeed.
+	if a.Retained > 0 {
+		current, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, selector, int64(len(after)))
+		if e != nil || !bytes.Equal(current, after) || !time.Now().Before(h.Native.Binding.Deadline) {
+			return bad()
+		}
+	}
+	if verifyRetainedHistoryV1(ctx, root, before, c, members) != nil {
+		return bad()
+	}
+	current, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, selector, int64(len(after)))
+	if e != nil || !bytes.Equal(current, after) || ctx.Err() != nil || !time.Now().Before(h.Native.Binding.Deadline) {
+		return bad()
+	}
+	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), claim: *h.Native}}, nil
+}
+
+// Pure absolute origin for BOTH independent consumers. Fresh CAS is not owner
+// validation. Relative history charges cannot establish the creation/enumeration
+// baseline. No IO, authority creation, new currency, or additional allowance.
+func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1, en retainedEnumerationV1, c retainedConfigV1, configBytes int) bool {
+	if c.AcquisitionLimits == nil || c.Schema != InventoryRetainedConfigVersionV1 || c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || p.Limit != c.BudgetBytes || p.Used > p.Limit || p.Work != p.Used*32 || p.Packets == 0 || p.Packets > 1<<20 || !p.State.Valid() || configBytes != p.State.Bytes || configBytes > 65536 || en.Config != p.State || !en.Closed || en.Claims < 1 || en.Claims > 2 || en.Batches != en.Claims || en.Reason != "" {
+		return false
+	}
+	limits := c.AcquisitionLimits
+	if limits.MaxOperations == 0 || limits.MaxOperations > 1<<20 || a.Batches > limits.MaxOperations || a.Operations != 0 || a.Retained != a.Batches || a.Slot != nil || a.Inspection != nil || (a.Retained == 0) != (a.Prefix == (publication.StoredObject{})) || a.Retained > 0 && !a.Prefix.Valid() || a.Batches > 0 && a.BatchQueries != limits.MaxQueriesPerOperation || a.Batches == 0 && a.BatchQueries != 0 {
+		return false
+	}
+	q, v, ok := InventoryRetainedBatchQuoteV1(limits.MaxQueriesPerOperation)
+	if !ok {
+		return false
+	}
+	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
+	if a.HistoryH > p.Limit || base > p.Limit-a.HistoryH {
+		return false
+	}
+	base += a.HistoryH
+	if a.Batches > (p.Limit-base)/q || p.Used != base+a.Batches*q {
+		return false
+	}
+	packets := uint64(2) + 2*uint64(en.Claims)
+	if a.Batches > ^uint64(0)-packets {
+		return false
+	}
+	packets += a.Batches
+	if a.Inspections > ^uint64(0)-packets || p.Packets != packets+a.Inspections {
+		return false
+	}
+	for i, n := range v {
+		if n != 0 && a.Batches > (^uint64(0)-a.HistoryVector[i])/n || a.Charged[i] != a.Batches*n+a.HistoryVector[i] || a.Charged[i] > limits.Vector[i] {
+			return false
+		}
+	}
+	return true
+}

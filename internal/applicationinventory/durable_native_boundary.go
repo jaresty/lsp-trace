@@ -77,6 +77,24 @@ type InventoryNativeBatchV1 struct {
 	Members                                                         []sessionruntime.PrivateDiscoveryMember
 	Counts                                                          scopejob.Counts
 	UnknownRemainder                                                bool
+	AcquisitionBudget                                               InventoryOperationBudget
+	Retained bool
+	MaxQueries uint64
+}
+
+// nativeAcquisitionBudget quotes the current native/selected live closure, not
+// Seal, semantic delivery, or a future full-family aggregate. The existing child
+// profiles and CAS-derived permits continue to check their separate currencies.
+func nativeAcquisitionBudget(h durableInventoryHead) (InventoryOperationBudget, error) {
+	costs := []uint64{is.InventoryNativeControlForHeadV1(h.Schema)}
+	if h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema) {
+		costs = append(costs, is.InventorySelectedControlForHeadV1(h.Schema))
+	}
+	q, ok := quoteInventoryOperation("acquire", "H_LOGICAL_BYTES", h.Used, h.Limit, costs...)
+	if !ok {
+		return InventoryOperationBudget{}, ErrDurableInventory
+	}
+	return q, nil
 }
 
 func (s DurableStore) NativeDiscoveryBatchV1(ctx context.Context, run, expectedHead string) (InventoryNativeBatchV1, error) {
@@ -86,6 +104,7 @@ func (s DurableStore) NativeDiscoveryBatchV1(ctx context.Context, run, expectedH
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	h, raw, e := s.headContext(ctx, run)
+	if e == nil && h.Schema == retainedAcquisitionHeadVersion { return s.retainedBatchAt(ctx,h,raw,expectedHead) }
 	if e != nil || (h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || h.Native != nil || cat.NativeDigestV3(raw) != expectedHead || h.Enumeration == nil || h.Enumeration.Batches != 1 {
 		return InventoryNativeBatchV1{}, ErrDurableInventory
 	}
@@ -144,6 +163,16 @@ func (s DurableStore) nativeBatchAt(ctx context.Context, h durableInventoryHead,
 	if len(batch.Members) == 0 {
 		return InventoryNativeBatchV1{}, ErrDurableInventory
 	}
+	batch.AcquisitionBudget, e = nativeAcquisitionBudget(h)
+	if e != nil {
+		return InventoryNativeBatchV1{}, e
+	}
+	// Refusal is read-only: the frozen selection, accepted prefix, accounting,
+	// and original deadlines are untouched. In particular no partial claim is
+	// made merely because discovery alone would fit the remaining scalar budget.
+	if e = batch.AcquisitionBudget.requireFunding(); e != nil {
+		return batch, e
+	}
 	return batch, nil
 }
 
@@ -159,6 +188,7 @@ func (s DurableStore) ReserveNativeDiscoveryV1(ctx context.Context, run, expecte
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	h, old, e := s.headContext(ctx, run)
+	if e == nil && h.Schema == retainedAcquisitionHeadVersion { return s.reserveRetainedNative(ctx,h,old,expectedHead,c) }
 	if e != nil || (h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Phase != "ReadyForAcquisition" || h.Status != "READY" || h.Native != nil || cat.NativeDigestV3(old) != expectedHead || h.Enumeration == nil || h.Enumeration.Batches != 1 {
 		return bad()
 	}
@@ -167,7 +197,7 @@ func (s DurableStore) ReserveNativeDiscoveryV1(ctx context.Context, run, expecte
 	}
 	batch, e := s.nativeBatchAt(ctx, h, expectedHead)
 	if e != nil {
-		return bad()
+		return is.InventoryNativePermitV1{}, e
 	}
 	config, e := s.enumerationConfig(ctx, h)
 	if e != nil {

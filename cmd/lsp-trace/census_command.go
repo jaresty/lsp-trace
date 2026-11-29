@@ -59,6 +59,7 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 
 type censusCLIOptions struct {
 	StorageBytes                                                               uint64
+	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                   uint64
 	OwnedLegacyControls, SemanticFlagsExplicit                                 bool
 	InventoryInterpreter, InventoryReviewer                                    string
 	SemanticWindow                                                             time.Duration
@@ -108,6 +109,9 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.StringVar(&o.InventoryReviewer, "reviewer", "reviewer", "distinct declared semantic reviewer identity (not authentication)")
 	fs.DurationVar(&o.SemanticWindow, "semantic-window", 10*time.Minute, "new-job finite response lease; four stages, no overall expiry")
 	fs.Uint64Var(&o.StorageBytes, "storage-bytes", publication.DefaultStorageBytes, "new shared-store content-length capacity; immutable; not allocated filesystem blocks")
+	fs.Uint64Var(&o.AcquisitionBytes, "acquisition-bytes", 64<<20, "explicit finite logical H allowance; not storage capacity")
+	fs.Uint64Var(&o.AcquisitionBatches, "acquisition-batches", 0, "explicit finite native/conversion allocation units; history checks also spend this immutable budget; zero preserves the small native-only allowance and may pause")
+	fs.Uint64Var(&o.AcquisitionQueries, "acquisition-queries", 16, "finite provider-request bound per operation (1..128), not total job queries")
 	fs.Var(&src, "source", "workspace-relative source root")
 	fs.Var(&inc, "include", "include pattern")
 	fs.Var(&exc, "exclude", "exclude pattern")
@@ -173,6 +177,9 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	}
 	if err := fs.Parse(append(flags, append([]string{"--"}, folders...)...)); err != nil {
 		return o, errors.New("invalid census syntax")
+	}
+	if o.AcquisitionBytes == 0 || o.AcquisitionBytes > 1<<40 || o.AcquisitionBatches > 1<<20 || o.AcquisitionQueries == 0 || o.AcquisitionQueries > 128 {
+		return o, errors.New("invalid finite acquisition allowance")
 	}
 	if machineCount > 1 {
 		return o, errors.New("duplicate machine flag")

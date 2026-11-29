@@ -1,12 +1,12 @@
 package inventorysuccessor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"lsp-trace/internal/publication"
-	"lsp-trace/sessionruntime"
 	"time"
 )
 
@@ -20,10 +20,14 @@ type privateRetainedNativeCallsV1 struct {
 	summary     PrivateRetainedNativeSummaryV1
 }
 type PrivateRetainedNativeSummaryV1 struct {
-	URI                string    `json:"uri"`
-	OriginalRequestIDs [3]uint64 `json:"original_request_ids"`
-	CompositeSelector  string    `json:"composite_selector"`
-	ProofSelector      string    `json:"proof_selector"`
+	URI                          string                   `json:"uri"`
+	OriginalRequestIDs           [3]uint64                `json:"original_request_ids"`
+	CompositeSelector            string                   `json:"composite_selector"`
+	ProofSelector                string                   `json:"proof_selector"`
+	Original                     publication.StoredObject `json:"original"`
+	Generation                   uint64                   `json:"generation"`
+	IncomingEmpty, OutgoingEmpty bool
+	ConversionUnavailable        bool
 }
 
 func (r PrivateRetainedNativeCallsV1) Summary() (PrivateRetainedNativeSummaryV1, bool) {
@@ -40,6 +44,11 @@ func (r PrivateRetainedNativeCallsV1) Summary() (PrivateRetainedNativeSummaryV1,
 // Bootstrap uses the existing local initialize/reserve/readback idiom; the
 // original completed acquisition and private one-shot slot are both required.
 func TransferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int) (result PrivateRetainedNativeCallsV1, err error) {
+	return transferLocalFolderNativeCallsV1(ctx, root, acquisition, index, nil)
+}
+
+// funding is constructed only after consumption of a fresh parent CAS proof.
+func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int, funding *inventorySelectedFundingV1) (result PrivateRetainedNativeCallsV1, err error) {
 	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || index < 0 || index >= 128 {
 		return result, ErrPrivateNativeConstructorV2
 	}
@@ -49,17 +58,16 @@ func TransferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 		s.mu.Unlock()
 		return result, ErrPrivateNativeConstructorV2
 	}
+	charge, err := privateRetainedMixedQuoteV1(time.Now(), s.binding.Deadline)
+	if err != nil || funding != nil && (!hashV2(funding.decision) || !charge.within(funding.ceiling)) {
+		s.mu.Unlock()
+		return result, ErrPrivateNativeConstructorV2
+	}
 	s.nativeClaimed[index] = true // failed/uncertain transfer cannot obtain a new grant
 	owned, binding, originalAttempt := s.observation.OwnedMethods, s.binding, s.attempt
 	s.mu.Unlock()
 	execution, cancel := context.WithDeadline(ctx, binding.Deadline)
 	defer cancel()
-	now := time.Now()
-	charge, err := privateMixedChargeV2(now, binding.Deadline, sessionruntime.PrivateProviderWindowBounds{WireBytes: 1})
-	if err != nil {
-		return result, err
-	}
-	charge.ProviderRequests, charge.ProviderMessages, charge.WireBytes = 0, 0, 0
 	// Existing 128MiB native/proof, 8MiB source and bounded verification terms
 	// cover this one constructor, two source views, proof and exact readbacks.
 	domain := "local-folder-native-transfer.v1/"
@@ -70,6 +78,9 @@ func TransferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 		return result, err
 	}
 	decision := hashLabelV2(domain + "invocation-consent/" + attempt)
+	if funding != nil {
+		decision = funding.decision
+	}
 	a := authorizationV2{Schema: authorizationSchemaV2, Job: j.Identity, Revision: 1, Previous: noneV2, BoundHead: noneV2, Ceiling: charge, MaxTranche: charge, MaxWindows: 1, MaxWindowNS: charge.ActiveNS, Expires: binding.Deadline.UnixNano(), Decision: decision, Assurance: assuranceV2}
 	auth, err := sealV2(&a)
 	if err != nil {
@@ -104,21 +115,43 @@ func TransferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 	if err != nil {
 		return result, err
 	}
-	native, err := constructNativeCallsFromOwnedViewPrivateV2(execution, PrivateNativeCallsRequestV2{Session: v.Session, Directional: v.Request, Revision: binding.Revision, Privacy: "PRIVATE"}, v, true)
+	originalBytes, err := json.Marshal(v)
+	if err != nil || len(originalBytes) > 16<<20 {
+		return result, ErrPrivateNativeConstructorV2
+	}
+	original, err := publication.StoreObject(root, "inventory-retained-original-", originalBytes)
 	if err != nil {
 		return result, err
 	}
-	summary := PrivateRetainedNativeSummaryV1{URI: v.Request.URI}
+	readbackOriginal, err := publication.ReadObject(root, "inventory-retained-original-", original)
+	if err != nil || !bytes.Equal(readbackOriginal, originalBytes) {
+		return result, ErrPrivateNativeConstructorV2
+	}
+	empty := func(raw []byte) bool {
+		raw = bytes.TrimSpace(raw)
+		return bytes.Equal(raw, []byte("[]")) || bytes.Equal(raw, []byte("null"))
+	}
+	summary := PrivateRetainedNativeSummaryV1{URI: v.Request.URI, Original: original, Generation: v.Session.Generation, IncomingEmpty: empty(v.Requests[1].Result), OutgoingEmpty: empty(v.Requests[2].Result)}
 	for i, r := range v.Requests {
 		summary.OriginalRequestIDs[i] = r.RequestID
 	}
-	summary.CompositeSelector, _, err = chainPublish(root, "folder-native-composite", native.Composite.Bytes)
-	if err != nil {
-		return result, err
-	}
-	summary.ProofSelector, _, err = chainPublish(root, "folder-native-proof", native.nativeEvidence)
-	if err != nil {
-		return result, err
+	native, conversionErr := constructNativeCallsFromOwnedViewPrivateV2(execution, PrivateNativeCallsRequestV2{Session: v.Session, Directional: v.Request, Revision: binding.Revision, Privacy: "PRIVATE"}, v, true)
+	if conversionErr != nil {
+		if funding == nil || execution.Err() != nil {
+			return result, conversionErr
+		}
+		// Ordinary retention ends before admission. An empty or otherwise
+		// unconvertible original stays reusable, but no proof is fabricated.
+		summary.ConversionUnavailable = true
+	} else {
+		summary.CompositeSelector, _, err = chainPublish(root, "folder-native-composite", native.Composite.Bytes)
+		if err != nil {
+			return result, err
+		}
+		summary.ProofSelector, _, err = chainPublish(root, "folder-native-proof", native.nativeEvidence)
+		if err != nil {
+			return result, err
+		}
 	}
 	raw, err := json.Marshal(summary)
 	if err != nil {

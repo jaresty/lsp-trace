@@ -2,6 +2,7 @@ package sessionruntime
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -32,6 +33,58 @@ type privateDiscoveryOwnedMethods struct {
 }
 
 // Available reports retained originals, not admission/authority or completeness.
+// ConsumeRetainedMethodV1 transfers a documentSymbol, D or R original without
+// requiring semantic target admission. It shares retirement with grouping: the
+// same original cannot subsequently be consumed by M/P/S. The encoded artifact
+// contains actual supplied bytes and keyed request/response observations, not
+// just a query descriptor. No decoder accepts these bytes as a new live token.
+func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Context, index int, consume func([]byte, OwnedMethodPair) error) error {
+	if ctx == nil || ctx.Err() != nil || !o.Available() || consume == nil || index < 0 || index >= len(o.state.pairs) || index >= 128 {
+		return ErrPrivateDiscovery
+	}
+	s := o.state
+	s.nativeMu.Lock()
+	if s.groupingTaken[index] {
+		s.nativeMu.Unlock()
+		return ErrPrivateDiscovery
+	}
+	s.groupingTaken[index] = true
+	p := s.pairs[index]
+	s.nativeMu.Unlock()
+	if p.Source == nil || p.Key.ID == 0 || p.SessionID != s.sessionID || p.Generation != s.generation || p.Key.Generation != s.generation {
+		return ErrPrivateDiscovery
+	}
+	source := s.sources[p.Source.URI]
+	if source == nil || source.SessionID != p.SessionID || source.Generation != p.Generation || source.DocumentVersion != p.Source.Version || fmt.Sprintf("sha256:%x", sha256.Sum256(source.Content)) != p.Source.SHA256 {
+		return ErrPrivateDiscovery
+	}
+	if p.Method != "textDocument/documentSymbol" && p.Method != "textDocument/definition" && p.Method != "textDocument/references" {
+		return ErrPrivateDiscovery
+	}
+	raw, err := json.Marshal(struct {
+		Schema    string
+		Workspace string
+		Deadline  time.Time
+		Metadata  SessionMetadata
+		Supply    DocumentSupply
+		Pair      OwnedMethodPair
+	}{"lsp-trace.retained-method-original.v1", s.workspace, s.deadline, s.metadata, *source, p})
+	if err != nil || uint64(len(raw)) > PrivateGroupingQueryMaxBytes || ctx.Err() != nil || !time.Now().Before(s.deadline) {
+		return ErrPrivateDiscovery
+	}
+	// Preserve the owner's originals against callback mutation.
+	p.Params, p.Result = bytes.Clone(p.Params), bytes.Clone(p.Result)
+	binding := *p.Source
+	p.Source = &binding
+	if err := consume(raw, p); err != nil {
+		return err
+	}
+	if ctx.Err() != nil || !time.Now().Before(s.deadline) {
+		return ErrPrivateDiscovery
+	}
+	return nil
+}
+
 func (o PrivateDiscoveryOwnedMethods) Available() bool {
 	return o.state != nil && time.Now().Before(o.state.deadline) && len(o.state.pairs) > 0
 }

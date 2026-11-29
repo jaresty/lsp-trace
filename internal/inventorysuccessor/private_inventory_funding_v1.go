@@ -23,6 +23,7 @@ import (
 
 const InventoryNativeHeadVersionV1 = "lsp-trace.durable-inventory-head.v5"
 const InventoryNativeConfigVersionV1 = "lsp-trace.inventory-owned-config.v3"
+
 // InventoryNativeClaimV1 is committed accounting data, never execution authority.
 type InventoryNativeClaimV1 struct {
 	Schema, RunID, ParentHead, ChildNamespace, Policy string
@@ -36,6 +37,14 @@ type InventoryNativeClaimV1 struct {
 }
 
 func (c InventoryNativeClaimV1) Valid() bool {
+	if c.Schema == "lsp-trace.inventory-native-claim.v3" {
+		if c.Ordinal < 0 || c.Ordinal >= 1<<20 || c.Binding.Ordinal != c.Ordinal || c.ChildNamespace != InventoryNamespaceV1("native", c.RunID, c.Ordinal) {
+			return false
+		}
+		c.Schema = "lsp-trace.inventory-native-claim.v1"
+		c.Ordinal, c.Binding.Ordinal = 0, 0
+		c.ChildNamespace = InventoryNamespaceV1("native", c.RunID, 0)
+	}
 	if c.Schema == "lsp-trace.inventory-native-claim.v2" {
 		if c.Ordinal < 0 || c.Ordinal > 1 || c.Binding.Ordinal != c.Ordinal || c.ChildNamespace != InventoryNamespaceV1("native", c.RunID, c.Ordinal) || (c.Ordinal == 0 && len(c.Members) != 16) || (c.Ordinal == 1 && len(c.Members) != 1) {
 			return false
@@ -80,16 +89,19 @@ type inventoryParentEnvelopeV1 struct {
 }
 
 func inventoryParentDecodeV1(raw []byte) (inventoryParentViewV1, map[string]json.RawMessage, error) {
+	return inventoryParentDecodeContextV1(context.Background(), raw)
+}
+func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryParentViewV1, map[string]json.RawMessage, error) {
 	var env inventoryParentEnvelopeV1
 	var h inventoryParentViewV1
 	var fields map[string]json.RawMessage
-	if len(raw) == 0 || len(raw) > 16384 || cat.DecodeNativeV3(raw, &env) != nil || cat.NativeDigestV3(env.Content) != env.Digest || cat.DecodeNativeV3(env.Content, &fields) != nil || json.Unmarshal(env.Content, &h) != nil || (h.Schema != InventoryNativeHeadVersionV1 && h.Schema != InventorySelectedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema)) {
+	if len(raw) == 0 || len(raw) > 16384 || retainedDecodeContextV1(ctx, raw, &env, true) != nil || ctx.Err() != nil || cat.NativeDigestV3(env.Content) != env.Digest || retainedDecodeContextV1(ctx, env.Content, &fields, true) != nil || retainedDecodeContextV1(ctx, env.Content, &h, false) != nil || (h.Schema != InventoryNativeHeadVersionV1 && h.Schema != InventorySelectedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && h.Schema != InventoryRetainedHeadVersionV1) {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	if _, present := fields["Closure"]; present {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	} // semantic closure is never acquisition authority
-	if !InventoryResumableHeadV1(h.Schema) && (h.Checkpoint != nil || h.Native != nil && h.Native.Schema != "lsp-trace.inventory-native-claim.v1" || h.Selected != nil && h.Selected.Schema != "lsp-trace.inventory-selected-claim.v1") {
+	if h.Schema != InventoryRetainedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && (h.Checkpoint != nil || h.Native != nil && h.Native.Schema != "lsp-trace.inventory-native-claim.v1" || h.Selected != nil && h.Selected.Schema != "lsp-trace.inventory-selected-claim.v1") {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	return h, fields, nil
@@ -99,12 +111,14 @@ func inventoryParentDecodeV1(raw []byte) (inventoryParentViewV1, map[string]json
 // Only a fresh successful parent CAS can supply its consumed publication proof.
 type InventoryNativePermitV1 struct{ state *inventoryNativePermitV1 }
 type inventoryNativePermitV1 struct {
-	used     atomic.Bool
-	root     *publication.Root
-	selector string
-	schema   string
-	claimed  []byte
-	claim    InventoryNativeClaimV1
+	used            atomic.Bool
+	root            *publication.Root
+	selector        string
+	schema          string
+	claimed         []byte
+	before          []byte // exact predecessor retained only by the fresh-CAS issuer
+	retainedMembers int    // verified frozen denominator, not caller progress
+	claim           InventoryNativeClaimV1
 }
 
 func InventoryNativePermitFromCommitV1(ctx context.Context, proof publication.BoundFileCommit) (InventoryNativePermitV1, error) {
@@ -117,6 +131,9 @@ func InventoryNativePermitFromCommitV1(ctx context.Context, proof publication.Bo
 		return InventoryNativePermitV1{}, e
 	}
 	h, fields, e := inventoryParentDecodeV1(after)
+	if e == nil && h.Schema == InventoryRetainedHeadVersionV1 {
+		return inventoryRetainedNativePermitV1(ctx, root, selector, before, after, old, h, oldFields, fields)
+	}
 	if e != nil || old.Native != nil || old.Phase != "ReadyForAcquisition" || old.Status != "READY" || h.Native == nil || old.Schema != h.Schema || old.Selected != nil || h.Selected != nil || !h.Native.Valid() || h.Native.Outcome != "CLAIMED" || h.RunID != old.RunID || selector != "inventory-run-"+h.RunID+".json" || h.Native.RunID != h.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || h.Phase != "NativeAcquisition" || h.Status != "CLAIMED" || h.Deadline != h.Native.Binding.Deadline.UnixNano() || !hashV2("sha256:"+h.TaskID) || h.Limit == 0 || h.Limit > inventoryParentLimitV1(h.Schema) || h.Schema == InventorySelectedHeadVersionV1 && h.Limit != inventoryParentLimitV1(h.Schema) || h.Used > h.Limit || h.Work > inventoryParentWorkLimitV1(h.Schema) || h.RunDeadline != 0 || h.Sequence != old.Sequence || h.Native.Ordinal != h.Sequence || h.Sequence != 0 && !InventoryResumableHeadV1(h.Schema) || old.Deadline != 0 || old.TaskID != "" || time.Until(h.Native.Binding.Deadline) > 15*time.Second || h.Used != old.Used+InventoryNativeControlForHeadV1(h.Schema) || h.Work != h.Used*32 || h.Packets != old.Packets+1 || !time.Now().Before(h.Native.Binding.Deadline) {
 		return InventoryNativePermitV1{}, ErrPrivateDiscoveryOperationV2
 	}
@@ -274,6 +291,9 @@ func OpenInventoryFundedDiscoveryV1(ctx context.Context, p InventoryNativePermit
 		return InventoryFundedDiscoveryV1{}, ErrPrivateDiscoveryOperationV2
 	}
 	s := p.state
+	if s.schema == InventoryRetainedHeadVersionV1 && (!c.CaptureOwnedMethods || c.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing) {
+		return InventoryFundedDiscoveryV1{}, ErrPrivateDiscoveryOperationV2
+	}
 	b := s.claim.Binding
 	members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
 	if ctx == nil || ctx.Err() != nil || !time.Now().Before(b.Deadline) || time.Until(b.Deadline) > 15*time.Second || c.Start.Deadline.After(b.Deadline) || members != b.MemberDigest || runtime != b.RuntimeFingerprint || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits || c.Start.Profile.Workspace().String() != b.Workspace {
@@ -381,6 +401,17 @@ func (o InventoryFundedDiscoveryV1) Complete(ctx context.Context) error {
 	}
 	if head.Disposition != "OBSERVED" && head.Disposition != "FAILED" && head.Disposition != "INDETERMINATE" {
 		return ErrPrivateDiscoveryOperationV2
+	}
+	if s.permit.schema == InventoryRetainedHeadVersionV1 {
+		// Acquisition completion does not clear the parent's spent claim. Only
+		// retained-original readback and the owner terminal CAS may do that.
+		s.mu.Lock()
+		s.completed = nativeErr == nil && head.Disposition == "OBSERVED"
+		if s.completed {
+			s.completedParent = bytes.Clone(s.permit.claimed)
+		}
+		s.mu.Unlock()
+		return nativeErr
 	}
 	_, fields, e := inventoryParentDecodeV1(s.permit.claimed)
 	if e != nil {

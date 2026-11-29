@@ -5,6 +5,7 @@ package applicationinventory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"lsp-trace/internal/scopejob"
 	"reflect"
@@ -45,6 +46,7 @@ type OwnedInventoryConfig struct {
 	NativeProfile                                         *is.InventoryNativeProfileV1   `json:",omitempty"`
 	SelectedProfile                                       *is.InventorySelectedProfileV1 `json:",omitempty"`
 	ResumeProfile                                         *is.InventoryResumeProfileV1   `json:",omitempty"`
+	AcquisitionLimits                                     *InventoryAcquisitionLimits    `json:",omitempty"`
 }
 
 type InventoryJobStatus struct {
@@ -52,10 +54,14 @@ type InventoryJobStatus struct {
 	Used, Limit, Packets                          uint64
 	Admissions                                    int
 	TaskID                                        string
-	Enumeration                                   *InventoryEnumerationStatus  `json:",omitempty"`
-	Native                                        *is.InventoryNativeClaimV1   `json:",omitempty"`
-	Selected                                      *is.InventorySelectedClaimV1 `json:",omitempty"`
-	Checkpoint                                    *is.InventoryCheckpointV1    `json:",omitempty"`
+	Enumeration                                   *InventoryEnumerationStatus   `json:",omitempty"`
+	Native                                        *is.InventoryNativeClaimV1    `json:",omitempty"`
+	Selected                                      *is.InventorySelectedClaimV1  `json:",omitempty"`
+	Checkpoint                                    *is.InventoryCheckpointV1     `json:",omitempty"`
+	NextOperationBudget                           *InventoryOperationBudget     `json:",omitempty"`
+	Acquisition                                   *InventoryRetainedAcquisition `json:",omitempty"`
+	AcquisitionVerification                       string                        `json:",omitempty"`
+	InspectionBudget                              *InventoryOperationBudget     `json:",omitempty"`
 }
 
 type InventoryAdmissionBinding struct {
@@ -83,6 +89,9 @@ type ownedAdmissionOperation struct {
 }
 
 func ownedPhase(h durableInventoryHead) bool {
+	if h.Schema == retainedAcquisitionHeadVersion {
+		return true
+	}
 	if is.InventoryConnectedHead(h.Schema) {
 		return h.Closure == nil || h.Phase == "Sealing"
 	}
@@ -113,6 +122,12 @@ func validInventoryDeadlines(h durableInventoryHead) bool {
 	return h.RunDeadline > h.Issued && h.RunDeadline-h.Issued <= int64(180*time.Second) && h.Deadline <= h.RunDeadline && h.AcceptanceDeadline <= h.RunDeadline
 }
 func ownedConfigValid(c OwnedInventoryConfig) bool {
+	if c.Schema == retainedAcquisitionConfigVersion {
+		return retainedAcquisitionConfigValid(c)
+	}
+	if c.AcquisitionLimits != nil {
+		return false
+	}
 	if c.Schema == is.InventorySemanticConfigVersionV1 {
 		return semanticConfigValid(c)
 	}
@@ -174,6 +189,13 @@ func ownedConfigValid(c OwnedInventoryConfig) bool {
 	return true // Encoded-length quote and funding are validated before effects.
 }
 func ownedHeadValid(h durableInventoryHead) bool {
+	if h.Schema == retainedAcquisitionHeadVersion {
+		return retainedAcquisitionHeadValid(h)
+	}
+	// Retention state is not compatible with legacy admission validators.
+	if h.Acquisition != nil {
+		return false
+	}
 	if h.SemanticPolicy != nil || h.TaskIssuedNS != 0 {
 		return false
 	}
@@ -258,7 +280,7 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
 	status := h.Status
-	if status == "CLAIMED" {
+	if status == "CLAIMED" || status == "INSPECTING" {
 		status = "PARTIAL_UNCERTAIN"
 	}
 	task := h.TaskID
@@ -291,6 +313,56 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 	if h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema) {
 		result.Schema = "lsp-trace.inventory-job-status.v3"
 		result.Native = h.Native
+		if h.Phase == "ReadyForAcquisition" && h.Status == "READY" {
+			q, e := nativeAcquisitionBudget(h)
+			if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			result.NextOperationBudget = &q
+		}
+	}
+	if h.Schema == retainedAcquisitionHeadVersion {
+		result.Schema = "lsp-trace.inventory-retained-status.v1"
+		result.Acquisition = h.Acquisition
+		result.AcquisitionVerification = "NO_RETAINED_PREFIX"
+		if h.Acquisition != nil && h.Acquisition.Retained > 0 {
+			result.AcquisitionVerification = "UNVERIFIED_REQUIRES_FUNDED_PREFIX_CHECK"
+		}
+		if h.Status == "PARTIAL" && h.Acquisition != nil && h.Acquisition.Retained > 0 && h.Acquisition.Slot == nil && h.Acquisition.Inspection == nil {
+			c, e := s.ownedConfig(h)
+			if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			q, _, e := retainedInspectionFunding(h, c)
+			var shortage *InventoryBudgetShortfall
+			if errors.As(e, &shortage) {
+				q = shortage.Budget
+			} else if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			result.InspectionBudget = &q
+		}
+		if h.Status != "CLAIMED" && h.Status != "INSPECTING" && (h.Phase == "ReadyForAcquisition" || h.Phase == "RetainedAcquisition") && (h.Acquisition == nil || !h.Acquisition.Done) {
+			c, e := s.ownedConfig(h)
+			if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			q, _, e := retainedBatchFunding(h, c)
+			var shortage *InventoryBudgetShortfall
+			if errors.As(e, &shortage) {
+				q = shortage.Budget
+			} else if e != nil {
+				return InventoryJobStatus{}, e
+			}
+			result.NextOperationBudget = &q
+		}
+		if h.Acquisition != nil && h.Acquisition.Slot != nil && h.Acquisition.Slot.Disposition == "CLAIMED" {
+			copy := *h.Acquisition
+			slot := *copy.Slot
+			slot.Disposition = "UNCERTAIN_SPENT"
+			copy.Slot = &slot
+			result.Acquisition = &copy
+		}
 	}
 	return result, nil
 }

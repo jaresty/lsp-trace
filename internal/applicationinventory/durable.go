@@ -45,6 +45,7 @@ type durableInventoryHead struct {
 	TaskIssuedNS                                         int64                          `json:",omitempty"`
 	Schema, RunID, TaskID, PreviousTaskID, Phase, Status string
 	Sequence                                             int
+	Acquisition                                          *InventoryRetainedAcquisition `json:",omitempty"`
 	State, Input, Report, Manifest                       publication.StoredObject
 	InputPrefix, Role, Actor, Prompt                     string
 	Issued, RunDeadline, Deadline, Window, SemanticNS    int64

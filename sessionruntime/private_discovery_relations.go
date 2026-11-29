@@ -20,6 +20,13 @@ type privateDiscoveryReferenceContext struct {
 	IncludeDeclaration bool `json:"includeDeclaration"`
 }
 
+func (s *PrivateDiscoverySession) SupportsDefinitions() bool {
+	return !s.isClosed() && s.client.metadata.DefinitionSupport
+}
+func (s *PrivateDiscoverySession) SupportsReferences() bool {
+	return !s.isClosed() && s.client.metadata.ReferencesSupport
+}
+
 func (s *PrivateDiscoverySession) References(ctx context.Context, uri string, position lsp.Position) ([]lsp.Location, error) {
 	if !s.admitURI(uri, "", true) || !s.client.metadata.ReferencesSupport {
 		return nil, ErrPrivateDiscovery

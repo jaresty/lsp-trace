@@ -1,0 +1,432 @@
+//go:build darwin || linux
+
+package applicationinventory
+
+import (
+	"context"
+	"fmt"
+	is "lsp-trace/internal/inventorysuccessor"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"time"
+)
+
+// Acquisition progress belongs to the inventory head, not to semantic Sequence.
+// This format deliberately has no migration from the fixed two-admission format.
+const retainedAcquisitionHeadVersion = "lsp-trace.durable-inventory-retained-head.v1"
+const retainedAcquisitionConfigVersion = "lsp-trace.inventory-retained-config.v1"
+
+// InventoryAcquisitionLimits is explicit finite caller capacity, not authority.
+// There is no default larger grant and no total query-count profile (3 or 17).
+// Vector coordinates retain the native owner's existing 14-currency ordering.
+type InventoryAcquisitionLimits struct {
+	MaxQueriesPerOperation uint64
+	MaxOperations          uint64
+	Vector                 [14]uint64
+}
+
+func (l InventoryAcquisitionLimits) valid() bool {
+	return l.MaxQueriesPerOperation > 0 && l.MaxQueriesPerOperation <= 128 &&
+		l.MaxOperations > 0 && l.MaxOperations <= 1<<20 && l.Vector != ([14]uint64{})
+}
+
+// RetainedAcquisitionConfig explicitly selects retention rather than M/P/S.
+// Enumeration keeps its existing finite allowance; total logical capacity must
+// be supplied by the caller, and is never silently increased by this constructor.
+func RetainedAcquisitionConfig(c scopejob.Config, logicalBytes uint64, limits InventoryAcquisitionLimits) (OwnedInventoryConfig, error) {
+	base, err := EnumerationConfig(c)
+	if err != nil || logicalBytes == 0 || logicalBytes > 1<<40 || !limits.valid() {
+		return OwnedInventoryConfig{}, ErrDurableInventory
+	}
+	base.Schema = retainedAcquisitionConfigVersion
+	base.BudgetBytes = logicalBytes
+	base.AcquisitionLimits = &limits
+	if !retainedAcquisitionConfigValid(base) {
+		return OwnedInventoryConfig{}, ErrDurableInventory
+	}
+	return base, nil
+}
+
+func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
+	if c.Schema != retainedAcquisitionConfigVersion || c.AcquisitionLimits == nil || !c.AcquisitionLimits.valid() ||
+		c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || c.Enumeration == nil || c.NativeProfile != nil ||
+		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
+		return false
+	}
+	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil
+	c.BudgetBytes = c.Enumeration.Budget.LogicalBytes
+	return ownedConfigValid(c)
+}
+
+func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if h.Schema != retainedAcquisitionHeadVersion {
+		return false
+	}
+	if h.Phase == "Creating" {
+		return ownedCreationValid(h)
+	}
+	if h.Creation != nil || h.Enumeration == nil || !enumerationHeadValid(h) || !validDurableID(h.RunID) ||
+		!h.State.Valid() || h.State.Bytes > ownedConfigMaxBytes || h.Issued <= 0 || h.Limit == 0 ||
+		h.Limit > 1<<40 || h.Used < ownedCreateMinimum || h.Used > h.Limit || h.Work != h.Used*32 ||
+		h.Packets == 0 || h.Packets > 1<<20 {
+		return false
+	}
+	switch h.Phase {
+	case "Enumerating", "EnumerationPartial", "ReadyForAcquisition":
+		if h.Acquisition != nil {
+			return false
+		}
+	case "RetainedAcquisition":
+		if h.Acquisition == nil || !h.Acquisition.valid() || h.Acquisition.Denominator != "sha256:"+h.Enumeration.Last {
+			return false
+		}
+		if h.Status != "PARTIAL" && h.Status != "CLAIMED" && h.Status != "INSPECTING" {
+			return false
+		}
+		if (h.Status == "CLAIMED") != (h.Acquisition.Slot != nil && h.Acquisition.Slot.Disposition == "CLAIMED") {
+			return false
+		}
+	default:
+		return false
+	}
+	if h.Acquisition != nil && ((h.Status == "INSPECTING") != (h.Acquisition.Inspection != nil)) {
+		return false
+	}
+	if h.Status == "CLAIMED" || h.Status == "INSPECTING" {
+		if !validDurableID(h.TaskID) || h.Deadline <= 0 {
+			return false
+		}
+	} else if h.TaskID != "" || h.Deadline != 0 {
+		return false
+	}
+	baseUsed, err := ownedCreationQuote(h.State.Bytes)
+	if err != nil {
+		return false
+	}
+	basePackets := uint64(1) + uint64(h.Enumeration.Claims)*2
+	if h.Enumeration.Claims != 0 {
+		baseUsed += enumerationFixed + uint64(h.Enumeration.Claims)*scopejob.BatchBytes
+		basePackets++
+	}
+	if h.Acquisition != nil {
+		a := h.Acquisition
+		profile := is.NewInventoryRetentionProfileV1()
+		if a.Operations+a.Batches == 0 || a.Operations > 1<<20 || a.Operations > (^uint64(0)-baseUsed)/profile.ControlBytes {
+			return false
+		}
+		baseUsed += a.Operations * profile.ControlBytes
+		basePackets += a.Operations
+		if a.Inspections > ^uint64(0)-basePackets {
+			return false
+		}
+		basePackets += a.Inspections
+		if a.Inspection != nil {
+			if basePackets == ^uint64(0) || a.Slot != nil || h.Native != nil || a.Inspection.Deadline != h.Deadline || a.Inspection.Nonce != h.TaskID || a.Inspection.Prefix != a.Prefix || !inventoryAcquisitionDigest(a.Inspection.ParentHead) {
+				return false
+			}
+			basePackets++
+		}
+		var batchVector [14]uint64
+		if a.Batches != 0 {
+			q, v, ok := is.InventoryRetainedBatchQuoteV1(a.BatchQueries)
+			if !ok || a.Batches > 1<<20 || a.Batches > (^uint64(0)-baseUsed)/q {
+				return false
+			}
+			baseUsed += a.Batches * q
+			basePackets += a.Batches
+			for i, cost := range v {
+				if cost != 0 && a.Batches > ^uint64(0)/cost {
+					return false
+				}
+				batchVector[i] = a.Batches * cost
+			}
+		} else if a.BatchQueries != 0 {
+			return false
+		}
+		if a.HistoryH > h.Limit || baseUsed > h.Limit-a.HistoryH {
+			return false
+		}
+		baseUsed += a.HistoryH
+		for i, n := range a.HistoryVector {
+			if n > ^uint64(0)-batchVector[i] {
+				return false
+			}
+			batchVector[i] += n
+		}
+		for i, cost := range profile.Allocation {
+			if cost != 0 && a.Operations > (^uint64(0)-batchVector[i])/cost || a.Charged[i] != a.Operations*cost+batchVector[i] {
+				return false
+			}
+		}
+	}
+	if h.Used != baseUsed || h.Packets != basePackets {
+		return false
+	}
+	// Whitelist the entire head: semantic state, Native/Selected tokens, Sequence
+	// and publication state must remain zero instead of being projected away.
+	expected := durableInventoryHead{Schema: h.Schema, RunID: h.RunID, TaskID: h.TaskID,
+		Phase: h.Phase, Status: h.Status, State: h.State, Issued: h.Issued, Deadline: h.Deadline,
+		Used: h.Used, Work: h.Work, Packets: h.Packets, Limit: h.Limit,
+		Enumeration: h.Enumeration, Acquisition: h.Acquisition, Native: h.Native}
+	if h.Native != nil {
+		if h.Status != "CLAIMED" || h.Acquisition == nil || h.Acquisition.Batches == 0 || !h.Native.Valid() || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.Ordinal != int(h.Acquisition.Batches-1) || h.Native.Outcome != "CLAIMED" || h.Native.Binding.Deadline.UnixNano() != h.Deadline || h.Native.RunID != h.RunID || h.Native.ParentHead != h.Acquisition.Slot.ParentHead {
+			return false
+		}
+	}
+	return reflect.DeepEqual(h, expected)
+}
+
+// InventoryAcquisitionCursor identifies the next slot in the frozen enumeration.
+// Segment/Member address enumeration records (including excluded records), while
+// Symbol addresses the deterministic preorder of returned DocumentSymbols.
+// Family is SYMBOLS, D, R, INCOMING or OUTGOING; ordinal never resets at a file
+// boundary and is independent of the number of semantic admissions.
+type InventoryAcquisitionCursor struct {
+	Segment, Member, Symbol int
+	Family                  string
+	Ordinal                 uint64
+}
+
+func (c InventoryAcquisitionCursor) valid() bool {
+	if c.Segment < 0 || c.Member < 0 || c.Symbol < 0 {
+		return false
+	}
+	switch c.Family {
+	case "SYMBOLS":
+		return c.Symbol == 0
+	case "D", "R", "INCOMING", "OUTGOING":
+		return true
+	default:
+		return false
+	}
+}
+
+// InventoryRetainedOriginal is a reference to immutable original evidence, not a
+// reconstructed issuance token. Request and source objects must be read back by
+// the retention owner before committing this reference. A selector alone never
+// authorizes conversion, another provider request, or semantic admission.
+type InventoryRetainedOriginal struct {
+	Request, Source, Evidence publication.StoredObject
+	Query, URI, Generation    string
+	RequestID                 uint64
+	Cursor                    InventoryAcquisitionCursor
+}
+
+func (r InventoryRetainedOriginal) valid() bool {
+	return r.Cursor.valid() && r.Query != "" && len(r.Query) <= 256 &&
+		r.URI != "" && len(r.URI) <= 8192 && r.Generation != "" && len(r.Generation) <= 256 &&
+		r.RequestID != 0 && r.Request.Valid() && r.Source.Valid() && r.Evidence.Valid()
+}
+
+// InventoryAcquisitionSlot is persisted before effects. CLAIMED is never a
+// resumable capability: a reopening observer reports UNCERTAIN_SPENT and cannot
+// issue this slot again. Empty is observed evidence, not an absent reference.
+type InventoryAcquisitionSlot struct {
+	Cursor                  InventoryAcquisitionCursor
+	ParentHead, Denominator string
+	URI, Generation         string
+	Disposition             string
+	Original                *InventoryRetainedOriginal `json:",omitempty"`
+}
+
+func (s InventoryAcquisitionSlot) valid() bool {
+	if !s.Cursor.valid() || !inventoryAcquisitionDigest(s.ParentHead) ||
+		!inventoryAcquisitionDigest(s.Denominator) || s.URI == "" || len(s.URI) > 8192 ||
+		len(s.Generation) > 256 {
+		return false
+	}
+	switch s.Disposition {
+	case "CLAIMED", "UNCERTAIN_SPENT", "UNSUPPORTED", "UNAVAILABLE":
+		return s.Original == nil
+	case "OBSERVED", "OBSERVED_EMPTY":
+		return s.Original != nil && s.Original.valid() && s.Original.Cursor == s.Cursor &&
+			s.Original.URI == s.URI && s.Original.Generation == s.Generation
+	default:
+		// UNATTEMPTED is represented by Next, never by a completed slot.
+		return false
+	}
+}
+
+func inventoryAcquisitionDigest(s string) bool {
+	return len(s) == 71 && s[:7] == "sha256:" && validDurableID(s[7:])
+}
+
+// InventoryRetainedAcquisition is the acquisition portion of the existing head.
+// Prefix references immutable retained records in the owned object store. It is
+// not another journal: only the inventory head CAS publishes a new prefix.
+// The in-flight slot and prefix coexist so interruption cannot erase prior work.
+type InventoryRetainedAcquisition struct {
+	Denominator                            string
+	Next                                   InventoryAcquisitionCursor
+	Prefix                                 publication.StoredObject
+	Retained                               uint64
+	Operations                             uint64
+	Charged                                [14]uint64
+	Slot                                   *InventoryAcquisitionSlot `json:",omitempty"`
+	Batches, BatchQueries                  uint64
+	Unknown, Done                          bool
+	HistoryBytes, HistoryObjects, HistoryH uint64
+	HistoryVector                          [14]uint64
+	Inspections                            uint64                                 `json:",omitempty"`
+	Inspection                             *is.InventoryRetainedInspectionClaimV1 `json:",omitempty"`
+}
+
+// Shape only, not cursor authority. Status/preflight do not replay history for
+// free. The fresh-CAS successor must charge and reconstruct the retained chain
+// before this stored Next can authorize provider effects.
+func (a InventoryRetainedAcquisition) valid() bool {
+	if !inventoryAcquisitionDigest(a.Denominator) || !a.Next.valid() ||
+		(a.Retained == 0) != (a.Prefix == (publication.StoredObject{})) ||
+		a.Retained > a.Next.Ordinal || a.Inspections > ^uint64(0)-a.Retained {
+		return false
+	}
+	if a.Retained != 0 && !a.Prefix.Valid() {
+		return false
+	}
+	if a.Slot == nil {
+		return true
+	}
+	return a.Slot.valid() && a.Slot.Denominator == a.Denominator &&
+		a.Slot.Cursor == a.Next
+}
+
+// prepareRetainedClaim is the effect-free transition shared by the durable owner
+// and its focused accounting guards. Quotes are owner-selected, never supplied
+// by the CLI. The returned proof of publication (not this value) will fund the
+// original converter. All currencies are checked before any state is changed.
+func prepareRetainedClaim(h durableInventoryHead, c OwnedInventoryConfig, expected string, slot InventoryAcquisitionSlot, task string, deadline int64) (durableInventoryHead, error) {
+	bad := func() (durableInventoryHead, error) { return durableInventoryHead{}, ErrDurableInventory }
+	if !retainedAcquisitionHeadValid(h) || !retainedAcquisitionConfigValid(c) || h.Limit != c.BudgetBytes ||
+		(h.Phase != "ReadyForAcquisition" && h.Phase != "RetainedAcquisition") ||
+		(h.Status != "READY" && h.Status != "PARTIAL") || !inventoryAcquisitionDigest(expected) ||
+		!validDurableID(task) || deadline <= 0 || slot.ParentHead != expected || slot.Disposition != "CLAIMED" ||
+		slot.Original != nil || !slot.valid() || slot.Denominator != "sha256:"+h.Enumeration.Last {
+		return bad()
+	}
+	a := InventoryRetainedAcquisition{Denominator: slot.Denominator, Next: slot.Cursor}
+	if h.Acquisition == nil && (slot.Cursor.Ordinal != 0 || slot.Cursor.Symbol != 0 || slot.Cursor.Family != "SYMBOLS") {
+		return bad()
+	}
+	if h.Acquisition != nil {
+		a = *h.Acquisition
+	}
+	if a.Slot != nil || a.Next != slot.Cursor || a.Operations >= c.AcquisitionLimits.MaxOperations {
+		return bad()
+	}
+	profile := is.NewInventoryRetentionProfileV1()
+	q, ok := quoteInventoryOperation("retain-original", "H_LOGICAL_BYTES", h.Used, h.Limit, profile.ControlBytes)
+	if !ok {
+		return bad()
+	}
+	if err := q.requireFunding(); err != nil {
+		return durableInventoryHead{}, err
+	}
+	charged := a.Charged
+	for i, cost := range profile.Allocation {
+		q, ok := quoteInventoryOperation("retain-original", fmt.Sprintf("NATIVE_VECTOR_%02d", i), charged[i], c.AcquisitionLimits.Vector[i], cost)
+		if !ok {
+			return bad()
+		}
+		if err := q.requireFunding(); err != nil {
+			return durableInventoryHead{}, err
+		}
+		charged[i] += cost // checked above, including no wrap at the limit
+	}
+	if h.Packets == 1<<20 {
+		return bad()
+	}
+	a.Operations++
+	a.Charged = charged
+	copy := slot
+	a.Slot = &copy
+	h.Acquisition = &a
+	h.Phase, h.Status, h.TaskID, h.Deadline = "RetainedAcquisition", "CLAIMED", task, deadline
+	h.Used += profile.ControlBytes
+	h.Work = h.Used * 32
+	h.Packets++
+	if !retainedAcquisitionHeadValid(h) {
+		return bad()
+	}
+	return h, nil
+}
+
+// reserveRetainedOriginal persists the spent slot in the existing head before
+// conversion. It does not mint runtime originals. Its fresh one-shot CAS proof
+// must be consumed by the original-retention owner; reopening the stored head
+// never recreates that proof. A lost proof leaves the slot uncertain-spent.
+func (s DurableStore) reserveRetainedOriginal(ctx context.Context, run, expected string, slot InventoryAcquisitionSlot, deadline time.Time) (publication.BoundFileCommit, error) {
+	if ctx == nil || ctx.Err() != nil || !time.Now().Before(deadline) || time.Until(deadline) > 15*time.Second {
+		return publication.BoundFileCommit{}, ErrDurableInventory
+	}
+	h, old, err := s.headContext(ctx, run)
+	if err != nil || cat.NativeDigestV3(old) != expected {
+		return publication.BoundFileCommit{}, ErrDurableInventory
+	}
+	c, err := s.ownedConfig(h)
+	if err != nil {
+		return publication.BoundFileCommit{}, err
+	}
+	if _, err := s.inspectEnumeration(ctx, h); err != nil {
+		return publication.BoundFileCommit{}, err
+	}
+	start := InventoryAcquisitionCursor{Family: "SYMBOLS"}
+	if h.Acquisition != nil {
+		start = h.Acquisition.Next
+	}
+	cursor, uri, err := s.retainedEnumerationMember(ctx, h, c, start)
+	if err != nil || cursor != slot.Cursor || uri != slot.URI {
+		return publication.BoundFileCommit{}, ErrDurableInventory
+	}
+	task, err := newDurableID()
+	if err != nil {
+		return publication.BoundFileCommit{}, err
+	}
+	next, err := prepareRetainedClaim(h, c, expected, slot, task, deadline.UnixNano())
+	if err != nil {
+		return publication.BoundFileCommit{}, err
+	}
+	raw, err := encodeInventoryHead(next)
+	if err != nil || len(raw) > inventoryHeadLimit(next) {
+		return publication.BoundFileCommit{}, ErrDurableInventory
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	return publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(run), old, raw)
+}
+
+// Reconstruct from frozen segments, never from current directory contents. The
+// existing enumeration bounds limit this read; excluded/unknown records remain
+// in the denominator and are not converted into successful empty observations.
+func (s DurableStore) retainedEnumerationMember(ctx context.Context, h durableInventoryHead, c OwnedInventoryConfig, start InventoryAcquisitionCursor) (InventoryAcquisitionCursor, string, error) {
+	if h.Enumeration == nil || !h.Enumeration.Closed || c.Enumeration == nil || !start.valid() {
+		return InventoryAcquisitionCursor{}, "", ErrDurableInventory
+	}
+	previous, uri := "", ""
+	cursor := start
+	for i := 0; i < h.Enumeration.Batches; i++ {
+		raw, err := publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, enumerationName(h.RunID, i), int64(scopejob.SegmentBytes))
+		var segment inventoryScopeSegment
+		if err != nil || strictInventory(raw, &segment) != nil || segment.Schema != enumerationSegmentSchema(*c.Enumeration) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous {
+			return InventoryAcquisitionCursor{}, "", ErrDurableInventory
+		}
+		previous = cat.NativeDigestV3(raw)[7:]
+		for j, record := range segment.Batch.Records {
+			if uri != "" || i < start.Segment || i == start.Segment && j < start.Member || record.Role != "SUPPORTED_UNACQUIRED" {
+				continue
+			}
+			if !filepath.IsLocal(record.Path) {
+				return InventoryAcquisitionCursor{}, "", ErrDurableInventory
+			}
+			cursor.Segment, cursor.Member = i, j
+			uri = (&url.URL{Scheme: "file", Path: filepath.Join(c.Scope, record.Path)}).String()
+		}
+	}
+	if previous != h.Enumeration.Last || uri == "" {
+		return InventoryAcquisitionCursor{}, "", ErrDurableInventory
+	}
+	return cursor, uri, nil
+}
