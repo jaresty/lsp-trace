@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	ai "lsp-trace/internal/applicationinventory"
@@ -15,15 +16,93 @@ import (
 // Shared by the compile-only hosted fixture and the non-provider regression.
 func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptions {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := hostedRetainedFixturePrivateRoot(t, t.TempDir())
 	// Frozen explicit test allowance, checked below against production quotes.
 	// H includes 64MiB creation/enumeration, two batches, one prefix check and
 	// two inspections. 72 is the least whole batch-vector multiplier covering
 	// that complete sum (work is the limiting coordinate), not 72 acquisitions.
 	return censusCLIOptions{Workspace: workspace, Profile: "gopls", Sources: []string{"."}, StorageBytes: 4 << 30, AcquisitionBytes: 374426828800, AcquisitionBatches: 72, AcquisitionQueries: 16, InventoryInterpreter: "unused", InventoryReviewer: "unused-reviewer", PublicationRoot: root}
+}
+
+// The parent seam lets the pure regression control parent permissions without
+// changing the process umask or relying on testing.TempDir's implementation.
+func hostedRetainedFixturePrivateRoot(t *testing.T, parent string) string {
+	t.Helper()
+	child := filepath.Join(parent, "publication")
+	// Mkdir must create a new child; never accept a pre-existing directory.
+	// Unlike TempDir's returned child, this requests no group/other access.
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatalf("fixture root mkdir_ok=false error_class=%T", err)
+	}
+	root, err := filepath.EvalSymlinks(child)
+	if err != nil {
+		t.Fatalf("fixture root canonicalize_ok=false error_class=%T", err)
+	}
+	return root
+}
+
+// Metadata only: no publication.OpenRoot, storage discovery, or owner start.
+// This Darwin-only fixture uses the same UID comparison as validateRootOwner.
+func assertHostedRetainedFixtureRoot(t *testing.T, root, workspace string) {
+	t.Helper()
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatalf("fixture root stat_ok=false error_class=%T", err)
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("fixture root stat_ok=true canonicalize_ok=false error_class=%T", err)
+	}
+	stat, ownerObserved := info.Sys().(*syscall.Stat_t)
+	ownerMatch := ownerObserved && stat.Uid == uint32(os.Geteuid())
+	overlap := censusPathWithin(workspace, canonical)
+	t.Logf("fixture root stat_ok=true canonical_equal=%t is_dir=%t permissions=%04o workspace_overlap=%t owner_observed=%t owner_match=%t", canonical == root, info.IsDir(), info.Mode().Perm(), overlap, ownerObserved, ownerMatch)
+	if canonical != root {
+		t.Fatal("fixture root canonical_equal=false")
+	}
+	if !info.IsDir() {
+		t.Fatal("fixture root is_dir=false")
+	}
+	if info.Mode().Perm() != 0700 {
+		t.Fatalf("fixture root permissions=%04o want=0700", info.Mode().Perm())
+	}
+	if overlap {
+		t.Fatal("fixture root workspace_overlap=true")
+	}
+	if !ownerObserved {
+		t.Fatal("fixture root owner_match=unobserved")
+	}
+	if !ownerMatch {
+		t.Fatal("fixture root owner_match=false")
+	}
+}
+
+func TestHostedRetainedFixturePrivateRootUnderPublicParent(t *testing.T) {
+	parent := t.TempDir()
+	// This is a test-owned parent, never an ambient directory or global umask.
+	if err := os.Chmod(parent, 0755); err != nil {
+		t.Fatalf("fixture parent chmod_ok=false error_class=%T", err)
+	}
+	info, err := os.Stat(parent)
+	if err != nil {
+		t.Fatalf("fixture parent stat_ok=false error_class=%T", err)
+	}
+	if info.Mode().Perm() != 0755 {
+		t.Fatalf("fixture parent permissions=%04o want=0755", info.Mode().Perm())
+	}
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("fixture workspace canonicalize_ok=false error_class=%T", err)
+	}
+	root := hostedRetainedFixturePrivateRoot(t, parent)
+	assertHostedRetainedFixtureRoot(t, root, workspace)
+	canonicalParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		t.Fatalf("fixture parent canonicalize_ok=false error_class=%T", err)
+	}
+	if root == canonicalParent || filepath.Dir(root) != canonicalParent {
+		t.Fatal("fixture root fresh_child=false")
+	}
 }
 
 // Upper bounds, not measured gopls output sizes or new production grants.
@@ -86,14 +165,7 @@ func TestHostedRetainedFixtureConfigEligibility(t *testing.T) {
 	}
 	o := hostedRetainedFixtureOptions(t, workspace)
 	t.Run("existing-canonical-private-root", func(t *testing.T) {
-		canonical, err := filepath.EvalSymlinks(o.PublicationRoot)
-		if err != nil {
-			t.Fatalf("fixture publication root eligible: %v", err)
-		}
-		info, err := os.Stat(o.PublicationRoot)
-		if err != nil || canonical != o.PublicationRoot || !info.IsDir() || info.Mode().Perm() != 0700 || censusPathWithin(workspace, canonical) {
-			t.Fatal("fixture publication root eligible", err)
-		}
+		assertHostedRetainedFixtureRoot(t, o.PublicationRoot, workspace)
 		entries, err := os.ReadDir(o.PublicationRoot)
 		if err != nil || len(entries) != 0 {
 			t.Fatal("pure fixture has store effects", err)

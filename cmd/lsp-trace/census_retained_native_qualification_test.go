@@ -34,6 +34,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	}
 	var out, diagnostic bytes.Buffer
 	options := hostedRetainedFixtureOptions(t, workspace)
+	assertHostedRetainedFixtureRoot(t, options.PublicationRoot, workspace)
 	if code := runCensusOwnerStart(options, &out, &diagnostic); code != 0 {
 		t.Fatal("ordinary start", code, diagnostic.String())
 	}
