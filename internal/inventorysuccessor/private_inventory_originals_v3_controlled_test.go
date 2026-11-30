@@ -17,6 +17,11 @@ type RetainedOriginalV3Facts struct {
 	Families    []InventoryRetainedFamilyV1
 	Views       []sessionruntime.PrivateDirectionalEvidenceViewV2
 	OriginalIDs []string
+	// Diagnostic-only originals and separate pipe-side observations. These do
+	// not resolve identity, admit graph nodes, or grant conversion authority.
+	Sources       map[string][]byte
+	Symbols       []lsp.CallHierarchyItem
+	WireEndpoints []lsp.CallHierarchyItem
 }
 
 // Test-only controlled io.Pipe after real permit validation and charging. Like
@@ -115,9 +120,36 @@ func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p In
 		t.Fatal(err)
 	}
 	binding := retainedOriginalBindingV2{Policy: InventoryOriginalRetentionPolicyV3, RunID: p.state.claim.RunID, ParentHead: hashLabelV2(string(p.state.claimed)), ConfigID: head.State.ID, BatchOrdinal: p.state.claim.Ordinal}
-	facts := RetainedOriginalV3Facts{Families: append([]InventoryRetainedFamilyV1(nil), result.state.evidence.Families...)}
+	facts := RetainedOriginalV3Facts{Families: append([]InventoryRetainedFamilyV1(nil), result.state.evidence.Families...), Sources: map[string][]byte{}}
 	seen := map[string]bool{}
 	for _, f := range facts.Families {
+		if f.Family == "SYMBOLS" {
+			if !f.Original.Valid() {
+				t.Fatal("missing SYMBOLS original")
+			}
+			raw, err := publication.ReadObject(result.state.root, "inventory-retained-original-", f.Original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var original struct {
+				Supply sessionruntime.DocumentSupply
+				Pair   sessionruntime.OwnedMethodPair
+			}
+			if json.Unmarshal(raw, &original) != nil {
+				t.Fatal("SYMBOLS original decode")
+			}
+			if _, duplicate := facts.Sources[original.Supply.URI]; duplicate {
+				t.Fatal("duplicate SYMBOLS source")
+			}
+			facts.Sources[original.Supply.URI] = original.Supply.Content
+			var symbols []lsp.DocumentSymbol
+			if json.Unmarshal(original.Pair.Result, &symbols) != nil {
+				t.Fatal("SYMBOLS result decode")
+			}
+			for _, s := range symbols {
+				facts.Symbols = append(facts.Symbols, lsp.CallHierarchyItem{Name: s.Name, Kind: s.Kind, Detail: s.Detail, URI: original.Supply.URI, Range: s.Range, SelectionRange: s.SelectionRange})
+			}
+		}
 		if f.Family != "INCOMING" && f.Family != "OUTGOING" {
 			continue
 		}
@@ -143,6 +175,28 @@ func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p In
 	defer pipe.mu.Unlock()
 	if pipe.starts != 1 {
 		t.Fatal("unexpected controlled starts", pipe.starts)
+	}
+	// Read the pipe's own request/result log, not the retained frame decoder.
+	// This is an independent diagnostic observer, never retained authority.
+	for _, r := range pipe.requests {
+		switch r.Method {
+		case "callHierarchy/incomingCalls":
+			var calls []lsp.CallHierarchyIncomingCall
+			if json.Unmarshal(r.Result, &calls) != nil {
+				t.Fatal("pipe incoming diagnostic decode")
+			}
+			for _, call := range calls {
+				facts.WireEndpoints = append(facts.WireEndpoints, call.From)
+			}
+		case "callHierarchy/outgoingCalls":
+			var calls []lsp.CallHierarchyOutgoingCall
+			if json.Unmarshal(r.Result, &calls) != nil {
+				t.Fatal("pipe outgoing diagnostic decode")
+			}
+			for _, call := range calls {
+				facts.WireEndpoints = append(facts.WireEndpoints, call.To)
+			}
+		}
 	}
 	return result, facts
 }

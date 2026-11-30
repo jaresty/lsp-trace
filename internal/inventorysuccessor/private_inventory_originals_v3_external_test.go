@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	app "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/lsp"
@@ -13,6 +14,7 @@ import (
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/sessionruntime"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,6 +38,40 @@ func TestRetainedOriginalV3ReverseMemberOrderPure(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) { retainedOriginalV3CrossBatch(t, external, true) })
 	}
+}
+
+// This comparable tuple reproduces the old canonical diagnostic fields without
+// constructing graph nodes. Tags and opaque Data were not identity fields in
+// that contract. It is deliberately not an identity resolver or admission API.
+type retainedV3DiagnosticIdentity struct {
+	Name, Detail, URI     string
+	Kind                  int
+	Range, SelectionRange lsp.Range
+}
+
+func retainedV3Identity(i lsp.CallHierarchyItem) retainedV3DiagnosticIdentity {
+	return retainedV3DiagnosticIdentity{Name: i.Name, Kind: i.Kind, Detail: i.Detail, URI: i.URI, Range: i.Range, SelectionRange: i.SelectionRange}
+}
+
+func retainedV3IdentityCounts(items []retainedV3DiagnosticIdentity) map[retainedV3DiagnosticIdentity]int {
+	counts := map[retainedV3DiagnosticIdentity]int{}
+	for _, i := range items {
+		counts[i]++
+	}
+	return counts
+}
+
+func retainedV3EndpointDiagnostic(universe map[retainedV3DiagnosticIdentity]bool, endpoints []retainedV3DiagnosticIdentity, external bool) error {
+	for _, endpoint := range endpoints {
+		if external {
+			if universe[endpoint] {
+				return fmt.Errorf("external endpoint widened frozen supplied universe: %+v", endpoint)
+			}
+		} else if !universe[endpoint] {
+			return fmt.Errorf("unreconciled exact endpoint identity: %+v", endpoint)
+		}
+	}
+	return nil
 }
 
 func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) {
@@ -90,6 +126,11 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 	origins := map[string]bool{}
 	originals := map[string]bool{}
 	symbols := map[string]bool{}
+	// Freeze the universe from retained SYMBOLS only, never call endpoints.
+	universe := map[retainedV3DiagnosticIdentity]bool{}
+	sources := map[string][]byte{}
+	var endpoints, wireEndpoints []retainedV3DiagnosticIdentity
+	var capturedEndpoints []lsp.CallHierarchyItem
 	sessions := map[string]bool{}
 	cross, empties := 0, 0
 	var lastDeadline time.Time
@@ -156,6 +197,25 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 		if len(facts.Families) != 9 || len(facts.Views) != 2 {
 			t.Fatal("four-family denominator")
 		}
+		if len(facts.Sources) != 1 || !bytes.Equal(facts.Sources[m.URI], []byte(bodies[fixtureIndex])) {
+			t.Fatal("exact retained SYMBOLS source bytes")
+		}
+		for uri, content := range facts.Sources {
+			if _, duplicate := sources[uri]; duplicate {
+				t.Fatal("duplicate retained SYMBOLS source")
+			}
+			sources[uri] = content
+		}
+		for _, symbol := range facts.Symbols {
+			identity := retainedV3Identity(symbol)
+			if universe[identity] {
+				t.Fatal("duplicate exact canonical identity")
+			}
+			universe[identity] = true
+		}
+		for _, endpoint := range facts.WireEndpoints {
+			wireEndpoints = append(wireEndpoints, retainedV3Identity(endpoint))
+		}
 		for i, v := range facts.Views {
 			if originals[facts.OriginalIDs[i]] {
 				t.Fatal("P4 original reused")
@@ -176,11 +236,15 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 				t.Fatal("derived calls")
 			}
 			for _, c := range in {
+				capturedEndpoints = append(capturedEndpoints, c.From)
+				endpoints = append(endpoints, retainedV3Identity(c.From))
 				if c.From.URI != v.Request.URI {
 					cross++
 				}
 			}
 			for _, c := range out {
+				capturedEndpoints = append(capturedEndpoints, c.To)
+				endpoints = append(endpoints, retainedV3Identity(c.To))
 				if c.To.URI != v.Request.URI {
 					cross++
 				}
@@ -196,6 +260,57 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 	if len(origins) != 2 || len(originals) != 4 || len(symbols) != 4 || len(sessions) == 0 || cross != 2 || empties != 2 || !status.Acquisition.Done || !status.Acquisition.Unknown || status.Acquisition.Retained != 2 {
 		t.Fatal("P13 complete retained denominator", len(origins), len(originals), len(symbols), len(sessions), cross, empties)
 	}
+	if len(universe) != 4 || len(sources) != 2 || len(endpoints) != 2 || len(wireEndpoints) != 2 {
+		t.Fatal("exact diagnostic denominator", len(universe), len(sources), len(endpoints), len(wireEndpoints))
+	}
+	if err := retainedV3EndpointDiagnostic(universe, endpoints, external); err != nil {
+		t.Fatal(err)
+	}
+	if err := retainedV3EndpointDiagnostic(universe, wireEndpoints, external); err != nil {
+		t.Fatal("pipe diagnostic", err)
+	}
+	if !maps.Equal(retainedV3IdentityCounts(endpoints), retainedV3IdentityCounts(wireEndpoints)) {
+		t.Fatal("pipe/retained exact endpoint mismatch")
+	}
+	// Counterfactuals use copies of these actual retained-path diagnostics.
+	// They do not alter stored evidence or exercise graph conversion/admission.
+	if external {
+		t.Run("external-universe-widening", func(t *testing.T) {
+			widened := maps.Clone(universe)
+			widened[endpoints[0]] = true
+			if err := retainedV3EndpointDiagnostic(widened, endpoints, true); err == nil {
+				t.Fatal("nonwidening guard accepted external endpoint")
+			} else {
+				t.Log("controlled rejection:", err)
+			}
+		})
+	} else {
+		for _, tc := range []struct {
+			name   string
+			change func(*lsp.CallHierarchyItem)
+		}{
+			{"name", func(i *lsp.CallHierarchyItem) { i.Name += "-changed" }},
+			{"kind", func(i *lsp.CallHierarchyItem) { i.Kind++ }},
+			{"detail", func(i *lsp.CallHierarchyItem) { i.Detail += "-changed" }},
+			{"same-name-other-uri", func(i *lsp.CallHierarchyItem) { i.URI += ".other" }},
+			{"same-name-other-range", func(i *lsp.CallHierarchyItem) { i.Range.End.Character++ }},
+			{"same-name-other-selection", func(i *lsp.CallHierarchyItem) { i.SelectionRange.Start.Character++ }},
+		} {
+			t.Run("exact-identity/"+tc.name, func(t *testing.T) {
+				// Mutate the decoded retained item before projection, so a
+				// projection that drops an identity field cannot mask this case.
+				item := capturedEndpoints[0]
+				tc.change(&item)
+				changed := append([]retainedV3DiagnosticIdentity(nil), endpoints...)
+				changed[0] = retainedV3Identity(item)
+				if err := retainedV3EndpointDiagnostic(universe, changed, false); err == nil {
+					t.Fatal("exact identity guard accepted altered endpoint", tc.name)
+				} else {
+					t.Log("controlled rejection:", err)
+				}
+			})
+		}
+	}
 	// Wait only for the original deadline event. Inspection has its own funded
 	// reservation and cannot renew original acquisition or execute the provider.
 	expired, cancel := context.WithDeadline(ctx, lastDeadline)
@@ -206,7 +321,7 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 		t.Fatal("P10 funded expired-original inspection", err)
 	}
 	reopened, err := store.JobStatus(ctx, status.RunID)
-	if err != nil || reopened.Acquisition.Inspections != 1 || reopened.Used <= status.Used || !reopened.Acquisition.Unknown {
+	if err != nil || reopened.Acquisition.Inspections != 1 || reopened.Used <= status.Used || !reopened.Acquisition.Unknown || !reopened.Acquisition.Done {
 		t.Fatal("P11 inspection charge", err)
 	}
 	again, err := store.InspectRetainedAcquisition(ctx, status.RunID, reopened.Head, publication.StoredObject{})
@@ -219,11 +334,12 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 		}
 	}
 	second, err := store.JobStatus(ctx, status.RunID)
-	if err != nil || second.Acquisition.Inspections != 2 || second.Used <= reopened.Used || second.Acquisition.HistoryH <= reopened.Acquisition.HistoryH {
+	if err != nil || second.Acquisition.Inspections != 2 || second.Used <= reopened.Used || second.Acquisition.HistoryH <= reopened.Acquisition.HistoryH || !second.Acquisition.Done || !second.Acquisition.Unknown {
 		t.Fatal("P11 repeated inspection uncharged", err)
 	}
 	if _, err = store.BeginLinuxPreparation(ctx, status.RunID, second.Head, time.Now().Add(5*time.Second)); err == nil {
 		t.Fatal("P10 denominator reacquisition")
 	}
-	t.Logf("P13 PASS: batches=2 origins=2 original_triplets=4 symbols=4 cross_reports=2 isolated=2 proofs=0 composites=0 expired_inspections=2 session_labels=%d external=%t", len(sessions), external)
+	t.Log("completed retained SYMBOLS/source/endpoint diagnostics and post-expiry Done checks; see test-runner verdict")
+	t.Logf("P13 observations: batches=2 origins=2 original_triplets=4 symbols=4 cross_reports=2 isolated=2 proofs=0 composites=0 expired_inspections=2 session_labels=%d external=%t", len(sessions), external)
 }
