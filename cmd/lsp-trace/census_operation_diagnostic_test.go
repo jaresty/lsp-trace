@@ -15,8 +15,36 @@ import (
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"lsp-trace/internal/censusresult"
+	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
 )
+
+// This is a diagnostic expectation, not permission to start a supervisor.
+// The ordinary owner admits Darwin and qualified Linux; the legacy Darwin
+// supervisor's platform boundary is deliberately unrelated and unchanged.
+func censusOverlapPlatformUnavailable(goos string, linuxSupported bool) bool {
+	return goos != "darwin" && (goos != "linux" || !linuxSupported)
+}
+
+func TestCensusOverlapPlatformExpectation(t *testing.T) {
+	for _, tc := range []struct {
+		name, goos                  string
+		linuxSupported, unavailable bool
+	}{
+		{"darwin", "darwin", false, false},
+		{"darwin-linux-flag", "darwin", true, false},
+		{"qualified-linux", "linux", true, false},
+		{"unqualified-linux", "linux", false, true},
+		{"other", "windows", false, true},
+		{"other-linux-flag", "windows", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := censusOverlapPlatformUnavailable(tc.goos, tc.linuxSupported); got != tc.unavailable {
+				t.Fatalf("ASSERT_OVERLAP_PLATFORM unavailable=%v want=%v", got, tc.unavailable)
+			}
+		})
+	}
+}
 
 func TestCensusOperationConfigReasons(t *testing.T) {
 	t.Setenv("LSP_TRACE_CALLER_FD", "")
@@ -97,17 +125,22 @@ func TestCensusOperationConfigReasons(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module example.test/overlap\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
+				if dir, _, err := preflightCensusQuotaStore(workspace, tc.path); err == nil || dir != "" || censusConfigReason(err) != censusresult.StoreSourceOverlap {
+					t.Fatalf("ASSERT_QUOTA_OVERLAP_REFUSAL dir=%q err=%v", dir, err)
+				}
 				code := runCensusWithDependencies([]string{workspace, "--publication-root", tc.path}, &out, &diagnostic, deps)
 				var expected bytes.Buffer
 				var expectedError error
-				if runtime.GOOS != "darwin" {
-					// The production ordinary owner remains unsupported here. This
-					// asserts that boundary, not Linux owner/store-overlap qualification.
+				if censusOverlapPlatformUnavailable(runtime.GOOS, managedprocess.OrdinaryLinuxSupportedV1()) {
+					// Unqualified platforms stop before the ordinary owner preflight.
 					expectedError = errCensusCallerHostUnavailable
 				}
 				writeCensusFailure(&expected, censusStageConfig, true, expectedError)
 				if code != 1 || calls != 0 || out.Len() != 0 || !bytes.Equal(diagnostic.Bytes(), expected.Bytes()) {
 					t.Fatalf("owner overlap/platform preflight: code=%d calls=%d diagnostic=%s", code, calls, diagnostic.Bytes())
+				}
+				if entries, err := os.ReadDir(tc.path); err != nil || len(entries) != 0 {
+					t.Fatalf("ASSERT_OVERLAP_NO_STORE_EFFECTS entries=%d err=%v", len(entries), err)
 				}
 				return
 			}

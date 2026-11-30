@@ -40,7 +40,7 @@ func TestSealedBindingBudget18ClosedShape(t *testing.T) {
 		var fields []string
 		for i := 0; i < tc.typ.NumField(); i++ {
 			f := tc.typ.Field(i)
-			fields = append(fields, f.Name+":"+f.Type.String()+":"+f.Tag.Get("json"))
+			fields = append(fields, f.Name+":"+bindingShapeType18(f.Type)+":"+f.Tag.Get("json"))
 			if f.Anonymous || f.PkgPath != "" {
 				t.Fatal("ASSERT_CLOSED_SHAPE_EXPORT", tc.typ, f.Name)
 			}
@@ -55,6 +55,83 @@ func TestSealedBindingBudget18ClosedShape(t *testing.T) {
 		}
 	}
 	t.Log("ASSERT_CLOSED_SHAPE: PASS")
+}
+
+// RawMessage may be an alias (Go 1.27 uses jsontext.Value). Normalize only
+// exact type identity, never a name or the underlying []byte representation.
+// The remaining field, tag, export and custom-encoder pins above stay unchanged.
+func bindingShapeType18(typ reflect.Type) string {
+	switch typ {
+	case reflect.TypeFor[json.RawMessage]():
+		return "json.RawMessage"
+	case reflect.TypeFor[[]json.RawMessage]():
+		return "[]json.RawMessage"
+	default:
+		return typ.String()
+	}
+}
+
+func TestSealedBindingBudget18RawTypeIdentity(t *testing.T) {
+	type otherRaw []byte
+	type otherRawList []json.RawMessage
+	for _, tc := range []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[json.RawMessage](), "json.RawMessage"},
+		{reflect.TypeFor[[]json.RawMessage](), "[]json.RawMessage"},
+		{reflect.TypeFor[[]byte](), "[]uint8"},
+		{reflect.TypeFor[[][]byte](), "[][]uint8"},
+		{reflect.TypeFor[otherRaw](), "programcadmission.otherRaw"},
+		{reflect.TypeFor[[]otherRaw](), "[]programcadmission.otherRaw"},
+		{reflect.TypeFor[otherRawList](), "programcadmission.otherRawList"},
+	} {
+		if got := bindingShapeType18(tc.typ); got != tc.want {
+			t.Fatalf("ASSERT_RAW_TYPE_IDENTITY %v: got %q want %q", tc.typ, got, tc.want)
+		}
+	}
+	t.Log("ASSERT_RAW_TYPE_IDENTITY: PASS")
+}
+
+func TestSealedBindingBudget18RawEncodingContract(t *testing.T) {
+	for _, typ := range []reflect.Type{reflect.TypeFor[json.RawMessage](), reflect.TypeFor[*json.RawMessage]()} {
+		if !typ.Implements(reflect.TypeFor[json.Marshaler]()) || typ.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+			t.Fatal("ASSERT_RAW_ENCODER_METHODS", typ)
+		}
+	}
+	for _, tc := range []struct {
+		name            string
+		raw             json.RawMessage
+		encoded         string
+		valid, admitted bool
+	}{
+		{"nil", nil, "null", false, true},
+		{"empty", json.RawMessage{}, "", false, false},
+		{"null", json.RawMessage("null"), "null", true, true},
+		{"html", json.RawMessage(` { "x": "<>&", "n": 1 } `), `{"x":"\u003c\u003e\u0026","n":1}`, true, true},
+		{"malformed", json.RawMessage(`{"x":`), "", false, false},
+		{"invalid-utf8", json.RawMessage{'"', 0xff, '"'}, string([]byte{'"', 0xff, '"'}), true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := bytes.Clone(tc.raw)
+			direct, directErr := tc.raw.MarshalJSON()
+			wantDirect := []byte(tc.raw)
+			if tc.raw == nil {
+				wantDirect = []byte("null")
+			}
+			encoded, err := json.Marshal(tc.raw)
+			b := privateBindingBudget{ok: true}
+			b.raw(tc.raw)
+			if directErr != nil || !bytes.Equal(direct, wantDirect) || json.Valid(tc.raw) != tc.valid ||
+				(err == nil) != tc.admitted || (err == nil && string(encoded) != tc.encoded) ||
+				b.ok != tc.admitted || (b.ok && b.total < uint64(len(encoded))) ||
+				!bytes.Equal(tc.raw, before) || (tc.raw == nil) != (before == nil) {
+				t.Fatalf("ASSERT_RAW_ENCODING_CONTRACT encoded=%q err=%v bound=%d admitted=%v", encoded, err, b.total, b.ok)
+			}
+		})
+	}
+	t.Log("ASSERT_RAW_ENCODER_METHODS: PASS")
+	t.Log("ASSERT_RAW_ENCODING_CONTRACT: PASS")
 }
 
 func richBinding18(text string, raw json.RawMessage) CompositeSourceBinding {
