@@ -117,6 +117,13 @@ func retainedLinuxHeadValid(h durableInventoryHead) bool {
 	base.Used -= extra
 	base.Work = 32 * base.Used
 	base.Packets -= packets
+	if l.OriginalRetention == is.InventoryOriginalRetentionPolicyV3 {
+		var valid bool
+		base, valid = retainedOriginalV3LegacyShape(base)
+		if !valid {
+			return false
+		}
+	}
 	return retainedAcquisitionHeadValid(base)
 }
 
@@ -221,6 +228,9 @@ func (s DurableStore) BeginLinuxPreparation(ctx context.Context, run, expected s
 	l := is.InventoryLinuxStateV1{}
 	if h.Linux != nil {
 		l = *h.Linux
+	}
+	if policy.OriginalRetention == is.InventoryOriginalRetentionPolicyV3 {
+		l.OriginalRetention = policy.OriginalRetention
 	}
 	l.Preparations++
 	l.PreparationH += r.H
@@ -380,7 +390,7 @@ func (op LinuxPreparationOperation) reserveNativeClaim(ctx context.Context) (pub
 	if e != nil || !found || !ok || !reflect.DeepEqual(c.Members, []sessionruntime.PrivateDiscoveryMember{member}) || c.Limits != profile.Limits || !c.CaptureOwnedMethods || c.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing || c.Start.Profile.Workspace().String() != config.Scope {
 		return bad()
 	}
-	hq, hv, ok := is.InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	hq, hv, ok := is.InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, config.LinuxPolicy)
 	if !ok {
 		return bad()
 	}

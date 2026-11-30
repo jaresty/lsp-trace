@@ -130,7 +130,7 @@ func (p InventoryLinuxPreparationPermitV1) Consume(ctx context.Context) (*manage
 func inventoryLinuxConfigV1(ctx context.Context, root *publication.Root, h inventoryParentViewV1) (retainedConfigV1, int, error) {
 	var c retainedConfigV1
 	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, 32768)
-	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || c.AcquisitionLimits == nil || c.BudgetBytes != h.Limit {
+	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || !originalRetentionStateMatchesV3(h.Linux, c.LinuxPolicy) || c.AcquisitionLimits == nil || c.BudgetBytes != h.Limit {
 		return c, 0, ErrPrivateDiscoveryOperationV2
 	}
 	return c, len(raw), nil
@@ -233,5 +233,5 @@ func InventoryLinuxNativePermitFromCommitV1(ctx context.Context, proof publicati
 		return bad()
 	}
 	history := &InventoryLinuxPreparationHistoryV1{Before: bytes.Clone(s.before), Claimed: bytes.Clone(s.claimed)}
-	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), claim: *h.Native, linuxHistory: history}}, nil
+	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), claim: *h.Native, linuxHistory: history, originalRetention: c.LinuxPolicy.OriginalRetention}}, nil
 }

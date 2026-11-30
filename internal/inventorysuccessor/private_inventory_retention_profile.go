@@ -19,10 +19,16 @@ type InventoryRetentionProfileV1 struct {
 // is a finite per-operation bound, not a job-total query bound. Unused capacity
 // remains spent; an interrupted operation cannot be replayed or refunded.
 func InventoryRetainedBatchQuoteV1(queries uint64) (uint64, [14]uint64, bool) {
+	return InventoryRetainedBatchQuoteV2(queries, false)
+}
+
+// V2 adds a separately named prepaid frame-validation supplement. It does not
+// recost V1, renew a lease, or infer authority from a quote.
+func InventoryRetainedBatchQuoteV2(queries uint64, originals bool) (uint64, [14]uint64, bool) {
 	if queries < 1 || queries > 128 {
 		return 0, [14]uint64{}, false
 	}
-	n, r := NewInventoryNativeProfileV1(), NewInventoryRetentionProfileV1()
+	n, r := NewInventoryNativeProfileV1(), NewInventoryRetentionProfileV2(originals)
 	h := n.ControlBytes
 	if r.ControlBytes > (^uint64(0)-h)/queries {
 		return 0, [14]uint64{}, false
@@ -94,6 +100,67 @@ func InventoryRetainedHistoryQuoteV1(records, bytes, objects uint64) (uint64, [1
 	v[8] = uint64(15 * time.Second)
 	v[9] = 8 * units
 	return h, v, true
+}
+
+// For F bounded input bytes and O referenced originals, X=32F+8192*99O
+// pays frame/header reconstruction, bounded decoder/copies, strict duplicate
+// and field scans, and exact comparisons, plus fixed per-frame scratch/entry.
+// H=2X+2F; vector additions: Logical=H, ReadHash=F, Parser=X,
+// Work=32H, Calls=99O. All other coordinates, including time/provider, are zero.
+// History conservatively substitutes all referenced bytes/objects for F/O;
+// repeated references are charged again. Checked before any frame effect.
+func retainedFrameSupplementV2(f, o uint64) (uint64, [14]uint64, bool) {
+	var v [14]uint64
+	const fixed = 8192 * 99
+	max := ^uint64(0)
+	if o > max/fixed || f > (max-o*fixed)/32 {
+		return 0, v, false
+	}
+	x := 32*f + fixed*o
+	if f > max/2 || x > (max-2*f)/2 {
+		return 0, v, false
+	}
+	h := 2*x + 2*f
+	if h > max/32 || o > max/99 {
+		return 0, v, false
+	}
+	v[0], v[1], v[4], v[7], v[9] = h, f, x, 32*h, 99*o
+	return h, v, true
+}
+
+func InventoryRetainedHistoryQuoteV2(records, b, o uint64, originals bool) (uint64, [14]uint64, bool) {
+	h, v, ok := InventoryRetainedHistoryQuoteV1(records, b, o)
+	if !ok || !originals || records == 0 {
+		return h, v, ok
+	}
+	extra, delta, valid := retainedFrameSupplementV2(b, o)
+	if !valid || extra > ^uint64(0)-h {
+		return 0, [14]uint64{}, false
+	}
+	for i, n := range delta {
+		if n > ^uint64(0)-v[i] {
+			return 0, [14]uint64{}, false
+		}
+		v[i] += n
+	}
+	return h + extra, v, true
+}
+
+func NewInventoryRetentionProfileV2(originals bool) InventoryRetentionProfileV1 {
+	p := NewInventoryRetentionProfileV1()
+	if !originals {
+		return p
+	}
+	h, delta, ok := retainedFrameSupplementV2(3*131072, 1)
+	if !ok {
+		panic("fixed frame supplement overflow")
+	}
+	p.ControlBytes += h
+	for i, n := range delta {
+		p.Child[i] += n
+		p.Allocation[i] += n
+	}
+	return p
 }
 
 func NewInventoryRetentionProfileV1() InventoryRetentionProfileV1 {

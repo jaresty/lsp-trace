@@ -37,6 +37,14 @@ func (l *privateB4EventBackingLease) ReleaseEventBacking() {
 	}
 }
 
+// Separately qualified from the encoder: event/platform support plus exact
+// manager/history layout, reservations, transfer and release remain required.
+const privateDiagnosticQualifiedGoVersion = "go1.27.4"
+
+func privateDiagnosticVersionSupported(version string) bool {
+	return version == privateDiagnosticQualifiedGoVersion
+}
+
 const (
 	managerDiagnosticMaxOwnedBytes  = uint64(32 << 20)
 	managerDiagnosticSlots          = 1024
@@ -69,7 +77,7 @@ type managerDiagnosticLease struct {
 
 func managerDiagnosticRepresentationSupported() bool {
 	return manageddiagnostic.EventRepresentationSupported() &&
-		runtime.Version() == privateB4QualifiedGoVersion &&
+		privateDiagnosticVersionSupported(runtime.Version()) &&
 		unsafe.Sizeof(managerDiagnosticEntry{}) == 24 && unsafe.Alignof(managerDiagnosticEntry{}) == 8 &&
 		unsafe.Sizeof(managerDiagnosticLease{}) == 24 && unsafe.Alignof(managerDiagnosticLease{}) == 8 &&
 		unsafe.Sizeof(managerDiagnosticOwner{}) == 24608 && unsafe.Alignof(managerDiagnosticOwner{}) == 8 &&

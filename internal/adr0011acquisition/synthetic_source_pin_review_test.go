@@ -19,13 +19,13 @@ func TestReviewedSyntheticSourcePin(t *testing.T) {
 	}
 }
 
-const reviewedSyntheticSourceDigest = "sha256:d05fb467c042ef670bf51c431ce68da182ff71fe17b1039f7a4483740a06f241"
-const reviewedSyntheticManifestHash = "d44c707ec3d8c3c5cac50ebe8c8c9e5753a1e81e0d6a1fc7c2740ef5b6bef290"
-const reviewedSyntheticReviewHash = "28f7a81a788f974a1e999a178d33af2060b36f1839e9ba0490a807d20fee6d25"
-const reviewedSyntheticSourceCount = 253
-const reviewedSyntheticSourceBytes = 2417460
+const reviewedSyntheticSourceDigest = "sha256:95e8df5c6e6f83daeb6b2d27e92994f19d9cc486514492be6c9d21d71a8c6090"
+const reviewedSyntheticManifestHash = "3aae3b678fc4ee2f65629d4a75242a1650479a35167b285784b896b6c4b1190a"
+const reviewedSyntheticReviewHash = "2ced78f1e0ebc794120868450c98444f8e37662cb60457e2aca72fe5da82120e"
+const reviewedSyntheticSourceCount = 255
+const reviewedSyntheticSourceBytes = 2439757
 
-// Only tests select this independently reviewed local source-byte expectation.
+// Only tests select this producer-candidate expectation; independent review is pending.
 // It is not a binary identity, production pin or public issuer.
 func reviewedSyntheticSourcePin() (string, error) {
 	_, file, _, ok := runtime.Caller(0)
@@ -33,12 +33,12 @@ func reviewedSyntheticSourcePin() (string, error) {
 		return "", errSyntheticSourcePin
 	}
 	qualificationDir := filepath.Join(filepath.Dir(file), "..", "..", "docs", "qualification")
-	manifestPath := filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.d44c707ec3d8c3c5.manifest.json")
+	manifestPath := filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.3aae3b678fc4ee2f.manifest.json")
 	b, err := os.ReadFile(manifestPath)
 	if err != nil || len(b) > 1<<20 || len(b) == 0 {
 		return "", errSyntheticSourcePin
 	}
-	review, err := os.ReadFile(filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.d44c707ec3d8c3c5.review.md"))
+	review, err := os.ReadFile(filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.3aae3b678fc4ee2f.review.md"))
 	if err != nil || len(review) > 1<<20 || len(review) == 0 {
 		return "", errSyntheticSourcePin
 	}

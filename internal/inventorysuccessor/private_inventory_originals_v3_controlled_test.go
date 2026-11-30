@@ -1,0 +1,148 @@
+//go:build darwin || linux
+
+package inventorysuccessor
+
+import (
+	"context"
+	"encoding/json"
+	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/managedprocess"
+	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
+	"strings"
+	"testing"
+)
+
+type RetainedOriginalV3Facts struct {
+	Families    []InventoryRetainedFamilyV1
+	Views       []sessionruntime.PrivateDirectionalEvidenceViewV2
+	OriginalIDs []string
+}
+
+// Test-only controlled io.Pipe after real permit validation and charging. Like
+// the existing controlled Linux fixture, the ephemeral execution binding uses
+// the legacy enclosure; this does NOT qualify a native Linux backend. No stored
+// claim, original or completion is authored by the test. No graph/proof is built.
+func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p InventoryNativePermitV1, c sessionruntime.PrivateDiscoveryConstruction, other string, rawResult ...string) (InventoryRetainedResultV1, RetainedOriginalV3Facts) {
+	t.Helper()
+	uri := c.Members[0].URI
+	a, b := uri, other
+	if strings.HasSuffix(uri, "/b.go") {
+		a, b = other, uri
+	}
+	item := func(u, n string, line, end uint32) lsp.CallHierarchyItem {
+		return lsp.CallHierarchyItem{Name: n, Kind: 12, URI: u, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: end}}, SelectionRange: lsp.Range{Start: lsp.Position{Line: line, Character: 5}, End: lsp.Position{Line: line, Character: 6}}}
+	}
+	ai, bi, ci, di := item(a, "A", 1, 16), item(b, "B", 1, 11), item(a, "C", 2, 11), item(b, "D", 2, 11)
+	site := lsp.Range{Start: lsp.Position{Line: 1, Character: 11}, End: lsp.Position{Line: 1, Character: 12}}
+	reply := func(method string, raw json.RawMessage, otherwise any) any {
+		if len(rawResult) == 1 && (method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls") {
+			raw := rawResult[0]
+			if method == "callHierarchy/outgoingCalls" {
+				raw = strings.Replace(raw, "\"from\":", "\"to\":", 1)
+			}
+			return retainedV3RawResult(raw)
+		}
+		var q struct {
+			Position lsp.Position          `json:"position"`
+			Item     lsp.CallHierarchyItem `json:"item"`
+		}
+		if json.Unmarshal(raw, &q) != nil {
+			return otherwise
+		}
+		first, second := ai, ci
+		if uri == b {
+			first, second = bi, di
+		}
+		selected := first
+		if q.Position.Line == 2 {
+			selected = second
+		}
+		switch method {
+		case "textDocument/documentSymbol":
+			return []lsp.DocumentSymbol{{Name: first.Name, Kind: 12, Range: first.Range, SelectionRange: first.SelectionRange}, {Name: second.Name, Kind: 12, Range: second.Range, SelectionRange: second.SelectionRange}}
+		case "textDocument/definition", "textDocument/references":
+			return []lsp.Location{}
+		case "textDocument/prepareCallHierarchy":
+			return []lsp.CallHierarchyItem{selected}
+		case "callHierarchy/incomingCalls":
+			if q.Item.Name == "B" {
+				return []lsp.CallHierarchyIncomingCall{{From: ai, FromRanges: []lsp.Range{site}}}
+			}
+			return []lsp.CallHierarchyIncomingCall{}
+		case "callHierarchy/outgoingCalls":
+			if q.Item.Name == "A" {
+				return []lsp.CallHierarchyOutgoingCall{{To: bi, FromRanges: []lsp.Range{site}}}
+			}
+			return []lsp.CallHierarchyOutgoingCall{}
+		}
+		return otherwise
+	}
+	pipe := newRetainedV3RawPipe(t, uri, other, "A", reply, true, true)
+	c.NewStarter = func() (sessionruntime.Starter, error) {
+		pipe.mu.Lock()
+		pipe.starts++
+		pipe.mu.Unlock()
+		return discoveryKernelStarterV2{pipe}, nil
+	}
+	o, err := OpenInventoryFundedDiscoveryV1(ctx, p, c)
+	if err != nil {
+		t.Fatal("real permit", err)
+	}
+	shadow := c
+	shadow.OrdinaryLinuxPolicy = managedprocess.OrdinaryLinuxQuoteV1{}
+	_, runtime := PrivateDiscoveryConstructionIdentityV2(shadow)
+	o.state.operation.state.binding.OrdinaryLinuxPolicy = managedprocess.OrdinaryLinuxQuoteV1{}
+	o.state.operation.state.binding.RuntimeFingerprint = runtime
+	result, err := AcquireRetainedInventoryBatchV1(ctx, o, shadow)
+	if err != nil {
+		t.Fatal("V3 retention", err)
+	}
+	owned := o.OwnedMethods()
+	for index := 0; index < owned.NativeCallCount(); index++ {
+		if _, e := owned.TakeNativeCallsForRetentionV3(ctx, index); e == nil {
+			t.Fatal("P5 V3 replay")
+		}
+		if _, e := owned.TakeNativeCallsForRetentionV2(ctx, index); e == nil {
+			t.Fatal("P5 V2 replay")
+		}
+		if _, e := owned.TakeNativeCalls(ctx, index); e == nil {
+			t.Fatal("P5 conversion replay")
+		}
+	}
+	head, _, err := inventoryParentDecodeContextV1(ctx, p.state.claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := retainedOriginalBindingV2{Policy: InventoryOriginalRetentionPolicyV3, RunID: p.state.claim.RunID, ParentHead: hashLabelV2(string(p.state.claimed)), ConfigID: head.State.ID, BatchOrdinal: p.state.claim.Ordinal}
+	facts := RetainedOriginalV3Facts{Families: append([]InventoryRetainedFamilyV1(nil), result.state.evidence.Families...)}
+	seen := map[string]bool{}
+	for _, f := range facts.Families {
+		if f.Family != "INCOMING" && f.Family != "OUTGOING" {
+			continue
+		}
+		if !f.Original.Valid() || !f.ConversionUnavailable || f.Proof.Valid() || f.Composite.Valid() || f.RetentionDisposition != OriginalRetainedUnconvertedV2 || f.OriginalEncoding != retainedOriginalEnvelopeSchemaV3 {
+			t.Fatal("P9 unconverted family", f)
+		}
+		if seen[f.Original.ID] {
+			continue
+		}
+		seen[f.Original.ID] = true
+		raw, err := publication.ReadObject(result.state.root, "inventory-retained-original-", f.Original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := decodeRetainedOriginalV3(ctx, raw, binding)
+		if err != nil {
+			t.Fatal("P4 original binding", err)
+		}
+		facts.Views = append(facts.Views, v)
+		facts.OriginalIDs = append(facts.OriginalIDs, f.Original.ID)
+	}
+	pipe.mu.Lock()
+	defer pipe.mu.Unlock()
+	if pipe.starts != 1 {
+		t.Fatal("unexpected controlled starts", pipe.starts)
+	}
+	return result, facts
+}

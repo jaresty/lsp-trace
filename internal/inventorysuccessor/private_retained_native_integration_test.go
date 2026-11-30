@@ -69,6 +69,10 @@ func retainedNativeItem(uri, name string, end uint32) lsp.CallHierarchyItem {
 	return lsp.CallHierarchyItem{Name: name, Kind: 12, URI: uri, Range: retainedNativeRange(0, end), SelectionRange: retainedNativeRange(5, 6)}
 }
 func newRetainedNativePipe(t *testing.T, a, b, symbolName string, allFamilies ...bool) *retainedNativePipe {
+	return newRetainedNativePipeReply(t, a, b, symbolName, nil, allFamilies...)
+}
+
+func newRetainedNativePipeReply(t *testing.T, a, b, symbolName string, reply func(string, json.RawMessage, any) any, allFamilies ...bool) *retainedNativePipe {
 	t.Helper()
 	input, stdin := io.Pipe()
 	stdout, output := io.Pipe()
@@ -171,6 +175,9 @@ func newRetainedNativePipe(t *testing.T, a, b, symbolName string, allFamilies ..
 				value = []lsp.CallHierarchyOutgoingCall{{To: bi, FromRanges: []lsp.Range{r, r}}}
 			default:
 				return // Unexpected traffic cannot be mistaken for an empty success.
+			}
+			if reply != nil {
+				value = reply(m.Method, m.Params, value)
 			}
 			result, err := json.Marshal(value)
 			if err != nil {

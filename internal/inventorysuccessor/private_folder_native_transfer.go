@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 	"time"
 )
 
@@ -20,6 +21,8 @@ type privateRetainedNativeCallsV1 struct {
 	summary     PrivateRetainedNativeSummaryV1
 }
 type PrivateRetainedNativeSummaryV1 struct {
+	RetentionDisposition         string                   `json:",omitempty"`
+	OriginalEncoding             string                   `json:",omitempty"`
 	URI                          string                   `json:"uri"`
 	OriginalRequestIDs           [3]uint64                `json:"original_request_ids"`
 	CompositeSelector            string                   `json:"composite_selector"`
@@ -48,7 +51,11 @@ func TransferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 }
 
 // funding is constructed only after consumption of a fresh parent CAS proof.
-func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int, funding *inventorySelectedFundingV1) (result PrivateRetainedNativeCallsV1, err error) {
+func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int, funding *inventorySelectedFundingV1) (PrivateRetainedNativeCallsV1, error) {
+	return transferLocalFolderNativeCallsPolicyV2(ctx, root, acquisition, index, funding, nil)
+}
+
+func transferLocalFolderNativeCallsPolicyV2(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, index int, funding *inventorySelectedFundingV1, retention *retainedOriginalBindingV2) (result PrivateRetainedNativeCallsV1, err error) {
 	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || index < 0 || index >= 128 {
 		return result, ErrPrivateNativeConstructorV2
 	}
@@ -59,6 +66,25 @@ func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 		return result, ErrPrivateNativeConstructorV2
 	}
 	charge, err := privateRetainedMixedQuoteV1(time.Now(), s.binding.Deadline)
+	framesV3 := retention != nil && retention.Policy == InventoryOriginalRetentionPolicyV3
+	if retention != nil && !(framesV3 && validOriginalBindingV3(*retention) || !framesV3 && retention.valid()) {
+		s.mu.Unlock()
+		return result, ErrPrivateNativeConstructorV2
+	}
+	if err == nil && retention != nil {
+		var delta [14]uint64
+		var ok bool
+		if framesV3 {
+			_, delta, ok = retainedOriginalSupplementV3(retainedOriginalMaxBytesV3, 1)
+		} else {
+			_, delta, ok = retainedFrameSupplementV2(3*131072, 1)
+		}
+		if !ok {
+			s.mu.Unlock()
+			return result, ErrPrivateNativeConstructorV2
+		}
+		charge, err = addCountersV2(charge, countersFromV2(delta))
+	}
 	if err != nil || funding != nil && (!hashV2(funding.decision) || !charge.within(funding.ceiling)) {
 		s.mu.Unlock()
 		return result, ErrPrivateNativeConstructorV2
@@ -111,31 +137,76 @@ func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 	if err != nil || checked.Identity != pending.Identity || checked.Disposition != "PENDING" || checked.Attempt != attempt || checked.Charged != charge {
 		return result, errors.Join(ErrPrivateNativeConstructorV2, err)
 	}
-	v, err := owned.TakeNativeCalls(execution, index)
+	// Branch only after the existing full grant and child reservation. An old
+	// transfer failure never falls through to the retention API.
+	// V3 is retention-only: it never asks the old source-closure/conversion
+	// path to decide using separately held protocol fields.
+	retainOnly := framesV3 || retention != nil && !owned.NativeCallsSourceClosedV2(execution, index)
+	var v sessionruntime.PrivateDirectionalEvidenceViewV2
+	var frames sessionruntime.PrivateDirectionalOriginalFramesV3
+	var originalBytes []byte
+	if framesV3 {
+		var token sessionruntime.PrivateRetainedDirectionalOriginalV3
+		token, err = owned.TakeNativeCallsForRetentionV3(execution, index)
+		if err == nil {
+			frames, err = token.Take(execution)
+		}
+	} else if retainOnly {
+		var token sessionruntime.PrivateRetainedDirectionalOriginalV2
+		token, err = owned.TakeNativeCallsForRetentionV2(execution, index)
+		if err == nil {
+			v, err = token.Take(execution)
+		}
+	} else {
+		v, err = owned.TakeNativeCalls(execution, index)
+	}
 	if err != nil {
 		return result, err
 	}
-	originalBytes, err := json.Marshal(v)
+	if framesV3 {
+		originalBytes, v, err = encodeRetainedOriginalV3(frames, *retention)
+	} else if retention != nil {
+		originalBytes, err = encodeRetainedOriginalV2(v, *retention)
+	} else {
+		originalBytes, err = json.Marshal(v)
+	}
 	if err != nil || len(originalBytes) > 16<<20 {
 		return result, ErrPrivateNativeConstructorV2
 	}
-	original, err := publication.StoreObject(root, "inventory-retained-original-", originalBytes)
+	original, err := storeRetainedOriginalReadbackV2(originalBytes,
+		func(raw []byte) (publication.StoredObject, error) {
+			return publication.StoreObject(root, "inventory-retained-original-", raw)
+		},
+		func(ref publication.StoredObject) ([]byte, error) {
+			return publication.ReadObject(root, "inventory-retained-original-", ref)
+		})
 	if err != nil {
 		return result, err
-	}
-	readbackOriginal, err := publication.ReadObject(root, "inventory-retained-original-", original)
-	if err != nil || !bytes.Equal(readbackOriginal, originalBytes) {
-		return result, ErrPrivateNativeConstructorV2
 	}
 	empty := func(raw []byte) bool {
 		raw = bytes.TrimSpace(raw)
 		return bytes.Equal(raw, []byte("[]")) || bytes.Equal(raw, []byte("null"))
 	}
+	if framesV3 {
+		empty = retainedEmptyResultV3
+	}
 	summary := PrivateRetainedNativeSummaryV1{URI: v.Request.URI, Original: original, Generation: v.Session.Generation, IncomingEmpty: empty(v.Requests[1].Result), OutgoingEmpty: empty(v.Requests[2].Result)}
+	if framesV3 {
+		summary.OriginalEncoding = retainedOriginalEnvelopeSchemaV3
+	} else if retention != nil {
+		summary.OriginalEncoding = retainedOriginalEnvelopeSchemaV2
+	}
 	for i, r := range v.Requests {
 		summary.OriginalRequestIDs[i] = r.RequestID
 	}
-	native, conversionErr := constructNativeCallsFromOwnedViewPrivateV2(execution, PrivateNativeCallsRequestV2{Session: v.Session, Directional: v.Request, Revision: binding.Revision, Privacy: "PRIVATE"}, v, true)
+	var native PrivateNativeCallsResultV2
+	var conversionErr error
+	if retainOnly {
+		// Deliberately do not enter the constructor, even to obtain a refusal.
+		conversionErr = ErrPrivateNativeConstructorV2
+	} else {
+		native, conversionErr = constructNativeCallsFromOwnedViewPrivateV2(execution, PrivateNativeCallsRequestV2{Session: v.Session, Directional: v.Request, Revision: binding.Revision, Privacy: "PRIVATE"}, v, true)
+	}
 	if conversionErr != nil {
 		if funding == nil || execution.Err() != nil {
 			return result, conversionErr
@@ -143,6 +214,9 @@ func transferLocalFolderNativeCallsV1(ctx context.Context, root *publication.Roo
 		// Ordinary retention ends before admission. An empty or otherwise
 		// unconvertible original stays reusable, but no proof is fabricated.
 		summary.ConversionUnavailable = true
+		if retention != nil {
+			summary.RetentionDisposition = OriginalRetainedUnconvertedV2
+		}
 	} else {
 		summary.CompositeSelector, _, err = chainPublish(root, "folder-native-composite", native.Composite.Bytes)
 		if err != nil {

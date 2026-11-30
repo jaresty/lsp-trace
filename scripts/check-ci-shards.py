@@ -76,11 +76,21 @@ def validate_batch_policy(policy=None):
         return ['unsupported batching policy package allowlist']
     if type(value['max_roots']) is not int or value['max_roots'] != 4:
         return ['unsupported batching policy root cap']
-    if value['toolchain'] != 'go1.26.5':
+    if value['toolchain'] != 'go1.27.4':
         return ['unsupported batching policy toolchain']
     if not isinstance(value['compatibility'], str) or not value['compatibility'].strip():
         return ['batching policy must disclose initialization compatibility']
     return []
+
+
+def validate_batch_environment(env, platform):
+    """Admission for the source-qualified default Go1.27.4 invocation only."""
+    if not isinstance(env, dict) or platform not in EXPECTED_COUNTS or env.get('GOOS') != platform:
+        raise ValueError('inventory must run on the native job platform')
+    if env.get('GOVERSION') != POLICY['root_batching']['toolchain'] or env.get('GOFLAGS') != '' or env.get('GOEXPERIMENT') != '':
+        raise ValueError('unsupported toolchain, GOFLAGS or GOEXPERIMENT requires explicit review')
+    if not env.get('GOARCH') or env.get('CGO_ENABLED') not in {'0', '1'}:
+        raise ValueError('incomplete native build environment')
 
 
 def validate(manifest, packages_by_os):
@@ -234,7 +244,10 @@ def selected_sources(metadata, package):
 
 
 def parse_listing(text, package):
-    """Pinned Go 1.26.5 grammar: testing.listTests, cmd/go/internal/test:1731.
+    """Go1.27.4 grammar: testing.listTests and cmd/go/internal/test's list footer.
+
+    Requalified with compiler-selected init/TestMain review and actual listing-only
+    output for both allowlisted packages. This is not hosted root execution.
 
     listTests returns before PASS printing. test2json emits start, name output,
     `ok  \\tpackage\\t0.012s\\n` output, pass; output may be fragmented at 1024 bytes.
@@ -299,6 +312,11 @@ def validate_invocation_plan(plan, inventory, shard, context, base):
             raise ValueError('wrong revision/toolchain')
         if not context.get('goarch') or context.get('goflags') != '' or context.get('cgo_enabled') not in {'0', '1'}:
             raise ValueError('unsupported build context')
+        env = context.get('go_env')
+        validate_batch_environment(env, context['platform'])
+        if (env['GOARCH'] != context['goarch'] or env['CGO_ENABLED'] != context['cgo_enabled']
+                or env['GOVERSION'] != context['toolchain'] or env['GOFLAGS'] != context['goflags']):
+            raise ValueError('captured build environment differs from context')
         if plan.get('version') != 1 or inventory.get('version') != 1:
             raise ValueError('unknown invocation schema')
         if plan['context'] != context or inventory['context'] != context or plan['shard'] != shard['id']:

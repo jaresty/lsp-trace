@@ -212,8 +212,8 @@ func retainedHistoricalClaimV1(ctx context.Context, before, claimed []byte, c re
 	} else if p.Phase != "RetainedAcquisition" || p.Status != "PARTIAL" {
 		return bad
 	}
-	q, v, ok := InventoryRetainedBatchQuoteV1(c.AcquisitionLimits.MaxQueriesPerOperation)
-	hq, hv, valid := InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	q, v, ok := InventoryRetainedBatchQuoteForPolicyV3(c.AcquisitionLimits.MaxQueriesPerOperation, c.LinuxPolicy)
+	hq, hv, valid := InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok || !valid || hq > ^uint64(0)-q || hq > ^uint64(0)-a.HistoryH {
 		return bad
 	}
@@ -289,6 +289,9 @@ func retainedTerminalFieldsContextV1(ctx context.Context, record InventoryRetain
 // Walk backwards with exact count/index/byte termination. Each predecessor is
 // checked against the derived terminal head, not merely its StoredObject shape.
 func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, current []byte, c retainedConfigV1, members []retainedEnumeratedMemberV1, captures ...*retainedInspectionCaptureV1) error {
+	if originalPolicyV3(c.LinuxPolicy) == InventoryOriginalRetentionPolicyV2 {
+		return ErrInventoryUnsupportedRetentionPolicy
+	}
 	bad := ErrPrivateDiscoveryOperationV2
 	h, fields, e := inventoryParentDecodeContextV1(ctx, current)
 	if e != nil {
@@ -304,7 +307,7 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		}
 		return nil
 	}
-	_, quoted, ok := InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	_, quoted, ok := InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok {
 		return bad
 	}
@@ -313,6 +316,14 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		meter.now = captures[0].now
 	}
 	if meter.parseEffect(ctx, 32*16384, func() error { return nil }) != nil {
+		return bad
+	}
+	policy := ""
+	if c.LinuxPolicy != nil {
+		policy = c.LinuxPolicy.OriginalRetention
+	}
+	expectedBatch := retainedBatchSchemaForPolicyV2(policy)
+	if expectedBatch == "" {
 		return bad
 	}
 	ref := a.Prefix
@@ -328,7 +339,7 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 			return e
 		}
 		var record InventoryRetainedRecordV1
-		if meter.parseEffect(ctx, 100*16384+4*uint64(len(raw)), func() error { return retainedDecodeContextV1(ctx, raw, &record, true) }) != nil || record.Schema != "lsp-trace.inventory-retained-prefix.v1" || record.RunID != h.RunID || (remaining == 1) != (record.Previous == (publication.StoredObject{})) {
+		if meter.parseEffect(ctx, 100*16384+4*uint64(len(raw)), func() error { return retainedDecodeContextV1(ctx, raw, &record, true) }) != nil || ((record.Kind == "INSPECTION" && record.Schema != "lsp-trace.inventory-retained-prefix.v1") || (record.Kind != "INSPECTION" && record.Schema != InventoryRetainedPrefixSchemaV2(expectedBatch))) || record.RunID != h.RunID || (remaining == 1) != (record.Previous == (publication.StoredObject{})) {
 			return bad
 		}
 		if record.Kind == "INSPECTION" {
@@ -379,7 +390,7 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		if e != nil {
 			return bad
 		}
-		if ev.Schema != "lsp-trace.inventory-retained-batch.v1" || ev.RunID != h.RunID || ev.ParentHead != cat.NativeDigestV3(ev.ReservationClaim) || ev.Denominator != a.Denominator || ev.Denominator != ca.Denominator || ev.BatchOrdinal != int(count-1) || len(ev.Families) == 0 || ca.Slot == nil || ev.Families[0].URI != ca.Slot.URI {
+		if ev.Schema != expectedBatch || ev.RunID != h.RunID || ev.ParentHead != cat.NativeDigestV3(ev.ReservationClaim) || ev.Denominator != a.Denominator || ev.Denominator != ca.Denominator || ev.BatchOrdinal != int(count-1) || len(ev.Families) == 0 || ca.Slot == nil || ev.Families[0].URI != ca.Slot.URI {
 			return bad
 		}
 		if len(captures) == 1 {
@@ -395,7 +406,7 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 				meter.capture = candidate.data.Artifacts
 			}
 		}
-		if validateRetainedFamiliesV1(ctx, root, ev, ca.Next, claim.Native.Binding.Deadline, c.Scope, ca.BatchQueries, &meter) != nil {
+		if validateRetainedFamiliesV1(ctx, root, ev, ca.Next, claim.Native.Binding.Deadline, c.Scope, ca.BatchQueries, &meter, h.State.ID) != nil {
 			return bad
 		}
 		derived, e := retainedTerminalFieldsContextV1(ctx, record, ref, len(members))
@@ -420,7 +431,10 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 	return nil
 }
 
-func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev InventoryRetainedBatchEvidenceV1, cursor retainedCursorV1, deadline time.Time, workspace string, queries uint64, meter *retainedHistoryMeterV1) error {
+func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev InventoryRetainedBatchEvidenceV1, cursor retainedCursorV1, deadline time.Time, workspace string, queries uint64, meter *retainedHistoryMeterV1, configID ...string) error {
+	if ev.Schema == retainedBatchSchemaOriginalsV2 {
+		return ErrInventoryUnsupportedRetentionPolicy
+	}
 	bad := ErrPrivateDiscoveryOperationV2
 	if len(ev.Families) == 0 || len(ev.Families) > 4098 || uint64(len(ev.Families)) > ^uint64(0)-cursor.Ordinal {
 		return bad
@@ -435,13 +449,14 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 	seenQueries := map[string]bool{}
 	sessionID, sourceDigest := "", ""
 	var generation uint64
+	var documentVersion int
 	var originalDeadline time.Time
 	var symbols []lsp.DocumentSymbol
 	for i, f := range ev.Families {
 		if meter.checkpoint(ctx) != nil {
 			return bad
 		}
-		if f.URI == "" || f.URI != first.URI || f.Ordinal != cursor.Ordinal+uint64(i) {
+		if f.URI == "" || f.URI != first.URI || f.Ordinal != cursor.Ordinal+uint64(i) || (f.RetentionDisposition != "" && (retainedOriginalSchemaForBatchV3(ev.Schema) == "" || f.RetentionDisposition != OriginalRetainedUnconvertedV2 || !f.ConversionUnavailable || (f.Family != "INCOMING" && f.Family != "OUTGOING"))) {
 			return bad
 		}
 		sentinel := i == len(ev.Families)-1 && i > 0 && f.Family == "SYMBOLS" && f.Disposition == "UNATTEMPTED" && f.Symbol == 1024
@@ -455,6 +470,12 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 			}
 		}
 		observed := f.Disposition == "OBSERVED" || f.Disposition == "OBSERVED_EMPTY"
+		if f.OriginalEncoding != "" && (retainedOriginalSchemaForBatchV3(ev.Schema) == "" || f.OriginalEncoding != retainedOriginalSchemaForBatchV3(ev.Schema) || !observed || (f.Family != "INCOMING" && f.Family != "OUTGOING")) {
+			return bad
+		}
+		if retainedOriginalSchemaForBatchV3(ev.Schema) != "" && observed && (f.Family == "INCOMING" || f.Family == "OUTGOING") && (f.OriginalEncoding != retainedOriginalSchemaForBatchV3(ev.Schema) || (f.ConversionUnavailable && f.RetentionDisposition != OriginalRetainedUnconvertedV2) || (ev.Schema == retainedBatchSchemaOriginalsV3 && !f.ConversionUnavailable)) {
+			return bad
+		}
 		if !observed {
 			switch f.Disposition {
 			case "UNSUPPORTED", "UNAVAILABLE", "UNATTEMPTED", "UNCERTAIN_SPENT":
@@ -483,7 +504,11 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 			return bad
 		}
 		seenQueries[qkey] = true
-		raw, e := meter.read(ctx, root, "inventory-retained-original-", f.Original, 16<<20)
+		maxOriginal := uint64(16 << 20)
+		if f.OriginalEncoding == retainedOriginalEnvelopeSchemaV3 {
+			maxOriginal = retainedOriginalMaxBytesV3
+		}
+		raw, e := meter.read(ctx, root, "inventory-retained-original-", f.Original, maxOriginal)
 		if e != nil {
 			return e
 		}
@@ -492,7 +517,45 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 		var result []byte
 		if f.Family == "INCOMING" || f.Family == "OUTGOING" {
 			var v sessionruntime.PrivateDirectionalEvidenceViewV2
-			if retainedDecodeContextV1(ctx, raw, &v, false) != nil || len(v.Requests) != 3 || v.Request.URI != f.URI || v.Request.Line == nil || v.Request.Character == nil || *v.Request.Line != f.Position.Line || *v.Request.Character != f.Position.Character || v.Session.Workspace != workspace || v.Session.Generation != f.Generation || v.Supply.Generation != f.Generation || v.Supply.SessionID != v.Session.SessionID || v.Supply.URI != f.URI || v.Request.Deadline.IsZero() || v.Request.Deadline.After(deadline) || v.Request.SessionID != v.Session.SessionID || v.Request.Generation != v.Session.Generation || v.Request.Directions != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing {
+			if f.OriginalEncoding == retainedOriginalEnvelopeSchemaV3 {
+				if len(configID) != 1 {
+					return bad
+				}
+				binding := retainedOriginalBindingV2{Policy: InventoryOriginalRetentionPolicyV3, RunID: ev.RunID, ParentHead: ev.ParentHead, ConfigID: configID[0], BatchOrdinal: ev.BatchOrdinal}
+				_, charge, ok := retainedOriginalSupplementV3(uint64(len(raw)), 1)
+				if !ok || meter.parseEffect(ctx, charge[4], func() error {
+					var err error
+					v, err = decodeRetainedOriginalV3(ctx, raw, binding)
+					return err
+				}) != nil {
+					return bad
+				}
+			} else if f.OriginalEncoding != "" {
+				var envelope retainedOriginalEnvelopeV2
+				if len(configID) != 1 || len(raw) > retainedOriginalMaxBytesV2 || retainedDecodeContextV1(ctx, raw, &envelope, true) != nil || envelope.Schema != retainedOriginalEnvelopeSchemaV2 || envelope.Authority != 0 || envelope.Accepted || envelope.Completeness != "UNKNOWN" || envelope.Disposition != OriginalRetainedUnconvertedV2 || !envelope.Binding.valid() || envelope.Binding.RunID != ev.RunID || envelope.Binding.ParentHead != ev.ParentHead || envelope.Binding.BatchOrdinal != ev.BatchOrdinal || envelope.Binding.ConfigID != configID[0] {
+					return bad
+				}
+				var restored bool
+				v, restored = envelope.directionalView()
+				if !restored {
+					return bad
+				}
+				_, frameCharge, priced := retainedFrameSupplementV2(uint64(len(raw)), 1)
+				if !priced || meter.parseEffect(ctx, frameCharge[4], func() error {
+					if !retainedOriginalLinkageV2(v) {
+						return bad
+					}
+					return nil
+				}) != nil {
+					return bad
+				}
+			} else if retainedDecodeContextV1(ctx, raw, &v, false) != nil {
+				return bad
+			}
+			if len(v.Requests) != 3 || v.Request.URI != f.URI || v.Request.Line == nil || v.Request.Character == nil || *v.Request.Line != f.Position.Line || *v.Request.Character != f.Position.Character || v.Session.Workspace != workspace || v.Session.Generation != f.Generation || v.Supply.Generation != f.Generation || v.Supply.SessionID != v.Session.SessionID || v.Supply.URI != f.URI || v.Request.Deadline.IsZero() || v.Request.Deadline.After(deadline) || v.Request.SessionID != v.Session.SessionID || v.Request.Generation != v.Session.Generation || v.Request.Directions != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing {
+				return bad
+			}
+			if ev.Schema == retainedBatchSchemaOriginalsV3 && v.Supply.DocumentVersion != documentVersion {
 				return bad
 			}
 			originalEnd = v.Request.Deadline
@@ -549,6 +612,9 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 				return bad
 			}
 			originalEnd = v.Deadline
+			if f.Family == "SYMBOLS" {
+				documentVersion = v.Supply.DocumentVersion
+			}
 			sid = v.Pair.SessionID
 			digest = v.Pair.Source.SHA256
 			result = v.Pair.Result
@@ -569,7 +635,11 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 			return bad
 		}
 		ids[id] = true
-		if (f.Disposition == "OBSERVED_EMPTY") != retainedEmptyV1(result) {
+		empty := retainedEmptyV1
+		if ev.Schema == retainedBatchSchemaOriginalsV3 && (f.Family == "INCOMING" || f.Family == "OUTGOING") {
+			empty = retainedEmptyResultV3
+		}
+		if (f.Disposition == "OBSERVED_EMPTY") != empty(result) {
 			return bad
 		}
 		for _, r := range []publication.StoredObject{f.Proof, f.Composite} {
@@ -633,7 +703,7 @@ func validateRetainedFamiliesV1(ctx context.Context, root *publication.Root, ev 
 			if in.Original == (publication.StoredObject{}) && in.Disposition != out.Disposition {
 				return bad
 			}
-			if in.Original != out.Original || in.Proof != out.Proof || in.Composite != out.Composite || in.ConversionUnavailable != out.ConversionUnavailable {
+			if in.Original != out.Original || in.Proof != out.Proof || in.Composite != out.Composite || in.ConversionUnavailable != out.ConversionUnavailable || in.RetentionDisposition != out.RetentionDisposition || in.OriginalEncoding != out.OriginalEncoding {
 				return bad
 			}
 		}
@@ -663,7 +733,7 @@ func (r InventoryRetainedResultV1) ValidateTerminal(ctx context.Context, root *p
 // artifact authenticity, custody or permission. Tests use it to build adversarial
 // stored fixtures, never to mint the opaque result required by terminal commit.
 func InventoryRetainedTerminalShapeV1(record InventoryRetainedRecordV1, ref publication.StoredObject, after []byte, totalMembers int) error {
-	if record.Schema != "lsp-trace.inventory-retained-prefix.v1" || record.RunID != record.Evidence.RunID || record.Evidence.BatchOrdinal < 0 || uint64(record.Evidence.BatchOrdinal) != record.Index || record.Evidence.ParentHead != cat.NativeDigestV3(record.Evidence.ReservationClaim) || record.Evidence.Schema != "lsp-trace.inventory-retained-batch.v1" || !ref.Valid() || ref.Bytes > 8<<20 || totalMembers < 1 {
+	if InventoryRetainedPrefixSchemaV2(record.Evidence.Schema) == "" || record.Schema != InventoryRetainedPrefixSchemaV2(record.Evidence.Schema) || record.RunID != record.Evidence.RunID || record.Evidence.BatchOrdinal < 0 || uint64(record.Evidence.BatchOrdinal) != record.Index || record.Evidence.ParentHead != cat.NativeDigestV3(record.Evidence.ReservationClaim) || !ref.Valid() || ref.Bytes > 8<<20 || totalMembers < 1 {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	want, e := retainedTerminalFieldsV1(record, ref, totalMembers)

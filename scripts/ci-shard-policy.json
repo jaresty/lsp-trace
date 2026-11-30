@@ -2,8 +2,8 @@
   "root_batching": {
     "packages": ["lsp-trace/cmd/lsp-trace", "lsp-trace/internal/censuslineagepilot"],
     "max_roots": 4,
-    "toolchain": "go1.26.5",
-    "compatibility": "Listing executes initialization; batches repeat initialization and TestMain. Hosted complete root accounting is required; source grep is not compatibility evidence. Cap 4 is provisional, not a runtime guarantee."
+    "toolchain": "go1.27.4",
+    "compatibility": "Go1.27.4 default configuration: compiler-selected init and generated-main review plus actual listing-only checks qualify local eligibility, not native execution. Listing executes initialization; batches repeat initialization and TestMain. Hosted complete root accounting within unchanged limits remains required; source grep is not compatibility evidence. Cap 4 remains provisional, not a runtime guarantee. See docs/qualification/go127-private-qualification.md."
   },
   "default_weight": 100,
   "fallback_weight": 300,

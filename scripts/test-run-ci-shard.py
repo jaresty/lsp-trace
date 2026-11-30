@@ -21,7 +21,7 @@ def load(name):
 
 
 def listing(names, package=PACKAGE):
-    # Go 1.26.5 testing.listTests + cmd/go test.go:1731. No standalone PASS.
+    # Go1.27.4 testing.listTests + cmd/go list footer. No standalone PASS.
     return [{"Action": "start", "Package": package}] + [
         {"Action": "output", "Package": package, "Output": n + "\n"} for n in names
     ] + [{"Action": "output", "Package": package, "Output": "ok  \t" + package + "\t0.012s\n"},
@@ -49,6 +49,33 @@ class RunnerTest(unittest.TestCase):
         cls.checker = load('check-ci-shards')
         cls.generator = load('generate-ci-shards')
 
+    def test_go127_environment_is_explicit_and_fail_closed(self):
+        env = {'GOOS': 'linux', 'GOARCH': 'amd64', 'GOVERSION': 'go1.27.4',
+               'GOFLAGS': '', 'GOEXPERIMENT': '', 'CGO_ENABLED': '1'}
+        self.checker.validate_batch_environment(env, 'linux')
+        for key, value in [('GOVERSION', 'go1.26.5'), ('GOVERSION', 'go1.27.5'),
+                           ('GOFLAGS', '-run=TestOnly'), ('GOEXPERIMENT', 'jsonv2'),
+                           ('GOOS', 'darwin'), ('GOARCH', ''), ('CGO_ENABLED', '')]:
+            bad = dict(env); bad[key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.checker.validate_batch_environment(bad, 'linux')
+        for key in env:
+            bad = dict(env); del bad[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.checker.validate_batch_environment(bad, 'linux')
+
+    def test_captured_environment_cannot_disagree_with_context(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, _, _, _, out = self.execute(td)
+            inventory = json.loads((out / 'inventory.json').read_text())
+            plan = json.loads((out / 'plan.json').read_text())
+            shard = {'id': 'linux-1', 'packages': [PACKAGE, OTHER]}
+            for key, value in [('GOARCH', 'arm64'), ('CGO_ENABLED', '0'), ('GOEXPERIMENT', 'jsonv2')]:
+                bad = copy.deepcopy(inventory); bad['context']['go_env'][key] = value
+                bad['inventory_id'] = self.checker.inventory_identity(bad)
+                changed = copy.deepcopy(plan); changed['context'] = copy.deepcopy(bad['context']); changed['inventory_id'] = bad['inventory_id']
+                self.assertTrue(self.checker.validate_invocation_plan(changed, bad, shard, bad['context'], out))
+
     def test_listing_uses_pinned_go_framing(self):
         roots = ['TestA', 'TestHelper', 'BenchmarkB', 'FuzzC', 'Example']
         parsed = self.checker.parse_listing(lines(listing(roots)), PACKAGE)
@@ -74,8 +101,10 @@ class RunnerTest(unittest.TestCase):
         root = Path(td)
         source = root / 'selected.go'
         source.write_text('package fixture\n')
+        env = {'GOOS': platform, 'GOARCH': 'amd64', 'GOVERSION': 'go1.27.4',
+               'GOFLAGS': '', 'GOEXPERIMENT': '', 'CGO_ENABLED': '1'}
         context = {'platform': platform, 'revision': 'a' * 40, 'goarch': 'amd64',
-                   'toolchain': 'go1.26.5', 'goflags': '', 'cgo_enabled': '1'}
+                   'toolchain': 'go1.27.4', 'goflags': '', 'cgo_enabled': '1', 'go_env': env}
         shard = {'id': platform + '-1', 'packages': [PACKAGE, OTHER]}
         names = ['Test%03d' % n for n in range(65)] + ['TestHelper', 'Example', 'FuzzSeeds', 'BenchmarkExcluded']
         calls = []
@@ -262,7 +291,7 @@ class RunnerTest(unittest.TestCase):
                     {'id': 'linux-1', 'packages': [PACKAGE, OTHER]}, inventory['context'], out))
 
     def test_timeout_signal_and_unresolved_capture_quarantine_tail(self):
-        for mode in ('timeout', 'killed', 'signal', 'capture-error', 'unknown-error', 'cancel'):
+        for mode in ('timeout', 'killed', 'io-incomplete', 'signal', 'capture-error', 'unknown-error', 'cancel'):
             def wrap(fake):
                 def launch(argv, stdout, stderr):
                     result = fake(argv, stdout, stderr)
@@ -271,7 +300,9 @@ class RunnerTest(unittest.TestCase):
                         if mode == 'capture-error': raise OSError('cleanup unknown')
                         if mode == 'unknown-error': raise RuntimeError('unknown launcher failure')
                         if mode == 'signal': return -9
-                        marker = 'panic: test timed out after 10m0s\n' if mode == 'timeout' else '*** Test killed: ran too long (11m0s).\n'
+                        marker = {'timeout': 'panic: test timed out after 10m0s\n',
+                                  'killed': '*** Test killed: ran too long (11m0s).\n',
+                                  'io-incomplete': '*** Test I/O incomplete 1s after exiting.\n'}[mode]
                         records = [json.loads(s) for s in stdout.read_text().splitlines()]
                         records.insert(-1, {'Action': 'output', 'Package': PACKAGE, 'Output': marker})
                         records[-1]['Action'] = 'fail'
@@ -292,6 +323,32 @@ class RunnerTest(unittest.TestCase):
                 self.assertNotIn('stdout_sha256', receipt)
                 self.assertEqual(summary['status'], 'failure')
                 self.assertEqual(summary['evidence_qualification'], 'quarantined-mutable')
+
+    def test_go127_abnormal_marker_framing_is_quarantined(self):
+        # cmd/go emits these before repairing a missing newline; test2json may
+        # split a line. No actual subprocess or leaking descendant is created.
+        markers = ['*** Test I/O incomplete 1s after exiting.\n',
+                   '*** Test killed: ran too long (11m0s).\n']
+        for marker in markers:
+            for fragments in [['unterminated' + marker], ['unterminated' + marker[:13], marker[13:]]]:
+                def wrap(fake):
+                    def launch(argv, stdout, stderr):
+                        result = fake(argv, stdout, stderr)
+                        if '-run' in argv:
+                            records = [json.loads(s) for s in stdout.read_text().splitlines()]
+                            records[-1:-1] = [{'Action': 'output', 'Package': PACKAGE, 'Output': part} for part in fragments]
+                            records[-1]['Action'] = 'fail'
+                            stdout.write_text(lines(records))
+                            return 1
+                        return result
+                    return launch
+                with self.subTest(marker=marker, fragments=len(fragments)), tempfile.TemporaryDirectory() as td:
+                    with mock.patch.object(self.runner.SUMMARY, 'open_evidence', side_effect=AssertionError('quarantined framing read')):
+                        status, manifest, _, calls, _ = self.execute(td, wrap)
+                    self.assertEqual(status, 1)
+                    self.assertEqual(len([a for a in calls if '-run' in a]), 1)
+                    self.assertEqual(manifest['evidence_qualification'], 'quarantined-mutable')
+                    self.assertEqual(manifest['cleanup_status'], 'externally-unresolved')
 
     def test_inventory_timeout_stops_before_ordinary_execution(self):
         def wrap(fake):

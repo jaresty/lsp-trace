@@ -9,7 +9,18 @@ import (
 	"lsp-trace/internal/session"
 )
 
+// Historical qualification; diagnostic admission is intentionally independent
+// of the encoder qualification below.
 const privateB4QualifiedGoVersion = "go1.26.5"
+
+// Go1.27.4 v2_stream.go buffers with DefaultOptionsV1, then performs exactly
+// one newline-terminated Write. Source/shape tests qualify that invocation;
+// this does not qualify native lifecycle or change logical accounting.
+const privateB4QualifiedEncoderGoVersion = "go1.27.4"
+
+func privateB4EncoderVersionSupported(version string) bool {
+	return version == privateB4QualifiedEncoderGoVersion
+}
 
 var errPrivateB4EncoderShape = errors.New("unsupported private B4 encoding/json shape")
 
@@ -58,7 +69,7 @@ func (s *privateB4EncoderSink) Write(p []byte) (int, error) {
 }
 
 func encodePrivateB4Request(message lspwire.Message, account *privateB4ByteAccountV2, limits lspwire.Limits, beforeReserve func(*privateB4ByteAccountV2)) ([]byte, privateB4ByteLeaseV2, session.Failure, error) {
-	if runtime.Version() != privateB4QualifiedGoVersion {
+	if !privateB4EncoderVersionSupported(runtime.Version()) {
 		return nil, privateB4ByteLeaseV2{}, session.ResourceExhausted, errPrivateB4EncoderShape
 	}
 	maxBody := limits.MaxBodyBytes

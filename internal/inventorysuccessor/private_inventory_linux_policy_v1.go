@@ -10,6 +10,10 @@ const InventoryLinuxConfigVersionV1 = "lsp-trace.inventory-retained-linux-config
 const InventoryLinuxClaimVersionV1 = "lsp-trace.inventory-native-linux-claim.v1"
 const InventoryLinuxProfileVersionV1 = "lsp-trace.inventory-native-linux-profile.v1"
 
+// Unaccepted candidate identifier, retained for explicit refusal and historical
+// evidence only. Valid refuses this policy; empty still selects committed V1.
+const InventoryOriginalRetentionPolicyV2 = "lsp-trace.actual-original-retention.v2"
+
 // Preparation control is a new logical policy: two 32-pass bounded head CAS
 // transactions, eight config passes, and bounded metadata scans. The one ambient
 // environment acquisition is an operation entry, not a physical allocation cap.
@@ -17,13 +21,14 @@ const InventoryLinuxProfileVersionV1 = "lsp-trace.inventory-native-linux-profile
 const InventoryLinuxPreparationControlH uint64 = 2*32*16384 + 8*32768 + 1 + 8*(2+128+256+256+16*3+16)
 
 type InventoryLinuxConfigV1 struct {
+	OriginalRetention            string `json:",omitempty"`
 	Version, Backend, Target     string
 	ExportAttempts, PreparationH uint64
 }
 
 func (p InventoryLinuxConfigV1) Valid() bool {
 	_, ok := managedprocess.QuoteOrdinaryLinuxV1(managedprocess.OrdinaryLinuxPolicyRequestV1{Version: p.Version, Backend: p.Backend, Target: p.Target, ExportAttempts: p.ExportAttempts, Input: managedprocess.OrdinaryLinuxInputV1{IdentityPasses: 2}})
-	return ok && p.PreparationH >= InventoryLinuxPreparationControlH && p.PreparationH <= ^uint64(0)/32
+	return ok && (p.OriginalRetention == "" || p.OriginalRetention == InventoryOriginalRetentionPolicyV3) && p.PreparationH >= InventoryLinuxPreparationControlH && p.PreparationH <= ^uint64(0)/32
 }
 func InventoryLinuxPreparationVectorV1(h uint64) ([14]uint64, bool) {
 	if h > ^uint64(0)/32 {
@@ -61,6 +66,8 @@ type InventoryLinuxPreparationV1 struct {
 	Quote                                      managedprocess.OrdinaryLinuxQuoteV1
 }
 type InventoryLinuxStateV1 struct {
+	// Present only for the explicit V3 representation; checked against config.
+	OriginalRetention          string `json:",omitempty"`
 	Preparations, PreparationH uint64
 	Preparation                *InventoryLinuxPreparationV1
 	NativeH                    uint64
@@ -74,7 +81,7 @@ func InventoryLinuxTotalsV1(l *InventoryLinuxStateV1) (uint64, uint64, [14]uint6
 	if l == nil {
 		return 0, 0, v, true
 	}
-	if l.Preparation == nil || l.Preparations == 0 || l.Preparations > 1<<20 || l.Preparation.H == 0 || l.Preparations > ^uint64(0)/l.Preparation.H || l.PreparationH != l.Preparations*l.Preparation.H {
+	if (l.OriginalRetention != "" && l.OriginalRetention != InventoryOriginalRetentionPolicyV3) || l.Preparation == nil || l.Preparations == 0 || l.Preparations > 1<<20 || l.Preparation.H == 0 || l.Preparations > ^uint64(0)/l.Preparation.H || l.PreparationH != l.Preparations*l.Preparation.H {
 		return 0, 0, v, false
 	}
 	pv, ok := InventoryLinuxPreparationVectorV1(l.PreparationH)

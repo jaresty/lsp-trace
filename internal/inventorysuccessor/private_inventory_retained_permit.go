@@ -196,8 +196,8 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 	if cat.DecodeNativeV3(fields["Acquisition"], &b) != nil || b.Slot == nil || a.Slot != nil || a.Inspection != nil || b.Inspection != nil || b.Inspections != a.Inspections || a.Inspections > ^uint64(0)-a.Retained || b.BatchQueries != c.AcquisitionLimits.MaxQueriesPerOperation || b.Batches != a.Batches+1 || b.Batches > c.AcquisitionLimits.MaxOperations || h.Native.Ordinal != int(a.Batches) || b.Operations != a.Operations || b.Prefix != a.Prefix || b.Retained != a.Retained || b.Unknown != a.Unknown || a.Done || b.Done {
 		return bad()
 	}
-	q, allocation, ok := InventoryRetainedBatchQuoteV1(b.BatchQueries)
-	hq, hv, valid := InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	q, allocation, ok := InventoryRetainedBatchQuoteForPolicyV3(b.BatchQueries, c.LinuxPolicy)
+	hq, hv, valid := InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok || !valid || hq > ^uint64(0)-q || hq > ^uint64(0)-a.HistoryH || b.HistoryH != a.HistoryH+hq || b.HistoryBytes != a.HistoryBytes || b.HistoryObjects != a.HistoryObjects {
 		return bad()
 	}
@@ -294,7 +294,7 @@ func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1
 	if limits.MaxOperations == 0 || limits.MaxOperations > 1<<20 || a.Batches > limits.MaxOperations || a.Operations != 0 || a.Retained != a.Batches || a.Slot != nil || a.Inspection != nil || (a.Retained == 0) != (a.Prefix == (publication.StoredObject{})) || a.Retained > 0 && !a.Prefix.Valid() || a.Batches > 0 && a.BatchQueries != limits.MaxQueriesPerOperation || a.Batches == 0 && a.BatchQueries != 0 {
 		return false
 	}
-	q, v, ok := InventoryRetainedBatchQuoteV1(limits.MaxQueriesPerOperation)
+	q, v, ok := InventoryRetainedBatchQuoteForPolicyV3(limits.MaxQueriesPerOperation, c.LinuxPolicy)
 	if !ok {
 		return false
 	}

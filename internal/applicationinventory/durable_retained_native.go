@@ -18,13 +18,13 @@ func retainedBatchFunding(h durableInventoryHead, c OwnedInventoryConfig) (Inven
 		b := InventoryOperationBudget{Operation: "acquire-retain", Currency: "BATCH_OPERATIONS", Required: 1, Remaining: 0, Shortfall: 1}
 		return b, [14]uint64{}, &InventoryBudgetShortfall{Budget: b}
 	}
-	q, v, ok := is.InventoryRetainedBatchQuoteV1(c.AcquisitionLimits.MaxQueriesPerOperation)
+	q, v, ok := is.InventoryRetainedBatchQuoteForPolicyV3(c.AcquisitionLimits.MaxQueriesPerOperation, c.LinuxPolicy)
 	if !ok {
 		return InventoryOperationBudget{}, v, ErrDurableInventory
 	}
 	if h.Acquisition != nil {
 		a := h.Acquisition
-		hq, hv, valid := is.InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+		hq, hv, valid := is.InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 		if !valid || hq > ^uint64(0)-q {
 			return InventoryOperationBudget{}, v, ErrDurableInventory
 		}
@@ -131,7 +131,7 @@ func (s DurableStore) reserveRetainedNative(ctx context.Context, h durableInvent
 	a.Next = InventoryAcquisitionCursor{Segment: si, Member: mi, Family: "SYMBOLS", Ordinal: a.Next.Ordinal}
 	a.Slot = &InventoryAcquisitionSlot{Cursor: a.Next, ParentHead: expected, Denominator: a.Denominator, URI: batch.Members[0].URI, Disposition: "CLAIMED"}
 	a.BatchQueries = batch.MaxQueries
-	hq, hv, ok := is.InventoryRetainedHistoryQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	hq, hv, ok := is.InventoryRetainedHistoryQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok || hq > ^uint64(0)-a.HistoryH {
 		return bad()
 	}

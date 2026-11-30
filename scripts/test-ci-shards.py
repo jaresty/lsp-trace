@@ -174,7 +174,7 @@ class CIShardsTest(unittest.TestCase):
         baseline = valid['root_batching']
         for field, values in {'packages': [[], ['unknown'], baseline['packages'] * 2, 'not-a-list', [{}]],
                               'max_roots': [0, 5, 32, 33, True, 4.0, '4', 32.0, '32'],
-                              'toolchain': ['', 'go1.26.6', None],
+                              'toolchain': ['', 'go1.26.5', 'go1.26.6', 'go1.27.3', 'go1.27.5', None],
                               'compatibility': ['', None]}.items():
             for value in values:
                 bad = copy.deepcopy(baseline); bad[field] = value; cases.append(bad)

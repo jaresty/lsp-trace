@@ -15,10 +15,16 @@ const (
 	EventTerminal
 )
 
-const qualifiedEventGoVersion = "go1.26.5"
+// Go1.27.4 requalification preserves the Go1.26.5 representation and ownership
+// contract. This does not extend the qualified platform set or byte allowance.
+const qualifiedEventGoVersion = "go1.27.4"
+
+func eventRepresentationSupportedFor(version, goos, goarch string) bool {
+	return version == qualifiedEventGoVersion && goos == "darwin" && goarch == "arm64" && unsafe.Sizeof(Event{}) == 40 && unsafe.Alignof(Event{}) == 8
+}
 
 func EventRepresentationSupported() bool {
-	return runtime.Version() == qualifiedEventGoVersion && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && unsafe.Sizeof(Event{}) == 40 && unsafe.Alignof(Event{}) == 8
+	return eventRepresentationSupportedFor(runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
 func EventElementBytes() uint64 { return uint64(unsafe.Sizeof(Event{})) }

@@ -43,7 +43,7 @@ func (s DurableStore) CompleteRetainedAcquisition(ctx context.Context, run, expe
 			return InventoryJobStatus{}, ErrDurableInventory
 		}
 	}
-	record := retainedBatchRecord{Schema: "lsp-trace.inventory-retained-prefix.v1", RunID: run, Index: h.Acquisition.Retained, Previous: h.Acquisition.Prefix, Evidence: evidence}
+	record := retainedBatchRecord{Schema: is.InventoryRetainedPrefixSchemaV2(evidence.Schema), RunID: run, Index: h.Acquisition.Retained, Previous: h.Acquisition.Prefix, Evidence: evidence}
 	raw, e := json.Marshal(record)
 	if e != nil || len(raw) > 8<<20 {
 		return InventoryJobStatus{}, ErrDurableInventory
@@ -205,7 +205,7 @@ func retainedInspectionFunding(h durableInventoryHead, c OwnedInventoryConfig) (
 	if a.Inspections > ^uint64(0)-a.Retained {
 		return InventoryOperationBudget{}, v, ErrDurableInventory
 	}
-	q, v, ok := is.InventoryRetainedInspectionQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	q, v, ok := is.InventoryRetainedInspectionQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok || q > ^uint64(0)-a.HistoryH {
 		return InventoryOperationBudget{}, v, ErrDurableInventory
 	}

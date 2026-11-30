@@ -62,11 +62,15 @@ func linuxVerificationEnvelopeV1(fields map[string]json.RawMessage) ([]byte, err
 }
 func linuxLegacyConfigV1(c retainedConfigV1) retainedConfigV1 {
 	c.Schema = InventoryRetainedConfigVersionV1
-	c.LinuxPolicy = nil
+	// V3's separately verified immutable policy remains an input to the
+	// accounting algebra only. This projection is never stored or issued.
+	if c.LinuxPolicy == nil || c.LinuxPolicy.OriginalRetention != InventoryOriginalRetentionPolicyV3 {
+		c.LinuxPolicy = nil
+	}
 	return c
 }
 func linuxAggregateFitsV1(h inventoryParentViewV1, a retainedProgressV1, c retainedConfigV1) bool {
-	if !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || c.AcquisitionLimits == nil || h.Used > h.Limit || h.Limit != c.BudgetBytes {
+	if !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || !originalRetentionStateMatchesV3(h.Linux, c.LinuxPolicy) || c.AcquisitionLimits == nil || h.Used > h.Limit || h.Limit != c.BudgetBytes {
 		return false
 	}
 	_, _, extra, ok := InventoryLinuxTotalsV1(h.Linux)
@@ -132,6 +136,9 @@ func linuxPreparationClaimV1(before, claimed []byte, c retainedConfigV1) bool {
 	}
 	if want.PreparationH > ^uint64(0)-r.H {
 		return false
+	}
+	if c.LinuxPolicy.OriginalRetention == InventoryOriginalRetentionPolicyV3 {
+		want.OriginalRetention = InventoryOriginalRetentionPolicyV3
 	}
 	want.Preparations++
 	want.PreparationH += r.H

@@ -80,9 +80,15 @@ def abnormal_termination_output(path):
 
     Inspect at most the file size observed on open, never chase a descendant's
     growing file to EOF. Go test2json output records are line framed. The actual
-    Go 1.26.5 timeout and cmd/go killed prefixes also apply to retained stderr.
+    Go1.27.4 timeout, killed and incomplete-I/O prefixes also apply to retained
+    stderr. exec.ErrWaitDelay is not evidence that descendants were joined.
+    cmd/go prints tool diagnostics before repairing an unterminated line. Keep
+    only a fixed suffix for consecutive test2json output fragments; recognizing
+    a marker can quarantine evidence, but its absence never proves cleanup.
     """
-    marker = re.compile(r'^(?:panic: test timed out after\s|\*\*\* Test killed|signal: (?:killed|terminated))')
+    marker = re.compile(r'^(?:panic: test timed out after\s|signal: (?:killed|terminated))')
+    tool_marker = re.compile(r'\*\*\* Test (?:killed|I/O incomplete)')
+    suffix = ''
     with path.open('rb') as stream:
         remaining = os.fstat(stream.fileno()).st_size
         while remaining:
@@ -96,8 +102,11 @@ def abnormal_termination_output(path):
                 text = event.get('Output', '') if isinstance(event, dict) else ''
             except ValueError:
                 pass
-            if isinstance(text, str) and any(marker.match(line) for line in text.splitlines()):
-                return True
+            if isinstance(text, str):
+                observed = suffix + text
+                if tool_marker.search(observed) or any(marker.match(line) for line in observed.splitlines()):
+                    return True
+                suffix = observed[-64:]
     return False
 
 
@@ -314,10 +323,7 @@ def main():
         receipt = capture(argv, base, 'context/toolchain', launch)
         admit_capture(receipt)
         env = json.loads(CHECK.verify_receipt(receipt, base, argv))
-        if env['GOOS'] != args.platform:
-            raise ValueError('inventory must run on the native job platform')
-        if env['GOVERSION'] != CHECK.POLICY['root_batching']['toolchain'] or env['GOFLAGS']:
-            raise ValueError('unsupported toolchain or nonempty GOFLAGS requires explicit review')
+        CHECK.validate_batch_environment(env, args.platform)
         context = {'platform': env['GOOS'], 'goarch': env['GOARCH'], 'revision': head,
                    'toolchain': env['GOVERSION'], 'goflags': env['GOFLAGS'], 'cgo_enabled': env['CGO_ENABLED'],
                    'go_env': env}

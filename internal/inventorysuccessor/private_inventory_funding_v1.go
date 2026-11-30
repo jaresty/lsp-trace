@@ -129,15 +129,16 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 // Only a fresh successful parent CAS can supply its consumed publication proof.
 type InventoryNativePermitV1 struct{ state *inventoryNativePermitV1 }
 type inventoryNativePermitV1 struct {
-	linuxHistory    *InventoryLinuxPreparationHistoryV1
-	used            atomic.Bool
-	root            *publication.Root
-	selector        string
-	schema          string
-	claimed         []byte
-	before          []byte // exact predecessor retained only by the fresh-CAS issuer
-	retainedMembers int    // verified frozen denominator, not caller progress
-	claim           InventoryNativeClaimV1
+	originalRetention string // copied only from the independently verified immutable config
+	linuxHistory      *InventoryLinuxPreparationHistoryV1
+	used              atomic.Bool
+	root              *publication.Root
+	selector          string
+	schema            string
+	claimed           []byte
+	before            []byte // exact predecessor retained only by the fresh-CAS issuer
+	retainedMembers   int    // verified frozen denominator, not caller progress
+	claim             InventoryNativeClaimV1
 }
 
 func InventoryNativePermitFromCommitV1(ctx context.Context, proof publication.BoundFileCommit) (InventoryNativePermitV1, error) {

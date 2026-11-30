@@ -48,7 +48,7 @@ type privateDiagnosticHistory struct {
 
 func privateDiagnosticHistoryRepresentationSupported() bool {
 	return manageddiagnostic.EventRepresentationSupported() &&
-		runtime.Version() == privateB4QualifiedGoVersion &&
+		privateDiagnosticVersionSupported(runtime.Version()) &&
 		unsafe.Sizeof(privateDiagnosticHistorySlot{}) == 528 && unsafe.Alignof(privateDiagnosticHistorySlot{}) == 8 &&
 		unsafe.Sizeof(privateDiagnosticHistory{}) == 542744 && unsafe.Alignof(privateDiagnosticHistory{}) == 8 &&
 		unsafe.Sizeof(privateDiagnosticHistoryRef{}) == 16 && unsafe.Alignof(privateDiagnosticHistoryRef{}) == 8 &&

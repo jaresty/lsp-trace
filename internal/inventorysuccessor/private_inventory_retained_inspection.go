@@ -45,7 +45,11 @@ const InventoryInspectionReceiptBytesV1 = 65536
 // both CASes and immutable publication/readback with four-copy allowances.
 // The shared history quote separately pays EVERY linked record/original read.
 func InventoryRetainedInspectionQuoteV1(records, b, o uint64) (uint64, [14]uint64, bool) {
-	h, v, ok := InventoryRetainedHistoryQuoteV1(records, b, o)
+	return InventoryRetainedInspectionQuoteV2(records, b, o, false)
+}
+
+func InventoryRetainedInspectionQuoteV2(records, b, o uint64, originals bool) (uint64, [14]uint64, bool) {
+	h, v, ok := InventoryRetainedHistoryQuoteV2(records, b, o, originals)
 	if !ok || records == 0 {
 		return 0, v, false
 	}
@@ -115,7 +119,7 @@ func retainedInspectionClaimFieldsV1(ctx context.Context, before, claimed []byte
 	if claim.ParentHead != cat.NativeDigestV3(before) || claim.Prefix != a.Prefix || claim.Deadline <= 0 || claim.Deadline != h.Deadline || claim.Nonce != h.TaskID || !hashV2("sha256:"+claim.Nonce) || claim.Requested != (publication.StoredObject{}) && !claim.Requested.Valid() {
 		return a, bad
 	}
-	q, v, ok := InventoryRetainedInspectionQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+	q, v, ok := InventoryRetainedInspectionQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
 	if !ok || p.Limit != c.BudgetBytes || h.Limit != p.Limit || p.Used > h.Limit || q > h.Limit-p.Used || h.Used != p.Used+q || h.Work != h.Used*32 || h.Packets != p.Packets+1 || q > ^uint64(0)-a.HistoryH {
 		return a, bad
 	}

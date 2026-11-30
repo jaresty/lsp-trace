@@ -18,6 +18,8 @@ import (
 // Original preserves actual source bytes and request/response identity. Proof
 // and Composite are present only after the existing native converter succeeds.
 type InventoryRetainedFamilyV1 struct {
+	OriginalEncoding           string `json:",omitempty"`
+	RetentionDisposition       string `json:",omitempty"`
 	Family, Disposition, URI   string
 	Symbol                     int
 	Position                   lsp.Position
@@ -229,7 +231,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(nil)
 	}
 	s := o.state
-	_, fields, e := inventoryParentDecodeV1(s.permit.claimed)
+	parent, fields, e := inventoryParentDecodeV1(s.permit.claimed)
 	if e != nil {
 		return bad(e)
 	}
@@ -298,8 +300,12 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 				if e != nil {
 					return bad(e)
 				}
-				funding := inventorySelectedFundingV1{decision: hashLabelV2(string(s.permit.claimed)), ceiling: countersFromV2(NewInventoryRetentionProfileV1().Child)}
-				converted, err := transferLocalFolderNativeCallsV1(ctx, child, s.operation, index, &funding)
+				funding := inventorySelectedFundingV1{decision: hashLabelV2(string(s.permit.claimed)), ceiling: countersFromV2(retentionProfileForPolicyV3(s.permit.originalRetention).Child)}
+				var retention *retainedOriginalBindingV2
+				if s.permit.originalRetention == InventoryOriginalRetentionPolicyV2 || s.permit.originalRetention == InventoryOriginalRetentionPolicyV3 {
+					retention = &retainedOriginalBindingV2{Policy: s.permit.originalRetention, RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), ConfigID: parent.State.ID, BatchOrdinal: s.permit.claim.Ordinal}
+				}
+				converted, err := transferLocalFolderNativeCallsPolicyV2(ctx, child, s.operation, index, &funding, retention)
 				if err != nil {
 					if closeErr := child.Close(); closeErr != nil {
 						return bad(closeErr)
@@ -354,6 +360,8 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 			}
 			f.Original = summary.Original
 			f.ConversionUnavailable = summary.ConversionUnavailable
+			f.RetentionDisposition = summary.RetentionDisposition
+			f.OriginalEncoding = summary.OriginalEncoding
 			unknown = unknown || summary.ConversionUnavailable
 			f.Generation = summary.Generation
 			f.Disposition = "OBSERVED"
@@ -416,6 +424,6 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 	if ctx.Err() != nil || !time.Now().Before(s.permit.claim.Binding.Deadline) {
 		return bad(nil)
 	}
-	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: "lsp-trace.inventory-retained-batch.v1", RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
+	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: retainedBatchSchemaForPolicyV2(s.permit.originalRetention), RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
 	return InventoryRetainedResultV1{&inventoryRetainedResultV1{root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
 }
