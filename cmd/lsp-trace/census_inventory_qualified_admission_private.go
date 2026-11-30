@@ -164,6 +164,12 @@ type censusInventoryQualifiedField struct {
 type censusInventoryQualifiedSizer struct {
 	left   int
 	fields map[reflect.Type][]censusInventoryQualifiedField
+	// One lazy fixed-scalar probe per top-level sizing operation, shared by
+	// all recursive strings. This scratch work is not charged by left,
+	// which measures final JSON bytes, not allocations or encoder work.
+	invalidUTF8Size int
+	// Private per-instance test seam; production leaves this nil.
+	invalidUTF8Probe func() ([]byte, error)
 }
 
 // Schema closure is local and acyclic. Even nil/omitted fields must have a
@@ -243,8 +249,17 @@ func (s *censusInventoryQualifiedSizer) take(n int) bool {
 	return true
 }
 
+func (s *censusInventoryQualifiedSizer) probeInvalidUTF8() ([]byte, error) {
+	if s.invalidUTF8Probe != nil {
+		return s.invalidUTF8Probe()
+	}
+	return json.Marshal("\xff")
+}
+
 // Match encoding/json's default EscapeHTML=true string encoding byte-for-byte.
-// Invalid UTF-8 consumes one input byte per replacement escape, not one rune.
+// Invalid UTF-8 consumes one input byte per replacement, not one rune.
+// Derive its encoded width from a fixed scalar: legacy JSON escapes U+FFFD,
+// whereas JSONv2 emits its UTF-8 bytes. Never encode the input to size it.
 func (s *censusInventoryQualifiedSizer) text(v string) bool {
 	if !s.take(2) {
 		return false
@@ -271,7 +286,16 @@ func (s *censusInventoryQualifiedSizer) text(v string) bool {
 		}
 		r, size := utf8.DecodeRuneInString(v[i:])
 		n := size
-		if (r == utf8.RuneError && size == 1) || r == '\u2028' || r == '\u2029' {
+		if r == utf8.RuneError && size == 1 {
+			if s.invalidUTF8Size == 0 {
+				replacement, err := s.probeInvalidUTF8()
+				if err != nil || len(replacement) <= 2 {
+					return false
+				}
+				s.invalidUTF8Size = len(replacement) - 2 // exclude the quotes
+			}
+			n = s.invalidUTF8Size
+		} else if r == '\u2028' || r == '\u2029' {
 			n = 6
 		}
 		if !s.take(n) {
