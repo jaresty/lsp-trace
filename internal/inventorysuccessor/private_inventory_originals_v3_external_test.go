@@ -28,7 +28,17 @@ func TestRetainedOriginalV3CrossBatchPure(t *testing.T) {
 		t.Run(name, func(t *testing.T) { retainedOriginalV3CrossBatch(t, external) })
 	}
 }
-func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
+func TestRetainedOriginalV3ReverseMemberOrderPure(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		name := "cross-file"
+		if external {
+			name = "unsupplied-endpoint"
+		}
+		t.Run(name, func(t *testing.T) { retainedOriginalV3CrossBatch(t, external, true) })
+	}
+}
+
+func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) {
 	ctx := context.Background()
 	directory := controlledRetainedChainDirectory(t, t.TempDir())
 	root, err := publication.OpenRoot(directory)
@@ -41,14 +51,29 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
 		t.Fatal(err)
 	}
 	names := []string{"a.go", "b.go"}
+	if len(reverse) == 1 && reverse[0] {
+		// Explicit file roots canonically order B before A on either OS.
+		names = []string{"z/a.go", "a/b.go"}
+	}
 	bodies := []string{"package fixture\nfunc A() { B() }\nfunc C() {}\n", "package fixture\nfunc B() {}\nfunc D() {}\n"}
 	for i, n := range names {
+		if err = os.MkdirAll(filepath.Dir(filepath.Join(workspace, n)), 0700); err != nil {
+			t.Fatal(err)
+		}
 		if err = os.WriteFile(filepath.Join(workspace, n), []byte(bodies[i]), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cfg := controlledRetainedChainConfig(t, workspace)
 	cfg.LinuxPolicy.OriginalRetention = is.InventoryOriginalRetentionPolicyV3
+	if len(reverse) == 1 && reverse[0] {
+		enumeration := *cfg.Enumeration
+		enumeration.Roots = append([]string(nil), names...)
+		cfg, err = app.RetainedLinuxAcquisitionConfig(enumeration, cfg.BudgetBytes, *cfg.AcquisitionLimits, *cfg.LinuxPolicy)
+		if err != nil {
+			t.Fatal("reversed fixture configuration", err)
+		}
+	}
 	store := app.DurableStore{Root: root, Directory: directory}
 	status, err := store.Create(ctx, cfg)
 	if err != nil {
@@ -68,6 +93,7 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
 	sessions := map[string]bool{}
 	cross, empties := 0, 0
 	var lastDeadline time.Time
+	var seenFixture [2]bool
 	for operation := 0; operation < 2; operation++ {
 		raw, err := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "inventory-run-"+status.RunID+".json", 16384)
 		if err != nil {
@@ -81,6 +107,20 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
 		if err != nil || !found {
 			t.Fatal("member", err)
 		}
+		// Enumeration chooses the member; an operation ordinal is not file identity.
+		fixtureIndex := -1
+		for index, name := range names {
+			if m.URI == "file://"+filepath.Join(workspace, name) {
+				fixtureIndex = index
+			}
+		}
+		if fixtureIndex < 0 || seenFixture[fixtureIndex] {
+			t.Fatal("unknown or repeated fixture member")
+		}
+		if len(reverse) == 1 && reverse[0] && fixtureIndex != 1-operation {
+			t.Fatal("reversed fixture did not select B then A")
+		}
+		seenFixture[fixtureIndex] = true
 		end := time.Now().Add(5 * time.Second)
 		lastDeadline = end
 		c := sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing, Members: []sessionruntime.PrivateDiscoveryMember{m}, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: end, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Deadline: end, Process: managedprocess.Spec{Path: "controlled-no-process", Dir: workspace, Env: []string{}}}}
@@ -100,7 +140,7 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		other := "file://" + filepath.Join(workspace, names[1-operation])
+		other := "file://" + filepath.Join(workspace, names[1-fixtureIndex])
 		if external {
 			other = "file:///not-supplied/external.go"
 		}
@@ -122,8 +162,8 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool) {
 			}
 			originals[facts.OriginalIDs[i]] = true
 			sessions[v.Session.SessionID] = true
-			if !bytes.Equal(v.Supply.Content, []byte(bodies[operation])) || !v.Request.Deadline.Equal(end) {
-				t.Fatal("P4 captured source/deadline")
+			if !bytes.Equal(v.Supply.Content, []byte(bodies[fixtureIndex])) || !v.Request.Deadline.Equal(end) {
+				t.Fatalf("P4 captured source/deadline source_equal=%t deadline_equal=%t", bytes.Equal(v.Supply.Content, []byte(bodies[fixtureIndex])), v.Request.Deadline.Equal(end))
 			}
 			var prepared []lsp.CallHierarchyItem
 			if json.Unmarshal(v.Requests[0].Result, &prepared) != nil || len(prepared) != 1 {

@@ -36,6 +36,60 @@ import (
 // transitions belong to the existing inventory owner. The constructor callback
 // is process-local dependency injection, never a caller DTO or exported handle.
 type censusInventoryConstruction func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error)
+
+// These caller-only diagnostics never enter retained serialization or an owner
+// allocation. Rendering is bounded and never invokes the underlying Error method;
+// Unwrap preserves existing refusal classification without exposing cause text.
+type censusRetainedAcquireStage uint8
+
+const (
+	censusAcquireNativeBatch censusRetainedAcquireStage = iota
+	censusAcquireJobStatus
+	censusAcquireConstruction
+	censusAcquireReserve
+	censusAcquireOpen
+	censusAcquireExecuteRetained
+	censusAcquireStatusAfterRetained
+	censusAcquireCompleteRetained
+)
+
+type censusRetainedAcquireError struct {
+	stage censusRetainedAcquireStage
+	cause error
+}
+
+func censusRetainedAcquireFailure(stage censusRetainedAcquireStage, cause error) error {
+	if cause == nil {
+		return nil
+	}
+	return &censusRetainedAcquireError{stage: stage, cause: cause}
+}
+
+func (e *censusRetainedAcquireError) Error() string {
+	switch e.stage {
+	case censusAcquireNativeBatch:
+		return "retained acquire native-batch"
+	case censusAcquireJobStatus:
+		return "retained acquire job-status"
+	case censusAcquireConstruction:
+		return "retained acquire construction"
+	case censusAcquireReserve:
+		return "retained acquire reserve"
+	case censusAcquireOpen:
+		return "retained acquire open"
+	case censusAcquireExecuteRetained:
+		return "retained acquire execute-retained"
+	case censusAcquireStatusAfterRetained:
+		return "retained acquire status-after-retained"
+	case censusAcquireCompleteRetained:
+		return "retained acquire complete-retained"
+	default:
+		return "retained acquire unknown-stage"
+	}
+}
+
+func (e *censusRetainedAcquireError) Unwrap() error { return e.cause }
+
 type censusOwnerView struct {
 	StoragePolicy                                                string
 	Storage                                                      *publication.StorageStatus `json:",omitempty"`
@@ -328,7 +382,7 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, expected string, construct censusInventoryConstruction) error {
 	batch, e := s.NativeDiscoveryBatchV1(ctx, run, expected)
 	if e != nil {
-		return e
+		return censusRetainedAcquireFailure(censusAcquireNativeBatch, e)
 	}
 	if construct == nil {
 		return errors.New("native provider construction unavailable")
@@ -341,7 +395,7 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 	deadline := time.Now().Add(15 * time.Second)
 	status, e := s.JobStatus(ctx, run)
 	if e != nil {
-		return e
+		return censusRetainedAcquireFailure(censusAcquireJobStatus, e)
 	}
 	if status.Schema == "lsp-trace.inventory-retained-linux-status.v1" {
 		return censusAcquireOrdinaryLinuxV1(ctx, s, run, expected, batch, deadline, construct)
@@ -351,29 +405,29 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 	} // no legacy Linux grant reinterpretation
 	c, e := construct(batch, deadline, nil)
 	if e != nil {
-		return e
+		return censusRetainedAcquireFailure(censusAcquireConstruction, e)
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
 	permit, e := s.ReserveNativeDiscoveryV1(ctx, run, expected, c)
 	if e != nil {
-		return e
+		return censusRetainedAcquireFailure(censusAcquireReserve, e)
 	}
 	discovery, e := is.OpenInventoryFundedDiscoveryV1(ctx, permit, c)
 	if e != nil {
-		return e
+		return censusRetainedAcquireFailure(censusAcquireOpen, e)
 	}
 	if batch.Retained {
 		result, err := is.AcquireRetainedInventoryBatchV1(ctx, discovery, c)
 		if err != nil {
-			return err
+			return censusRetainedAcquireFailure(censusAcquireExecuteRetained, err)
 		}
 		st, err := s.JobStatus(ctx, run)
 		if err != nil {
-			return err
+			return censusRetainedAcquireFailure(censusAcquireStatusAfterRetained, err)
 		}
 		_, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
-		return err
+		return censusRetainedAcquireFailure(censusAcquireCompleteRetained, err)
 	}
 	var queryURI string
 	e = discovery.Execute(ctx, c, func(ctx context.Context, r *sessionruntime.PrivateDiscoverySession) error {
