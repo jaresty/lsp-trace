@@ -19,7 +19,8 @@ import (
 )
 
 // V3-only capacity guard using the existing pure reservation scaffolding.
-// The original V2 test and its disposition remain unchanged.
+// Positive capacity coverage lives here; V2 creation-admission refusal is tested
+// by TestRetainedOriginalsV2CreationAdmissionRefused.
 func TestRetainedOriginalV3ExactCapacityPure(t *testing.T) {
 	for coordinate := -2; coordinate < 14; coordinate++ {
 		t.Run(fmt.Sprint(coordinate), func(t *testing.T) {
@@ -57,7 +58,7 @@ func TestRetainedOriginalV3ExactCapacityPure(t *testing.T) {
 			}
 			if coordinate >= 0 {
 				if limits.Vector[coordinate] == 0 {
-					t.Skip("zero coordinate")
+					t.Fatalf("capacity invariant: %s must be nonzero", nativeVectorName(coordinate))
 				}
 				limits.Vector[coordinate]--
 			}
