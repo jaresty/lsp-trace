@@ -73,7 +73,7 @@ def fake_gopls_identity(module, runner, base):
     binary.chmod(0o700)
     def build(argv, stdout, stderr):
         assert argv == ['go', 'version', '-m', str(binary.resolve())]
-        stdout.write_text(str(binary.resolve()) + ': go1.26.5\n\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.23.0\th1:fixture\n')
+        stdout.write_text(str(binary.resolve()) + ': go1.27.4\n\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.23.0\th1:fixture\n')
         stderr.write_text('')
         return 0
     receipt = module['retain_gopls_identity'](str(binary), base, runner['capture'], build)
@@ -696,6 +696,39 @@ class InvocationSummaryTest(unittest.TestCase):
             self.assertEqual(self.module['summarize_manifest'](manifest, plan, base)['status'], 'success')
             del manifest['invocations'][-1]
             self.assertEqual(self.module['summarize_manifest'](manifest, plan, base)['status'], 'failure')
+
+
+class GoplsBuildIdentityTest(unittest.TestCase):
+    def setUp(self):
+        self.module = runpy.run_path(str(SCRIPT))
+        self.path = '/not-executed/gopls'
+        self.text = (self.path + ': go1.27.4\n\tpath\tgolang.org/x/tools/gopls\n'
+                     '\tmod\tgolang.org/x/tools/gopls\tv0.23.0\th1:fixture\n')
+
+    def test_supported_build_identity(self):
+        # Metadata-only qualification; no executable is opened or launched.
+        self.module['_gopls_build_identity'](self.text, self.path)
+
+    def test_rejects_other_build_identities(self):
+        cases = {
+            'old-toolchain': self.text.replace('go1.27.4', 'go1.26.5'),
+            'earlier-patch': self.text.replace('go1.27.4', 'go1.27.3'),
+            'later-patch': self.text.replace('go1.27.4', 'go1.27.5'),
+            'future-toolchain': self.text.replace('go1.27.4', 'go1.28.0'),
+            'development-toolchain': self.text.replace('go1.27.4', 'devel go1.27.4'),
+            'wrong-executable-path': self.text.replace(self.path, '/other/gopls'),
+            'wrong-module-version': self.text.replace('v0.23.0', 'v0.23.1'),
+            'wrong-module': self.text.replace('\tmod\tgolang.org/x/tools/gopls', '\tmod\texample.org/gopls'),
+            'wrong-path-entry': self.text.replace('\tpath\tgolang.org/x/tools/gopls', '\tpath\texample.org/gopls'),
+            'duplicate-module': self.text + '\tmod\tgolang.org/x/tools/gopls\tv0.23.0\th1:fixture\n',
+            'duplicate-path': self.text + '\tpath\tgolang.org/x/tools/gopls\n',
+            'replacement': self.text + '\t=>\tlocal/replacement\n',
+            'leading-output': 'unexpected\n' + self.text,
+            'empty': '',
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'module/version/toolchain identity mismatch'):
+                self.module['_gopls_build_identity'](text, self.path)
 
 
 if __name__ == "__main__":

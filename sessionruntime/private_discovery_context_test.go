@@ -594,7 +594,11 @@ func repair83InitializationCases() []repair83InitializationCase {
 		{"syntax-in-field", `{"capabilities":{"positionEncoding":{bad}}}`, true, PrivateEncodingUnknown, PrivateEncodingOriginUnknown},
 		{"empty-input", ``, true, PrivateEncodingUnknown, PrivateEncodingOriginUnknown},
 		{"duplicate-final-invalid", `{"capabilities":{"positionEncoding":"utf-8","positionEncoding":4}}`, true, PrivateEncodingUnsupported, PrivateEncodingInvalidField},
-		{"aborted-before-later-field", `{"capabilities":{"positionEncoding":4,"positionEncoding":"utf-8"}}`, true, PrivateEncodingUnsupported, PrivateEncodingInvalidField},
+		// Historical case name retained for CI continuity. Go1.27's JSON v1
+		// engine visits the later field while retaining the first type error.
+		// Provenance is the last observed field, not initialization acceptance;
+		// TestRepair83LegacyJSONCallbackProvenance checks both independently.
+		{"aborted-before-later-field", `{"capabilities":{"positionEncoding":4,"positionEncoding":"utf-8"}}`, true, PrivateEncodingUTF8, PrivateEncodingAdvertised},
 	}
 }
 func TestRepair83OriginalErrorSignatures(t *testing.T) {

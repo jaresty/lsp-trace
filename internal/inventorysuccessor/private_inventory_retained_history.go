@@ -96,22 +96,6 @@ func retainedReadContextV1(ctx context.Context, root *publication.Root, prefix s
 	return raw, nil
 }
 
-func retainedDecodeContextV1(ctx context.Context, raw []byte, v any, strict bool) error {
-	if ctx == nil || ctx.Err() != nil {
-		return ErrPrivateDiscoveryOperationV2
-	}
-	var e error
-	if strict {
-		e = cat.DecodeNativeV3(raw, v)
-	} else {
-		e = json.Unmarshal(raw, v)
-	}
-	if e != nil {
-		return e
-	}
-	return ctx.Err()
-}
-
 func (m *retainedHistoryMeterV1) read(ctx context.Context, root *publication.Root, prefix string, r publication.StoredObject, max uint64) ([]byte, error) {
 	if m.checkpoint(ctx) != nil || !r.Valid() || uint64(r.Bytes) > max || uint64(r.Bytes) > m.bytes || m.objects == 0 || uint64(r.Bytes) > m.parser/8 {
 		return nil, ErrPrivateDiscoveryOperationV2

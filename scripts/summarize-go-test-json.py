@@ -204,7 +204,9 @@ def _gopls_digest(path):
 def _gopls_build_identity(text, path):
     lines = text.splitlines()
     modules = [line.split() for line in lines if line.split()[:1] == ['mod']]
-    if (not lines or lines[0] != path + ': go1.26.5' or len(modules) != 1
+    # Exact renewed CI compiler identity, not a moving environment-derived version.
+    # This admits build metadata only; executable/receipt/native gates stay separate.
+    if (not lines or lines[0] != path + ': go1.27.4' or len(modules) != 1
             or modules[0][:3] != ['mod', 'golang.org/x/tools/gopls', 'v0.23.0']
             or [line.split() for line in lines if line.split()[:1] == ['path']] != [['path', 'golang.org/x/tools/gopls']]
             or any(line.strip().startswith('=>') for line in lines)):
