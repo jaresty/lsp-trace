@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,12 @@ func TestRetainedOriginalV3RepresentationPure(t *testing.T) {
 		if !bytes.Equal(f.Requests[i].RequestFrame, got.Requests[i].RequestFrame) {
 			t.Fatal("P2 request frame roundtrip")
 		}
+		if !reflect.DeepEqual(f.Requests[i].ResponseFrames, got.Requests[i].ResponseFrames) {
+			t.Fatal("P2 all response frames roundtrip", i)
+		}
+		if !reflect.DeepEqual(f.Requests[i].Observations, got.Requests[i].Observations) {
+			t.Fatal("P2 all observations roundtrip", i)
+		}
 	}
 	if !bytes.Equal(got.Supply.Params, f.Supply.ObservedSupplyParams) {
 		t.Fatal("P4 exact supply observation")
@@ -153,6 +160,13 @@ func TestRetainedOriginalV3DecodeRefusalsPure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f, b := originalFramesV3Fixture(t)
+			baseline, _, err := encodeRetainedOriginalV3(f, b)
+			if err != nil {
+				t.Fatal("P3 valid baseline encode", err)
+			}
+			if _, err := decodeRetainedOriginalV3(context.Background(), baseline, b); err != nil {
+				t.Fatal("P3 valid baseline decode", err)
+			}
 			tc.change(&f)
 			if _, _, err := encodeRetainedOriginalV3(f, b); err == nil {
 				t.Fatal("P3 malformed original accepted")

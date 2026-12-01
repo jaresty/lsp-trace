@@ -74,6 +74,46 @@ func retainedV3EndpointDiagnostic(universe map[retainedV3DiagnosticIdentity]bool
 	return nil
 }
 
+// Compare against acquisition-time observations, never expectations copied from
+// Inspect. Family references are a multiset; artifact bytes are deduplicated by ID.
+func retainedV3HistoryReadback(data is.InventoryRetainedInspectionDataV1, want is.RetainedOriginalV3Facts) error {
+	ev := data.Evidence
+	if data.RunID != want.RunID || ev.RunID != want.RunID || ev.ParentHead != want.ParentHead || ev.BatchOrdinal != want.BatchOrdinal || !bytes.Equal(ev.ReservationClaim, want.Claim) {
+		return fmt.Errorf("history batch attribution")
+	}
+	if !want.MatchesClaim(ev.ReservationClaim) {
+		return fmt.Errorf("history claim/config attribution")
+	}
+	if len(ev.Families) != len(want.Families) || len(data.Artifacts) != len(want.RawOriginals) {
+		return fmt.Errorf("history family/artifact cardinality")
+	}
+	families := map[is.InventoryRetainedFamilyV1]bool{}
+	refs := map[string]bool{}
+	for _, f := range want.Families {
+		if families[f] || f.URI != want.URI || !f.Original.Valid() {
+			return fmt.Errorf("history expected family duplicate/binding")
+		}
+		families[f] = true
+		refs[f.Original.ID] = true
+	}
+	for _, f := range ev.Families {
+		if !families[f] || f.URI != want.URI {
+			return fmt.Errorf("history family attribution")
+		}
+		delete(families, f)
+	}
+	if len(refs) != len(want.RawOriginals) {
+		return fmt.Errorf("history original reference cardinality")
+	}
+	for id, raw := range want.RawOriginals {
+		got, present := data.Artifacts[id]
+		if !refs[id] || !present || !bytes.Equal(got, raw) {
+			return fmt.Errorf("history exact original bytes: %s", id)
+		}
+	}
+	return nil
+}
+
 func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) {
 	ctx := context.Background()
 	directory := controlledRetainedChainDirectory(t, t.TempDir())
@@ -133,8 +173,10 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 	var capturedEndpoints []lsp.CallHierarchyItem
 	sessions := map[string]bool{}
 	cross, empties := 0, 0
+	diagnosticCalls, diagnosticRefusals := 0, 0
 	var lastDeadline time.Time
 	var seenFixture [2]bool
+	var batches []is.RetainedOriginalV3Facts
 	for operation := 0; operation < 2; operation++ {
 		raw, err := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "inventory-run-"+status.RunID+".json", 16384)
 		if err != nil {
@@ -186,6 +228,9 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 			other = "file:///not-supplied/external.go"
 		}
 		result, facts := is.RetainedOriginalV3ControlledForTest(t, ctx, permit, c, other)
+		batches = append(batches, facts)
+		diagnosticCalls += facts.DiagnosticBuilderCalls
+		diagnosticRefusals += facts.DiagnosticBuilderRefusals
 		if origins[claim.Head] {
 			t.Fatal("P4 reused claim")
 		}
@@ -260,6 +305,10 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 	if len(origins) != 2 || len(originals) != 4 || len(symbols) != 4 || len(sessions) == 0 || cross != 2 || empties != 2 || !status.Acquisition.Done || !status.Acquisition.Unknown || status.Acquisition.Retained != 2 {
 		t.Fatal("P13 complete retained denominator", len(origins), len(originals), len(symbols), len(sessions), cross, empties)
 	}
+	if diagnosticCalls != 4 || diagnosticRefusals != 0 {
+		t.Fatal("diagnostic builder compatibility", diagnosticCalls, diagnosticRefusals)
+	}
+	t.Logf("DIAGNOSTIC_BUILDER calls=%d refusals=%d authority=unchanged", diagnosticCalls, diagnosticRefusals)
 	if len(universe) != 4 || len(sources) != 2 || len(endpoints) != 2 || len(wireEndpoints) != 2 {
 		t.Fatal("exact diagnostic denominator", len(universe), len(sources), len(endpoints), len(wireEndpoints))
 	}
@@ -320,18 +369,93 @@ func retainedOriginalV3CrossBatch(t *testing.T, external bool, reverse ...bool) 
 	if err != nil || len(data.Evidence.Families) != 9 {
 		t.Fatal("P10 funded expired-original inspection", err)
 	}
+	if err := retainedV3HistoryReadback(data, batches[1]); err != nil {
+		t.Fatal("latest readback", err)
+	}
+	if !data.Previous.Valid() || data.Previous == data.Record {
+		t.Fatal("history previous record missing or repeated")
+	}
 	reopened, err := store.JobStatus(ctx, status.RunID)
 	if err != nil || reopened.Acquisition.Inspections != 1 || reopened.Used <= status.Used || !reopened.Acquisition.Unknown || !reopened.Acquisition.Done {
 		t.Fatal("P11 inspection charge", err)
 	}
-	again, err := store.InspectRetainedAcquisition(ctx, status.RunID, reopened.Head, publication.StoredObject{})
-	if err != nil || len(again.Evidence.Families) != len(data.Evidence.Families) {
-		t.Fatal("P11 repeated funded inspection", err)
+	// Repurpose the second already-funded inspection; no third reservation.
+	again, err := store.InspectRetainedAcquisition(ctx, status.RunID, reopened.Head, data.Previous)
+	if err != nil || again.Record != data.Previous || again.Previous != (publication.StoredObject{}) {
+		t.Fatal("P11 previous funded inspection", err)
 	}
-	for i, f := range again.Evidence.Families {
-		if f.Original != data.Evidence.Families[i].Original || f.OriginalEncoding != data.Evidence.Families[i].OriginalEncoding {
-			t.Fatal("P4 historical originals changed")
-		}
+	if err := retainedV3HistoryReadback(again, batches[0]); err != nil {
+		t.Fatal("previous readback", err)
+	}
+	// Discriminators perturb independent expectations only, never stored history
+	// or shared slices. They require no additional inspection or allocation grant.
+	for index, observed := range []is.InventoryRetainedInspectionDataV1{again, data} {
+		want := batches[index]
+		t.Run(fmt.Sprintf("history-oracle/batch-%d", index), func(t *testing.T) {
+			for id, raw := range want.RawOriginals {
+				changed := want
+				changed.RawOriginals = maps.Clone(want.RawOriginals)
+				changed.RawOriginals[id] = append(bytes.Clone(raw), '\n')
+				if err := retainedV3HistoryReadback(observed, changed); err == nil {
+					t.Fatal("history byte oracle accepted changed framing", id)
+				}
+			}
+			for _, field := range []string{"run", "head", "config", "ordinal", "URI", "family"} {
+				changed := want
+				switch field {
+				case "run":
+					changed.RunID += "-changed"
+				case "head":
+					changed.ParentHead += "-changed"
+				case "config":
+					changed.ConfigID += "-changed"
+				case "ordinal":
+					changed.BatchOrdinal++
+				case "URI":
+					changed.URI += "-changed"
+				case "family":
+					changed.Families = append([]is.InventoryRetainedFamilyV1(nil), want.Families...)
+					changed.Families[0].Family = "CHANGED"
+				}
+				if err := retainedV3HistoryReadback(observed, changed); err == nil {
+					t.Fatal("history attribution oracle accepted", field)
+				}
+			}
+			if err := retainedV3HistoryReadback(observed, batches[1-index]); err == nil {
+				t.Fatal("history oracle accepted latest/Previous substitution")
+			}
+			for _, mutation := range []string{"missing-family", "extra-family", "duplicate-family", "missing-artifact", "extra-artifact"} {
+				changed := observed
+				changed.Evidence.Families = append([]is.InventoryRetainedFamilyV1(nil), observed.Evidence.Families...)
+				changed.Artifacts = maps.Clone(observed.Artifacts)
+				switch mutation {
+				case "missing-family":
+					changed.Evidence.Families = changed.Evidence.Families[1:]
+				case "extra-family":
+					changed.Evidence.Families = append(changed.Evidence.Families, changed.Evidence.Families[0])
+				case "duplicate-family":
+					changed.Evidence.Families[1] = changed.Evidence.Families[0]
+				case "missing-artifact":
+					delete(changed.Artifacts, want.Families[0].Original.ID)
+				case "extra-artifact":
+					changed.Artifacts["unreferenced"] = []byte("extra")
+				}
+				if err := retainedV3HistoryReadback(changed, want); err == nil {
+					t.Fatal("history membership oracle accepted", mutation)
+				}
+			}
+			reordered := want
+			reordered.Families = append([]is.InventoryRetainedFamilyV1(nil), want.Families...)
+			reordered.Families[0], reordered.Families[1] = reordered.Families[1], reordered.Families[0]
+			if err := retainedV3HistoryReadback(observed, reordered); err != nil {
+				t.Fatal("history oracle overconstrained family ordering", err)
+			}
+			counts := map[string]int{}
+			for _, family := range want.Families {
+				counts[family.Family]++
+			}
+			t.Logf("history exact readback: families=%d unique_originals=%d ordinal=%d family_counts=%v", len(want.Families), len(want.RawOriginals), want.BatchOrdinal, counts)
+		})
 	}
 	second, err := store.JobStatus(ctx, status.RunID)
 	if err != nil || second.Acquisition.Inspections != 2 || second.Used <= reopened.Used || second.Acquisition.HistoryH <= reopened.Acquisition.HistoryH || !second.Acquisition.Done || !second.Acquisition.Unknown {

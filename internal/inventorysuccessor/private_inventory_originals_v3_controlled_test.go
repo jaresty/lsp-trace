@@ -3,8 +3,10 @@
 package inventorysuccessor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
@@ -14,9 +16,15 @@ import (
 )
 
 type RetainedOriginalV3Facts struct {
-	Families    []InventoryRetainedFamilyV1
-	Views       []sessionruntime.PrivateDirectionalEvidenceViewV2
-	OriginalIDs []string
+	Families                                          []InventoryRetainedFamilyV1
+	Views                                             []sessionruntime.PrivateDirectionalEvidenceViewV2
+	OriginalIDs                                       []string
+	DiagnosticBuilderCalls, DiagnosticBuilderRefusals int
+	// Acquisition-time snapshots, independent of later history inspection.
+	RawOriginals                     map[string][]byte
+	Claim                            []byte
+	RunID, ParentHead, ConfigID, URI string
+	BatchOrdinal                     int
 	// Diagnostic-only originals and separate pipe-side observations. These do
 	// not resolve identity, admit graph nodes, or grant conversion authority.
 	Sources       map[string][]byte
@@ -24,10 +32,18 @@ type RetainedOriginalV3Facts struct {
 	WireEndpoints []lsp.CallHierarchyItem
 }
 
+// Match the persisted claim representation using the same bounded head decoder,
+// but compare against the independently captured acquisition permit facts.
+func (f RetainedOriginalV3Facts) MatchesClaim(raw []byte) bool {
+	h, _, err := inventoryParentDecodeV1(raw)
+	return err == nil && h.Native != nil && h.RunID == f.RunID && h.State.ID == f.ConfigID && h.Native.Ordinal == f.BatchOrdinal
+}
+
 // Test-only controlled io.Pipe after real permit validation and charging. Like
 // the existing controlled Linux fixture, the ephemeral execution binding uses
 // the legacy enclosure; this does NOT qualify a native Linux backend. No stored
-// claim, original or completion is authored by the test. No graph/proof is built.
+// claim, original or completion is authored by the test. The disposable builder
+// below is diagnostic only: no production graph admission or proof is performed.
 func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p InventoryNativePermitV1, c sessionruntime.PrivateDiscoveryConstruction, other string, rawResult ...string) (InventoryRetainedResultV1, RetainedOriginalV3Facts) {
 	t.Helper()
 	uri := c.Members[0].URI
@@ -120,7 +136,24 @@ func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p In
 		t.Fatal(err)
 	}
 	binding := retainedOriginalBindingV2{Policy: InventoryOriginalRetentionPolicyV3, RunID: p.state.claim.RunID, ParentHead: hashLabelV2(string(p.state.claimed)), ConfigID: head.State.ID, BatchOrdinal: p.state.claim.Ordinal}
-	facts := RetainedOriginalV3Facts{Families: append([]InventoryRetainedFamilyV1(nil), result.state.evidence.Families...), Sources: map[string][]byte{}}
+	facts := RetainedOriginalV3Facts{
+		Families: append([]InventoryRetainedFamilyV1(nil), result.state.evidence.Families...), Sources: map[string][]byte{},
+		RawOriginals: map[string][]byte{}, Claim: bytes.Clone(p.state.claimed),
+		RunID: binding.RunID, ParentHead: binding.ParentHead, ConfigID: binding.ConfigID,
+		BatchOrdinal: binding.BatchOrdinal, URI: uri,
+	}
+	for _, f := range facts.Families {
+		if !f.Original.Valid() || f.URI != uri || f.Proof.Valid() || f.Composite.Valid() {
+			t.Fatal("history acquisition family binding", f)
+		}
+		if _, found := facts.RawOriginals[f.Original.ID]; !found {
+			raw, err := publication.ReadObject(result.state.root, "inventory-retained-original-", f.Original)
+			if err != nil {
+				t.Fatal("history acquisition original", err)
+			}
+			facts.RawOriginals[f.Original.ID] = bytes.Clone(raw)
+		}
+	}
 	seen := map[string]bool{}
 	for _, f := range facts.Families {
 		if f.Family == "SYMBOLS" {
@@ -168,9 +201,32 @@ func RetainedOriginalV3ControlledForTest(t *testing.T, ctx context.Context, p In
 		if err != nil {
 			t.Fatal("P4 original binding", err)
 		}
+		// Reconstruct the actual operation parent from this freshly V3-derived
+		// disposable view, as in H2. Results are discarded: this establishes only
+		// operation-shaped diagnostic compatibility, never whole-inventory graph
+		// admission, conversion, publication, replay, or shared-session authority.
+		supply, err := json.Marshal(v.Supply)
+		if err != nil {
+			t.Fatal("diagnostic supply", err)
+		}
+		parent := acquisition.PrivateDirectionalParentV2{OperationID: v.OperationID, SessionID: v.Session.SessionID, Generation: v.Session.Generation, URI: v.Request.URI, LanguageID: v.Request.LanguageID, Line: v.Request.Line, Character: v.Request.Character, MaxMessages: v.Request.MaxMessages, PositionEncoding: v.Metadata.PositionEncoding, SupplyURI: v.Supply.URI, SupplyObservation: supply}
+		for _, r := range v.Requests {
+			parent.Requests = append(parent.Requests, acquisition.PrivateDirectionalObservationV2{Ordinal: r.Ordinal, Method: r.Method, RequestID: r.RequestID, Generation: r.Generation, Params: r.Params, Result: r.Result})
+		}
+		facts.DiagnosticBuilderCalls++
+		if _, err := acquisition.BuildDirectionalViewsPrivateV2(parent); err != nil {
+			facts.DiagnosticBuilderRefusals++
+			t.Logf("diagnostic builder refusal: %v", err)
+		}
 		facts.Views = append(facts.Views, v)
 		facts.OriginalIDs = append(facts.OriginalIDs, f.Original.ID)
 	}
+	for i, family := range result.state.evidence.Families {
+		if family != facts.Families[i] || family.Proof.Valid() || family.Composite.Valid() {
+			t.Fatal("diagnostic builder changed retained authority", i)
+		}
+	}
+	retainedOriginalV3FamilyTamperingForTest(t, ctx, result)
 	pipe.mu.Lock()
 	defer pipe.mu.Unlock()
 	if pipe.starts != 1 {
