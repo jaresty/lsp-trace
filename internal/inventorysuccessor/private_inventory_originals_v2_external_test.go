@@ -3,200 +3,144 @@
 package inventorysuccessor_test
 
 import (
-	"bytes"
 	"context"
+	"errors"
+	"io"
 	app "lsp-trace/internal/applicationinventory"
-	"lsp-trace/internal/graph"
 	is "lsp-trace/internal/inventorysuccessor"
-	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
-	"lsp-trace/internal/runtimeprofile"
-	"lsp-trace/sessionruntime"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
-	"time"
 )
 
-// Retention acceptance only. The unchanged historical probe continues to test
-// V1 refusal. No retained original here grants graph or conversion authority.
-func TestRetainedOriginalsV2CrossBatchPure(t *testing.T) {
-	for _, external := range []bool{false, true} {
-		name := "cross-file"
-		if external {
-			name = "external-endpoint"
-		}
-		t.Run(name, func(t *testing.T) { retainedOriginalsV2Pilot(t, external) })
+// TestRetainedOriginalsV2CrossBatchPure is archived at
+// 142b5113469d75d8ab7edace257a11f1ccccfbe5 in this file. CI 46662606521,
+// Linux-4 job 142695904426, failed both cross-file/external-endpoint leaves
+// at Create (old line 57): setup admission RED, not downstream coverage.
+// Raw provenance: ci-46662606521-reconciliation/linux-4/
+// go-test-linux-4-YwCflv/invocations/ordinary/stdout.jsonl:23955,23960.
+// The V3 tests separately cover retained originals and history. This test grants
+// no V2 admission, graph completion, proof/composite replay or shared session.
+func TestRetainedOriginalsV2CrossBatchAdmissionRefused(t *testing.T) {
+	for _, name := range []string{"cross-file", "external-endpoint"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			directory := controlledRetainedChainDirectory(t, t.TempDir())
+			root, err := publication.OpenRoot(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Preserve the historical supplied-source setup. The endpoint labels
+			// identify old scenarios; no endpoint query is reached at admission.
+			for i, body := range []string{"package fixture\nfunc A() { B() }\nfunc C() {}\n", "package fixture\nfunc B() {}\nfunc D() {}\n"} {
+				if err := os.WriteFile(filepath.Join(workspace, []string{"a.go", "b.go"}[i]), []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			base := controlledRetainedChainConfig(t, workspace)
+			policy := *base.LinuxPolicy
+			policy.OriginalRetention = is.InventoryOriginalRetentionPolicyV3
+			cfg, err := app.RetainedLinuxAcquisitionConfig(*base.Enumeration, base.BudgetBytes, *base.AcquisitionLimits, policy)
+			if err != nil || cfg.LinuxPolicy == nil || *cfg.LinuxPolicy != policy {
+				t.Fatalf("V3 constructor control failed: %v", err)
+			}
+			store := app.DurableStore{Root: root, Directory: directory}
+			positive, err := store.Create(ctx, cfg)
+			if err != nil || positive.RunID == "" || positive.Head == "" || positive.Status != "READY" || positive.Phase != "Enumerating" {
+				t.Fatalf("V3 public Create control failed: status=%+v err=%v", positive, err)
+			}
+			reopened, err := store.JobStatus(ctx, positive.RunID)
+			if err != nil || !reflect.DeepEqual(reopened, positive) {
+				t.Fatalf("V3 public status unusable: status=%+v err=%v", reopened, err)
+			}
+			before := retainedV2AdmissionStoreSnapshot(t, directory)
+			if _, ok := before["inventory-run-"+positive.RunID+".json"]; !ok {
+				t.Fatal("positive Create head absent from snapshot")
+			}
+
+			// Copy the pointer-owned policy, not the baseline. Only its retention
+			// coordinate changes. The constructor and public Create must agree.
+			refusedConfig := cfg
+			refusedPolicy := *cfg.LinuxPolicy
+			refusedPolicy.OriginalRetention = is.InventoryOriginalRetentionPolicyV2
+			refusedConfig.LinuxPolicy = &refusedPolicy
+			constructed, constructorErr := app.RetainedLinuxAcquisitionConfig(*cfg.Enumeration, cfg.BudgetBytes, *cfg.AcquisitionLimits, refusedPolicy)
+			if !errors.Is(constructorErr, app.ErrDurableInventory) || !reflect.DeepEqual(constructed, app.OwnedInventoryConfig{}) {
+				t.Fatalf("V2 constructor refusal disagrees: config=%+v err=%v", constructed, constructorErr)
+			}
+			refused, createErr := store.Create(ctx, refusedConfig)
+			if !errors.Is(createErr, app.ErrDurableInventory) {
+				t.Errorf("V2 public Create must return ErrDurableInventory: %v", createErr)
+			}
+			if !reflect.DeepEqual(refused, app.InventoryJobStatus{}) {
+				t.Errorf("V2 public Create returned nonzero status: %+v", refused)
+			}
+			after := retainedV2AdmissionStoreSnapshot(t, directory)
+			if !reflect.DeepEqual(after, before) {
+				t.Error("V2 refusal changed private publication state")
+			}
+			reopened, err = store.JobStatus(ctx, positive.RunID)
+			if err != nil || !reflect.DeepEqual(reopened, positive) {
+				t.Errorf("V2 refusal changed existing public status: status=%+v err=%v", reopened, err)
+			}
+			// Public Create chooses a fresh ID. Identical V3 configuration remains
+			// admissible in the same store: refusal was not a duplicate-ID guard.
+			again, err := store.Create(ctx, cfg)
+			if err != nil || again.RunID == "" || again.RunID == positive.RunID || again.Head == "" || again.Status != "READY" || again.Phase != "Enumerating" {
+				t.Fatalf("identical V3 repeat control failed: status=%+v err=%v", again, err)
+			}
+			t.Logf("ADMISSION scenario=%s V3_READY=true V2_typed_refusal=%t V2_zero_status=%t publication_unchanged=%t distinct_V3_runs=true", name, errors.Is(createErr, app.ErrDurableInventory), reflect.DeepEqual(refused, app.InventoryJobStatus{}), reflect.DeepEqual(after, before))
+		})
 	}
 }
 
-func retainedOriginalsV2Pilot(t *testing.T, external bool) {
-	ctx := context.Background()
-	directory := controlledRetainedChainDirectory(t, t.TempDir())
-	root, e := publication.OpenRoot(directory)
-	if e != nil {
-		t.Fatal(e)
+// This is the entire fresh, flat, test-owned publication namespace, not a repo
+// scan. Include names, modes and exact bytes so extra heads/indexes/objects or
+// temporary artifacts cannot hide behind an unchanged known head. Bounds are
+// test observation limits, not changed production budgets.
+func retainedV2AdmissionStoreSnapshot(t *testing.T, directory string) map[string]struct {
+	Mode os.FileMode
+	Body string
+} {
+	t.Helper()
+	dir, err := os.Open(directory)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer root.Close()
-	workspace, e := filepath.EvalSymlinks(t.TempDir())
-	if e != nil {
-		t.Fatal(e)
+	defer dir.Close()
+	entries, err := dir.ReadDir(33)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > 32 {
+		t.Fatalf("publication snapshot entry bound: count=%d err=%v", len(entries), err)
 	}
-	bodies := []string{"package fixture\nfunc A() { B() }\nfunc C() {}\n", "package fixture\nfunc B() {}\nfunc D() {}\n"}
-	names := []string{"a.go", "b.go"}
-	for i, name := range names {
-		if e = os.WriteFile(filepath.Join(workspace, name), []byte(bodies[i]), 0600); e != nil {
-			t.Fatal(e)
+	out := make(map[string]struct {
+		Mode os.FileMode
+		Body string
+	}, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			t.Fatalf("unexpected publication entry: %s err=%v", entry.Name(), err)
 		}
+		f, err := os.Open(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+		closeErr := f.Close()
+		if readErr != nil || closeErr != nil || len(body) > 1<<20 {
+			t.Fatalf("publication snapshot read: %s read=%v close=%v", entry.Name(), readErr, closeErr)
+		}
+		out[entry.Name()] = struct {
+			Mode os.FileMode
+			Body string
+		}{info.Mode(), string(body)}
 	}
-	store := app.DurableStore{Root: root, Directory: directory}
-	cfg := controlledRetainedChainConfig(t, workspace)
-	cfg.LinuxPolicy.OriginalRetention = is.InventoryOriginalRetentionPolicyV2
-	status, e := store.Create(ctx, cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
-	status, e = store.Enumerate(ctx, status.RunID, status.Head)
-	if e != nil {
-		t.Fatal(e)
-	}
-	selected, e := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "public-acquisition", Workspace: workspace, Profile: "gopls", EnvironmentReference: "cli"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	var facts []is.RetainedGraphProbeFacts
-	var lastDeadline time.Time
-	origins := map[string]bool{}
-	for operation := 0; operation < 2; operation++ {
-		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "inventory-run-"+status.RunID+".json", 16384)
-		if e != nil {
-			t.Fatal(e)
-		}
-		segment, member := 0, 0
-		if status.Acquisition != nil {
-			segment, member = status.Acquisition.Next.Segment, status.Acquisition.Next.Member
-		}
-		_, _, m, found, e := is.VerifyRetainedEnumerationMemberV1(ctx, root, status.RunID, raw, segment, member)
-		if e != nil || !found {
-			t.Fatal("member", e)
-		}
-		end := time.Now().Add(10 * time.Second)
-		lastDeadline = end
-		c := sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing, Members: []sessionruntime.PrivateDiscoveryMember{m}, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: end, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Deadline: end, Process: managedprocess.Spec{Path: "controlled-no-process", Dir: workspace, Env: []string{}}}}
-		op, e := store.BeginLinuxPreparation(ctx, status.RunID, status.Head, end)
-		if e != nil {
-			t.Fatal(e)
-		}
-		c, e = op.Prepare(ctx, c, nil, func() []string { t.Fatal("ambient env"); return nil })
-		if e != nil {
-			t.Fatal(e)
-		}
-		permit, c, e := op.ReserveNative(ctx)
-		if e != nil {
-			t.Fatal(e)
-		}
-		claim, e := store.JobStatus(ctx, status.RunID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		other := "file://" + filepath.Join(workspace, names[1-operation])
-		if external {
-			other = "file:///not-supplied/external.go"
-		}
-		result, f := is.RetainedOriginalsProbeForTest(t, ctx, permit, c, other)
-		if origins[claim.Head] {
-			t.Fatal("reused batch origin")
-		}
-		origins[claim.Head] = true
-		status, e = store.CompleteRetainedAcquisition(ctx, status.RunID, claim.Head, result)
-		if e != nil {
-			t.Fatal("terminal", e)
-		}
-		facts = append(facts, f)
-	}
-	if !status.Acquisition.Done || status.Acquisition.Retained != 2 {
-		t.Fatal("frozen denominator incomplete")
-	}
-	nodes := map[string]graph.Node{}
-	sources := map[string][]byte{}
-	cross, proofs, views, refused, unavailable := 0, 0, 0, 0, 0
-	wireCross, missing := 0, 0
-	for _, f := range facts {
-		for _, n := range f.Nodes {
-			if _, duplicate := nodes[n.ID]; duplicate {
-				t.Fatal("duplicate canonical identity")
-			}
-			nodes[n.ID] = n
-		}
-		for uri, b := range f.Sources {
-			sources[uri] = b
-		}
-		cross += f.CrossFileObservations
-		wireCross += f.WireCrossReports
-		missing += f.MissingOriginals
-		proofs += f.ProofReplays
-		views += f.DirectionalViews
-		refused += f.DirectionalViewRefusals
-		for _, family := range f.Families {
-			if family.ConversionUnavailable {
-				unavailable++
-			}
-			t.Logf("family=%s symbol=%d disposition=%s conversion_unavailable=%t original=%t proof=%t composite=%t", family.Family, family.Symbol, family.Disposition, family.ConversionUnavailable, family.Original.Valid(), family.Proof.Valid(), family.Composite.Valid())
-		}
-	}
-	for i, name := range names {
-		if !bytes.Equal(sources["file://"+filepath.Join(workspace, name)], []byte(bodies[i])) {
-			t.Fatal("source frame mismatch")
-		}
-	}
-	if len(nodes) != 4 || len(sources) != 2 || wireCross != 2 {
-		t.Fatal("lost denominator/source/cross-file observation", len(nodes), len(sources), cross)
-	}
-	for _, f := range facts {
-		for _, n := range append(f.CallEndpoints, f.WireEndpoints...) {
-			canonical, ok := nodes[n.ID]
-			if external {
-				if ok {
-					t.Fatal("external endpoint widened the frozen node universe")
-				}
-			} else if !ok || !graph.SameNodeIdentity(n, canonical) {
-				t.Fatal("unreconciled exact endpoint", n.Name)
-			}
-		}
-	}
-	t.Logf("COMPATIBILITY retained_batches=2 canonical_nodes=%d source_frames=%d retained_cross_reports=%d wire_cross_reports=%d wire_endpoint_match=%t external_endpoint=%t views=%d view_refusals=%d proof_replays=%d missing_originals=%d conversion_unavailable_families=%d same_session=%t unknown=%t", len(nodes), len(sources), cross, wireCross, !external, external, views, refused, proofs, missing, unavailable, facts[0].Session == facts[1].Session, status.Acquisition.Unknown)
-	if unavailable != 4 || proofs != 2 || views != 4 || refused != 0 || missing != 0 || cross != 2 || !status.Acquisition.Unknown || len(origins) != 2 {
-		t.Fatal("retention acceptance failed")
-	}
-	for _, f := range facts {
-		for _, family := range f.Families {
-			if family.Family != "INCOMING" && family.Family != "OUTGOING" {
-				continue
-			}
-			if family.Symbol == 0 {
-				if family.RetentionDisposition != is.OriginalRetainedUnconvertedV2 || !family.ConversionUnavailable || !family.Original.Valid() || family.Proof.Valid() || family.Composite.Valid() {
-					t.Fatal("cross-file original missing or falsely converted")
-				}
-			} else if family.Disposition != "OBSERVED_EMPTY" || !family.Original.Valid() || !family.Proof.Valid() || !family.Composite.Valid() {
-				t.Fatal("isolated-node empty evidence lost")
-			}
-		}
-	}
-	// One existing funded full-history traversal, not N one-record inspections.
-	// Wait on the original lease event; never renew provider permission.
-	expired, stop := context.WithDeadline(ctx, lastDeadline)
-	<-expired.Done()
-	stop()
-	data, e := store.InspectRetainedAcquisition(ctx, status.RunID, status.Head, publication.StoredObject{})
-	if e != nil || len(data.Evidence.Families) != 9 {
-		t.Fatal("funded history readback", e)
-	}
-	reopened, e := store.JobStatus(ctx, status.RunID)
-	if e != nil || !reopened.Acquisition.Done || !reopened.Acquisition.Unknown || reopened.Acquisition.Inspections != 1 || reopened.Used <= status.Used {
-		t.Fatal("lost denominator/spending/unknown on readback", e)
-	}
-	if _, e = store.BeginLinuxPreparation(ctx, status.RunID, reopened.Head, time.Now().Add(10*time.Second)); e == nil {
-		t.Fatal("terminal denominator issued new provider authority")
-	}
-	t.Log("RETENTION VERIFIED: full history inspectable after original expiry; cross-file originals retained unconverted, not graph-complete")
+	return out
 }
