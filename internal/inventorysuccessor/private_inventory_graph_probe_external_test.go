@@ -21,6 +21,13 @@ import (
 // This is a refusal regression, NOT acceptance of a cross-batch graph stage.
 // The failed compatibility assertion/source is retained in the external probe.
 func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
+	for _, order := range []string{"filesystem", "A-then-B", "B-then-A"} {
+		t.Run(order, func(t *testing.T) { retainedGraphCrossBatchSourceBoundary(t, order) })
+	}
+}
+
+func retainedGraphCrossBatchSourceBoundary(t *testing.T, order string) {
+	t.Helper()
 	ctx := context.Background()
 	directory := controlledRetainedChainDirectory(t, t.TempDir())
 	root, e := publication.OpenRoot(directory)
@@ -34,13 +41,29 @@ func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
 	}
 	bodies := []string{"package fixture\nfunc A() { B() }\nfunc C() {}\n", "package fixture\nfunc B() {}\nfunc D() {}\n"}
 	names := []string{"a.go", "b.go"}
+	if order == "B-then-A" {
+		// Explicit file roots canonically order B before A on either OS.
+		names = []string{"z/a.go", "a/b.go"}
+	}
 	for i, name := range names {
+		if e = os.MkdirAll(filepath.Dir(filepath.Join(workspace, name)), 0700); e != nil {
+			t.Fatal(e)
+		}
 		if e = os.WriteFile(filepath.Join(workspace, name), []byte(bodies[i]), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
+	cfg := controlledRetainedChainConfig(t, workspace)
+	if order != "filesystem" {
+		enumeration := *cfg.Enumeration
+		enumeration.Roots = append([]string(nil), names...)
+		cfg, e = app.RetainedLinuxAcquisitionConfig(enumeration, cfg.BudgetBytes, *cfg.AcquisitionLimits, *cfg.LinuxPolicy)
+		if e != nil {
+			t.Fatal("ordered fixture configuration", e)
+		}
+	}
 	store := app.DurableStore{Root: root, Directory: directory}
-	status, e := store.Create(ctx, controlledRetainedChainConfig(t, workspace))
+	status, e := store.Create(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -55,6 +78,7 @@ func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
 	var facts []is.RetainedGraphProbeFacts
 	var lastDeadline time.Time
 	origins := map[string]bool{}
+	var seenFixture [2]bool
 	for operation := 0; operation < 2; operation++ {
 		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "inventory-run-"+status.RunID+".json", 16384)
 		if e != nil {
@@ -67,6 +91,26 @@ func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
 		_, _, m, found, e := is.VerifyRetainedEnumerationMemberV1(ctx, root, status.RunID, raw, segment, member)
 		if e != nil || !found {
 			t.Fatal("member", e)
+		}
+		// Enumeration chooses the member; an operation ordinal is not file identity.
+		fixtureIndex := -1
+		for index, name := range names {
+			if m.URI == "file://"+filepath.Join(workspace, name) {
+				fixtureIndex = index
+			}
+		}
+		if fixtureIndex < 0 || seenFixture[fixtureIndex] {
+			t.Fatal("unknown or repeated fixture member")
+		}
+		seenFixture[fixtureIndex] = true
+		if order != "filesystem" {
+			want := operation
+			if order == "B-then-A" {
+				want = 1 - operation
+			}
+			if m.URI != "file://"+filepath.Join(workspace, names[want]) {
+				t.Fatalf("fixture order=%s operation=%d member=%q", order, operation, m.URI)
+			}
 		}
 		end := time.Now().Add(10 * time.Second)
 		lastDeadline = end
@@ -87,8 +131,12 @@ func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		other := "file://" + filepath.Join(workspace, names[1-operation])
+		other := "file://" + filepath.Join(workspace, names[1-fixtureIndex])
+		t.Logf("FIXTURE order=%s operation=%d member=%q other=%q", order, operation, m.URI, other)
 		result, f := is.RetainedGraphProbeForTest(t, ctx, permit, c, other)
+		for _, endpoint := range f.WireEndpoints {
+			t.Logf("WIRE operation=%d member=%q endpoint=%q name=%s", operation, m.URI, endpoint.URI, endpoint.Name)
+		}
 		if origins[claim.Head] {
 			t.Fatal("reused batch origin")
 		}
