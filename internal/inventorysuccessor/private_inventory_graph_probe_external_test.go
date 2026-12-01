@@ -135,7 +135,7 @@ func TestRetainedGraphCrossBatchSourceBoundaryPure(t *testing.T) {
 		}
 	}
 	if len(nodes) != 4 || len(sources) != 2 || wireCross != 2 {
-		t.Fatal("lost denominator/source/cross-file observation", len(nodes), len(sources), cross)
+		t.Fatalf("lost denominator/source/cross-file observation nodes=%d sources=%d wireCross=%d cross=%d", len(nodes), len(sources), wireCross, cross)
 	}
 	for _, f := range facts {
 		for _, n := range append(f.CallEndpoints, f.WireEndpoints...) {
