@@ -699,18 +699,168 @@ func TestPrivateLocalAcquisitionDialAdmission(t *testing.T) {
 	}
 }
 
+func TestAcquisitionProtectedFixtureIsolation(t *testing.T) {
+	// Capture the real worktree from package cwd, independently of HOME and the
+	// synthetic checkout, before changing cwd or creating any scratch directory.
+	actualCheckout := acquisitionFixtureRepositoryRootV1(t)
+	home, e := os.UserHomeDir()
+	if e != nil {
+		t.Fatal(e)
+	}
+	home, e = filepath.EvalSymlinks(home)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !acquisitionFixtureOutsideCheckoutV1(actualCheckout, home) {
+		t.Fatal("ASSERT_ACQUISITION_HOME_OUTSIDE_REAL_CHECKOUT: refusing scratch creation")
+	}
+	// Keep the old checkout-local producer's RED witness outside the real checkout.
+	checkout := providerProtectedScratchV2(t)
+	packageDir := filepath.Join(checkout, "internal", "inventorysuccessor")
+	if e := os.MkdirAll(packageDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	t.Chdir(packageDir)
+	var dir string
+	t.Run("admitted-outside-checkout", func(t *testing.T) {
+		dir = acquisitionProtectedFixtureV1(t)
+		t.Logf("ACTUAL_CHECKOUT_OBSERVATION root=%q home=%q fixture=%q", actualCheckout, home, dir)
+		if !acquisitionFixtureOutsideCheckoutV1(actualCheckout, dir) {
+			t.Error("ASSERT_ACQUISITION_FIXTURE_OUTSIDE_REAL_CHECKOUT")
+		}
+		relative, e := filepath.Rel(checkout, dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Logf("FIXTURE_OBSERVATION checkout=%q home=%q dir=%q relative=%q", checkout, home, dir, relative)
+		if filepath.Dir(dir) != home || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
+			t.Error("ASSERT_ACQUISITION_FIXTURE_ISOLATED: fixture must be under canonical HOME, outside checkout")
+		}
+		var scratch [4096]byte
+		f, info, e := openProtectedLocalDirectoryV1(dir, &scratch, nil)
+		if e != nil {
+			t.Fatal("ASSERT_ACQUISITION_FIXTURE_ADMITTED", e)
+		}
+		defer f.Close()
+		if !protectedLocalDirectoryInfoV1(info, true) {
+			t.Fatal("ASSERT_ACQUISITION_FIXTURE_PRIVATE")
+		}
+		t.Log("ASSERT_ACQUISITION_FIXTURE_ADMITTED PASS; ASSERT_ACQUISITION_FIXTURE_PRIVATE PASS")
+	})
+	if dir == "" {
+		t.Fatal("ASSERT_ACQUISITION_FIXTURE_CREATED")
+	}
+	if _, e := os.Lstat(dir); !os.IsNotExist(e) {
+		t.Fatal("ASSERT_ACQUISITION_FIXTURE_CLEANUP", e)
+	}
+	t.Log("ASSERT_ACQUISITION_FIXTURE_CLEANUP PASS")
+}
+
+// Go tests start in the package directory, not necessarily the repository root.
+// A worktree's .git marker may be a file; never infer the root from HOME.
+func acquisitionFixtureRepositoryRootV1(t *testing.T) string {
+	t.Helper()
+	root, e := os.Getwd()
+	if e != nil {
+		t.Fatal(e)
+	}
+	root, e = filepath.EvalSymlinks(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for {
+		marker, e := os.Stat(filepath.Join(root, ".git"))
+		if e == nil && (marker.IsDir() || marker.Mode().IsRegular()) {
+			module, e := os.Stat(filepath.Join(root, "go.mod"))
+			if e != nil || !module.Mode().IsRegular() {
+				t.Fatal("ASSERT_ACQUISITION_REPOSITORY_ROOT: missing module at Git root", root, e)
+			}
+			return root
+		}
+		if e != nil && !os.IsNotExist(e) {
+			t.Fatal(e)
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatal("ASSERT_ACQUISITION_REPOSITORY_ROOT: no Git root from package cwd")
+		}
+		root = parent
+	}
+}
+
+// Existing absolute paths only: missing paths and canonicalization failures
+// refuse admission. Compare complete relative components, not string prefixes.
+func acquisitionFixtureOutsideCheckoutV1(checkout, path string) bool {
+	if !filepath.IsAbs(checkout) || !filepath.IsAbs(path) {
+		return false
+	}
+	checkout, e := filepath.EvalSymlinks(checkout)
+	if e != nil {
+		return false
+	}
+	path, e = filepath.EvalSymlinks(path)
+	if e != nil {
+		return false
+	}
+	relative, e := filepath.Rel(checkout, path)
+	return e == nil && (relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+}
+
+func TestAcquisitionFixtureCheckoutExclusion(t *testing.T) {
+	// Explicit-root containment control only: this is not the actual repository,
+	// HOME is not changed, and no protected admission or concurrent Git run is claimed.
+	base := t.TempDir()
+	checkout := filepath.Join(base, "checkout")
+	home := filepath.Join(checkout, "home")
+	synthetic := filepath.Join(home, "synthetic-checkout")
+	fixture := filepath.Join(home, "provider-fixture")
+	sibling := filepath.Join(base, "checkout-sibling")
+	for _, dir := range []string{synthetic, fixture, sibling} {
+		if e := os.MkdirAll(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	alias := filepath.Join(base, "fixture-alias")
+	rootAlias := filepath.Join(base, "root-alias")
+	if e := os.Symlink(fixture, alias); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(checkout, rootAlias); e != nil {
+		t.Fatal(e)
+	}
+	oldAccepts := filepath.Dir(fixture) == home && acquisitionFixtureOutsideCheckoutV1(synthetic, fixture)
+	if !oldAccepts || acquisitionFixtureOutsideCheckoutV1(checkout, home) || acquisitionFixtureOutsideCheckoutV1(checkout, fixture) {
+		t.Fatal("ASSERT_ACQUISITION_IN_CHECKOUT_HOME_COUNTERFACTUAL")
+	}
+	t.Logf("ASSERT_ACQUISITION_IN_CHECKOUT_HOME_COUNTERFACTUAL PASS old_synthetic_only=%t actual_root_accepts=%t home_accepts=%t", oldAccepts, acquisitionFixtureOutsideCheckoutV1(checkout, fixture), acquisitionFixtureOutsideCheckoutV1(checkout, home))
+	for _, tc := range []struct {
+		name, root, path string
+		outside          bool
+	}{
+		{"same-root", checkout, checkout, false},
+		{"in-checkout-home", checkout, home, false},
+		{"sibling-fixture-under-home", checkout, fixture, false},
+		{"prefix-sibling-outside", checkout, sibling, true},
+		{"parent-outside", checkout, base, true},
+		{"symlink-into-checkout", checkout, alias, false},
+		{"symlink-checkout-root", rootAlias, fixture, false},
+		{"missing-path", checkout, filepath.Join(base, "missing"), false},
+		{"missing-root", filepath.Join(base, "missing"), sibling, false},
+		{"relative-path", checkout, "checkout-sibling", false},
+		{"relative-root", "checkout", sibling, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := acquisitionFixtureOutsideCheckoutV1(tc.root, tc.path); got != tc.outside {
+				t.Fatalf("ASSERT_ACQUISITION_CANONICAL_CHECKOUT_EXCLUSION got=%t want=%t", got, tc.outside)
+			}
+		})
+	}
+}
+
 func acquisitionProtectedFixtureV1(t *testing.T) string {
 	t.Helper()
-	cwd, e := os.Getwd()
-	if e != nil {
-		t.Fatal(e)
-	}
-	p, e := os.MkdirTemp(cwd, ".acquisition-fixture-")
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(p) })
-	return p
+	// Keep generated state outside the checkout without weakening ancestor/ACL admission.
+	return providerProtectedScratchV2(t)
 }
 func TestPrivateLocalAcquisitionRootRefusal(t *testing.T) {
 	for _, kind := range []string{"writable-ancestor", "alias-ancestor"} {
