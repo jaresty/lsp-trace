@@ -9,13 +9,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	ai "lsp-trace/internal/applicationinventory"
-	"lsp-trace/internal/managedprocess"
+	"errors"
+	"fmt"
+	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,7 +35,9 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 	sources := map[string][]byte{"a.go": []byte("package retained\nfunc One() {}\nfunc Two() {}\n"), "b.go": []byte("package retained\nfunc Three() {}\nfunc Four() {}\n")}
+	sourcesByURI := map[string][]byte{}
 	for name, body := range sources {
+		sourcesByURI[(&url.URL{Scheme: "file", Path: filepath.Join(workspace, name)}).String()] = body
 		if e := os.WriteFile(filepath.Join(workspace, name), body, 0600); e != nil {
 			t.Fatal(e)
 		}
@@ -37,82 +45,100 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module retained.test\n\ngo 1.26\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	var out, diagnostic bytes.Buffer
 	options := hostedRetainedFixtureOptions(t, workspace)
 	assertHostedRetainedFixtureRoot(t, options.PublicationRoot, workspace)
-	if code := runCensusOwnerStart(options, &out, &diagnostic); code != 0 {
-		t.Fatal("ordinary start", code, diagnostic.String())
+	// Build and every child share the existing two-minute qualification ceiling.
+	// Reserve join time inside it; never add a new per-child two-minute window.
+	end := time.Now().Add(2 * time.Minute)
+	if deadline, ok := t.Deadline(); ok && deadline.Before(end) {
+		end = deadline
 	}
-	var view censusOwnerView
-	if e := json.Unmarshal(out.Bytes(), &view); e != nil {
-		t.Fatal(e)
+	ctx, cancel := context.WithDeadline(context.Background(), end.Add(-2*time.Second))
+	defer cancel()
+	binary := filepath.Join(t.TempDir(), "lsp-trace")
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	root, e := publication.OpenRoot(view.Store)
-	if e != nil {
-		t.Fatal(e)
+	runHostedRetainedCLI(t, ctx, goBinary, []string{"go", "build", "-buildvcs=false", "-o", binary, "."})
+	start := hostedRetainedStartArgv(options.Workspace, options.PublicationRoot, options.Profile, options.InventoryInterpreter, options.InventoryReviewer, options.StorageBytes, options.AcquisitionBytes, options.AcquisitionBatches, options.AcquisitionQueries, options.Sources)
+	// --publication-root is the parent; durable --store operations use its owned child.
+	store := hostedRetainedExpectedStore(options.PublicationRoot, publication.StorageDirectoryName)
+	view := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, start), "", store)
+	if view.Enumeration == nil || !view.Enumeration.Closed || !view.Enumeration.DenominatorComplete || view.Enumeration.UnknownRemainder || view.Enumeration.Counts.Selected != 2 || (view.Acquisition != nil && (view.Acquisition.Retained != 0 || view.Acquisition.Done)) {
+		t.Fatal("frozen two-member start missing", view)
 	}
-	t.Cleanup(func() { _ = root.Close() })
-	store := ai.DurableStore{Root: root, Directory: view.Store}
-	ctx := context.Background()
-	var originalDeadline time.Time
-	construction := func(batch ai.InventoryNativeBatchV1, end time.Time, account *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
-		originalDeadline = end
-		return censusProductionInventoryConstruction(batch, end, account)
-	}
+	initial := view
+	denominator := ""
+	prefixes := make([]publication.StoredObject, 2)
 	for i := 0; i < 2; i++ {
-		status, e := store.JobStatus(ctx, view.RunID)
-		if e != nil {
-			t.Fatal(e)
+		argv := requireHostedRetainedOperation(t, view.Operations["acquire"], censusOwnerArgv(view.Store, "acquire", view.RunID, view.Head))
+		next := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, argv), initial.RunID, initial.Store)
+		if next.Head == view.Head || next.Acquisition == nil || next.Acquisition.Retained != uint64(i+1) || next.Acquisition.Denominator == "" || (i > 0 && next.Acquisition.Denominator != denominator) || !reflect.DeepEqual(next.Enumeration, initial.Enumeration) || next.JobExpiry != initial.JobExpiry || !next.Acquisition.Prefix.Valid() || next.Acquisition.Slot != nil {
+			t.Fatal("acquisition progression/frozen population drift", i)
 		}
-		if e := censusAcquireInventoryBatch(ctx, store, view.RunID, status.Head, construction); e != nil {
-			t.Fatal("ordinary acquire", i, e)
+		if err := hostedRetainedProgress(next.Acquisition.Retained, initial.Enumeration.Counts.Selected, next.Acquisition.Done); err != nil {
+			t.Fatal(err)
 		}
+		denominator = next.Acquisition.Denominator
+		prefixes[i] = next.Acquisition.Prefix
+		view = next
 	}
-	status, e := store.JobStatus(ctx, view.RunID)
-	if e != nil || status.Acquisition == nil || !status.Acquisition.Done || status.Acquisition.Retained != 2 || status.Admissions != 0 {
-		t.Fatal("retained-only terminal status", status, e)
+	if prefixes[0] == prefixes[1] {
+		t.Fatal("acquisitions share one prefix")
 	}
-	// Expiry is bounded by the actual deadline supplied to the ordinary constructor.
-	// No test-only artifact allowance or direct publication.ReadObject bypass.
-	if originalDeadline.IsZero() {
-		t.Fatal("missing acquisition deadline")
+	// A separate real status child reopens the store without provider work.
+	argv := requireHostedRetainedOperation(t, view.Operations["status"], censusOwnerArgv(view.Store, "status", view.RunID))
+	status := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, argv), view.RunID, view.Store)
+	if !reflect.DeepEqual(status, view) {
+		t.Fatal("terminal status changed on reopen")
 	}
-	if e = root.Close(); e != nil {
-		t.Fatal(e)
-	}
-	store = ai.DurableStore{}
-	expired, cancelExpiry := context.WithDeadline(ctx, originalDeadline)
-	<-expired.Done()
-	cancelExpiry()
-	root, e = publication.OpenRoot(view.Store)
-	if e != nil {
-		t.Fatal(e)
-	}
-	store = ai.DurableStore{Root: root, Directory: view.Store}
-	status, e = store.JobStatus(ctx, view.RunID)
-	if e != nil || !time.Now().After(originalDeadline) || status.Acquisition == nil || !status.Acquisition.Done {
-		t.Fatal("fresh expired-lease reopen", e)
-	}
+	// Two existing funded inspections AFTER completion. No mandatory expiry wait:
+	// focused V3 history tests cover expiry separately, not in this native run.
+	argv = requireHostedRetainedOperation(t, status.Operations["inspect-retained"], censusOwnerArgv(status.Store, "inspect-retained", status.RunID, status.Head))
 	ref := status.Acquisition.Prefix
 	counts := map[string]int{}
+	memberURIs := map[string]bool{}
 	for i := 0; i < 2; i++ {
-		data, err := store.InspectRetainedAcquisition(ctx, status.RunID, status.Head, ref)
-		if err != nil || data.Evidence.RunID != status.RunID || data.Evidence.BatchOrdinal != 1-i {
-			t.Fatal("production reopened inspection", err)
+		var envelope struct {
+			Inspection is.InventoryRetainedInspectionDataV1
+			Operations map[string][]string
 		}
+		if err := hostedRetainedDecode(runHostedRetainedCLI(t, ctx, binary, argv), &envelope); err != nil {
+			t.Fatal("inspection envelope", err)
+		}
+		data := envelope.Inspection
+		if data.RunID != status.RunID || data.Evidence.RunID != status.RunID || data.Head == "" || data.Head == status.Head || data.Record != prefixes[1-i] || data.Record != ref || data.Evidence.BatchOrdinal != 1-i || data.Evidence.Denominator != denominator || data.Evidence.ParentHead != publication.DigestForTest(data.Evidence.ReservationClaim) || len(data.Evidence.ReservationBefore) == 0 || data.Qualification == "" {
+			t.Fatal("production inspection binding")
+		}
+		requireHostedRetainedOperation(t, envelope.Operations["status"], censusOwnerArgv(status.Store, "status", status.RunID))
 		status.Head = data.Head
+		if i == 0 {
+			if data.Previous != prefixes[0] {
+				t.Fatal("first prefix lost")
+			}
+			argv = requireHostedRetainedOperation(t, envelope.Operations["inspect-previous"], censusOwnerArgv(status.Store, "inspect-retained", status.RunID, data.Head, data.Previous.ID, strconv.Itoa(data.Previous.Bytes)))
+		} else if _, exists := envelope.Operations["inspect-previous"]; exists {
+			t.Fatal("unexpected previous operation")
+		}
 		evidence, previous := data.Evidence, data.Previous
+		uris := map[string]bool{}
 		for _, f := range evidence.Families {
+			uris[f.URI] = true
+			expectedSource, present := sourcesByURI[f.URI]
+			if !present {
+				t.Fatal("family outside frozen source population", f.URI)
+			}
 			if f.Disposition != "OBSERVED" && f.Disposition != "OBSERVED_EMPTY" {
 				t.Fatalf("unexpected gap for controlled independent functions: %+v", f)
 			}
 			raw, ok := data.Artifacts[f.Original.ID]
-			if !ok || len(raw) != f.Original.Bytes {
+			if !ok || len(raw) != f.Original.Bytes || publication.DigestForTest(raw) != "sha256:"+f.Original.ID {
 				t.Fatal("production readback omitted original")
 			}
 			for _, artifact := range []publication.StoredObject{f.Proof, f.Composite} {
 				if artifact != (publication.StoredObject{}) {
-					if b, ok := data.Artifacts[artifact.ID]; !ok || len(b) != artifact.Bytes {
+					if b, ok := data.Artifacts[artifact.ID]; !ok || len(b) != artifact.Bytes || publication.DigestForTest(b) != "sha256:"+artifact.ID {
 						t.Fatal("production readback omitted proof/composite")
 					}
 				}
@@ -133,11 +159,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 				if original.Requests[ordinal].RequestID != f.RequestID || original.Requests[ordinal].Ordinal != ordinal || len(original.Requests[ordinal].RequestFrame) == 0 || len(original.Requests[ordinal].ResponseFrames) == 0 {
 					t.Fatal("original native wire/ordinal binding absent")
 				}
-				matched := false
-				for _, body := range sources {
-					matched = matched || bytes.Equal(original.Supply.Content, body)
-				}
-				if !matched {
+				if !bytes.Equal(original.Supply.Content, expectedSource) {
 					t.Fatal("actual supplied native source missing")
 				}
 			} else {
@@ -148,18 +170,86 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 				if json.Unmarshal(raw, &original) != nil || original.Pair.Key.ID != f.RequestID || original.Pair.Generation != f.Generation || original.Pair.Source == nil || original.Pair.Source.URI != f.URI || len(original.Pair.Params) == 0 || len(original.Pair.Result) == 0 {
 					t.Fatal("original D/R/SYMBOLS identity absent")
 				}
-				matched := false
-				for _, body := range sources {
-					matched = matched || bytes.Equal(original.Supply.Content, body)
-				}
-				if !matched {
+				if !bytes.Equal(original.Supply.Content, expectedSource) {
 					t.Fatal("actual supplied source missing")
 				}
 			}
 		}
+		if len(uris) != 1 {
+			t.Fatal("batch must bind one actual member", uris)
+		}
+		for uri := range uris {
+			if memberURIs[uri] {
+				t.Fatal("repeated member", uri)
+			}
+			memberURIs[uri] = true
+		}
 		ref = previous
 	}
-	if ref != (publication.StoredObject{}) || counts["D"] != 4 || counts["R"] != 4 || counts["INCOMING"] != 4 || counts["OUTGOING"] != 4 {
+	if len(memberURIs) != 2 || counts["SYMBOLS"] != 2 || ref != (publication.StoredObject{}) || counts["D"] != 4 || counts["R"] != 4 || counts["INCOMING"] != 4 || counts["OUTGOING"] != 4 {
 		t.Fatal("plural full-family/fourth-query retention missing", counts)
 	}
+}
+
+func requireHostedRetainedOperation(t *testing.T, actual, expected []string) []string {
+	t.Helper()
+	argv, err := hostedRetainedOperationArgv(actual, expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return argv
+}
+
+func decodeHostedRetainedOwner(t *testing.T, raw []byte, run, store string) censusOwnerView {
+	t.Helper()
+	var v censusOwnerView
+	if err := hostedRetainedDecode(raw, &v); err != nil {
+		t.Fatal("owner envelope", err)
+	}
+	if run == "" {
+		run = v.RunID
+	}
+	if err := hostedRetainedBinding(v.RunID, v.Head, run, v.Head); err != nil {
+		t.Fatal(err)
+	}
+	if v.Schema != "lsp-trace.census-owner.v1" || !hostedRetainedStoreMatches(v.Store, store) || v.Admissions != 0 || v.TaskID != "" || !strings.HasPrefix(v.Qualification, "Retained acquisition only;") || !strings.Contains(v.Qualification, "no aggregate graph, semantic admission, review, publication, or native qualification") {
+		t.Fatal("owner identity/retained-only qualification", v)
+	}
+	return v
+}
+
+// Only the tagged native root calls this function. No SELF helper or injected
+// provider is used. CommandContext cancellation is observed separately from a
+// nonzero child exit; Wait always runs exactly once after a successful Start.
+func runHostedRetainedCLI(t *testing.T, ctx context.Context, executable string, argv []string) []byte {
+	t.Helper()
+	if len(argv) < 2 || ctx.Err() != nil {
+		t.Fatal("invalid/unfunded child invocation")
+	}
+	cmd := exec.CommandContext(ctx, executable, argv[1:]...)
+	cmd.WaitDelay = time.Second // inside the shared outer ceiling, not new authority
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	receipt := hostedRetainedCLIReceipt{Exit: -1}
+	if err := cmd.Start(); err != nil {
+		receipt.StartError = fmt.Sprintf("%T: %v", err, err)
+	} else {
+		receipt.Started, receipt.PID = true, cmd.Process.Pid
+		err := cmd.Wait()
+		receipt.Waited = true
+		if err != nil {
+			receipt.WaitError = fmt.Sprintf("%T: %v", err, err)
+		}
+		if cmd.ProcessState != nil {
+			receipt.WaitPID, receipt.Exit = cmd.ProcessState.Pid(), cmd.ProcessState.ExitCode()
+		}
+	}
+	receipt.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+	receipt.Cancelled = errors.Is(ctx.Err(), context.Canceled)
+	t.Logf("ordinary child argv=%q receipt=%+v", argv, receipt)
+	if err := receipt.success(); err != nil {
+		t.Fatalf("%v; stderr=%s", err, stderr.String())
+	}
+	return stdout.Bytes()
 }
