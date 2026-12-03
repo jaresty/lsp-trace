@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -50,10 +51,6 @@ func TestCohortOriginalPublicationObservationPrivate(t *testing.T) {
 }
 
 func TestCohortApplicationReceiptPreviewPrivate(t *testing.T) {
-	python, e := exec.LookPath("python3")
-	if e != nil {
-		t.Fatal(e)
-	}
 	base, _, config, args := inventoryTwoFixturePrivate(t)
 	c, e := loadCensusInventoryConfigPrivate(config)
 	if e != nil {
@@ -69,6 +66,14 @@ func TestCohortApplicationReceiptPreviewPrivate(t *testing.T) {
 	c.Application = &censusApplicationConfigPrivate{censusApplicationTerminalProfilePrivate, directory, 1 << 20, 2 << 20, 128 << 20, 128}
 	saveInventoryConfigPrivate(t, config, c)
 	x := newTerminalProcessRunnerPrivate(t, base, args)
+	if runtime.GOOS == "linux" {
+		assertLinuxPrivateCLIRefusal(t, x, true)
+		return
+	}
+	python, e := exec.LookPath("python3")
+	if e != nil {
+		t.Fatal(e)
+	}
 	run := func(preview bool) (censusInventoryReportPrivate, int, int) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

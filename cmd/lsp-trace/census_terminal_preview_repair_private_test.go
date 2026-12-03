@@ -3,11 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -63,7 +66,93 @@ func terminalScopePreviewCLIPrivate(t *testing.T, x terminalProcessRunnerPrivate
 	t.Logf("PREVIEW_SCOPE digest=%s bytes=%d path=%s plan=%s segment=%d no_claim=true no_session=true no_model=true", meta.ScopeSHA256, len(raw), filepath.Join(meta.AttemptDirectory, "scope.json"), report.ApplicationBinding.FullPlanSHA256, report.ApplicationBinding.Segment)
 	return meta.ScopeSHA256, report.ApplicationBinding.FullPlanSHA256
 }
+
+// No operational dependency is supplied: reaching any effectful runner hook fails the test.
+func TestLegacyPrivateInventoryLinuxDispatch(t *testing.T) {
+	t.Setenv("LSP_TRACE_CALLER_FD", "")
+	t.Setenv(censusDurableCallerEnv, "")
+	// Positive controls: the refusal policy cannot swallow ordinary dispatch.
+	deps := censusRunnerDependencies{
+		privateInventoryCLIUnsupported: true,
+		runOwnedInventory:              func(censusCLIOptions, io.Writer, io.Writer) int { return 17 },
+		runOwnedOperation:              func([]string, io.Reader, io.Writer, io.Writer) int { return 23 },
+	}
+	if got := runCensusWithDependencies([]string{"/workspace"}, io.Discard, io.Discard, deps); got != 17 {
+		t.Fatalf("ordinary folder dispatch: %d", got)
+	}
+	if got := runCensusWithDependencies([]string{"durable", "status"}, io.Discard, io.Discard, deps); got != 23 {
+		t.Fatalf("durable operation dispatch: %d", got)
+	}
+	args := []string{"--workspace", "/workspace", "--server", "owned", "--publication-root", "/publication", "--machine", "--private-enumeration-projection", "--private-inventory-config", "/config.json"}
+	for _, preview := range []bool{false, true} {
+		argv := append([]string(nil), args...)
+		if preview {
+			argv = append(argv, "--private-inventory-scope-preview")
+		}
+		var out, diag bytes.Buffer
+		code := runCensusWithDependencies(argv, &out, &diag, censusRunnerDependencies{privateInventoryCLIUnsupported: true})
+		assertPrivatePlatformRefusal(t, code, out.Bytes(), diag.Bytes())
+	}
+}
+
+func assertPrivatePlatformRefusal(t *testing.T, code int, out, diag []byte) {
+	t.Helper()
+	var d censusCLIDiagnostic
+	if code != 1 || len(out) != 0 || json.Unmarshal(diag, &d) != nil || d.Stage != censusStageConfig || d.Code != censusCodeInvalidConfig || d.Detail != "PRIVATE_INVENTORY_UNSUPPORTED_PLATFORM: private inventory execution and scope preview require Darwin" {
+		t.Fatalf("private platform refusal: exit=%d stdout=%q stderr=%q", code, out, diag)
+	}
+}
+
+// Exercise the real CLI, but never give a regression a real provider to start.
+func assertLinuxPrivateCLIRefusal(t *testing.T, x terminalProcessRunnerPrivate, preview bool) {
+	t.Helper()
+	server := filepath.Join(x.base, "provider-tripwire")
+	marker := filepath.Join(x.base, "provider-started")
+	if err := os.WriteFile(server, []byte("#!/bin/sh\n: > \"$PRIVATE_PROVIDER_MARKER\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	argv := append([]string{"census"}, x.args...)
+	for i, arg := range argv {
+		if arg == "--server" {
+			argv[i+1] = server
+		}
+	}
+	if preview {
+		argv = append(argv, "--private-inventory-scope-preview")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, x.binary, argv...)
+	cmd.Env = append(os.Environ(), "PRIVATE_PROVIDER_MARKER="+marker)
+	out, err := cmd.Output()
+	ex, ok := err.(*exec.ExitError)
+	if !ok || ctx.Err() != nil {
+		t.Fatalf("expected joined private CLI refusal: %v", err)
+	}
+	assertPrivatePlatformRefusal(t, ex.ExitCode(), out, ex.Stderr)
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatalf("provider tripwire: %v", err)
+	}
+	for _, dir := range []string{"publication", "application"} {
+		entries, err := os.ReadDir(filepath.Join(x.base, dir))
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("refusal changed %s: %v %v", dir, entries, err)
+		}
+	}
+}
+
 func TestCensusTerminalSixPreviewDriftPrivate(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		// The four metadata-first cases have the same first operation; no drift occurs.
+		// Prefix instead begins with a non-preview delivery control.
+		for _, name := range []string{"preview-refused", "prefix-control-refused"} {
+			t.Run(name, func(t *testing.T) {
+				base, _, _, args := terminalApplicationFixturePrivate(t)
+				assertLinuxPrivateCLIRefusal(t, newTerminalProcessRunnerPrivate(t, base, args), name == "preview-refused")
+			})
+		}
+		return
+	}
 	for _, kind := range []string{"source", "config", "control", "runtime", "prefix"} {
 		t.Run(kind, func(t *testing.T) {
 			base, src, path, args := terminalApplicationFixturePrivate(t)
@@ -127,6 +216,10 @@ func TestCensusTerminalSixPreviewFreshNormalPrivate(t *testing.T) {
 	// the fresh normal scope is spent merely to discover its approval locator.
 	controlBase, _, _, controlArgs := terminalApplicationFixturePrivate(t)
 	control := newTerminalProcessRunnerPrivate(t, controlBase, controlArgs)
+	if runtime.GOOS == "linux" {
+		assertLinuxPrivateCLIRefusal(t, control, false)
+		return
+	}
 	r, code, _ := control.run()
 	if code != 0 || r.Status != censusTerminalSegmentStatusPrivate {
 		t.Fatal("delivery control")

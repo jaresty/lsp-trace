@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--ser
 const censusUsage = "usage: lsp-trace census [FOLDER] [--publication-root ABSOLUTE_PRIVATE_PARENT] [--interpreter ID] [--reviewer DISTINCT_ID] [--semantic-window DURATION] [--storage-bytes BYTES] [scope flags]\nNormal entry creates/enumerates one consolidated-owner job and returns exact public Operations; it does not return a completed inventory. Default eligibility requires an unambiguous root Go project; project file associations and unknown/excluded counts remain visible.\nCurrent acquisition capability: exactly 17 eligible Go/gopls members in one closed enumeration segment, 16+1 bounded native batches and two query-side original-R admissions. Other scopes/profiles return honest unsupported/partial capability without silently narrowing population. Real-provider/general repository qualification is not implied.\nReturned argv carries actual --store identity, run and exact head/task IDs. Follow acquire (one process owns native through admission), clean READY pause, second acquire, seal, task/read/submit/result. No private capability or hidden workflow script is required. Existing --publication-root follow-up semantics remain a parent directory; --store is the actual owned durable store.\nNew jobs default to 10m/task, four stages and 40m cumulative reserved response windows, no overall expiry. Native/source windows remain <=15s; no renewal or replay. InputSHA256 and task Contract define exact input paging, role/actor, lease and stdin response encoding. Examples are syntax, not judgments. Publication stays PROVISIONAL, Authority 0, Accepted false, completeness UNKNOWN.\n--source --include --exclude --prune-dir retain scope meaning; --machine is a compatibility alias. Legacy native limit/depth/timeout overrides are not silently applied to this frozen profile. Explicit caller-HOST, --workspace and one-item compatibility routes remain separate. Darwin native command lane. See docs/census-owned-command.md.\nGated --scope-job-candidate [--scope-job-budget BUDGET_JSON] remains a separate metadata-only compatibility path.\nLegacy explicit compatibility grammar:\n" + censusLegacyInvocationUsage
 
 type censusRunnerDependencies struct {
+	privateInventoryCLIUnsupported bool // outer legacy CLI only, not embedded host runners
+
 	runOwnedInventory        func(censusCLIOptions, io.Writer, io.Writer) int
 	runOwnedOperation        func([]string, io.Reader, io.Writer, io.Writer) int
 	resolveFolder            func(censusCLIOptions) (censusCLIOptions, error)
@@ -95,8 +98,12 @@ func productionCensusRunnerDependencies() censusRunnerDependencies {
 }
 
 func runCensus(args []string, stdout, stderr io.Writer) int {
-	return runCensusWithDependencies(args, stdout, stderr, productionCensusRunnerDependencies())
+	deps := productionCensusRunnerDependencies()
+	deps.privateInventoryCLIUnsupported = runtime.GOOS != "darwin"
+	return runCensusWithDependencies(args, stdout, stderr, deps)
 }
+
+var errPrivateInventoryPlatform = errors.New("PRIVATE_INVENTORY_UNSUPPORTED_PLATFORM: private inventory execution and scope preview require Darwin")
 
 func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps censusRunnerDependencies) int {
 	if len(args) > 0 && args[0] == "job-status" {
@@ -158,6 +165,12 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 	}
 	if options.Resume != "" {
 		return runCensusCatalogResume(options, stdout, stderr, deps)
+	}
+
+	// Only the remaining explicit legacy inventory route owns this contract.
+	// Refuse before opening roots, constructing a starter, or creating an attempt.
+	if !options.FolderInvocation && options.PrivateInventoryConfigPath != "" && deps.privateInventoryCLIUnsupported {
+		return writeCensusFailure(stderr, censusStageConfig, options.Machine, errPrivateInventoryPlatform)
 	}
 
 	var folderPreparation *censusFolderPreparation
@@ -676,6 +689,8 @@ func writeCensusFailure(stderr io.Writer, stage censusFailureStage, machine bool
 				detail += "\n" + locator
 			}
 			diagnostic = diagnostic.WithDetail(detail)
+		} else if errors.Is(err, errPrivateInventoryPlatform) {
+			diagnostic = diagnostic.WithDetail(errPrivateInventoryPlatform.Error())
 		} else if locator != "" {
 			diagnostic = diagnostic.WithDetail(locator)
 		}
