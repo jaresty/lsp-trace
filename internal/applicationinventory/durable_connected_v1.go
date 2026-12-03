@@ -153,7 +153,7 @@ func (s DurableStore) verifyConnectedAdmissions(ctx context.Context, h durableIn
 	gaps := []string{"PAID_SCOPE_17_MEMBERS; TWO_SELECTED_R_QUERY_SIDE_ADMISSIONS; NOT_FULL_D_R_CALL_COVERAGE", "STRUCTURAL_RELATIONSHIPS_ARE_NOT_FEATURE_IDENTITY", "DENOMINATOR_SHA256:" + h.Enumeration.Last, "ACQUISITION_CLOSURE_SHA256:" + h.Closure.Head.ID}
 	for ordinal, n := range []*is.InventoryNativeClaimV1{&h.Checkpoint.Native, h.Native} {
 		originalHead.Sequence = ordinal
-		batch, e := s.nativeBatchAt(ctx, originalHead, "")
+		batch, e := s.frozenNativeBatchAt(ctx, originalHead, "")
 		if e != nil || !reflect.DeepEqual(batch.Members, n.Members) || batch.DenominatorDigest != n.Binding.DenominatorDigest || batch.PlanIdentity != n.Binding.PlanIdentity || batch.Policy != n.Policy || batch.Workspace != n.Binding.Workspace {
 			return bad()
 		}

@@ -39,7 +39,13 @@ func TestInventoryResumeProcess(t *testing.T) {
 	if n < 5 || os.Args[n-4] != "inventory-resume-v1" {
 		t.Skip("explicit pipe-only child")
 	}
-	dir, run, mode := os.Args[n-3], os.Args[n-2], os.Args[n-1]
+	runInventoryPipeBatch(t, os.Args[n-3], os.Args[n-2], os.Args[n-1], nil)
+}
+
+// In-process callers can observe the exact producer evidence before Seal;
+// they receive no live operation or selection authority.
+func runInventoryPipeBatch(t *testing.T, dir, run, mode string, admitted func(InventoryJobStatus, []byte)) {
+	t.Helper()
 	semantic := strings.HasPrefix(mode, "semantic-")
 	mode = strings.TrimPrefix(mode, "semantic-")
 	short := semantic && strings.HasPrefix(mode, "short-")
@@ -392,6 +398,9 @@ func TestInventoryResumeProcess(t *testing.T) {
 		original, err := os.ReadFile(originalPath)
 		if err != nil || cat.NativeDigestV3(original) != held.Unit.SourceDigest || held.Request.Envelope.AdmissionID != held.Unit.ID {
 			t.Fatal("ORIGINAL_SOURCE_BINDING", err)
+		}
+		if admitted != nil {
+			admitted(st, evidence)
 		}
 		t.Logf("ORIGINAL_IDENTITIES ordinal=%d request=%s source=%s session=%s nativeDeadline=%d windows=%d", ordinal, held.Request.RecordID, held.Unit.SourceDigest, held.Unit.SessionID, held.Accounting.NativeDeadline, held.Accounting.Windows)
 		if ordinal == 1 && (node.Previous != h.Checkpoint.Admission || held.Accounting == h.Checkpoint.Selected.Accounting) {

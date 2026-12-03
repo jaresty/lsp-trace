@@ -116,6 +116,23 @@ func (s DurableStore) NativeDiscoveryBatchV1(ctx context.Context, run, expectedH
 	return s.nativeBatchAt(ctx, h, expectedHead)
 }
 func (s DurableStore) nativeBatchAt(ctx context.Context, h durableInventoryHead, head string) (InventoryNativeBatchV1, error) {
+	batch, e := s.frozenNativeBatchAt(ctx, h, head)
+	if e != nil {
+		return InventoryNativeBatchV1{}, e
+	}
+	batch.AcquisitionBudget, e = nativeAcquisitionBudget(h)
+	if e != nil {
+		return InventoryNativeBatchV1{}, e
+	}
+	if e = batch.AcquisitionBudget.requireFunding(); e != nil {
+		return batch, e
+	}
+	return batch, nil
+}
+
+// Reconstruct a paid selection without requesting another acquisition. This
+// helper returns member identities, never a permit or a spendable quote.
+func (s DurableStore) frozenNativeBatchAt(ctx context.Context, h durableInventoryHead, head string) (InventoryNativeBatchV1, error) {
 	status, e := s.inspectEnumeration(ctx, h)
 	if e != nil || !status.Closed || h.Enumeration.Batches != 1 {
 		return InventoryNativeBatchV1{}, ErrDurableInventory
@@ -164,16 +181,6 @@ func (s DurableStore) nativeBatchAt(ctx context.Context, h durableInventoryHead,
 	}
 	if len(batch.Members) == 0 {
 		return InventoryNativeBatchV1{}, ErrDurableInventory
-	}
-	batch.AcquisitionBudget, e = nativeAcquisitionBudget(h)
-	if e != nil {
-		return InventoryNativeBatchV1{}, e
-	}
-	// Refusal is read-only: the frozen selection, accepted prefix, accounting,
-	// and original deadlines are untouched. In particular no partial claim is
-	// made merely because discovery alone would fit the remaining scalar budget.
-	if e = batch.AcquisitionBudget.requireFunding(); e != nil {
-		return batch, e
 	}
 	return batch, nil
 }
