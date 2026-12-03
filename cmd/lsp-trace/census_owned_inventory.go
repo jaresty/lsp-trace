@@ -211,14 +211,34 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	if e != nil {
 		return fail(e)
 	}
-	if o.Profile == "" && o.Server == "" {
+	selectedName := o.Profile
+	if selectedName == "" && o.Server == "" {
+		project, _, err := decodeProfileFileLimit(filepath.Join(workspace, ".lsp-trace.toml"), false, 32768)
+		if err != nil {
+			return fail(err)
+		}
+		switch len(project.Profiles) {
+		case 0:
+		case 1:
+			for name, declaration := range project.Profiles {
+				// A command-only gopls override still uses the historical
+				// implicit Go selection and Go project checks.
+				if name != "gopls" || declaration.LanguageIDs != nil {
+					selectedName = name
+				}
+			}
+		default:
+			return fail(errors.New("multiple workspace profiles; declare --profile explicitly"))
+		}
+	}
+	if selectedName == "" && o.Server == "" {
 		for _, marker := range []string{"package.json", "Cargo.toml", "pyproject.toml", "CMakeLists.txt"} {
 			if _, err := os.Lstat(filepath.Join(workspace, marker)); err == nil || !os.IsNotExist(err) {
 				return fail(errors.New("ambiguous default project profile; declare --profile explicitly"))
 			}
 		}
 	}
-	profile, selection, e := freezeCensusSelection(workspace, o.Profile)
+	profile, selection, e := freezeCensusSelection(workspace, selectedName)
 	if e != nil {
 		return fail(e)
 	}
@@ -285,7 +305,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			return fail(e)
 		}
 	}
-	config.EnumerationRequireGoRoot = o.Profile == "" && o.Server == ""
+	config.EnumerationRequireGoRoot = selectedName == "" && o.Server == ""
 	dir, _, e := preflightCensusQuotaStore(workspace, o.PublicationRoot)
 	if e != nil {
 		return fail(e)

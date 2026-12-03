@@ -34,6 +34,7 @@ class SingleProfile(unittest.TestCase):
                             p.wait()
                     self.assertEqual(code, 0, (case/(name+'.err')).read_text()[:2048]); return json.loads((case/(name+'.json')).read_bytes())
                 start = call('start', ['lsp-trace','census',str(ws),'--publication-root',str(pub),'--acquisition-batches','1','--acquisition-bytes','1073741824'])
+                self.assertIn('acquire', start['Operations'], 'configured workspace profile must enable ordinary acquisition')
                 end = call('acquire',start['Operations']['acquire']); self.assertEqual(start['RunID'],end['RunID'])
                 rows = [json.loads(s) for s in log.read_text().splitlines()]; self.assertIn({'document':source.as_uri(),'language':'typescript'},rows)
                 self.assertIn({'argv':[str(fixture),'fixture-only',str(log)]},rows)
