@@ -108,7 +108,9 @@ func TestShutdownResponseBudgetPrivateV2Delayed(t *testing.T) {
 				if op.State != OperationComplete || f.ShutdownRead != ShutdownMatchedPrivateV2 || f.ResponseBudgetSource != "PRIVATE_V2" || f.DeclaredResponseBudget != time.Second || f.EffectiveResponseReadBudget <= 250*time.Millisecond {
 					t.Fatalf("ASSERT_PRIVATE_DELAYED_SUCCESS: %+v %+v", op, f)
 				}
-			} else if op.State != OperationFailed || f.ShutdownRead != ShutdownTimeoutPrivateV2 {
+			} else if op.State != OperationFailed || f.ShutdownRead != ShutdownTimeoutPrivateV2 ||
+				f.ResponseBudgetSource != "ORDINARY_FIXED" || f.DeclaredResponseBudget != 250*time.Millisecond ||
+				!f.ReaderJoined || f.RetiredTransportReused {
 				t.Fatalf("ASSERT_ORDINARY_250MS: %+v %+v", op, f)
 			}
 			if c.teardowns.Load() != 1 || c.closes.Load() != 1 || c.shutdowns.Load() != 1 {

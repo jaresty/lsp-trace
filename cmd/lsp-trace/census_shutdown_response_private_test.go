@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -94,9 +95,39 @@ func TestCensusPrivateShutdownResponseAdmission(t *testing.T) {
 	}
 }
 
+func requirePrivateCLIExecutionDarwin(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("not applicable: legacy private CLI execution requires Darwin; Linux refusal is tested separately")
+	}
+}
+
+func hasAttemptedShutdownTimeoutPrivate(origins []censusInventoryOriginPrivate) bool {
+	for _, o := range origins {
+		if o.StopCalls > 0 && o.Cleanup != nil && o.Cleanup.ShutdownRead == sessionruntime.ShutdownTimeoutPrivateV2 {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCensusPrivateShutdownTimeoutWitness(t *testing.T) {
+	timeout := &sessionruntime.LifecycleCleanupObservationPrivateV2{ShutdownRead: sessionruntime.ShutdownTimeoutPrivateV2}
+	if hasAttemptedShutdownTimeoutPrivate([]censusInventoryOriginPrivate{{}, {}}) {
+		t.Fatal("unattempted stops cannot witness timeout")
+	}
+	if hasAttemptedShutdownTimeoutPrivate([]censusInventoryOriginPrivate{{StopCalls: 1}, {Cleanup: timeout}}) {
+		t.Fatal("stop and timeout must belong to the same origin")
+	}
+	if !hasAttemptedShutdownTimeoutPrivate([]censusInventoryOriginPrivate{{StopCalls: 1, Cleanup: timeout}, {}}) {
+		t.Fatal("an unattempted later origin does not invalidate the timeout")
+	}
+}
+
 // The real CLI factory starts two original owned stdio child processes. Neither
 // detached report data nor an outer Wait substitutes for the inner cleanup facts.
 func TestCensusPrivateShutdownResponseCLI(t *testing.T) {
+	requirePrivateCLIExecutionDarwin(t)
 	for _, tc := range []struct {
 		name, delay, provenance string
 		ms                      int
@@ -138,6 +169,9 @@ func TestCensusPrivateShutdownResponseCLI(t *testing.T) {
 			}
 			if len(r.Origins) == 0 {
 				t.Fatal("no original origin reached cleanup")
+			}
+			if !tc.success && !hasAttemptedShutdownTimeoutPrivate(r.Origins) {
+				t.Fatal("no original origin attempted stop and reported a shutdown timeout")
 			}
 			for _, o := range r.Origins {
 				if o.StopCalls == 0 && !tc.success {

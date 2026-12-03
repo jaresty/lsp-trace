@@ -44,6 +44,7 @@ func TestInventoryOwnedLSPProcessPrivate(t *testing.T) {
 }
 
 func TestCensusPrivateInventoryTwoOriginCLIProcess(t *testing.T) {
+	requirePrivateCLIExecutionDarwin(t)
 	python, e := exec.LookPath("python3")
 	if e != nil {
 		t.Fatal(e)

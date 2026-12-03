@@ -163,6 +163,7 @@ func (x terminalProcessRunnerPrivate) run() (censusInventoryReportPrivate, int, 
 	return r, code, cmd.Process.Pid
 }
 func TestCensusTerminalApplicationCLIPrivate(t *testing.T) {
+	requirePrivateCLIExecutionDarwin(t)
 	base, _, path, args := terminalApplicationFixturePrivate(t)
 	runner := newTerminalProcessRunnerPrivate(t, base, args)
 	c, e := loadCensusInventoryConfigPrivate(path)

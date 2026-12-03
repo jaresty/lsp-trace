@@ -10,6 +10,7 @@ import (
 )
 
 func TestCensusTerminalPostGapFailedCLIPrivate(t *testing.T) {
+	requirePrivateCLIExecutionDarwin(t)
 	base, _, path, args := terminalApplicationFixturePrivate(t)
 	runner := newTerminalProcessRunnerPrivate(t, base, args)
 	for i := 0; i < 2; i++ {

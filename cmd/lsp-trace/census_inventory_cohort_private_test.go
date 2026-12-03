@@ -171,6 +171,7 @@ func cohortHostEmulatePrivate(base, mailbox, helper, python string) error {
 	return nil
 }
 func TestCensusCohortActualCLIProcessPrivate(t *testing.T) {
+	requirePrivateCLIExecutionDarwin(t)
 	python, e := exec.LookPath("python3")
 	if e != nil {
 		t.Fatal(e)
