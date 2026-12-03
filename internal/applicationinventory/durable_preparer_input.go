@@ -15,6 +15,11 @@ import (
 )
 
 func retainedPreparerHeadValid(h durableInventoryHead) bool {
+	return retainedPreparerParent(h, nil)
+}
+
+// Restore the exact paid acquisition predecessor, never a new lease.
+func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 	g := h.RetainedInput
 	if r := h.OrdinaryReader; r != nil {
 		if h.Status != "INPUT_ADMITTED" || !validDurableID(r.ID) || !r.Input.Valid() || r.Input.Bytes > int(ordinaryInputPolicy().EvidenceBytes) || r.Spent > h.Used || r.Pages > h.Packets || h.Work != h.Used*32 {
@@ -26,6 +31,21 @@ func retainedPreparerHeadValid(h durableInventoryHead) bool {
 		base := uint64(r.Input.Bytes)*6 + 16384
 		if r.Spent < r.Pages*(base+2) || r.Spent > r.Pages*(base+2*uint64(min(r.Input.Bytes, 32768))) || r.Spent%2 != 0 {
 			return false
+		}
+		if (r.Inspections == 0) != (r.InspectDeadline == 0) || r.InspectDeadline < 0 {
+			return false
+		}
+		if r.Inspections != 0 {
+			a := h.Acquisition
+			if a == nil || r.Inspections > h.Packets-r.Pages {
+				return false
+			}
+			q, _, ok := is.InventoryRetainedInspectionQuoteV1(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects)
+			if !ok || q == 0 || r.Inspections > (h.Used-r.Spent)/q {
+				return false
+			}
+			h.Used -= r.Inspections * q
+			h.Packets -= r.Inspections
 		}
 		h.Used -= r.Spent
 		h.Work = h.Used * 32
@@ -66,7 +86,13 @@ func retainedPreparerHeadValid(h durableInventoryHead) bool {
 	h.Packets--
 	h.RetainedInput = nil
 	b, e := encodeInventoryHead(h)
-	return e == nil && cat.NativeDigestV3(b) == g.Parent && retainedAcquisitionHeadValid(h)
+	if e != nil || cat.NativeDigestV3(b) != g.Parent || !retainedAcquisitionHeadValid(h) {
+		return false
+	}
+	if parent != nil {
+		*parent = b
+	}
+	return true
 }
 
 // StageRetainedPreparerInput is an opt-in one-batch owner transition. It does

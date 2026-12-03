@@ -6,7 +6,25 @@ def call(binary,argv,op):
  assert argv[0:2]==['lsp-trace','census'] and (op=='start' or argv[2:4]==['durable',op]);r=subprocess.run(argv,executable=n/binary,env=env,capture_output=True,timeout=30);(p/f'{call.i}.json').write_bytes(r.stdout);line={'index':call.i,'binary':binary,'argv':argv,'exit':r.returncode,'stderr':r.stderr.decode()};call.i+=1;print(json.dumps(line),flush=True);trace.open('a').write(json.dumps(line)+'\n');assert r.returncode==0 and r.stderr.count(b'ORDINARY_IO_PIPE')==int(op=='acquire');return json.loads(r.stdout)
 call.i=0
 start=call('producer',['lsp-trace','census',str(ws),'--publication-root',str(pub),'--acquisition-batches','1','--acquisition-bytes','1073741824'],'start');run=start['RunID'];store=pathlib.Path(start['Store']);end=call('producer',start['Operations']['acquire'],'acquire');assert end['RunID']==run and end['Capability']=='PREPARED_DESCRIBE_INPUT_AVAILABLE',end
-ws.rename(p/'removed-source');t=call('reader',end['Operations']['task'],'task');assert t['RunID']==run and t['Status']=='INPUT_AVAILABLE' and t['Phase']=='Describe' and set(t['Contract']['Operations'])=={'task','exact_task','current_task','read'}
+ws.rename(p/'removed-source')
+assert 'inspect-retained' in end['Operations'], 'admitted head must advertise paid original inspection'
+headpath=store/('inventory-run-'+run+'.json'); before_inspect=json.loads(headpath.read_bytes())['Content']
+inspect=call('reader',end['Operations']['inspect-retained'],'inspect-retained')['Inspection']
+assert inspect['RunID']==run and inspect['Record']==end['Acquisition']['Prefix'] and inspect['Artifacts']
+refs={r['ID']:r['Bytes'] for family in inspect['Evidence']['Families'] for k in ('Original','Proof','Composite') if (r:=family.get(k)) and r['ID']}
+assert refs and set(refs)==set(inspect['Artifacts'])
+for name,encoded in inspect['Artifacts'].items():
+ raw=base64.b64decode(encoded,validate=True); assert len(raw)==refs[name] and hashlib.sha256(raw).hexdigest()==name and (store/('inventory-retained-original-'+name+'.json')).read_bytes()==raw
+assert inspect['Head']!=end['Head'] and 'VERIFIED' in inspect['Qualification']
+paid_raw=headpath.read_bytes(); paid=json.loads(paid_raw)['Content']; quote=end['InspectionBudget']
+assert quote['Currency']=='H_LOGICAL_BYTES' and quote['Required']>0 and paid['Used']==before_inspect['Used']+quote['Required'] and paid['Packets']==before_inspect['Packets']+1 and paid['OrdinaryReader']['Inspections']==1
+assert all(before_inspect[k]==paid[k] for k in ('Acquisition','RetainedInput','Input','Sequence','Status'))
+# Stale head and a foreign record under the current head are pre-debit refusals.
+old=end['Operations']['inspect-retained']; foreign=old.copy(); foreign[5:6]=[inspect['Head'],'0'*64,'1']
+for rejected in (old,foreign):
+ result=subprocess.run(rejected,executable=n/'reader',env=env,capture_output=True,timeout=30); assert result.returncode!=0 and not result.stdout and headpath.read_bytes()==paid_raw
+print('PASS admitted original inspection, exact debit, stale and foreign refusals',len(refs),flush=True)
+t=call('reader',end['Operations']['task'],'task');assert t['RunID']==run and t['Status']=='INPUT_AVAILABLE' and t['Phase']=='Describe' and set(t['Contract']['Operations'])=={'task','exact_task','current_task','read'}
 # Read-only independent oracle: authenticate store refs and preserve exact JSON lexemes.
 def digest(b):return hashlib.sha256(b).hexdigest()
 def obj(prefix,ref):

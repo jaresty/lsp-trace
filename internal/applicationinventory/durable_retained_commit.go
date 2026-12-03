@@ -107,6 +107,9 @@ func (s DurableStore) InspectRetainedAcquisition(ctx context.Context, run, expec
 		return is.InventoryRetainedInspectionDataV1{}, ErrDurableInventory
 	}
 	h, old, e := s.headContext(ctx, run)
+	if e == nil && h.OrdinaryReader != nil && h.RetainedInput != nil && h.Status == "INPUT_ADMITTED" && cat.NativeDigestV3(old) == expected {
+		return s.inspectOrdinary(ctx, h, old, requested)
+	}
 	if e != nil || (h.Schema != retainedAcquisitionHeadVersion && h.Schema != is.InventoryLinuxHeadVersionV1) || cat.NativeDigestV3(old) != expected || h.Acquisition == nil || h.Status != "PARTIAL" || h.Acquisition.Slot != nil || h.Acquisition.Inspection != nil || h.Native != nil || h.Acquisition.Retained == 0 || requested != (publication.StoredObject{}) && !requested.Valid() {
 		return bad()
 	}
@@ -223,6 +226,17 @@ func retainedInspectionFunding(h durableInventoryHead, c OwnedInventoryConfig) (
 	for i, n := range v {
 		if n > ^uint64(0)-a.HistoryVector[i] {
 			return b, v, ErrDurableInventory
+		}
+		if r := h.OrdinaryReader; r != nil && h.RetainedInput != nil {
+			base := h.RetainedInput.Allocation[i]
+			if base > ^uint64(0)-spent[i] {
+				return b, v, ErrDurableInventory
+			}
+			spent[i] += base
+			if n != 0 && r.Inspections > (^uint64(0)-spent[i])/n {
+				return b, v, ErrDurableInventory
+			}
+			spent[i] += n * r.Inspections
 		}
 		x, ok := quoteInventoryOperation("inspect-retained", fmt.Sprintf("NATIVE_VECTOR_%02d", i), spent[i], c.AcquisitionLimits.Vector[i], n)
 		if !ok {

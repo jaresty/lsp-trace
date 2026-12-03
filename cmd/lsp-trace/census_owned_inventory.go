@@ -263,7 +263,16 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			if o.AcquisitionBatches == 1 {
 				limits.PrepareFirst = true
 				_, v := is.RetainedPreparerQuote()
+				// Capacity, not spending: one bounded ordinary prefix inspection.
+				_, inspection, ok := is.InventoryRetainedInspectionQuoteV1(1, 1<<20, 32)
+				if !ok {
+					return fail(ai.ErrDurableInventory)
+				}
 				for i, n := range v {
+					if n > ^uint64(0)-inspection[i] {
+						return fail(ai.ErrDurableInventory)
+					}
+					n += inspection[i]
 					if n > ^uint64(0)-limits.Vector[i] {
 						return fail(ai.ErrDurableInventory)
 					}

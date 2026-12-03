@@ -11,9 +11,11 @@ import (
 // This cursor is read-only. The enclosing head remains owned and retains its
 // original admission pointer. It is never eligible for Submit or Result.
 type ordinaryReader struct {
-	ID           string
-	Input        publication.StoredObject
-	Spent, Pages uint64
+	ID              string
+	Input           publication.StoredObject
+	Spent, Pages    uint64
+	Inspections     uint64 `json:",omitempty"`
+	InspectDeadline int64  `json:",omitempty"`
 }
 
 func (s DurableStore) ordinaryTask(ctx context.Context, h durableInventoryHead, id string) (DurableTask, error) {
