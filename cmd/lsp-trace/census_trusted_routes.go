@@ -46,12 +46,6 @@ func censusTrustedRoutes(workspace, selected string) ([]ai.OrdinaryLanguageRoute
 		if !ok {
 			return nil, nil, bad
 		}
-		if w := project.Profiles[selected]; w.LanguageIDs != nil {
-			if p.LanguageIDs != nil && !slices.Equal(*p.LanguageIDs, *w.LanguageIDs) {
-				return nil, nil, bad
-			}
-			p.LanguageIDs = w.LanguageIDs
-		}
 		if p.Environment != nil && len(*p.Environment) != 0 {
 			return nil, nil, bad
 		}
@@ -69,6 +63,16 @@ func censusTrustedRoutes(workspace, selected string) ([]ai.OrdinaryLanguageRoute
 		if name == "gopls" && p.LanguageIDs == nil {
 			ids := []string{"go"}
 			p.LanguageIDs = &ids
+		}
+		// Compare against effective trusted IDs: an omitted gopls declaration
+		// already means Go and is not a slot for a workspace override.
+		if selected != "" {
+			if ids := project.Profiles[name].LanguageIDs; ids != nil {
+				if p.LanguageIDs != nil && !slices.Equal(*p.LanguageIDs, *ids) {
+					return nil, nil, bad
+				}
+				p.LanguageIDs = ids
+			}
 		}
 		if !ordinaryProfileShapeV1(p) || p.Command == nil || !filepath.IsAbs(*p.Command) || p.LanguageIDs == nil {
 			return nil, nil, bad

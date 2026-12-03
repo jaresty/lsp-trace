@@ -13,6 +13,40 @@ from describe_oracle import describe_input, verify_delivery
 
 
 class SingleProfile(unittest.TestCase):
+    def test_named_effective_languages(self):
+        root = pathlib.Path(os.environ['RUN']).resolve()
+        cases = [('gopls', ids, [workspace], workspace == 'go')
+                 for ids in (None, ['go']) for workspace in ('rust', 'go')]
+        cases.append(('two-languages', ['go', 'rust'], ['go', 'rust'], True))
+        for index, (name, ids, workspace_ids, compatible) in enumerate(cases):
+            with self.subTest(name=name, trusted=ids, workspace=workspace_ids):
+                case = root / f'effective-{index}'; case.mkdir()
+                ws = case / 'workspace'; ws.mkdir(); pub = case / 'publication'; pub.mkdir(mode=0o700)
+                source = ws / 'a.go'; source.write_text('func     A() { A(); }\n')
+                cfg = case / 'home/.config/lsp-trace/config.toml'; cfg.parent.mkdir(parents=True)
+                fixture = case / 'provider.py'; shutil.copyfile(pathlib.Path(__file__).with_name('stdio_fixture.py'), fixture)
+                wire = case / 'wire.jsonl'; args = [str(fixture), 'fixture-only', str(wire)]
+                cfg.write_text(f'[profiles.{name}]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\n' +
+                               ('' if ids is None else 'language_ids='+json.dumps(ids)+'\n'))
+                (ws/'.lsp-trace.toml').write_text(f'[profiles.{name}]\nlanguage_ids={json.dumps(workspace_ids)}\n')
+                def invoke(argv):
+                    return subprocess.run(argv, executable=root/'reader', cwd=ws, timeout=45, capture_output=True,
+                                          env={'HOME':str(case/'home'), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                start = invoke(['lsp-trace','census',str(ws),'--profile',name,'--publication-root',str(pub),
+                                '--acquisition-batches','1','--acquisition-bytes','1073741824'])
+                marker = fixture.with_suffix('.launch')
+                self.assertFalse(marker.exists())
+                if not compatible:
+                    self.assertNotEqual(start.returncode, 0, 'incompatible effective IDs accepted')
+                    self.assertEqual(list(pub.iterdir()), [])
+                    continue
+                self.assertEqual(start.returncode, 0, start.stderr[:2048])
+                acquire = invoke(json.loads(start.stdout)['Operations']['acquire'])
+                self.assertEqual(acquire.returncode, 0, acquire.stderr[:2048])
+                self.assertEqual(marker.read_text().splitlines(), [json.dumps(args)])
+                self.assertIn({'document':source.as_uri(), 'language':'go'},
+                              [json.loads(line) for line in wire.read_text().splitlines()])
+
     def test_default_go_start_only(self):
         root = pathlib.Path(os.environ['RUN']).resolve()
         case = root / 'no-config'; case.mkdir()
