@@ -9,6 +9,8 @@ import signal
 import subprocess
 import unittest
 
+from describe_oracle import describe_input, verify_delivery
+
 
 class SingleProfile(unittest.TestCase):
     def test_configured_route(self):
@@ -24,7 +26,8 @@ class SingleProfile(unittest.TestCase):
                 pub = case / 'publication'; pub.mkdir(); log = case / 'wire.jsonl'
                 fixture = case / 'original.py'; shutil.copyfile(template, fixture)
                 alternative = case / 'alternative.py'; shutil.copyfile(template, alternative)
-                source = ws / 'a.ts'; source.write_text('function A() { A(); }\n')
+                fixture_body = b'function A() { A(); }\n'
+                source = ws / 'a.ts'; source.write_bytes(fixture_body)
                 source_digest = 'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()
                 (ws/'package.json').write_text('{}')
                 (ws/'.lsp-trace.toml').write_text(f'[profiles.{label}]\ncommand = "/usr/bin/python3"\nargs = {json.dumps([str(fixture), "fixture-only", str(log)])}\nlanguage_ids = ["typescript"]\n')
@@ -68,17 +71,31 @@ class SingleProfile(unittest.TestCase):
                 self.assertEqual(end['Admissions'],1, 'expected one admission from this acquire')
                 self.assertEqual(acquire_code,0)
                 self.assertIn('task',end['Operations'])
-                ws.rename(case/'removed'); task = call('task',end['Operations']['task']); self.assertEqual(task['Status'],'INPUT_AVAILABLE')
+                ws.rename(case/'removed')
+                expected = describe_input(pathlib.Path(start['Store']),start['RunID'],end['Head'],end['TaskID'],source.as_uri(),fixture_body)
+                (case/'expected-describe.json').write_bytes(expected)
+                task = call('task',end['Operations']['task']); self.assertEqual(task['Status'],'INPUT_AVAILABLE')
                 self.assertEqual((task['RunID'],task['TaskID']), (start['RunID'],end['TaskID']))
                 data = bytearray()
                 for page in range(128):
                     argv = task['Contract']['Operations']['read'].copy(); argv[7:9] = [str(len(data)),'1024']
                     result = call('read-'+str(page),argv)
                     self.assertEqual((result['RunID'],result['TaskID'],result['Offset']), (start['RunID'],task['TaskID'],len(data)))
+                    self.assertEqual(result['Total'],len(expected))
                     chunk = base64.b64decode(result['Data'],validate=True); self.assertTrue(0 < len(chunk) <= 1024); data.extend(chunk)
                     if len(data) == result['Total']: break
                 else: self.fail('bounded read did not complete')
-                self.assertEqual('sha256:'+hashlib.sha256(data).hexdigest(),task['InputSHA256'])
+                self.assertGreater(page,0)
+                verify_delivery(expected,data,task['InputSHA256'])
+                # Same length, source, run, admission, task and framing. Even a
+                # matching digest for this counterfeit cannot satisfy the oracle.
+                field = b'"Interpreter":"CALLER_SUPPLIED"'
+                self.assertEqual(data.count(field),1)
+                counterfeit = data.replace(field,b'"Interpreter":"CALLER_REPLACED"')
+                with self.assertRaisesRegex(AssertionError,'^independent Describe input mismatch$'):
+                    verify_delivery(expected,counterfeit,'sha256:'+hashlib.sha256(counterfeit).hexdigest())
+                verify_delivery(expected,data,task['InputSHA256'])
+                print('PASS independent bytes / reject rehashed Interpreter mutation / original bytes:',label,flush=True)
                 evidence = json.loads(data); self.assertEqual(evidence['RunID'],start['RunID']); self.assertEqual(evidence['Unit']['URI'],source.as_uri())
                 self.assertEqual(evidence['Unit']['SourceDigest'],source_digest)
                 self.assertEqual(evidence['Request']['envelope']['admission_id'],evidence['Unit']['ID'])
