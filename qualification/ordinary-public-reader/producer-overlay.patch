@@ -1,6 +1,8 @@
 --- a/cmd/lsp-trace/census_owned_inventory.go
 +++ b/cmd/lsp-trace/census_owned_inventory.go
-@@ -633,7 +633,9 @@
+@@ -25,1 +25,0 @@
+-	"os/exec"
+@@ -633,7 +632,9 @@
  	if preparation != nil {
  		command, e = ordinaryLookPathV1(command, snapshot)
  	} else {

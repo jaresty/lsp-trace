@@ -8,6 +8,7 @@ import (
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/scopejob"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -15,6 +16,10 @@ import (
 // Only the user file supplies launch fields. Project associations stay useful
 // without ever resolving a project environment reference or command.
 func censusTrustedSelection(workspace string) ([]ai.OrdinaryLanguageRoute, *scopejob.SelectionPolicy, error) {
+	return censusTrustedRoutes(workspace, "")
+}
+
+func censusTrustedRoutes(workspace, selected string) ([]ai.OrdinaryLanguageRoute, *scopejob.SelectionPolicy, error) {
 	bad := ordinaryProfileErrorV1()
 	project, _, err := readOrdinaryProfileV1(filepath.Join(workspace, ".lsp-trace.toml"), 32768, parseOrdinaryProfileV1)
 	if err != nil {
@@ -22,7 +27,7 @@ func censusTrustedSelection(workspace string) ([]ai.OrdinaryLanguageRoute, *scop
 	}
 	for _, p := range project.Profiles {
 		if p.Command != nil || p.Args != nil || p.Environment != nil {
-			return nil, nil, errors.New("workspace launch fields are not authorized for implicit acquisition")
+			return nil, nil, errors.New("workspace launch fields are not authorized for ordinary acquisition")
 		}
 	}
 	path, err := userProfileConfigPath()
@@ -33,14 +38,30 @@ func censusTrustedSelection(workspace string) ([]ai.OrdinaryLanguageRoute, *scop
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(f.Profiles) > 32 {
+		return nil, nil, bad
+	}
+	if selected != "" {
+		p, ok := f.Profiles[selected]
+		if !ok {
+			return nil, nil, bad
+		}
+		if w := project.Profiles[selected]; w.LanguageIDs != nil {
+			if p.LanguageIDs != nil && !slices.Equal(*p.LanguageIDs, *w.LanguageIDs) {
+				return nil, nil, bad
+			}
+			p.LanguageIDs = w.LanguageIDs
+		}
+		if p.Environment != nil && len(*p.Environment) != 0 {
+			return nil, nil, bad
+		}
+		f.Profiles = map[string]serverProfile{selected: p}
+	}
 	if len(f.Profiles) == 0 {
 		if len(project.Profiles) > 0 {
 			return nil, nil, bad
 		}
 		return nil, nil, nil
-	}
-	if len(f.Profiles) > 32 {
-		return nil, nil, bad
 	}
 	var routes []ai.OrdinaryLanguageRoute
 	languages := map[string]bool{}

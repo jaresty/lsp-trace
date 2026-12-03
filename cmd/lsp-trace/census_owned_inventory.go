@@ -244,6 +244,22 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		}
 	}
 	profile, selection := selectedName, automatic
+	ordinary := o.Server == "" && o.ConfigPath == "" && len(o.ServerArgs) == 0
+	var route *ai.OrdinaryProviderRoute
+	if ordinary && o.Profile != "" {
+		var named []ai.OrdinaryLanguageRoute
+		named, selection, e = censusTrustedRoutes(workspace, o.Profile)
+		if e != nil {
+			return fail(e)
+		}
+		if runtime.GOOS == "linux" {
+			if o.Profile != "gopls" || !slices.Equal(selection.LanguageIDs, []string{"go"}) {
+				return fail(ordinaryProfileErrorV1())
+			}
+		} else {
+			route = &named[0].Provider
+		}
+	}
 	if selection == nil {
 		profile, selection, e = freezeCensusSelection(workspace, selectedName)
 	}
@@ -257,45 +273,6 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	config, e := ai.EnumerationConfig(enumeration)
 	if e != nil {
 		return fail(e)
-	}
-	// Unsupported explicit runtime overrides remain metadata-only; never silently
-	// replace their requested backend or drop eligible files to fit this profile.
-	var route *ai.OrdinaryProviderRoute
-	ordinary := o.Server == "" && o.ConfigPath == "" && len(o.ServerArgs) == 0
-	if ordinary && automatic == nil && selectedName != "" && runtime.GOOS == "darwin" {
-		declaration, err := loadProfileDeclarationLimit(workspace, profileFlags{Name: selectedName}, 32768)
-		if err != nil && !(profile == "gopls" && errors.Is(err, errProfileNotFound)) {
-			return fail(err)
-		}
-		if declaration.Command != nil && *declaration.Command != "" {
-			if !ordinaryProfileShapeV1(declaration) {
-				return fail(ordinaryProfileErrorV1())
-			}
-			resolved, err := resolveProfileEnvironment(selectedName, declaration)
-			if err != nil {
-				return fail(err)
-			}
-			// The bounded declaration reread may race selection. Never bind an
-			// executable to an enumeration with a different language policy.
-			if !slices.Equal(resolved.LanguageIDs, selection.LanguageIDs) {
-				return fail(ordinaryProfileErrorV1())
-			}
-			if _, err := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "public-acquisition", Workspace: workspace, Profile: selectedName, EnvironmentReference: "cli"}); err != nil {
-				return fail(err)
-			}
-			path, err := exec.LookPath(resolved.Command)
-			if err != nil {
-				return fail(err)
-			}
-			path, err = filepath.Abs(path)
-			if err != nil {
-				return fail(err)
-			}
-			route = &ai.OrdinaryProviderRoute{Name: selectedName, Executable: path, Args: resolved.Args}
-			if declaration.Environment != nil {
-				route.Environment = *declaration.Environment
-			}
-		}
 	}
 	if ordinary && (automatic != nil || route != nil || profile == "gopls") {
 		queries := o.AcquisitionQueries
@@ -604,7 +581,9 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	var e error
 	name, language := "gopls", "go" // configs predating frozen routes
 	if r := batch.Provider; r != nil {
-		if runtime.GOOS != "darwin" || !filepath.IsAbs(r.Executable) || r.Name == "" || len(batch.Members) != 1 || batch.Members[0].LanguageID == "" {
+		// Old explicit routes were built from merged declarations. They carry
+		// no trusted-source evidence; do not replay them as repaired routes.
+		if !r.IsolatedEnvironment || runtime.GOOS != "darwin" || !filepath.IsAbs(r.Executable) || r.Name == "" || len(batch.Members) != 1 || batch.Members[0].LanguageID == "" {
 			return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
 		}
 		decl := serverProfile{Command: &r.Executable, Args: &r.Args, Environment: &r.Environment}
@@ -612,7 +591,10 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 			return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
 		}
 		name, language = r.Name, batch.Members[0].LanguageID
-		profile, e = resolveProfileEnvironment(name, decl)
+		if len(r.Environment) != 0 {
+			return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
+		}
+		profile = resolvedProfile{Command: r.Executable, Args: r.Args}
 	} else if preparation != nil {
 		profile, snapshot, e = loadOrdinaryProfileV1(batch.Workspace, preparation, os.Environ)
 	} else if runtime.GOOS == "linux" {
@@ -651,22 +633,13 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	if batch.Retained {
 		directions = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
 	}
-	env := profile.Environment
+	// Only the historical, unconfigured Darwin Go route inherits the caller.
+	env := []string{"PATH=/usr/bin:/bin"}
 	starter := productionCensusRunnerDependencies().newStarter
 	if runtime.GOOS == "linux" {
 		starter = censusOrdinaryLinuxStarterV1
-		env = make([]string, 0, len(snapshot)+len(profile.Environment))
-		env = append(env, snapshot...)
-		env = append(env, profile.Environment...)
-	} else {
-		if batch.Provider != nil && batch.Provider.IsolatedEnvironment {
-			if len(batch.Provider.Environment) != 0 {
-				return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
-			}
-			env = []string{"PATH=/usr/bin:/bin"}
-		} else {
-			env = append(os.Environ(), profile.Environment...)
-		}
+	} else if batch.Provider == nil {
+		env = os.Environ()
 	}
 	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: language, Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: env}, Deadline: deadline}, NewStarter: starter}, nil
 }

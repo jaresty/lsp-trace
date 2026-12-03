@@ -13,6 +13,20 @@ from describe_oracle import describe_input, verify_delivery
 
 
 class SingleProfile(unittest.TestCase):
+    def test_default_go_start_only(self):
+        root = pathlib.Path(os.environ['RUN']).resolve()
+        case = root / 'no-config'; case.mkdir()
+        ws = case / 'workspace'; ws.mkdir(); (ws/'a.go').write_text('package sample\n')
+        (ws/'go.mod').write_text('module example.test/sample\n\ngo 1.26\n')
+        pub = case/'publication'; pub.mkdir(mode=0o700)
+        home = case/'home'; home.mkdir()
+        result = subprocess.run(['lsp-trace', 'census', str(ws), '--publication-root', str(pub),
+            '--acquisition-batches', '1', '--acquisition-bytes', '1073741824'],
+            executable=root/'reader', cwd=ws, env={'HOME':str(home), 'PATH':'/nonexistent'},
+            capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr[:2048])
+        self.assertIn('acquire', json.loads(result.stdout)['Operations'])  # do not launch gopls
+
     def test_configured_route(self):
         root = pathlib.Path(os.environ['RUN']).resolve()
         binary = root / 'reader'
@@ -20,7 +34,7 @@ class SingleProfile(unittest.TestCase):
         def limits():
             resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
             resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
-        for label in ('backend-fixture', 'renamed-fixture', 'drift-fixture', 'argv-drift-fixture'):
+        for label in ('backend-fixture', 'renamed-fixture', 'drift-fixture', 'argv-drift-fixture', 'named-fixture'):
             with self.subTest(label=label):
                 case = root / label; case.mkdir(); ws = case / 'folder'; ws.mkdir()
                 pub = case / 'publication'; pub.mkdir(); log = case / 'wire.jsonl'
@@ -46,25 +60,43 @@ class SingleProfile(unittest.TestCase):
                             except ProcessLookupError: pass
                             p.wait()
                     if name.startswith('untrusted'):
-                        self.assertNotEqual(code, 0); self.assertFalse(alternative.with_suffix('.launch').exists()); self.assertFalse(fixture.with_suffix('.launch').exists()); return
+                        self.assertNotEqual(code, 0, name)
+                        self.assertFalse(alternative.with_suffix('.launch').exists(), name)
+                        self.assertFalse(fixture.with_suffix('.launch').exists(), name)
+                        self.assertEqual(list(pub.iterdir()), [], name)
+                        return
                     result = json.loads((case/(name+'.json')).read_bytes())
                     if name == 'acquire':
                         return code, result  # refusal can still report the post-attempt public head
                     self.assertEqual(code, 0, (case/(name+'.err')).read_text()[:2048]); return result
                 start_argv = ['lsp-trace','census',str(ws),'--publication-root',str(pub),'--acquisition-batches','1','--acquisition-bytes','1073741824']
+                named = label == 'named-fixture'
+                if named: start_argv.extend(['--profile', label])
                 associations = project.read_text(); trusted = cfg.read_text()
+                if named:
+                    alternative.chmod(0o700)
+                    control = subprocess.run([alternative, 'control', str(log)], env={'PATH':''}, cwd=case, capture_output=True, timeout=5, preexec_fn=limits)
+                    self.assertNotEqual(control.returncode, 0)
+                    self.assertEqual(json.loads(alternative.with_suffix('.launch').read_text()), [str(alternative), 'control', str(log)])
+                    alternative.with_suffix('.launch').rename(case/'alternative-control.json')
+                    cfg.write_text(''); project.write_text(associations+f'[profiles.{label}]\ncommand={json.dumps(str(alternative))}\nlanguage_ids=["typescript"]\n'); call('untrusted-workspace-only',start_argv); cfg.write_text(trusted)
                 for field, value in [('command', json.dumps(str(alternative))), ('args',json.dumps([str(alternative)])), ('env',json.dumps(['RENAMED=${FIXTURE_SECRET}']))]:
                     project.write_text(associations + f'[profiles.{label}]\n{field} = {value}\n'); call('untrusted-'+field,start_argv)
                 project.write_text(associations+'[profiles.added]\ncommand = '+json.dumps(str(alternative))+'\nlanguage_ids=["typescript"]\n'); call('untrusted-add',start_argv)
                 project.write_text(associations)
-                cfg.write_text(trusted + 'env = ["FIXTURE_MAPPED=${FIXTURE_SECRET}"]\n'); blocked=call('trusted-env',start_argv); self.assertEqual(blocked['Capability'],'ENVIRONMENT_REFERENCES_UNAVAILABLE'); self.assertNotIn('acquire',blocked['Operations']); cfg.write_text(trusted)
-                extra = ws/'extra.go'; extra.write_text('package fixture\n'); mixed = call('mixed',start_argv); extra.unlink()
-                self.assertEqual(mixed['Capability'],'MULTIPLE_LANGUAGES'); self.assertNotIn('acquire',mixed['Operations'])
-                for name, language, expected in [('ambiguous','typescript','AMBIGUOUS'),('no-match','rust','NO_MATCH')]:
-                    if name=='ambiguous': cfg.write_text(trusted.replace('["go"]','["typescript"]'))
-                    else: project.write_text(associations.replace('typescript',language))
-                    state=call(name,start_argv); self.assertEqual(state['Capability'],expected); self.assertNotIn('acquire',state['Operations']); cfg.write_text(trusted); project.write_text(associations)
-                print('PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld:',label,flush=True)
+                if named:
+                    project.write_text(associations + f'[profiles.{label}]\nlanguage_ids=["rust"]\n'); call('untrusted-language-conflict', start_argv); project.write_text(associations)
+                    cfg.write_text(trusted+'env = ["RENAMED=${FIXTURE_SECRET}"]\n'); call('untrusted-reference',start_argv); cfg.write_text(trusted)
+                    project.write_text(associations+f'[profiles.{label}]\nlanguage_ids=["typescript"]\n')
+                else:
+                    cfg.write_text(trusted + 'env = ["FIXTURE_MAPPED=${FIXTURE_SECRET}"]\n'); blocked=call('trusted-env',start_argv); self.assertEqual(blocked['Capability'],'ENVIRONMENT_REFERENCES_UNAVAILABLE'); self.assertNotIn('acquire',blocked['Operations']); cfg.write_text(trusted)
+                    extra = ws/'extra.go'; extra.write_text('package fixture\n'); mixed = call('mixed',start_argv); extra.unlink()
+                    self.assertEqual(mixed['Capability'],'MULTIPLE_LANGUAGES'); self.assertNotIn('acquire',mixed['Operations'])
+                    for name, language, expected in [('ambiguous','typescript','AMBIGUOUS'),('no-match','rust','NO_MATCH')]:
+                        if name=='ambiguous': cfg.write_text(trusted.replace('["go"]','["typescript"]'))
+                        else: project.write_text(associations.replace('typescript',language))
+                        state=call(name,start_argv); self.assertEqual(state['Capability'],expected); self.assertNotIn('acquire',state['Operations']); cfg.write_text(trusted); project.write_text(associations)
+                    print('PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld:',label,flush=True)
                 start = call('start',start_argv)
                 self.assertIn('acquire', start['Operations'], 'matched trusted profile must enable ordinary acquisition')
                 if 'drift' in label:

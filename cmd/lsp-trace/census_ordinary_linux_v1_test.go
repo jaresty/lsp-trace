@@ -5,7 +5,9 @@ package main
 import (
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/managedprocess"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -17,10 +19,36 @@ func TestOrdinaryLinuxPinnedFixtureProfile(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	o := hostedRetainedFixtureOptions(t, workspace)
-	p, e := loadRequestedProfile(workspace, profileFlags{Name: o.Profile})
-	if e != nil || p.Command != pinned {
+	hostedRetainedFixtureOptions(t, workspace)
+	load := func(h uint64) (resolvedProfile, error) {
+		p, _, err := loadOrdinaryProfileV1(workspace, managedprocess.NewOrdinaryLinuxPreparationV1(h), func() []string { return []string{"XDG_CONFIG_HOME=" + os.Getenv("XDG_CONFIG_HOME")} })
+		return p, err
+	}
+	if _, err := load(0); err == nil {
+		t.Fatal("unfunded preparation accepted")
+	}
+	p, e := load(censusOrdinaryLinuxPolicyV1().PreparationH)
+	if e != nil || p.Command != pinned || !slices.Equal(p.LanguageIDs, []string{"go"}) || len(p.Args)+len(p.Environment) != 0 {
 		t.Fatal("installed binary identity", e)
+	}
+	project := filepath.Join(workspace, ".lsp-trace.toml")
+	if err := os.WriteFile(project, []byte("[profiles.gopls]\nlanguage_ids=[\"go\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := load(censusOrdinaryLinuxPolicyV1().PreparationH); err != nil || p.Command != pinned {
+		t.Fatal("classification changed paid launch", err)
+	}
+	if err := os.WriteFile(project, []byte("[profiles.gopls]\nargs=[]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(censusOrdinaryLinuxPolicyV1().PreparationH); err == nil {
+		t.Fatal("workspace launch field accepted")
+	}
+	if err := os.Rename(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lsp-trace", "config.toml"), project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(censusOrdinaryLinuxPolicyV1().PreparationH); err == nil {
+		t.Fatal("workspace-only pin accepted")
 	}
 }
 

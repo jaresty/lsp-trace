@@ -24,7 +24,11 @@ func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptio
 	// Call once per fresh test-owned workspace, from nonparallel tests only:
 	// ordinary profile discovery must never merge an inherited user config.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	config, err := os.OpenFile(filepath.Join(workspace, ".lsp-trace.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lsp-trace")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		t.Fatalf("fixture profile create_ok=false error_class=%T", err)
 	}
@@ -176,10 +180,10 @@ func TestHostedRetainedFixtureProfileSelection(t *testing.T) {
 			if os.Getenv("XDG_CONFIG_HOME") == userConfig {
 				t.Fatal("fixture inherited user configuration")
 			}
-			if entries, err := os.ReadDir(os.Getenv("XDG_CONFIG_HOME")); err != nil || len(entries) != 0 {
-				t.Fatalf("fixture user config must be empty: entries=%d err=%v", len(entries), err)
+			if _, err := os.Lstat(filepath.Join(workspace, ".lsp-trace.toml")); !os.IsNotExist(err) {
+				t.Fatal("unexpected workspace profile", err)
 			}
-			info, err := os.Stat(filepath.Join(workspace, ".lsp-trace.toml"))
+			info, err := os.Stat(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lsp-trace", "config.toml"))
 			if err != nil {
 				t.Fatal(err)
 			}

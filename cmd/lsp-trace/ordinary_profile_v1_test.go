@@ -12,11 +12,14 @@ import (
 )
 
 func TestOrdinaryLinuxBoundedProfile(t *testing.T) {
-	for _, mode := range []string{"valid", "oversize-comments", "args", "env", "expanded-value", "unfunded"} {
+	for _, mode := range []string{"valid", "environment-reference", "oversize-comments", "args", "env", "expanded-value", "unfunded"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			home := t.TempDir()
 			body := "[profiles.gopls]\ncommand=\"/not-executed/gopls\"\nargs=[\"a\",\"b\"]\nenv=[\"Z=${TWO}\",\"ONE\"]\nlanguage_ids=[\"go\"]\n"
+			if mode == "valid" {
+				body = strings.Replace(body, `env=["Z=${TWO}","ONE"]`, `env=[]`, 1)
+			}
 			snapshot := []string{"HOME=" + home, "ONE=one", "TWO=two"}
 			if mode == "oversize-comments" {
 				body = strings.Repeat("# comment\n", 1<<17) + body
@@ -46,7 +49,7 @@ func TestOrdinaryLinuxBoundedProfile(t *testing.T) {
 			}
 			p, env, e := loadOrdinaryProfileEffectsV1(root, managedprocess.NewOrdinaryLinuxPreparationV1(h), func() []string { ambient++; return snapshot }, fx)
 			if mode == "valid" {
-				if e != nil || ambient != 1 || parse != 1 || copies != 2 || joins != 2 || len(env) != len(snapshot) || strings.Join(p.Environment, ",") != "Z=two,ONE=one" || strings.Join(p.Args, ",") != "a,b" {
+				if e != nil || ambient != 1 || parse != 1 || copies != 2 || joins != 0 || len(env) != len(snapshot) || len(p.Environment) != 0 || strings.Join(p.Args, ",") != "a,b" {
 					t.Fatal("valid ordered profile", e, ambient, parse, copies, joins, p)
 				}
 				return

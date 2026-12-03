@@ -86,7 +86,7 @@ func loadOrdinaryProfileEffectsV1(workspace string, account *managedprocess.Ordi
 	if !ok || limit > uint64(^uint64(0)>>1) {
 		return bad()
 	}
-	var merged serverProfile
+	var trusted serverProfile
 	found := false
 	for _, path := range paths {
 		if len(path) > 4096 {
@@ -126,16 +126,22 @@ func loadOrdinaryProfileEffectsV1(workspace string, account *managedprocess.Ordi
 		}
 		if p, yes := f.Profiles["gopls"]; yes {
 			if path == paths[len(paths)-1] {
+				if p.Command != nil || p.Args != nil || p.Environment != nil || p.LanguageIDs != nil && (len(*p.LanguageIDs) != 1 || (*p.LanguageIDs)[0] != "go") {
+					return bad()
+				}
+				continue // classification only; never merge workspace launch authority
+			}
+			if p.Command == nil || !filepath.IsAbs(*p.Command) || p.Environment != nil && len(*p.Environment) != 0 || p.LanguageIDs != nil && (len(*p.LanguageIDs) != 1 || (*p.LanguageIDs)[0] != "go") {
 				return bad()
-			} // workspace declarations never supply launch authority
-			mergeServerProfile(&merged, p)
+			}
+			trusted = p
 			found = true
 		}
 	}
 	if !found {
 		return bad()
 	}
-	resolved, e := resolveOrdinaryProfileV1(merged, env, len(snapshot), account, fx)
+	resolved, e := resolveOrdinaryProfileV1(trusted, env, len(snapshot), account, fx)
 	if e != nil {
 		return bad()
 	}

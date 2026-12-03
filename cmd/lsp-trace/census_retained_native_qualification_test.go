@@ -45,6 +45,14 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module retained.test\n\ngo 1.26\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
+	if runtime.GOOS == "darwin" && os.Getenv("LSP_TRACE_RETAINED_GOPLS") == "" {
+		// Resolve only in this opt-in native fixture, never in the pure tests.
+		path, err := exec.LookPath("gopls")
+		if err != nil || !filepath.IsAbs(path) {
+			t.Fatal("absolute hosted gopls prerequisite", err)
+		}
+		t.Setenv("LSP_TRACE_RETAINED_GOPLS", path)
+	}
 	options := hostedRetainedFixtureOptions(t, workspace)
 	assertHostedRetainedFixtureRoot(t, options.PublicationRoot, workspace)
 	// Build and every child share the existing two-minute qualification ceiling.
