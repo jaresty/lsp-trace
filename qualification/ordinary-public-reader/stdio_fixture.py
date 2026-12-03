@@ -2,6 +2,7 @@
 """Single-document, bounded stdio LSP fixture. No server discovery."""
 import json
 import sys
+import os
 from pathlib import Path
 
 # First fixture action: distinguish startup even when the tag is wrong.
@@ -20,6 +21,7 @@ with trace.open('a') as log:
         assert log.tell() < 65536
         print(json.dumps(value), file=log, flush=True)
     record({'argv': sys.argv})
+    record({'isolated': 'FIXTURE_SECRET' not in os.environ and 'FIXTURE_MAPPED' not in os.environ})
     for _ in range(256):
         headers = {}
         for _ in range(12):

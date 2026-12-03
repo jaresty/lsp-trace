@@ -38,14 +38,21 @@ func ordinaryInputPolicy() OrdinaryInputPolicy {
 // OrdinaryProviderRoute is frozen in the owned config referenced by the run head.
 // Environment entries are declarations, not resolved secret values.
 type OrdinaryProviderRoute struct {
-	Name, Executable  string
-	Args, Environment []string
+	Name, Executable    string
+	IsolatedEnvironment bool `json:",omitempty"`
+	Args, Environment   []string
+}
+
+type OrdinaryLanguageRoute struct {
+	Provider  OrdinaryProviderRoute
+	Languages []string
 }
 
 type InventoryAcquisitionLimits struct {
-	Provider               *OrdinaryProviderRoute `json:",omitempty"`
-	OrdinaryInput          *OrdinaryInputPolicy   `json:",omitempty"`
-	PrepareFirst           bool                   `json:",omitempty"`
+	LanguageRoutes         []OrdinaryLanguageRoute `json:",omitempty"`
+	Provider               *OrdinaryProviderRoute  `json:",omitempty"`
+	OrdinaryInput          *OrdinaryInputPolicy    `json:",omitempty"`
+	PrepareFirst           bool                    `json:",omitempty"`
 	MaxQueriesPerOperation uint64
 	MaxOperations          uint64
 	Vector                 [14]uint64

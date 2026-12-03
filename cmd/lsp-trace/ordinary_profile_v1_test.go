@@ -31,7 +31,11 @@ func TestOrdinaryLinuxBoundedProfile(t *testing.T) {
 				body = "[profiles.gopls]\nargs=[\"not-copied\"]\nenv=[\"LONG=${V}\"]\n"
 				snapshot = append(snapshot, "V="+strings.Repeat("v", 8190))
 			}
-			if e := os.WriteFile(filepath.Join(root, ".lsp-trace.toml"), []byte(body), 0600); e != nil {
+			trusted := filepath.Join(home, ".config", "lsp-trace")
+			if e := os.MkdirAll(trusted, 0700); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(filepath.Join(trusted, "config.toml"), []byte(body), 0600); e != nil {
 				t.Fatal(e)
 			}
 			ambient, parse, copies, joins := 0, 0, 0, 0

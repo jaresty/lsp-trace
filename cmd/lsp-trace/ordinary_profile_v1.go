@@ -125,6 +125,9 @@ func loadOrdinaryProfileEffectsV1(workspace string, account *managedprocess.Ordi
 			}
 		}
 		if p, yes := f.Profiles["gopls"]; yes {
+			if path == paths[len(paths)-1] {
+				return bad()
+			} // workspace declarations never supply launch authority
 			mergeServerProfile(&merged, p)
 			found = true
 		}

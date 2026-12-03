@@ -27,13 +27,17 @@ class SingleProfile(unittest.TestCase):
                 fixture = case / 'original.py'; shutil.copyfile(template, fixture)
                 alternative = case / 'alternative.py'; shutil.copyfile(template, alternative)
                 fixture_body = b'function A() { A(); }\n'
-                source = ws / 'a.ts'; source.write_bytes(fixture_body)
+                suffix = '.sample' if label == 'renamed-fixture' else '.ts'
+                source = ws / ('a'+suffix); source.write_bytes(fixture_body)
                 source_digest = 'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()
                 (ws/'package.json').write_text('{}')
-                (ws/'.lsp-trace.toml').write_text(f'[profiles.{label}]\ncommand = "/usr/bin/python3"\nargs = {json.dumps([str(fixture), "fixture-only", str(log)])}\nlanguage_ids = ["typescript"]\n')
+                cfg = case/'home'/'.config'/'lsp-trace'/'config.toml'; cfg.parent.mkdir(parents=True)
+                project = ws/'.lsp-trace.toml'; project.write_text(f'[file_associations]\n"*{suffix}" = "typescript"\n')
+                cfg.write_text(f'[profiles.go-fixture]\ncommand = "/usr/bin/python3"\nargs = {json.dumps([str(alternative), "go-only", str(log)])}\nlanguage_ids = ["go"]\n[profiles.{label}]\ncommand = "/usr/bin/python3"\nargs = {json.dumps([str(fixture), "fixture-only", str(log)])}\nlanguage_ids = ["typescript"]\n')
                 def call(name, argv):
                     self.assertEqual(argv[:2], ['lsp-trace', 'census'])
-                    env = {'HOME':str(root/'home'), 'TMPDIR':str(root/'tmp'), 'PATH':str(case/'no-programs')}
+                    env = {'HOME':str(case/'home'), 'TMPDIR':str(root/'tmp'), 'PATH':str(case/'no-programs')}
+                    if name=='acquire' or name.startswith('untrusted'): env['FIXTURE_SECRET']='private-test-value-not-for-storage'
                     with (case/(name+'.json')).open('wb') as out, (case/(name+'.err')).open('wb') as err:
                         p = subprocess.Popen(argv, executable=binary, cwd=ws if ws.exists() else case, env=env, stdout=out, stderr=err, start_new_session=True, preexec_fn=limits)
                         try: code = p.wait(timeout=45)
@@ -41,15 +45,30 @@ class SingleProfile(unittest.TestCase):
                             try: os.killpg(p.pid, signal.SIGKILL)
                             except ProcessLookupError: pass
                             p.wait()
+                    if name.startswith('untrusted'):
+                        self.assertNotEqual(code, 0); self.assertFalse(alternative.with_suffix('.launch').exists()); self.assertFalse(fixture.with_suffix('.launch').exists()); return
                     result = json.loads((case/(name+'.json')).read_bytes())
                     if name == 'acquire':
                         return code, result  # refusal can still report the post-attempt public head
                     self.assertEqual(code, 0, (case/(name+'.err')).read_text()[:2048]); return result
-                start = call('start', ['lsp-trace','census',str(ws),'--publication-root',str(pub),'--acquisition-batches','1','--acquisition-bytes','1073741824'])
-                self.assertIn('acquire', start['Operations'], 'configured workspace profile must enable ordinary acquisition')
+                start_argv = ['lsp-trace','census',str(ws),'--publication-root',str(pub),'--acquisition-batches','1','--acquisition-bytes','1073741824']
+                associations = project.read_text(); trusted = cfg.read_text()
+                for field, value in [('command', json.dumps(str(alternative))), ('args',json.dumps([str(alternative)])), ('env',json.dumps(['RENAMED=${FIXTURE_SECRET}']))]:
+                    project.write_text(associations + f'[profiles.{label}]\n{field} = {value}\n'); call('untrusted-'+field,start_argv)
+                project.write_text(associations+'[profiles.added]\ncommand = '+json.dumps(str(alternative))+'\nlanguage_ids=["typescript"]\n'); call('untrusted-add',start_argv)
+                project.write_text(associations)
+                cfg.write_text(trusted + 'env = ["FIXTURE_MAPPED=${FIXTURE_SECRET}"]\n'); blocked=call('trusted-env',start_argv); self.assertEqual(blocked['Capability'],'ENVIRONMENT_REFERENCES_UNAVAILABLE'); self.assertNotIn('acquire',blocked['Operations']); cfg.write_text(trusted)
+                extra = ws/'extra.go'; extra.write_text('package fixture\n'); mixed = call('mixed',start_argv); extra.unlink()
+                self.assertEqual(mixed['Capability'],'MULTIPLE_LANGUAGES'); self.assertNotIn('acquire',mixed['Operations'])
+                for name, language, expected in [('ambiguous','typescript','AMBIGUOUS'),('no-match','rust','NO_MATCH')]:
+                    if name=='ambiguous': cfg.write_text(trusted.replace('["go"]','["typescript"]'))
+                    else: project.write_text(associations.replace('typescript',language))
+                    state=call(name,start_argv); self.assertEqual(state['Capability'],expected); self.assertNotIn('acquire',state['Operations']); cfg.write_text(trusted); project.write_text(associations)
+                print('PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld:',label,flush=True)
+                start = call('start',start_argv)
+                self.assertIn('acquire', start['Operations'], 'matched trusted profile must enable ordinary acquisition')
                 if 'drift' in label:
                     alternative.chmod(0o700)
-                    cfg = ws / '.lsp-trace.toml'
                     # Prove that an attempted alternative reaches its independent
                     # launch sentinel even when it rejects the test argument.
                     control = subprocess.run([alternative, 'changed-argument', str(log)], env={'PATH':''},
@@ -63,7 +82,8 @@ class SingleProfile(unittest.TestCase):
                         changed = changed.replace('/usr/bin/python3',str(alternative)).replace(json.dumps(str(fixture))+', ', '').replace('typescript','javascript')
                     cfg.write_text(changed)
                 acquire_code, end = call('acquire',start['Operations']['acquire']); self.assertEqual(start['RunID'],end['RunID'])
-                rows = [json.loads(s) for s in log.read_text().splitlines()]; self.assertIn({'document':source.as_uri(),'language':'typescript'},rows)
+                self.assertFalse(any(b'private-test-value-not-for-storage' in f.read_bytes() for f in pub.rglob('*') if f.is_file()))
+                rows = [json.loads(s) for s in log.read_text().splitlines()]; self.assertIn({'isolated':True},rows); self.assertIn({'document':source.as_uri(),'language':'typescript'},rows)
                 self.assertIn({'argv':[str(fixture),'fixture-only',str(log)]},rows)
                 self.assertFalse(alternative.with_suffix('.launch').exists())
                 self.assertEqual(fixture.with_suffix('.launch').read_text().splitlines(), [json.dumps([str(fixture),'fixture-only',str(log)])])

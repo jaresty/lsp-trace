@@ -154,6 +154,10 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 			v.Capability = "PAUSED_BUDGET_SHORTFALL"
 			return v, nil
 		}
+		if st.Enumeration != nil && st.Enumeration.RouteDisposition != "" && st.Enumeration.RouteDisposition != "MATCHED" {
+			v.Capability = st.Enumeration.RouteDisposition
+			return v, nil
+		}
 		if st.Enumeration != nil && st.Enumeration.Closed && st.Enumeration.Counts.Selected > 0 && (st.Acquisition == nil || !st.Acquisition.Done) {
 			v.Capability = "RETAINED_ACQUISITION_READY"
 			if st.Acquisition != nil && st.Acquisition.Retained > 0 {
@@ -212,24 +216,24 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	if e != nil {
 		return fail(e)
 	}
+	var routes []ai.OrdinaryLanguageRoute
+	var automatic *scopejob.SelectionPolicy
 	selectedName := o.Profile
 	if selectedName == "" && o.Server == "" {
-		project, _, err := decodeProfileFileLimit(filepath.Join(workspace, ".lsp-trace.toml"), false, 32768)
+		var err error
+		routes, automatic, err = censusTrustedSelection(workspace)
 		if err != nil {
 			return fail(err)
 		}
-		switch len(project.Profiles) {
-		case 0:
-		case 1:
-			for name, declaration := range project.Profiles {
-				// A command-only gopls override still uses the historical
-				// implicit Go selection and Go project checks.
-				if name != "gopls" || declaration.LanguageIDs != nil {
-					selectedName = name
-				}
+		if len(routes) > 0 {
+			if runtime.GOOS == "darwin" {
+				selectedName = "automatic"
+			} else if len(routes) == 1 && routes[0].Provider.Name == "gopls" && slices.Equal(routes[0].Languages, []string{"go"}) {
+				// Keep Linux's paid preparation rather than passing a Darwin route.
+				routes, automatic = nil, nil
+			} else {
+				return fail(ordinaryProfileErrorV1())
 			}
-		default:
-			return fail(errors.New("multiple workspace profiles; declare --profile explicitly"))
 		}
 	}
 	if selectedName == "" && o.Server == "" {
@@ -239,7 +243,10 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			}
 		}
 	}
-	profile, selection, e := freezeCensusSelection(workspace, selectedName)
+	profile, selection := selectedName, automatic
+	if selection == nil {
+		profile, selection, e = freezeCensusSelection(workspace, selectedName)
+	}
 	if e != nil {
 		return fail(e)
 	}
@@ -255,7 +262,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 	// replace their requested backend or drop eligible files to fit this profile.
 	var route *ai.OrdinaryProviderRoute
 	ordinary := o.Server == "" && o.ConfigPath == "" && len(o.ServerArgs) == 0
-	if ordinary && selectedName != "" && runtime.GOOS == "darwin" {
+	if ordinary && automatic == nil && selectedName != "" && runtime.GOOS == "darwin" {
 		declaration, err := loadProfileDeclarationLimit(workspace, profileFlags{Name: selectedName}, 32768)
 		if err != nil && !(profile == "gopls" && errors.Is(err, errProfileNotFound)) {
 			return fail(err)
@@ -290,7 +297,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			}
 		}
 	}
-	if ordinary && (route != nil || profile == "gopls") {
+	if ordinary && (automatic != nil || route != nil || profile == "gopls") {
 		queries := o.AcquisitionQueries
 		if queries == 0 {
 			queries = 16
@@ -299,7 +306,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		if logical == 0 {
 			logical = 64 << 20
 		}
-		limits := ai.InventoryAcquisitionLimits{Provider: route, MaxQueriesPerOperation: queries, MaxOperations: max(uint64(1), o.AcquisitionBatches), Vector: is.NewInventoryNativeProfileV1().Allocation}
+		limits := ai.InventoryAcquisitionLimits{LanguageRoutes: routes, Provider: route, MaxQueriesPerOperation: queries, MaxOperations: max(uint64(1), o.AcquisitionBatches), Vector: is.NewInventoryNativeProfileV1().Allocation}
 		if o.AcquisitionBatches > 0 {
 			_, allocation, ok := is.InventoryRetainedBatchQuoteV1(queries)
 			if !ok || o.AcquisitionBatches > 1<<20 {
@@ -611,7 +618,8 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	} else if runtime.GOOS == "linux" {
 		return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
 	} else {
-		profile, e = loadRequestedProfile(batch.Workspace, profileFlags{Name: "gopls"})
+		// Historical Go route: workspace configuration is not launch authority.
+		profile = resolvedProfile{}
 	}
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
@@ -651,7 +659,14 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 		env = append(env, snapshot...)
 		env = append(env, profile.Environment...)
 	} else {
-		env = append(os.Environ(), profile.Environment...)
+		if batch.Provider != nil && batch.Provider.IsolatedEnvironment {
+			if len(batch.Provider.Environment) != 0 {
+				return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
+			}
+			env = []string{"PATH=/usr/bin:/bin"}
+		} else {
+			env = append(os.Environ(), profile.Environment...)
+		}
 	}
 	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: language, Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: env}, Deadline: deadline}, NewStarter: starter}, nil
 }

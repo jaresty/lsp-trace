@@ -59,6 +59,8 @@ type inventoryScopeSegment struct {
 }
 
 type InventoryEnumerationStatus struct {
+	RouteDisposition                                                              string `json:",omitempty"`
+	provider                                                                      *OrdinaryProviderRoute
 	Counts                                                                        scopejob.Counts
 	Closed, UnknownRemainder, DenominatorComplete                                 bool
 	SourceContentRead, AtomicSnapshot, InventoryPublished, AcquisitionImplemented bool
@@ -370,6 +372,8 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	defer cancel()
 	e := h.Enumeration
 	var replay scopejob.EnumerationReplay
+	language := ""
+	mixed := false
 	previous := ""
 	var metadata, steps uint64
 	done := false
@@ -388,6 +392,16 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 		}
 		if x = replay.Apply(op, ec, segment.Batch, segment.Steps); x != nil {
 			return out, x
+		}
+		if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
+			for _, r := range segment.Batch.Records {
+				if r.Role == "SUPPORTED_UNACQUIRED" {
+					if language != "" && language != r.LanguageID {
+						mixed = true
+					}
+					language = r.LanguageID
+				}
+			}
 		}
 		steps += segment.Steps
 		metadata += uint64(len(raw))
@@ -460,6 +474,36 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	out = InventoryEnumerationStatus{Counts: replay.Counts(), Closed: e.Closed, UnknownRemainder: !e.Closed || replay.Counts().Boundaries > 0, Reason: e.Reason, CapabilityGap: "ACQUISITION_UNAVAILABLE; metadata is not source identity; future acquisition requires paid revalidation", CommittedSegmentBytes: metadata}
 	if ec.Selection != nil {
 		out.CapabilityGap = "CLIENT_DECLARED_ELIGIBILITY_NOT_SERVER_CONFIRMED; " + out.CapabilityGap
+	}
+	if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
+		out.RouteDisposition = "NO_MATCH"
+		if !e.Closed || out.UnknownRemainder {
+			out.RouteDisposition = "INCOMPLETE_ENUMERATION"
+		} else if mixed {
+			out.RouteDisposition = "MULTIPLE_LANGUAGES"
+		} else if language != "" {
+			for i := range c.AcquisitionLimits.LanguageRoutes {
+				r := &c.AcquisitionLimits.LanguageRoutes[i]
+				for _, id := range r.Languages {
+					if id == language {
+						if out.provider != nil {
+							out.provider = nil
+							out.RouteDisposition = "AMBIGUOUS"
+							break
+						}
+						out.provider = &r.Provider
+						out.RouteDisposition = "MATCHED"
+					}
+				}
+				if out.RouteDisposition == "AMBIGUOUS" {
+					break
+				}
+			}
+		}
+	}
+	if out.provider != nil && len(out.provider.Environment) > 0 {
+		out.provider = nil
+		out.RouteDisposition = "ENVIRONMENT_REFERENCES_UNAVAILABLE"
 	}
 	out.DenominatorComplete = e.Closed && !out.UnknownRemainder
 	if h.Phase == "Enumerating" && h.Status == "CLAIMED" {

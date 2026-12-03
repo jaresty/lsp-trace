@@ -1,7 +1,7 @@
 import base64,hashlib,json,os,pathlib,subprocess,tempfile
 n=pathlib.Path(__file__).resolve().parent
 os.umask(0o077); p=pathlib.Path(tempfile.mkdtemp(prefix='public-',dir=n/'tmp')); ws=p/'folder'; ws.mkdir();pub=p/'publication';pub.mkdir();body='package fixture\nfunc A() { A() }\n';(ws/'a.go').write_text(body);(ws/'go.mod').write_text('module fixture\n\ngo 1.24\n');env={'HOME':str(n/'home'),'TMPDIR':str(n/'tmp'),'PATH':'/usr/bin:/bin'};trace=p/'argv.jsonl';print('RUN',p,flush=True)
-(ws/'.lsp-trace.toml').write_text('[profiles.gopls]\ncommand = "controlled-Describe-io.Pipe"\nlanguage_ids = ["go"]\n')
+cfg=n/'home'/'.config'/'lsp-trace'/'config.toml';cfg.parent.mkdir(parents=True);cfg.write_text('[profiles.gopls]\ncommand = "/usr/bin/true"\nlanguage_ids = ["go"]\n')
 def call(binary,argv,op):
  assert argv[0:2]==['lsp-trace','census'] and (op=='start' or argv[2:4]==['durable',op]);r=subprocess.run(argv,executable=n/binary,env=env,capture_output=True,timeout=30);(p/f'{call.i}.json').write_bytes(r.stdout);line={'index':call.i,'binary':binary,'argv':argv,'exit':r.returncode,'stderr':r.stderr.decode()};call.i+=1;print(json.dumps(line),flush=True);trace.open('a').write(json.dumps(line)+'\n');assert r.returncode==0 and r.stderr.count(b'ORDINARY_IO_PIPE')==int(op=='acquire');return json.loads(r.stdout)
 call.i=0
@@ -12,7 +12,7 @@ headpath=store/('inventory-run-'+run+'.json'); before_inspect=json.loads(headpat
 inspect=call('reader',end['Operations']['inspect-retained'],'inspect-retained')['Inspection']
 assert inspect['RunID']==run and inspect['Record']==end['Acquisition']['Prefix'] and inspect['Artifacts']
 refs={r['ID']:r['Bytes'] for family in inspect['Evidence']['Families'] for k in ('Original','Proof','Composite') if (r:=family.get(k)) and r['ID']}
-assert refs and set(refs)==set(inspect['Artifacts'])
+assert len(refs)==6 and set(refs)==set(inspect['Artifacts'])
 for name,encoded in inspect['Artifacts'].items():
  raw=base64.b64decode(encoded,validate=True); assert len(raw)==refs[name] and hashlib.sha256(raw).hexdigest()==name and (store/('inventory-retained-original-'+name+'.json')).read_bytes()==raw
 assert inspect['Head']!=end['Head'] and 'VERIFIED' in inspect['Qualification']
