@@ -20,7 +20,8 @@ import json,pathlib,sys
 run,here=map(pathlib.Path,sys.argv[1:]);root=pathlib.Path.cwd()
 overlay={str(root/'cmd/lsp-trace/census_owned_inventory.go'):str(run/'producer.go')}
 fixture=here/'controlled_ordinary_argv_fixture.go.txt'
-if fixture.exists():overlay[str(root/'sessionruntime/controlled_ordinary_argv_fixture.go')]=str(fixture)
+assert fixture.is_file() and not (root/'sessionruntime/controlled_ordinary_argv_fixture.go').exists()
+overlay[str(root/'sessionruntime/controlled_ordinary_argv_fixture.go')]=str(fixture)
 (run/'overlay.json').write_text(json.dumps({'Replace':overlay}))
 PY
 g build -overlay="$RUN/overlay.json" -tags=lsp_trace_controlled_describe_fixture -o "$RUN/producer" ./cmd/lsp-trace
