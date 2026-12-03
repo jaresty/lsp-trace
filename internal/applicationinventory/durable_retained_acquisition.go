@@ -35,9 +35,17 @@ func ordinaryInputPolicy() OrdinaryInputPolicy {
 	return OrdinaryInputPolicy{ReaderBytes: 3 << 20, Host: "CALLER_SUPPLIED", ResponseLimits: dw.SuppliedResponseLimits{MaxAdapterBytes: 4096, MaxSemanticBytes: 2048}, CallerBytes: 4 << 20, EvidenceBytes: 128 << 10}
 }
 
+// OrdinaryProviderRoute is frozen in the owned config referenced by the run head.
+// Environment entries are declarations, not resolved secret values.
+type OrdinaryProviderRoute struct {
+	Name, Executable  string
+	Args, Environment []string
+}
+
 type InventoryAcquisitionLimits struct {
-	OrdinaryInput          *OrdinaryInputPolicy `json:",omitempty"`
-	PrepareFirst           bool                 `json:",omitempty"`
+	Provider               *OrdinaryProviderRoute `json:",omitempty"`
+	OrdinaryInput          *OrdinaryInputPolicy   `json:",omitempty"`
+	PrepareFirst           bool                   `json:",omitempty"`
 	MaxQueriesPerOperation uint64
 	MaxOperations          uint64
 	Vector                 [14]uint64
