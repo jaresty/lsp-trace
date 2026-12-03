@@ -12,7 +12,25 @@ import unittest
 from describe_oracle import describe_input, verify_delivery
 
 
+def verify_mixed_wire(expected, transcripts):
+    # Expected roles originate in the trusted test configuration, not CLI outputs.
+    actual = {role: [row for row in rows if 'document' in row]
+              for role, rows in transcripts.items()}
+    if actual != expected:
+        raise AssertionError('mixed provider/document attribution mismatch')
+
+
 class SingleProfile(unittest.TestCase):
+    def test_mixed_wire_countermodels(self):
+        go = {'document':'file:///w/a.go', 'language':'go'}
+        ts = {'document':'file:///w/b.sample', 'language':'typescript'}
+        expected = {'go':[go], 'typescript':[ts]}
+        verify_mixed_wire(expected, {'go':[go], 'typescript':[ts]})
+        for bad in ({'go':[ts], 'typescript':[go]}, {'go':[], 'typescript':[]},
+                    {'go':[go,go], 'typescript':[ts]}):
+            with self.assertRaisesRegex(AssertionError, '^mixed provider/document attribution mismatch$'):
+                verify_mixed_wire(expected, bad)
+
     def test_named_effective_languages(self):
         root = pathlib.Path(os.environ['RUN']).resolve()
         cases = [('gopls', ids, [workspace], workspace == 'go')
@@ -46,6 +64,45 @@ class SingleProfile(unittest.TestCase):
                 self.assertEqual(marker.read_text().splitlines(), [json.dumps(args)])
                 self.assertIn({'document':source.as_uri(), 'language':'go'},
                               [json.loads(line) for line in wire.read_text().splitlines()])
+
+    def test_mixed_acquisition(self):
+        root = pathlib.Path(os.environ['RUN']).resolve()
+        case = root / 'mixed-positive'; case.mkdir()
+        ws = case / 'workspace'; ws.mkdir()
+        pub = case / 'publication'; pub.mkdir(mode=0o700)
+        home = case / 'home'; home.mkdir(mode=0o700)
+        cfg = home / '.config/lsp-trace/config.toml'; cfg.parent.mkdir(parents=True)
+        project = ws / '.lsp-trace.toml'
+        project.write_text('[file_associations]\n"*.sample" = "typescript"\n')
+        roles = [('go', 'a.go', 'func     A() { A(); }'),
+                 ('typescript', 'b.sample', 'function A() { A(); }')]
+        for role, filename, body in roles:
+            (ws / filename).write_text(body+'\n')
+            provider = case / (role+'.py')
+            shutil.copyfile(pathlib.Path(__file__).with_name('stdio_fixture.py'), provider)
+            args = [str(provider), 'fixture-only', str(case / (role+'.wire'))]
+            with cfg.open('a') as f:
+                f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
+        def invoke(argv):
+            p = subprocess.run(argv, executable=root/'reader', cwd=ws, timeout=45, capture_output=True,
+                               env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+            self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
+        state = invoke(['lsp-trace','census',str(ws),'--publication-root',str(pub),
+                        '--acquisition-batches','2','--acquisition-bytes','1073741824'])
+        run = state['RunID']; self.assertFalse(list(case.glob('*.launch')))
+        for ordinal, (role, filename, _) in enumerate(roles):
+            self.assertIn('acquire', state['Operations'], state.get('Capability'))
+            state = invoke(state['Operations']['acquire'])
+            self.assertEqual(state['RunID'], run)
+            self.assertEqual(state['Admissions'], ordinal+1)
+            rows = [json.loads(line) for line in (case/(role+'.wire')).read_text().splitlines()]
+            self.assertEqual([r for r in rows if 'document' in r],
+                             [{'document':(ws/filename).as_uri(), 'language':role}])
+        verify_mixed_wire({role:[{'document':(ws/filename).as_uri(), 'language':role}]
+                           for role, filename, _ in roles},
+                          {role:[json.loads(s) for s in (case/(role+'.wire')).read_text().splitlines()]
+                           for role, _, _ in roles})
+        self.assertNotIn('acquire', state['Operations'])
 
     def test_default_go_start_only(self):
         root = pathlib.Path(os.environ['RUN']).resolve()
