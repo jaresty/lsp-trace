@@ -3,6 +3,7 @@
 package sourcecontinuation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,22 +30,61 @@ type retainedInventoryEvidence struct {
 	OriginalReferences               *inv.InventoryReferenceWitnessV1 `json:",omitempty"`
 }
 
+// ordinaryIndexedEvidence is the retained storage representation, not the
+// historical Describe reader's request representation.
+type ordinaryIndexedEvidence struct {
+	retainedInventoryEvidence
+	Request struct {
+		RecordID string
+		Envelope struct{ AdmissionID string }
+		Original describerequest.Record
+	}
+}
+
+// OrdinaryDescribeInput reconstructs the historical input layout without
+// relabelling storage-only preparation as a worker-issued evidence record.
+func OrdinaryDescribeInput(raw []byte, run, lead, unit, request string) ([]byte, error) {
+	var stored ordinaryIndexedEvidence
+	if len(raw) == 0 || len(raw) > 128<<10 || json.Unmarshal(raw, &stored) != nil {
+		return nil, ErrDurableDescribeV1
+	}
+	canonical, err := json.Marshal(stored)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return nil, ErrDurableDescribeV1
+	}
+	p := stored.retainedInventoryEvidence
+	p.Request = stored.Request.Original
+	if p.Schema != "lsp-trace.inventory-prepared-evidence.v1" || !durableID(run) || p.RunID != run || p.LeadID != lead || p.Unit.ID != unit || stored.Request.Envelope.AdmissionID != unit || stored.Request.RecordID != request || p.Request.RecordID != request || p.Request.Envelope.AdmissionID != unit || describerequest.ValidateRecord(p.Request) != nil || p.Host.RequestRecordID != request || p.Host.Pins.PromptSHA256 != "sha256:"+p.Request.Envelope.InputSHA256 || p.Accounting.Event != "OBSERVE" || p.Accounting.Disposition != "OBSERVED" || p.Accounting.Windows != 3 || p.OriginalReferences != nil {
+		return nil, ErrDurableDescribeV1
+	}
+	return json.Marshal(p)
+}
+
 // RetainInventoryEvidence consumes the original owner's one-shot durable handoff.
 // It does not start a semantic window. All originals are retained while the
 // original bounded native owner is still present; later tasks have no native state.
 func RetainInventoryEvidence(ctx context.Context, root *publication.Root, run, lead string, r PrivateSelectedResultV2, b CallerDescribeBindingV3) (publication.StoredObject, uint64, error) {
-	return retainInventoryEvidence(ctx, root, run, lead, r, b, false)
+	return retainInventoryEvidence(ctx, root, run, lead, r, b, false, 0)
+}
+
+// RetainOrdinaryInput stores acquired source, not an executable Describe attempt.
+func RetainOrdinaryInput(ctx context.Context, root *publication.Root, run, lead string, r PrivateSelectedResultV2, b CallerDescribeBindingV3, maxBytes uint64) (publication.StoredObject, uint64, error) {
+	if maxBytes == 0 || maxBytes > 8<<20 {
+		return publication.StoredObject{}, 0, ErrDurableDescribeV1
+	}
+	return retainInventoryEvidence(ctx, root, run, lead, r, b, false, maxBytes)
 }
 
 // V9 only: same one-shot original, not a second retention or refreshed admission.
 func RetainInventoryReferenceEvidenceV1(ctx context.Context, root *publication.Root, run, lead string, r PrivateSelectedResultV2, b CallerDescribeBindingV3) (publication.StoredObject, uint64, error) {
-	return retainInventoryEvidence(ctx, root, run, lead, r, b, true)
+	return retainInventoryEvidence(ctx, root, run, lead, r, b, true, 0)
 }
-func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, lead string, r PrivateSelectedResultV2, b CallerDescribeBindingV3, references bool) (publication.StoredObject, uint64, error) {
+func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, lead string, r PrivateSelectedResultV2, b CallerDescribeBindingV3, references bool, storageLimit uint64) (publication.StoredObject, uint64, error) {
+	storageOnly := storageLimit != 0
 	if !durableID(run) || !smallSelectedV3(lead) || r.state == nil || !r.state.durableIssued.CompareAndSwap(false, true) {
 		return publication.StoredObject{}, 0, ErrDurableDescribeV1
 	}
-	a, e := PrepareSelectedDescribeV3(ctx, r, b)
+	a, e := prepareSelectedBinding(ctx, r, b, storageOnly)
 	if e != nil {
 		return publication.StoredObject{}, 0, e
 	}
@@ -58,6 +98,9 @@ func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, l
 		return publication.StoredObject{}, 0, ErrDurableDescribeV1
 	}
 	p := retainedInventoryEvidence{"lsp-trace.inventory-evidence.v1", run, lead, v.selected, r.state.accounting, v.unit, v.request, v.handoff, v.checkpoint, b.Interpreter, v.host, b.Limits, nil}
+	if storageOnly {
+		p.Schema = "lsp-trace.inventory-prepared-evidence.v1"
+	}
 	if references {
 		w, err := r.state.original.InventoryReferencesV1(ctx, b.Budget, run, lead, v.unit, v.request.RecordID, v.selected.Intent.InputID)
 		if err != nil {
@@ -68,7 +111,21 @@ func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, l
 		wr, _ := json.Marshal(w)
 		payload += uint64(len(wr)) + 1024 // later actual admission-chain provenance
 	}
-	raw, e := json.Marshal(p)
+	// A prepared-input request has an index for inventory consumers and the
+	// unmodified protocol record for later interpretation. Do not rename keys
+	// inside the protocol record, which participates in its intrinsic identity.
+	var stored any = p
+	if storageOnly {
+		indexed := ordinaryIndexedEvidence{retainedInventoryEvidence: p}
+		indexed.Request.RecordID = p.Request.RecordID
+		indexed.Request.Envelope.AdmissionID = p.Request.Envelope.AdmissionID
+		indexed.Request.Original = p.Request
+		stored = indexed
+	}
+	raw, e := json.Marshal(stored)
+	if storageOnly && uint64(len(raw)) > storageLimit {
+		return publication.StoredObject{}, 0, ErrDurableDescribeV1
+	}
 	if references && (len(raw) > 32<<10 || payload > 64<<10) {
 		return publication.StoredObject{}, 0, ErrDurableDescribeV1
 	}
@@ -81,7 +138,7 @@ func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, l
 	}
 	encoded, e := publication.ReadObject(root, "inventory-evidence-", ref)
 	var restored retainedInventoryEvidence
-	if e != nil || durableStrict(encoded, &restored) != nil || !reflect.DeepEqual(p, restored) {
+	if e != nil || (storageOnly && !bytes.Equal(raw, encoded)) || (!storageOnly && (durableStrict(encoded, &restored) != nil || !reflect.DeepEqual(p, restored))) {
 		return publication.StoredObject{}, 0, ErrDurableDescribeV1
 	}
 	return ref, payload, nil

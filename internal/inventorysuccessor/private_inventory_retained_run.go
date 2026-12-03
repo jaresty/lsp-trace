@@ -38,6 +38,7 @@ type InventoryRetainedBatchEvidenceV1 struct {
 }
 type InventoryRetainedResultV1 struct{ state *inventoryRetainedResultV1 }
 type inventoryRetainedResultV1 struct {
+	selection     *retainedPreparationInput
 	used          atomic.Bool
 	terminalTaken atomic.Bool
 	totalMembers  int
@@ -264,11 +265,30 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 	if e != nil || !bytes.Equal(current, s.permit.claimed) {
 		return bad(e)
 	}
+	var pick *retainedPreparationInput
+	prepare := s.permit.prepareFirst && s.permit.schema == InventoryRetainedHeadVersionV1 && s.permit.retainedMembers == 1
+	var ambiguous bool
+	// On the opt-in path convert C before retiring D/R. Keep at most one
+	// converted candidate, and never reorder the durable evidence sequence.
+	var order []int
+	if prepare {
+		order = make([]int, 0, len(families))
+		for _, native := range []bool{true, false} {
+			for i, f := range families {
+				if (f.Family == "INCOMING" || f.Family == "OUTGOING") == native {
+					order = append(order, i)
+				}
+			}
+		}
+	}
 	published := map[int]publication.StoredObject{}
 	nativePublished := map[int]PrivateRetainedNativeSummaryV1{}
 	generation := methods.GroupingSession().Generation
 	unknown := false
 	for i := range families {
+		if prepare {
+			i = order[i]
+		}
 		f := &families[i]
 		f.Ordinal = progress.Next.Ordinal + uint64(i)
 		if f.Ordinal < progress.Next.Ordinal {
@@ -356,6 +376,23 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 						families[j].Composite = f.Composite
 					}
 				}
+				if prepare && !ambiguous && !summary.ConversionUnavailable && (!summary.IncomingEmpty || !summary.OutgoingEmpty) {
+					for j := 0; j < methods.GroupingQueryCount(); j++ {
+						q, ok := methods.GroupingQuery(j)
+						if !ok {
+							return bad(nil)
+						}
+						if q.ObservedEmpty || q.URI != f.URI || q.Line != f.Position.Line || q.Character != f.Position.Character || q.Method != "textDocument/references" && q.Method != "textDocument/definition" {
+							continue
+						}
+						if pick != nil {
+							pick = nil
+							ambiguous = true
+							break
+						}
+						pick = &retainedPreparationInput{methodIndex: j, native: converted}
+					}
+				}
 				nativePublished[index] = summary
 			}
 			f.Original = summary.Original
@@ -395,7 +432,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		if _, duplicate := published[index]; duplicate {
 			return bad(nil)
 		}
-		e = methods.ConsumeRetainedMethodV1(ctx, index, func(raw []byte, p sessionruntime.OwnedMethodPair) error {
+		retain := func(raw []byte, p sessionruntime.OwnedMethodPair) error {
 			if p.Method != method || p.Source == nil || p.Source.URI != f.URI || p.Generation != generation {
 				return ErrPrivateDiscoveryOperationV2
 			}
@@ -416,7 +453,13 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 				return ErrPrivateDiscoveryOperationV2
 			}
 			return nil
-		})
+		}
+		if pick != nil && pick.methodIndex == index {
+			pick.method, e = methods.TransferRetainedGrouping(ctx, index, retain)
+			pick.ordinal = f.Ordinal
+		} else {
+			e = methods.ConsumeRetainedMethodV1(ctx, index, retain)
+		}
 		if e != nil {
 			return bad(e)
 		}
@@ -425,5 +468,5 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(nil)
 	}
 	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: retainedBatchSchemaForPolicyV2(s.permit.originalRetention), RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
-	return InventoryRetainedResultV1{&inventoryRetainedResultV1{root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
+	return InventoryRetainedResultV1{&inventoryRetainedResultV1{selection: pick, root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
 }

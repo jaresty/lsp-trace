@@ -5,6 +5,7 @@ package applicationinventory
 import (
 	"context"
 	"fmt"
+	dw "lsp-trace/internal/describeworker"
 	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
@@ -23,7 +24,20 @@ const retainedAcquisitionConfigVersion = "lsp-trace.inventory-retained-config.v1
 // InventoryAcquisitionLimits is explicit finite caller capacity, not authority.
 // There is no default larger grant and no total query-count profile (3 or 17).
 // Vector coordinates retain the native owner's existing 14-currency ordering.
+type OrdinaryInputPolicy struct {
+	ReaderBytes                uint64 `json:",omitempty"`
+	Host                       string
+	ResponseLimits             dw.SuppliedResponseLimits
+	CallerBytes, EvidenceBytes uint64
+}
+
+func ordinaryInputPolicy() OrdinaryInputPolicy {
+	return OrdinaryInputPolicy{ReaderBytes: 3 << 20, Host: "CALLER_SUPPLIED", ResponseLimits: dw.SuppliedResponseLimits{MaxAdapterBytes: 4096, MaxSemanticBytes: 2048}, CallerBytes: 4 << 20, EvidenceBytes: 128 << 10}
+}
+
 type InventoryAcquisitionLimits struct {
+	OrdinaryInput          *OrdinaryInputPolicy `json:",omitempty"`
+	PrepareFirst           bool                 `json:",omitempty"`
 	MaxQueriesPerOperation uint64
 	MaxOperations          uint64
 	Vector                 [14]uint64
@@ -44,6 +58,10 @@ func RetainedAcquisitionConfig(c scopejob.Config, logicalBytes uint64, limits In
 	}
 	base.Schema = retainedAcquisitionConfigVersion
 	base.BudgetBytes = logicalBytes
+	if limits.PrepareFirst && limits.OrdinaryInput == nil {
+		p := ordinaryInputPolicy()
+		limits.OrdinaryInput = &p
+	}
 	base.AcquisitionLimits = &limits
 	if !retainedAcquisitionConfigValid(base) {
 		return OwnedInventoryConfig{}, ErrDurableInventory
@@ -57,12 +75,20 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
 		return false
 	}
+	legacy := ordinaryInputPolicy()
+	legacy.ReaderBytes = 0
+	if p := c.AcquisitionLimits.OrdinaryInput; p != nil && (!c.AcquisitionLimits.PrepareFirst || (*p != ordinaryInputPolicy() && *p != legacy)) {
+		return false
+	}
 	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil
 	c.BudgetBytes = c.Enumeration.Budget.LogicalBytes
 	return ownedConfigValid(c)
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if h.RetainedInput != nil {
+		return retainedPreparerHeadValid(h)
+	}
 	if h.Schema != retainedAcquisitionHeadVersion {
 		return false
 	}

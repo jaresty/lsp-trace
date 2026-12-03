@@ -11,6 +11,7 @@ import (
 )
 
 type privateRetainedMixedInputV1 struct {
+	transfer    sessionruntime.RetainedGroupingTransfer
 	acquisition *privateDiscoveryOperationV2
 	owned       sessionruntime.PrivateDiscoveryOwnedMethods
 	index       int

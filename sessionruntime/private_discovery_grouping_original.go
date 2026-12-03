@@ -67,6 +67,12 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingOwned(ctx context.
 // failure. The returned evidence holds original pairs, never callback snapshots.
 // C continues through its separately owned directional transfer.
 func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingMethodsOwned(ctx context.Context, indices []int, occurrence, revision, privacy string, consume func(PrivateGroupingOwnedView) error) (PrivateGroupingSourceEvidence, error) {
+	return o.consumeGroupingMethods(ctx, indices, occurrence, revision, privacy, consume, nil)
+}
+
+// A retained transfer can redeem only its own already-retired slot. A nil
+// transfer retains the historical claim-and-retire semantics.
+func (o PrivateDiscoveryOwnedMethods) consumeGroupingMethods(ctx context.Context, indices []int, occurrence, revision, privacy string, consume func(PrivateGroupingOwnedView) error, transfer *retainedGroupingTransfer) (PrivateGroupingSourceEvidence, error) {
 	fail := func(stage string) (PrivateGroupingSourceEvidence, error) {
 		return PrivateGroupingSourceEvidence{}, fmt.Errorf("%w: retained %s", ErrPrivateGroupingOwned, stage)
 	}
@@ -94,7 +100,7 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeDiscoveryGroupingMethodsOwned(ctx c
 	s := o.state
 	s.nativeMu.Lock()
 	for _, i := range indices {
-		if s.groupingTaken[i] {
+		if transfer != nil && (len(indices) != 1 || transfer.methods.state != s || transfer.index != i || !s.groupingTaken[i]) || transfer == nil && s.groupingTaken[i] {
 			s.nativeMu.Unlock()
 			return fail("spent")
 		}

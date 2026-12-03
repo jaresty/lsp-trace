@@ -205,6 +205,9 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if h.RetainedInput != nil && h.Schema != retainedAcquisitionHeadVersion {
+		return false
+	}
 	if ownedPhase(h) {
 		return ownedHeadValid(h)
 	}

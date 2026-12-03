@@ -51,6 +51,7 @@ const (
 	censusAcquireExecuteRetained
 	censusAcquireStatusAfterRetained
 	censusAcquireCompleteRetained
+	censusAcquirePrepareRetained
 )
 
 type censusRetainedAcquireError struct {
@@ -83,6 +84,8 @@ func (e *censusRetainedAcquireError) Error() string {
 		return "retained acquire status-after-retained"
 	case censusAcquireCompleteRetained:
 		return "retained acquire complete-retained"
+	case censusAcquirePrepareRetained:
+		return "retained acquisition completed; preparation did not complete"
 	default:
 		return "retained acquire unknown-stage"
 	}
@@ -91,6 +94,7 @@ func (e *censusRetainedAcquireError) Error() string {
 func (e *censusRetainedAcquireError) Unwrap() error { return e.cause }
 
 type censusOwnerView struct {
+	RetainedInput                                                *is.RetainedPreparerClaim `json:",omitempty"`
 	StoragePolicy                                                string
 	Storage                                                      *publication.StorageStatus `json:",omitempty"`
 	Schema, Store, RunID, Head, TaskID, Phase, Status, JobExpiry string
@@ -114,6 +118,7 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	v := censusOwnerView{Schema: "lsp-trace.census-owner.v1", Store: s.Directory, RunID: st.RunID, Head: st.Head, TaskID: st.TaskID, Phase: st.Phase, Status: st.Status, JobExpiry: st.JobExpiry, Used: st.Used, Limit: st.Limit, Packets: st.Packets, Admissions: st.Admissions, Enumeration: st.Enumeration, Capability: "UNSUPPORTED_SCOPE_OR_PROFILE", Qualification: censusOwnerQualification, Operations: map[string][]string{"status": censusOwnerArgv(s.Directory, "status", run)}}
 	v.NextOperationBudget = st.NextOperationBudget
 	v.Acquisition = st.Acquisition
+	v.RetainedInput = st.RetainedInput
 	v.InspectionBudget = st.InspectionBudget
 	v.StoragePolicy = "HISTORICAL_NO_STORAGE_QUOTA"
 	v.Storage, e = publication.ReadStorageStatus(ctx, s.Root)
@@ -129,6 +134,17 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 			v.Operations["inspect-retained"] = censusOwnerArgv(s.Directory, "inspect-retained", run, st.Head)
 		}
 		v.Qualification = "Retained acquisition only; no aggregate graph, semantic admission, review, publication, or native qualification. Unattempted families are not observed-empty. Reopened claims are uncertain-spent and cannot be replayed. Status and batch previews do not verify retained history; acquire must first pay and pass the independent prefix check."
+		if st.Status == "INPUT_ADMITTED" && st.TaskID != "" {
+			v.Capability = "PREPARED_DESCRIBE_INPUT_AVAILABLE"
+			v.Qualification = "One same-run ordinary prepared input; read only. No worker lease, Seal, review or publication."
+			v.Operations["task"] = censusOwnerArgv(s.Directory, "task", run, st.TaskID)
+			return v, nil
+		}
+		if st.Status == "INPUT_RETAINED" && st.RetainedInput != nil {
+			v.Capability = "HISTORICAL_GROUPING_EVALUATED"
+			v.Qualification = "One same-run historical grouping evaluation is retained. No source admission or Describe task has been issued."
+			return v, nil
+		}
 		if st.Status == "PARTIAL_UNCERTAIN" {
 			v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
 			return v, nil
@@ -241,6 +257,19 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		if runtime.GOOS == "linux" {
 			config, e = ai.RetainedLinuxAcquisitionConfig(enumeration, logical, limits, censusOrdinaryLinuxPolicyV1())
 		} else {
+			// Capacity only: charge this optional stage only after the actual single
+			// member and its sole nonempty D/R+C pair are known. Default native
+			// bounds and existing stored configs remain unchanged.
+			if o.AcquisitionBatches == 1 {
+				limits.PrepareFirst = true
+				_, v := is.RetainedPreparerQuote()
+				for i, n := range v {
+					if n > ^uint64(0)-limits.Vector[i] {
+						return fail(ai.ErrDurableInventory)
+					}
+					limits.Vector[i] += n
+				}
+			}
 			config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		}
 		if e != nil {
@@ -426,7 +455,11 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 		if err != nil {
 			return censusRetainedAcquireFailure(censusAcquireStatusAfterRetained, err)
 		}
-		_, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
+		st, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
+		if err == nil && result.HasRetainedPreparerInput() {
+			_, err = s.StageRetainedPreparerInput(ctx, run, st.Head, result)
+			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
+		}
 		return censusRetainedAcquireFailure(censusAcquireCompleteRetained, err)
 	}
 	var queryURI string

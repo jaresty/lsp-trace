@@ -1,0 +1,35 @@
+--- a/cmd/lsp-trace/census_owned_inventory.go
++++ b/cmd/lsp-trace/census_owned_inventory.go
+@@ -22,7 +22,6 @@
+ 	"lsp-trace/internal/v5sourcesnapshotv3"
+ 	"lsp-trace/sessionruntime"
+ 	"os"
+-	"os/exec"
+ 	"os/signal"
+ 	"path/filepath"
+ 	"runtime"
+@@ -545,7 +544,9 @@
+ 	if preparation != nil {
+ 		command, e = ordinaryLookPathV1(command, snapshot)
+ 	} else {
+-		command, e = exec.LookPath(command)
++		if command != "controlled-Describe-io.Pipe" {
++			return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
++		} // fixed fixture only, no executable lookup
+ 	}
+ 	if e != nil {
+ 		return sessionruntime.PrivateDiscoveryConstruction{}, e
+@@ -574,6 +575,13 @@
+ 		env = append(env, profile.Environment...)
+ 	} else {
+ 		env = append(os.Environ(), profile.Environment...)
++	}
++	if runtime.GOOS != "darwin" || !batch.Retained || len(batch.Members) != 1 {
++		return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
+ 	}
++	command = "controlled-Describe-io.Pipe"
++	profile.Args = nil
++	env = nil
++	starter = sessionruntime.OrdinaryQualificationStarter(batch.Workspace, batch.Members[0].URI)
+ 	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: "go", Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: env}, Deadline: deadline}, NewStarter: starter}, nil
+ }

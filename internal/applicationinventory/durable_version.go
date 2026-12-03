@@ -47,6 +47,9 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	if json.Unmarshal(fields["Schema"], &version) != nil {
 		return ErrDurableInventory
 	}
+	if _, present := fields["RetainedInput"]; present && version != retainedAcquisitionHeadVersion {
+		return ErrDurableInventory
+	}
 	if _, present := fields["Linux"]; present && version != is.InventoryLinuxHeadVersionV1 {
 		return ErrDurableInventory
 	}

@@ -51,6 +51,7 @@ type OwnedInventoryConfig struct {
 }
 
 type InventoryJobStatus struct {
+	RetainedInput                                 *is.RetainedPreparerClaim `json:",omitempty"`
 	Linux                                         *is.InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Head, Phase, Status, JobExpiry string
 	Used, Limit, Packets                          uint64
@@ -304,6 +305,13 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 	if ownedPhase(h) {
 		task = ""
 	}
+	if h.OrdinaryReader != nil {
+		t, err := s.ordinaryTask(ctx, h, "")
+		if err != nil {
+			return InventoryJobStatus{}, err
+		}
+		task = t.TaskID
+	}
 	count := h.Sequence
 	if !ownedPhase(h) {
 		count = len(h.Completion.Inputs)
@@ -378,6 +386,7 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 		result.AcquisitionVerification = "NO_RETAINED_PREFIX"
 		if h.Acquisition != nil && h.Acquisition.Retained > 0 {
 			result.AcquisitionVerification = "UNVERIFIED_REQUIRES_FUNDED_PREFIX_CHECK"
+			result.RetainedInput = h.RetainedInput
 		}
 		if h.Status == "PARTIAL" && h.Acquisition != nil && h.Acquisition.Retained > 0 && h.Acquisition.Slot == nil && h.Acquisition.Inspection == nil {
 			c, e := s.ownedConfig(h)
@@ -442,7 +451,7 @@ func (s DurableStore) ReserveAdmission(ctx context.Context, run, expectedHead st
 			return AdmissionReservation{}, ErrDurableInventory
 		}
 	}
-	if h.Sequence >= c.MaxAdmissions || c.AdmissionBytes+ownedSealCost > h.Limit-h.Used || h.Packets >= 60 {
+	if h.Sequence >= c.MaxAdmissions || h.Used > h.Limit || ownedSealCost > h.Limit-h.Used || c.AdmissionBytes > h.Limit-h.Used-ownedSealCost || h.Packets >= 60 {
 		return AdmissionReservation{}, ErrDurableInventory
 	}
 	raw, e := json.Marshal(binding)
@@ -457,16 +466,35 @@ func (s DurableStore) ReserveAdmission(ctx context.Context, run, expectedHead st
 	h.Phase = "Collecting"
 	h.Status = "CLAIMED"
 	h.Deadline = time.Now().Add(c.OperationWindow).UnixNano()
-	h.Used += c.AdmissionBytes
-	h.Work = h.Used * 32
-	h.Packets++
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
-	defer cancel()
-	claimed, e := s.change(ctx, old, h)
+	h, claimed, e := s.reserveCallerAdmissionClaim(ctx, run, old, h.Phase, h.TaskID, h.Prompt, h.Deadline, c.AdmissionBytes)
 	if e != nil {
 		return AdmissionReservation{}, e
 	}
 	return AdmissionReservation{&ownedAdmissionOperation{store: s, head: h, predecessor: claimed, config: c, binding: binding}}, nil
+}
+
+// reserveCallerAdmissionClaim purchases caller-side effects, not an admission.
+// The predecessor supplies the run, prior charge and manifest coordinates. The
+// caller may bind a lease but cannot advance that manifest as part of a debit.
+func (s DurableStore) reserveCallerAdmissionClaim(ctx context.Context, run string, old []byte, phase, task, prompt string, deadline int64, cost uint64) (durableInventoryHead, []byte, error) {
+	var claim durableInventoryHead
+	if ctx == nil || ctx.Err() != nil || decodeInventoryHead(old, &claim) != nil || claim.RunID != run || !validDurableID(task) || deadline <= time.Now().UnixNano() {
+		return durableInventoryHead{}, nil, ErrDurableInventory
+	}
+	if claim.Used > claim.Limit || cost == 0 || cost > claim.Limit-claim.Used || claim.Work > claim.workLimit() || cost > (claim.workLimit()-claim.Work)/32 || claim.Packets >= 64 {
+		return durableInventoryHead{}, nil, ErrDurableInventory
+	}
+	claim.Status, claim.Phase, claim.TaskID, claim.Prompt, claim.Deadline = "CLAIMED", phase, task, prompt, deadline
+	claim.Used += cost
+	claim.Work += cost * 32
+	claim.Packets++
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, claim.Deadline))
+	defer cancel()
+	raw, err := s.change(ctx, old, claim)
+	if err != nil {
+		return durableInventoryHead{}, nil, err
+	}
+	return claim, raw, nil
 }
 
 // Admit consumes the existing opaque original exactly once through retention.

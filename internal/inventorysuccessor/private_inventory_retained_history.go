@@ -710,7 +710,13 @@ func (r InventoryRetainedResultV1) ValidateTerminal(ctx context.Context, root *p
 	if ctx == nil || ctx.Err() != nil || root != s.root || !time.Now().Before(s.deadline) || !bytes.Equal(record.Evidence.ReservationClaim, s.claimed) || !reflect.DeepEqual(record.Evidence, s.evidence) {
 		return ErrPrivateDiscoveryOperationV2
 	}
-	return InventoryRetainedTerminalShapeV1(record, ref, after, s.totalMembers)
+	if err := InventoryRetainedTerminalShapeV1(record, ref, after, s.totalMembers); err != nil {
+		return err
+	}
+	if s.selection != nil {
+		s.selection.terminal.Store(hashLabelV2(string(after)))
+	}
+	return nil
 }
 
 // InventoryRetainedTerminalShapeV1 is pure and effect-free. It establishes no

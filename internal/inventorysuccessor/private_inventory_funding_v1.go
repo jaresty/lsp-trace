@@ -113,6 +113,9 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 	if len(raw) == 0 || len(raw) > 16384 || retainedDecodeContextV1(ctx, raw, &env, true) != nil || ctx.Err() != nil || cat.NativeDigestV3(env.Content) != env.Digest || retainedDecodeContextV1(ctx, env.Content, &fields, true) != nil || retainedDecodeContextV1(ctx, env.Content, &h, false) != nil || (h.Schema != InventoryNativeHeadVersionV1 && h.Schema != InventorySelectedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && h.Schema != InventoryRetainedHeadVersionV1 && h.Schema != InventoryLinuxHeadVersionV1) {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
+	if _, present := fields["RetainedInput"]; present && (h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "RetainedPreparation") {
+		return h, nil, ErrPrivateDiscoveryOperationV2
+	}
 	if _, present := fields["Closure"]; present {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	} // semantic closure is never acquisition authority
@@ -129,6 +132,7 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 // Only a fresh successful parent CAS can supply its consumed publication proof.
 type InventoryNativePermitV1 struct{ state *inventoryNativePermitV1 }
 type inventoryNativePermitV1 struct {
+	prepareFirst      bool   // opt-in from the immutable configuration of a NEW ordinary run
 	originalRetention string // copied only from the independently verified immutable config
 	linuxHistory      *InventoryLinuxPreparationHistoryV1
 	used              atomic.Bool

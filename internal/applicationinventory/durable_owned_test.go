@@ -133,6 +133,22 @@ func TestOwnedInventoryConcurrentExactPredecessor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Identical budgets, index and phase on another run do not authorize its
+	// debit. Reject the foreign run before either run's manifest can change.
+	other, e := s.Create(ctx, ownedTestConfig())
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, pred, e := s.head(j.RunID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.reserveCallerAdmissionClaim(ctx, other.RunID, pred, "Collecting", j.RunID, "", time.Now().Add(time.Second).UnixNano(), ownedTestConfig().AdmissionBytes); e == nil {
+		t.Fatal("foreign predecessor funded caller effects")
+	}
+	if got, err := s.JobStatus(ctx, other.RunID); err != nil || got != other {
+		t.Fatal("foreign run changed", got, err)
+	}
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for i := 0; i < 2; i++ {

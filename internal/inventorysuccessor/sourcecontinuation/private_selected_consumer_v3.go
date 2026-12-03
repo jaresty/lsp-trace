@@ -98,6 +98,10 @@ func (r PrivateSelectedResultV2) CallerRetentionUpperV3(ctx context.Context, b *
 }
 
 func PrepareSelectedDescribeV3(ctx context.Context, r PrivateSelectedResultV2, b CallerDescribeBindingV3) (SelectedDescribeV3, error) {
+	return prepareSelectedBinding(ctx, r, b, false)
+}
+
+func prepareSelectedBinding(ctx context.Context, r PrivateSelectedResultV2, b CallerDescribeBindingV3, storageOnly bool) (SelectedDescribeV3, error) {
 	bad := func() (SelectedDescribeV3, error) { return SelectedDescribeV3{}, ErrSelectedConsumerV3 }
 	if !liveSelectedV3(ctx, b.Deadline) || time.Until(b.Deadline) > 30*time.Second || !smallSelectedV3(b.AttemptID) || !smallSelectedV3(b.Interpreter) || !b.Limits.Valid() || b.Budget.Reserve(ctx, selectedMetadataUpperV3(r)) != nil || r.state == nil {
 		return bad()
@@ -170,7 +174,13 @@ func PrepareSelectedDescribeV3(ctx context.Context, r PrivateSelectedResultV2, b
 	if b.Pins.PromptSHA256 != host.Pins.PromptSHA256 {
 		return bad()
 	}
-	for _, pin := range []string{host.Pins.WorkerSHA256, host.Pins.ModelSHA256, host.Pins.GrammarSHA256, host.Pins.PromptSHA256, host.Custody.GraphDigest} {
+	pins := []string{host.Pins.PromptSHA256, host.Custody.GraphDigest}
+	if !storageOnly {
+		pins = append(pins, host.Pins.WorkerSHA256, host.Pins.ModelSHA256, host.Pins.GrammarSHA256)
+	} else if host.Pins.WorkerSHA256 != "" || host.Pins.ModelSHA256 != "" || host.Pins.GrammarSHA256 != "" {
+		return bad()
+	}
+	for _, pin := range pins {
 		if len(pin) != 71 || pin[:7] != "sha256:" {
 			return bad()
 		}

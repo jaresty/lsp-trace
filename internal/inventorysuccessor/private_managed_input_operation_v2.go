@@ -587,6 +587,10 @@ func issuePrivateManagedGroupingOwnedV1(ctx context.Context, m *sessionruntime.M
 	if detached != nil {
 		consume = func(f func(sessionruntime.PrivateGroupingOwnedView) error) error {
 			var err error
+			if detached.transfer != (sessionruntime.RetainedGroupingTransfer{}) {
+				detachedEvidence, err = detached.transfer.Consume(ctx, q.OccurrenceID, q.Revision, q.Privacy, f)
+				return err
+			}
 			detachedEvidence, err = detached.owned.ConsumeDiscoveryGroupingMethodsOwned(ctx, detached.indices(), q.OccurrenceID, q.Revision, q.Privacy, f)
 			return err
 		}

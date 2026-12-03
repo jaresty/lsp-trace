@@ -41,6 +41,8 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	OrdinaryReader                                       *ordinaryReader                `json:",omitempty"`
+	RetainedInput                                        *is.RetainedPreparerClaim      `json:",omitempty"`
 	Linux                                                *is.InventoryLinuxStateV1      `json:",omitempty"`
 	SemanticPolicy                                       *cat.InventorySemanticPolicyV1 `json:",omitempty"`
 	TaskIssuedNS                                         int64                          `json:",omitempty"`
@@ -541,6 +543,9 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 	if e != nil {
 		return DurableTask{}, e
 	}
+	if h.OrdinaryReader != nil {
+		return s.ordinaryTask(ctx, h, task)
+	}
 	if ctx == nil || ctx.Err() != nil || ownedPhase(h) || task != "" && task != h.TaskID {
 		return DurableTask{}, ErrDurableInventory
 	}
@@ -606,6 +611,9 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 	h, old, e := s.head(run)
 	if e != nil {
 		return sc.DurableDescribePageV1{}, e
+	}
+	if h.OrdinaryReader != nil {
+		return s.readOrdinaryPage(ctx, h, old, task, artifact, offset, limit)
 	}
 	if ownedPhase(h) || task != h.TaskID || artifact != "input" || offset < 0 || offset >= h.Input.Bytes || limit < 1 || limit > 32<<10 {
 		return sc.DurableDescribePageV1{}, ErrDurableInventory
