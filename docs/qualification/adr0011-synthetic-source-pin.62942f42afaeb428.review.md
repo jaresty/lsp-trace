@@ -1,0 +1,9 @@
+# Ordinary retained grouping — synthetic source-pin candidate
+
+Subject: local `3bc47ab1c91f8df42e78f9ad4936e4f18107dcc5`. Independent review pending; authority 0, accepted=false, UNQUALIFIED. This is neither a production pin nor a whole-program or provider qualification.
+
+Reconstruction of `.c93cef5d0fb87432` from `356f759c7452189e8f9b1e77cc47130a635fd9c3` reproduced its exact 255-member manifest bytes. Historical manifest and review documents remain unchanged. The unmodified selector at the subject finds 200 sorted direct-directory Go files, followed by the same ordered 50 additional Go files and six schemas: 256 files, 2,442,727 bytes. Manifest SHA-256 `62942f42afaeb42834d8e2d60ef603d6d10c10583fb5d3061c3945f33df8485b`; aggregate `sha256:bee4b814ee8bd2137d9bc9779dc74298f6ef68122860555dd332630a04b4520b`.
+
+Two selected entries differ. `sessionruntime/private_discovery_grouping_original.go` grows from 8,465 to 9,094 bytes. A nil transfer preserves the existing claim-and-retire check; a transfer can redeem exactly one already-retired slot on its original methods state and index. This is a behavioral extension, not equivalence. New `sessionruntime/private_retained_grouping_transfer.go` (1,503 bytes) issues a transfer only after successful retention of a nonempty definition/reference result; copies share a one-shot redemption flag consumed before grouping. Tests cover original and aliased redemption and fail-spent behavior. All other common entries match by path, length and SHA-256. The controlled argv fixture is an external Go overlay input in `qualification/ordinary-public-reader/`, never a selected production source; no selector exclusion or ceiling change was made.
+
+The admission, inspection and Describe CLI changes are outside this finite population. Their controlled public-argv regression is a separate check, not evidence that the synthetic pin covers their source or that a real provider was qualified.
