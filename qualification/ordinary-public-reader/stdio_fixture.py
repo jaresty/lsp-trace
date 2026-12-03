@@ -9,7 +9,7 @@ from pathlib import Path
 with Path(__file__).resolve().with_suffix('.launch').open('a') as launch:
     assert launch.tell() < 65536
     print(json.dumps(sys.argv), file=launch)
-assert len(sys.argv) == 3 and sys.argv[1] == 'fixture-only'
+assert len(sys.argv) in (3, 4) and sys.argv[1] == 'fixture-only'
 trace = Path(sys.argv[2])
 pos = {'line': 0, 'character': 9}
 rng = {'start': pos, 'end': {'line': 0, 'character': 10}}
@@ -40,7 +40,7 @@ with trace.open('a') as log:
         if 'id' not in msg: continue
         item = dict(name='A', kind=12, uri=uri, range=whole, selectionRange=rng)
         location = dict(uri=uri, range=site)
-        results = {'initialize': {'serverInfo': {'name':'ordinary-stdio-fixture','version':'fixture-1'}, 'capabilities': dict(positionEncoding='utf-16',textDocumentSync=1, documentSymbolProvider=True, definitionProvider=True, referencesProvider=True, callHierarchyProvider=True)}, 'shutdown': None, 'textDocument/documentSymbol': [{k:v for k,v in item.items() if k != 'uri'}], 'textDocument/definition': [], 'textDocument/references': [location], 'textDocument/prepareCallHierarchy': [item], 'callHierarchy/incomingCalls': [{'from': item, 'fromRanges':[site]}], 'callHierarchy/outgoingCalls': [{'to': item,'fromRanges':[site]}]}
+        results = {'initialize': {'serverInfo': {'name':sys.argv[3] if len(sys.argv) == 4 else 'ordinary-stdio-fixture','version':'fixture-1'}, 'capabilities': dict(positionEncoding='utf-16',textDocumentSync=1, documentSymbolProvider=True, definitionProvider=True, referencesProvider=True, callHierarchyProvider=True)}, 'shutdown': None, 'textDocument/documentSymbol': [{k:v for k,v in item.items() if k != 'uri'}], 'textDocument/definition': [], 'textDocument/references': [location], 'textDocument/prepareCallHierarchy': [item], 'callHierarchy/incomingCalls': [{'from': item, 'fromRanges':[site]}], 'callHierarchy/outgoingCalls': [{'to': item,'fromRanges':[site]}]}
         response = dict(jsonrpc='2.0', id=msg['id'])
         if m in results: response['result'] = results[m]
         else: response['error'] = dict(code=-32601, message='Method not found')

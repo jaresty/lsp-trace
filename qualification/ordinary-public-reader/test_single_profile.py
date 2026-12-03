@@ -80,21 +80,30 @@ class SingleProfile(unittest.TestCase):
             (ws / filename).write_text(body+'\n')
             provider = case / (role+'.py')
             shutil.copyfile(pathlib.Path(__file__).with_name('stdio_fixture.py'), provider)
-            args = [str(provider), 'fixture-only', str(case / (role+'.wire'))]
+            args = [str(provider), 'fixture-only', str(case / (role+'.wire')), role+'-fixture']
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
-        def invoke(argv):
-            p = subprocess.run(argv, executable=root/'reader', cwd=ws, timeout=45, capture_output=True,
-                               env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+        def invoke(argv, stale=False):
+            p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
+                               capture_output=True, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+            if stale:
+                self.assertNotEqual(p.returncode, 0); return
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
         state = invoke(['lsp-trace','census',str(ws),'--publication-root',str(pub),
-                        '--acquisition-batches','2','--acquisition-bytes','1073741824'])
+                        '--acquisition-batches','2','--acquisition-bytes','2147483648'])
         run = state['RunID']; self.assertFalse(list(case.glob('*.launch')))
+        # Both commands and the suffix map must come from the frozen run.
+        cfg.write_text(cfg.read_text().replace('typescript.py', 'go.py'))
+        project.write_text('[file_associations]\n"*.sample" = "go"\n')
         for ordinal, (role, filename, _) in enumerate(roles):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
-            state = invoke(state['Operations']['acquire'])
+            acquire = state['Operations']['acquire']
+            state = invoke(acquire)
+            invoke(acquire, stale=True)
+            self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
             self.assertEqual(state['RunID'], run)
-            self.assertEqual(state['Admissions'], ordinal+1)
+            self.assertEqual(state['Acquisition']['Retained'], ordinal+1)
+            self.assertEqual(state['Enumeration']['Counts']['supported_unacquired'], 2)
             rows = [json.loads(line) for line in (case/(role+'.wire')).read_text().splitlines()]
             self.assertEqual([r for r in rows if 'document' in r],
                              [{'document':(ws/filename).as_uri(), 'language':role}])
@@ -103,6 +112,41 @@ class SingleProfile(unittest.TestCase):
                           {role:[json.loads(s) for s in (case/(role+'.wire')).read_text().splitlines()]
                            for role, _, _ in roles})
         self.assertNotIn('acquire', state['Operations'])
+        store = pathlib.Path(state['Store'])
+        ws.rename(case/'moved')
+        reopened = invoke(state['Operations']['status'])
+        self.assertEqual((reopened['RunID'], reopened['Head'], reopened['Acquisition']['Retained']),
+                         (run, state['Head'], 2))
+        records = sorted((json.loads(f.read_bytes()) for f in store.glob('inventory-retained-batch-*.json')),
+                         key=lambda r:r['Index'])
+        self.assertEqual(len(records), 2)
+        sessions = set(); ordinal = 0
+        for i, (role, filename, body) in enumerate(roles):
+            evidence = records[i]['Evidence']
+            self.assertEqual((records[i]['Index'], evidence['RunID'], evidence['BatchOrdinal']), (i,run,i))
+            uri = (ws/filename).as_uri()
+            local = set()
+            self.assertEqual([f['Family'] for f in evidence['Families']], ['SYMBOLS','D','R','INCOMING','OUTGOING'])
+            for family in evidence['Families']:
+                self.assertEqual((family['Ordinal'],family['URI']), (ordinal,uri)); ordinal += 1
+                ref = family['Original']; raw = (store/('inventory-retained-original-'+ref['ID']+'.json')).read_bytes()
+                self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (ref['Bytes'],ref['ID']))
+                original = json.loads(raw); supply = original['Supply']; local.add(supply['SessionID'])
+                self.assertEqual(original['Metadata']['ProviderName'], role+'-fixture')
+                direction = {'INCOMING':'from', 'OUTGOING':'to'}.get(family['Family'])
+                if direction:
+                    self.assertEqual(original['Session']['SessionID'], supply['SessionID'])
+                    self.assertEqual(original['Process']['Args'], [str(case/(role+'.py')), 'fixture-only',
+                                     str(case/(role+'.wire')), role+'-fixture'])
+                    method = 'callHierarchy/'+family['Family'].lower()+'Calls'
+                    [targets] = [r['Result'] for r in original['Requests'] if r['Method'] == method]
+                    self.assertEqual([edge[direction]['uri'] for edge in targets], [uri])
+                else:
+                    self.assertEqual(original['Pair']['SessionID'], supply['SessionID'])
+                self.assertEqual((supply['URI'], supply['Params']['textDocument']['languageId'],
+                                  base64.b64decode(supply['Content'])), (uri,role,(body+'\n').encode()))
+            self.assertEqual(len(local), 1); self.assertTrue(local.isdisjoint(sessions)); sessions.update(local)
+            self.assertEqual(len((case/(role+'.launch')).read_text().splitlines()), 1)
 
     def test_default_go_start_only(self):
         root = pathlib.Path(os.environ['RUN']).resolve()

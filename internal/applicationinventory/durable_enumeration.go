@@ -58,9 +58,29 @@ type inventoryScopeSegment struct {
 	Batch                   scopejob.EnumerationBatch
 }
 
+func frozenProvider(routes []OrdinaryLanguageRoute, language string) (*OrdinaryProviderRoute, string) {
+	var found *OrdinaryProviderRoute
+	for i := range routes {
+		for _, id := range routes[i].Languages {
+			if id == language {
+				if found != nil {
+					return nil, "AMBIGUOUS"
+				}
+				found = &routes[i].Provider
+			}
+		}
+	}
+	if found == nil {
+		return nil, "NO_MATCH"
+	}
+	if len(found.Environment) != 0 {
+		return nil, "ENVIRONMENT_REFERENCES_UNAVAILABLE"
+	}
+	return found, "MATCHED"
+}
+
 type InventoryEnumerationStatus struct {
 	RouteDisposition                                                              string `json:",omitempty"`
-	provider                                                                      *OrdinaryProviderRoute
 	Counts                                                                        scopejob.Counts
 	Closed, UnknownRemainder, DenominatorComplete                                 bool
 	SourceContentRead, AtomicSnapshot, InventoryPublished, AcquisitionImplemented bool
@@ -372,8 +392,9 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	defer cancel()
 	e := h.Enumeration
 	var replay scopejob.EnumerationReplay
-	language := ""
+	firstLanguage := ""
 	mixed := false
+	disposition := "MATCHED"
 	previous := ""
 	var metadata, steps uint64
 	done := false
@@ -396,10 +417,14 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 		if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
 			for _, r := range segment.Batch.Records {
 				if r.Role == "SUPPORTED_UNACQUIRED" {
-					if language != "" && language != r.LanguageID {
+					if firstLanguage == "" {
+						firstLanguage = r.LanguageID
+					} else if firstLanguage != r.LanguageID {
 						mixed = true
 					}
-					language = r.LanguageID
+					if disposition == "MATCHED" {
+						_, disposition = frozenProvider(c.AcquisitionLimits.LanguageRoutes, r.LanguageID)
+					}
 				}
 			}
 		}
@@ -475,35 +500,17 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	if ec.Selection != nil {
 		out.CapabilityGap = "CLIENT_DECLARED_ELIGIBILITY_NOT_SERVER_CONFIRMED; " + out.CapabilityGap
 	}
-	if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
-		out.RouteDisposition = "NO_MATCH"
-		if !e.Closed || out.UnknownRemainder {
+	if limits := c.AcquisitionLimits; limits != nil && len(limits.LanguageRoutes) > 0 {
+		switch {
+		case !e.Closed || out.UnknownRemainder:
 			out.RouteDisposition = "INCOMPLETE_ENUMERATION"
-		} else if mixed {
+		case firstLanguage == "":
+			out.RouteDisposition = "NO_MATCH"
+		case mixed && (c.LinuxPolicy != nil || limits.MaxOperations != 2 || out.Counts.Selected != 2):
 			out.RouteDisposition = "MULTIPLE_LANGUAGES"
-		} else if language != "" {
-			for i := range c.AcquisitionLimits.LanguageRoutes {
-				r := &c.AcquisitionLimits.LanguageRoutes[i]
-				for _, id := range r.Languages {
-					if id == language {
-						if out.provider != nil {
-							out.provider = nil
-							out.RouteDisposition = "AMBIGUOUS"
-							break
-						}
-						out.provider = &r.Provider
-						out.RouteDisposition = "MATCHED"
-					}
-				}
-				if out.RouteDisposition == "AMBIGUOUS" {
-					break
-				}
-			}
+		default:
+			out.RouteDisposition = disposition
 		}
-	}
-	if out.provider != nil && len(out.provider.Environment) > 0 {
-		out.provider = nil
-		out.RouteDisposition = "ENVIRONMENT_REFERENCES_UNAVAILABLE"
 	}
 	out.DenominatorComplete = e.Closed && !out.UnknownRemainder
 	if h.Phase == "Enumerating" && h.Status == "CLAIMED" {

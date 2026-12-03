@@ -296,6 +296,21 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 				limits.Vector[i] = n * o.AcquisitionBatches
 			}
 		}
+		// Two configured batches need capacity for one paid prefix check before
+		// the second launch. This is not a debit or an increase to the caller's
+		// logical byte limit; reservation still quotes the actual retained prefix.
+		if runtime.GOOS == "darwin" && len(routes) > 1 && o.AcquisitionBatches == 2 {
+			_, history, ok := is.InventoryRetainedHistoryQuoteV1(1, 1<<20, 32)
+			if !ok {
+				return fail(ai.ErrDurableInventory)
+			}
+			for i, n := range history {
+				if n > ^uint64(0)-limits.Vector[i] {
+					return fail(ai.ErrDurableInventory)
+				}
+				limits.Vector[i] += n
+			}
+		}
 		if runtime.GOOS == "linux" {
 			config, e = ai.RetainedLinuxAcquisitionConfig(enumeration, logical, limits, censusOrdinaryLinuxPolicyV1())
 		} else {

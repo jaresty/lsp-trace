@@ -99,10 +99,11 @@ func (s DurableStore) retainedBatchAt(ctx context.Context, h durableInventoryHea
 	batch := InventoryNativeBatchV1{RunID: h.RunID, Head: expected, Workspace: c.Scope, PlanIdentity: cat.NativeDigestV3([]byte("inventory-retained-plan.v1/" + h.RunID + "/" + h.Enumeration.Last)), DenominatorDigest: "sha256:" + h.Enumeration.Last, Policy: h.Enumeration.Policy + "/" + h.State.ID, Ordinal: int(ordinal), Members: []sessionruntime.PrivateDiscoveryMember{m}, Counts: status.Counts, UnknownRemainder: status.UnknownRemainder, Retained: true, MaxQueries: c.AcquisitionLimits.MaxQueriesPerOperation}
 	batch.Provider = c.AcquisitionLimits.Provider
 	if len(c.AcquisitionLimits.LanguageRoutes) > 0 {
-		if status.provider == nil {
+		provider, disposition := frozenProvider(c.AcquisitionLimits.LanguageRoutes, m.LanguageID)
+		if status.RouteDisposition != "MATCHED" || disposition != "MATCHED" {
 			return bad()
 		}
-		batch.Provider = status.provider
+		batch.Provider = provider
 	}
 	batch.AcquisitionBudget = funding
 	return batch, nil
