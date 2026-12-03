@@ -444,15 +444,15 @@ func TestSyntheticSourcePinAdditionalProductionPaths(t *testing.T) {
 }
 
 func TestSyntheticSourcePinProducerCandidate(t *testing.T) {
-	const manifestHash = "3aae3b678fc4ee2f65629d4a75242a1650479a35167b285784b896b6c4b1190a"
-	const aggregate = "sha256:95e8df5c6e6f83daeb6b2d27e92994f19d9cc486514492be6c9d21d71a8c6090"
+	const manifestHash = "c93cef5d0fb874321ed0d9277905a9d15b5a4f2636ad323f6afd2b9a45fd1fa9"
+	const aggregate = "sha256:0e0afea97f377ee16917a42fab2cface58cd3a1bce32a879add1a4ca11454815"
 	const sourceCount = 255
-	const sourceBytes = 2439757
+	const sourceBytes = 2440595
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("producer candidate source location unavailable")
 	}
-	manifestPath := filepath.Join(filepath.Dir(file), "..", "..", "docs", "qualification", "adr0011-synthetic-source-pin.3aae3b678fc4ee2f.manifest.json")
+	manifestPath := filepath.Join(filepath.Dir(file), "..", "..", "docs", "qualification", "adr0011-synthetic-source-pin.c93cef5d0fb87432.manifest.json")
 	b, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatal(err)

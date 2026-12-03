@@ -19,11 +19,11 @@ func TestReviewedSyntheticSourcePin(t *testing.T) {
 	}
 }
 
-const reviewedSyntheticSourceDigest = "sha256:95e8df5c6e6f83daeb6b2d27e92994f19d9cc486514492be6c9d21d71a8c6090"
-const reviewedSyntheticManifestHash = "3aae3b678fc4ee2f65629d4a75242a1650479a35167b285784b896b6c4b1190a"
-const reviewedSyntheticReviewHash = "2ced78f1e0ebc794120868450c98444f8e37662cb60457e2aca72fe5da82120e"
+const reviewedSyntheticSourceDigest = "sha256:0e0afea97f377ee16917a42fab2cface58cd3a1bce32a879add1a4ca11454815"
+const reviewedSyntheticManifestHash = "c93cef5d0fb874321ed0d9277905a9d15b5a4f2636ad323f6afd2b9a45fd1fa9"
+const reviewedSyntheticReviewHash = "a2d8e86632e9562b5f7d12f6aeb57fdb391dabfdd215200c4470166b6d802b0a"
 const reviewedSyntheticSourceCount = 255
-const reviewedSyntheticSourceBytes = 2439757
+const reviewedSyntheticSourceBytes = 2440595
 
 // Only tests select this producer-candidate expectation; independent review is pending.
 // It is not a binary identity, production pin or public issuer.
@@ -33,12 +33,12 @@ func reviewedSyntheticSourcePin() (string, error) {
 		return "", errSyntheticSourcePin
 	}
 	qualificationDir := filepath.Join(filepath.Dir(file), "..", "..", "docs", "qualification")
-	manifestPath := filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.3aae3b678fc4ee2f.manifest.json")
+	manifestPath := filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.c93cef5d0fb87432.manifest.json")
 	b, err := os.ReadFile(manifestPath)
 	if err != nil || len(b) > 1<<20 || len(b) == 0 {
 		return "", errSyntheticSourcePin
 	}
-	review, err := os.ReadFile(filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.3aae3b678fc4ee2f.review.md"))
+	review, err := os.ReadFile(filepath.Join(qualificationDir, "adr0011-synthetic-source-pin.c93cef5d0fb87432.review.md"))
 	if err != nil || len(review) > 1<<20 || len(review) == 0 {
 		return "", errSyntheticSourcePin
 	}
