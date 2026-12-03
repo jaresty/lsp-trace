@@ -4,10 +4,16 @@ import json
 import sys
 from pathlib import Path
 
+# First fixture action: distinguish startup even when the tag is wrong.
+with Path(__file__).resolve().with_suffix('.launch').open('a') as launch:
+    assert launch.tell() < 65536
+    print(json.dumps(sys.argv), file=launch)
 assert len(sys.argv) == 3 and sys.argv[1] == 'fixture-only'
 trace = Path(sys.argv[2])
 pos = {'line': 0, 'character': 9}
 rng = {'start': pos, 'end': {'line': 0, 'character': 10}}
+whole = {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 21}}
+site = {'start': {'line': 0, 'character': 15}, 'end': {'line': 0, 'character': 16}}
 uri = None
 with trace.open('a') as log:
     def record(value):
@@ -30,9 +36,9 @@ with trace.open('a') as log:
             doc = msg['params']['textDocument']; uri = doc['uri']
             record({'document': uri, 'language': doc['languageId']})
         if 'id' not in msg: continue
-        item = dict(name='A', kind=12, uri=uri, range=rng, selectionRange=rng)
-        location = dict(uri=uri, range=rng)
-        results = {'initialize': {'capabilities': dict(textDocumentSync=1, documentSymbolProvider=True, definitionProvider=True, referencesProvider=True, callHierarchyProvider=True)}, 'shutdown': None, 'textDocument/documentSymbol': [{k:v for k,v in item.items() if k != 'uri'}], 'textDocument/definition': location, 'textDocument/references': [location], 'textDocument/prepareCallHierarchy': [item], 'callHierarchy/incomingCalls': [{'from': item, 'fromRanges':[rng]}], 'callHierarchy/outgoingCalls': [{'to': item,'fromRanges':[rng]}]}
+        item = dict(name='A', kind=12, uri=uri, range=whole, selectionRange=rng)
+        location = dict(uri=uri, range=site)
+        results = {'initialize': {'serverInfo': {'name':'ordinary-stdio-fixture','version':'fixture-1'}, 'capabilities': dict(positionEncoding='utf-16',textDocumentSync=1, documentSymbolProvider=True, definitionProvider=True, referencesProvider=True, callHierarchyProvider=True)}, 'shutdown': None, 'textDocument/documentSymbol': [{k:v for k,v in item.items() if k != 'uri'}], 'textDocument/definition': [], 'textDocument/references': [location], 'textDocument/prepareCallHierarchy': [item], 'callHierarchy/incomingCalls': [{'from': item, 'fromRanges':[site]}], 'callHierarchy/outgoingCalls': [{'to': item,'fromRanges':[site]}]}
         response = dict(jsonrpc='2.0', id=msg['id'])
         if m in results: response['result'] = results[m]
         else: response['error'] = dict(code=-32601, message='Method not found')
