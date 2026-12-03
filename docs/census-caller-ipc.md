@@ -18,7 +18,6 @@ mechanical integration fixture, not an agent/model or live-host qualification.
 | Semantic workflow/publication | Existing Go V3 controller, transport, journal and verifier | Describe/group/separate Reviewer; conservation and readback |
 | Calling host | Owned concurrent process handle, duplex bytes, later tool/control-return and cancellation/join | Agent invokes Go, reasons with its own tools, replies |
 | Go integration client | Go standard library process/socket APIs; controlled test fixtures | Tests boundary without Pi/Node/Python/provider credentials |
-| Optional Pi convenience | `.pi/extensions/census-caller.ts` and Node transport helper | One optional mapping; neither loaded nor launched by Go |
 | Prior Python helpers | None on the production path | Unused historical assets preserved pending separately scoped cleanup |
 
 Language-server dependencies remain those of the chosen existing provider; this
@@ -88,27 +87,6 @@ The host must still wait for successful child exit: native owner cleanup and fin
 normal CLI output occur after the controller returns. A terminal message alone
 is not a cleanup-success proof. Abnormal/forced termination never qualifies cleanup.
 
-## Optional Pi mapping
-
-`.pi/extensions/census-caller.ts` uses documented `registerTool`, sequential tool
-execution, session shutdown, tree transition, and aborted-agent lifecycle hooks.
-It registers `census_inventory` with start/next/respond/page/cancel actions.
-`scripts/census-caller-process.mjs` only owns/spawns/joins the child and transports
-bounded bytes; it does not call models, decide groups, schedule roles, validate
-publication proofs, or persist native custody. Go has no Pi dependency.
-
-Start returns activation; next returns the pending task; respond submits caller-
-authored exact bytes and returns the next task. Large frames have bounded pages;
-read every page before answering. The Go child remains attached/owned between
-those tool calls. Cancel/session shutdown closes the channel, sends TERM, waits
-for close, and escalates to KILL after two seconds if necessary; forced shutdown
-is failure, not evidence of normal native cleanup. No detached/unref child is used.
-
-The extension is a repository asset, not proof it is loaded in an already-running
-host. Tests load it through the installed Pi-compatible module loader with a mock
-extension API. No Pi reload/install or live model run was performed here. Loading
-and registration checks do not qualify full Pi lifecycle behavior.
-
 ## Admission, producer identity and timing
 
 The normal path derives the child application grant from the current planned call
@@ -156,16 +134,12 @@ serialized request, cursor or transcript can renew the original owner.
   and an owned UNIX stream, as the integration client demonstrates. An arbitrary
   harness lacking those capabilities is unsupported; no imaginary tool API is
   assumed. A synchronous shell call cannot service its own blocked agent.
-- **Optional/unqualified:** the Pi convenience extension is not required for
-  discovery, provisioning or authority. It was not changed or live-tested in this
-  phase. No statement here qualifies all Pi versions or any other installed host.
 - **Still unqualified:** real agent/subagent response latency within the remaining
   15s native lifetime, live semantic correctness, whole-application completeness,
   operating-system ports, exhaustive physical resource containment and all
   provider/language combinations. A caller needing more time must fail honestly;
   this work does not enlarge the native lifetime to 120s or 180s.
-- The extension binds host-declared subagent identities but cannot establish that
-  the agent actually delegated work or obtained context-independent review.
+- Host-declared identities do not establish that the caller delegated work or obtained an independent review.
 - The tests cover a controlled two-file application and scripted semantic answers.
   They do not establish whole-application coverage, real model correctness,
   independent-context assurance, all-language/provider support, or live completion.
@@ -182,10 +156,6 @@ GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off \
 GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off \
   go test ./internal/inventorysuccessor -run '^TestFolderController' -count=1
 ```
-
-The older Node adapter tests remain optional convenience checks, not build or
-production prerequisites. Their `CENSUS_GO_TEST_BINARY` and `PI_MODULE_ROOT`
-variables are test locators, never model/provider or product configuration.
 
 The Go process tests cover owned return-of-control, exact newline transport,
 cancellation joining, actual normal-folder SAME_THREAD/SUBAGENTS fixtures,
