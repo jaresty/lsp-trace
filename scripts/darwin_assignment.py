@@ -29,8 +29,16 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+# Retained v1 command.json has no assignment fields. Unknown fields need a new
+# schema, not an implicit right to change what the verifier expects.
+COMMAND_FIELDS = frozenset(('argv', 'capture_stability', 'containment_boundary',
+                            'descendant_cleanup', 'exit_code', 'hash_semantics', 'state',
+                            'stderr', 'stderr_sha256', 'stdout', 'stdout_sha256'))
+
+
 def capture(base, prefix, argv):
     receipt = READ(base, prefix + '/command.json')
+    require(isinstance(receipt, dict) and receipt.keys() == COMMAND_FIELDS, 'command receipt schema')
     require(receipt['stdout'] == prefix + '/stdout.jsonl' and receipt['stderr'] == prefix + '/stderr.txt', 'capture path')
     return receipt, S['checked_capture'](base, receipt, argv)
 
@@ -102,6 +110,8 @@ MOVED = {f'lsp-trace_cmd_lsp-trace-{i:04d}' for i in range(1, 91)}
 def join(expected, artifacts):
     """expected is the trusted result of assignment(), never a worker-supplied plan."""
     require(expected['version'] == VERSION and set(artifacts) == set(OWNERS), 'assignment/runner set')
+    selected_passed = 0
+    selected_skips = []
     for runner, base in artifacts.items():
         binding = READ(base, 'execution-binding.json')
         rows = [r for r in expected['rows'] if r['runner'] == runner]
@@ -119,6 +129,20 @@ def join(expected, artifacts):
                 argv += ['-count=1','-run',row['selector']]
             receipt, raw = capture(base, prefix, argv + row['packages'])
             require(entry == [row['logical'], row['id'], digest(receipt)], 'ordered command binding')
-            report = S['reconcile_invocation'](dict(row, **receipt), base, capture_text=raw)
-            require(not report['errors'] and all(p['status'] in ('pass','skip') for p in report['packages']), 'command events')
-    return len(expected['rows'])
+            # checked_capture has independently matched argv, status and stream
+            # identities. Only canonical fields can set reconciliation expectations.
+            invocation = dict(id=row['id'], packages=row['packages'], roots=row['roots'],
+                              selector=row['selector'], state=receipt['state'], exit_code=receipt['exit_code'])
+            report = S['reconcile_invocation'](invocation, base, capture_text=raw)
+            selected = row['selector'] is not None
+            statuses = ('pass',) if selected else ('pass', 'skip')
+            require(not report['errors'] and all(p['status'] in statuses for p in report['packages']), 'command events')
+            if selected:
+                # Reconciliation requires a unique run and terminal for every root.
+                # A skip is accounted-for execution, not passing coverage or a waiver.
+                skipped = [s for s in report['skips'] if s['test'] in row['roots']]
+                selected_skips.extend(dict(id=row['id'], logical=row['logical'], runner=runner,
+                                           package=s['package'], test=s['test']) for s in skipped)
+                selected_passed += len(row['roots']) - len(skipped)
+    return dict(commands=len(expected['rows']), selected_passed=selected_passed,
+                selected_skips=sorted(selected_skips, key=lambda s: (s['logical'], s['id'], s['test'])))

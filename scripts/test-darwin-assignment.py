@@ -38,7 +38,21 @@ def replay(root):
                         commands.append([logical,src.name,a.digest(a.READ(src,'command.json'))])
             save(dest/'execution-binding.json',dict(version=a.VERSION, attempt=attempt, runner=runner,
                  custody=expected['custody'], semantic=expected['semantic'], commands=commands))
-        assert a.join(expected, artifacts) == 220
+        # Independent oracle: count actual top-level pass/skip terminals, not plan rows.
+        terminals = {'pass': set(), 'skip': set()}
+        for path in bases['darwin-2'].glob('invocations/lsp-trace*/stdout.jsonl'):
+            for line in path.read_text().splitlines():
+                event = json.loads(line); name = event.get('Test', '')
+                if name and '/' not in name and event['Action'] in terminals:
+                    terminals[event['Action']].add((path.parent.name, name))
+        result = a.join(expected, artifacts)
+        assert result['commands'] == 220
+        assert result['selected_passed'] == len(terminals['pass'])
+        assert {(s['id'], s['test']) for s in result['selected_skips']} == terminals['skip']
+        assert len(result['selected_skips']) == len(terminals['skip']) == 14
+        assert not terminals['pass'] & terminals['skip']
+        assert result['selected_passed'] + len(result['selected_skips']) == sum(len(r['roots']) for r in expected['rows'])
+        print('selected root terminals:', result['selected_passed'], 'passed;', len(result['selected_skips']), 'skipped')
         counts = [len(a.READ(p,'execution-binding.json')['commands']) for p in artifacts.values()]
         assert counts == [129,91]
         print('TEST DATA, not authenticated execution:', root.name, counts, expected['semantic'])
@@ -70,20 +84,30 @@ def replay(root):
         original_dir.rename(parked); refused('missing actual command directory'); parked.rename(original_dir)
         extra = original_dir.with_name('unexpected-launch'); extra.mkdir()
         refused('undeclared launch directory'); extra.rmdir()
-        for label in ('argv','nonzero','empty','wrong root'):
+        row = next(x for x in expected['rows'] if x['id'] == key)
+        for field in (*row, 'unknown'):
+            # Even an identical value is forbidden: command.json does not own these fields.
+            extra_receipt = dict(receipt, **{field: row.get(field)})
+            save(cmd, extra_receipt); h = copy.deepcopy(header)
+            h['commands'][1][2] = a.digest(extra_receipt); save(binding,h)
+            refused('unexpected command field: ' + field)
+        for label in ('argv','nonzero','empty','wrong root','missing selected root'):
             r=copy.deepcopy(receipt); h=copy.deepcopy(header); data=original
             if label=='argv': r['argv'][-1]='lsp-trace/wrong'
             elif label=='nonzero': r['exit_code']=1
             elif label=='empty': data=b''
+            elif label == 'missing selected root':
+                data = b''.join(line for line in original.splitlines(keepends=True)
+                                if json.loads(line).get('Test', '').split('/')[0] != row['roots'][0])
+                assert data != original
             else:
-                row=next(x for x in expected['rows'] if x['id']==key)
                 data=data.replace(row['roots'][0].encode(), b'TestForeignRoot')
                 assert data!=original
             # Rehash the corrupted fixture: rejection must not rely on stale hashes.
             stream.write_bytes(data); r['stdout_sha256']=hashlib.sha256(data).hexdigest(); save(cmd,r)
             h['commands'][1][2]=a.digest(r); save(binding,h); refused(label)
         stream.write_bytes(original); save(cmd,receipt); save(binding,header)
-        assert a.join(expected, artifacts)==220
+        assert a.join(expected, artifacts) == result
 
 
 if __name__=='__main__':
