@@ -220,9 +220,22 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 	}
 	t.Contract.RunByteLimit = h.Limit
 	t.Contract.RunPacketLimit = 1 << 20
+	t.Contract.Version = "lsp-trace.mixed-describe-contract.v2"
+	t.Contract.Rules = "Verified contiguous input pages are required; verification does not prove client delivery. Invalid route or oversized frame: no claim. Correctly addressed bounded frame: claim spent before adapter validation, malformed answer leaves UNCERTAIN_SPENT. No review or publication authority."
+	if t.Status != "PENDING" {
+		t.Contract.Encoding = ""
+		t.Contract.Example = ""
+		t.Contract.ResponseSchema = "No submission."
+		t.Contract.MaxSubmissionBytes = 0
+		t.Contract.MaxSemanticBytes = 0
+		return t, nil
+	}
+	t.Contract.RouteHeader = fmt.Sprintf("mixed-describe.v2 %s %s %s %s", h.RunID, h.TaskID, m.Items[m.Cursor].Lead, t.InputSHA256)
+	t.Contract.ResponseSchema = "Exact issued RouteHeader line followed by canonical supplied adapter v2 with COMPLETE unresolved non-consumer-relative semantic v2. Example shows all required fields in canonical order."
+	t.Contract.Encoding = "UTF-8 RouteHeader + LF + compact canonical adapter JSON + LF. Entire frame <=4096 bytes; decoded adapter text <=2048 bytes."
+	t.Contract.Example = t.Contract.RouteHeader + "\n" + string(dw.EncodeAdapterResultV2(describeSemanticExample))
 	t.Contract.MaxSubmissionBytes = 4096
 	t.Contract.MaxSemanticBytes = 2048
-	t.Contract.Rules = "Execute advertised argv. For input decode Data pages in order, advancing offset by decoded length; verify InputSHA256. Send one canonical supplied adapter on stdin before the deadline. COMPLETE, unresolved consumer and non-consumer-relative behavior only. A claim is spent before parsing; never retry a spent claim. Saved judgments reference the original admission, evidence and delivered input. Caller judgment is not execution, review, publication or acceptance."
 	return t, nil
 }
 func (s DurableStore) readMixed(ctx context.Context, h durableInventoryHead, old []byte, id, artifact string, at, limit int) (sc.DurableDescribePageV1, error) {
@@ -273,7 +286,7 @@ func (s DurableStore) submitMixed(ctx context.Context, h durableInventoryHead, o
 	bad := func() (DurableTask, error) { return DurableTask{}, ErrDurableInventory }
 	m := h.MixedDescribe
 	t, e := s.mixedTask(ctx, h, id)
-	if e != nil || id != h.TaskID || t.Status != "PENDING" || role != t.Role || m.Forward[m.Cursor] != m.Items[m.Cursor].Input.Bytes || !mixedDebit(&h, mixedSubmitCost) {
+	if e != nil || id != h.TaskID || t.Status != "PENDING" || role != t.Role || m.Forward[m.Cursor] != m.Items[m.Cursor].Input.Bytes || len(answer) > t.Contract.MaxSubmissionBytes || !bytes.HasPrefix(answer, []byte(t.Contract.RouteHeader+"\n")) || !mixedDebit(&h, mixedSubmitCost) {
 		return bad()
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
@@ -283,7 +296,7 @@ func (s DurableStore) submitMixed(ctx context.Context, h durableInventoryHead, o
 	if e != nil {
 		return bad()
 	}
-	candidate, e := dw.ParseSuppliedTerminalResponse(answer, ordinaryInputPolicy().ResponseLimits)
+	candidate, e := dw.ParseSuppliedTerminalResponse(answer[len(t.Contract.RouteHeader)+1:], ordinaryInputPolicy().ResponseLimits)
 	if e != nil {
 		return bad()
 	}
@@ -296,10 +309,10 @@ func (s DurableStore) submitMixed(ctx context.Context, h durableInventoryHead, o
 		Schema, RunID, TaskID, Origin, Execution string
 		Item                                     mixedDescribeItem
 		Judgment                                 json.RawMessage
-		AdapterSHA256                            string
+		AdapterSHA256, VerifiedRouteHeader       string
 		Authority                                int
 		Accepted                                 bool
-	}{"lsp-trace.ordinary-caller-judgment.v1", h.RunID, id, dw.SuppliedTerminalResponseOnly, dw.NoProcessOrHostExecutionVerified, x, candidate.CanonicalSemantic(), candidate.RawAdapterDigest(), 0, false})
+	}{"lsp-trace.ordinary-caller-judgment.v2", h.RunID, id, dw.SuppliedTerminalResponseOnly, dw.NoProcessOrHostExecutionVerified, x, candidate.CanonicalSemantic(), candidate.RawAdapterDigest(), t.Contract.RouteHeader, 0, false})
 	if e != nil || len(raw) > 16384 {
 		return bad()
 	}

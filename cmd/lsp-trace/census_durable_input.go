@@ -17,13 +17,19 @@ import (
 // Only known nonblocking memory readers or owned OS descriptors are admitted.
 // An arbitrary io.Reader cannot promise that Close interrupts Read. In particular,
 // a goroutine around ReadAll is not cancellation or a bounded lifecycle.
-func readCensusDurableInput(ctx context.Context, input io.Reader) (data []byte, returnErr error) {
+func readCensusDurableInput(ctx context.Context, input io.Reader) ([]byte, error) {
+	return readCensusDurableInputBound(ctx, input, 64<<10)
+}
+func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling int64) (data []byte, returnErr error) {
+	if ceiling <= 0 || ceiling > 64<<10 {
+		return nil, errors.New("invalid durable input bound")
+	}
 	if ctx == nil || ctx.Err() != nil {
 		return nil, errors.New("durable input context unavailable")
 	}
 	switch r := input.(type) {
 	case *bytes.Reader, *bytes.Buffer, *strings.Reader:
-		raw, err := io.ReadAll(io.LimitReader(r, (64<<10)+1))
+		raw, err := io.ReadAll(io.LimitReader(r, ceiling+1))
 		return raw, errors.Join(err, ctx.Err())
 	case *os.File:
 		fd, err := unix.Dup(int(r.Fd()))
@@ -56,7 +62,7 @@ func readCensusDurableInput(ctx context.Context, input io.Reader) (data []byte, 
 			return nil, err
 		}
 		if info.Mode().IsRegular() {
-			raw, err := io.ReadAll(io.LimitReader(owned, (64<<10)+1))
+			raw, err := io.ReadAll(io.LimitReader(owned, ceiling+1))
 			return raw, errors.Join(err, ctx.Err())
 		}
 		deadline, ok := ctx.Deadline()
@@ -68,7 +74,7 @@ func readCensusDurableInput(ctx context.Context, input io.Reader) (data []byte, 
 		}
 		done := make(chan struct{})
 		stop := context.AfterFunc(ctx, func() { defer close(done); _ = owned.SetReadDeadline(time.Now()) })
-		raw, readErr := io.ReadAll(io.LimitReader(owned, (64<<10)+1))
+		raw, readErr := io.ReadAll(io.LimitReader(owned, ceiling+1))
 		// The poller's deadline can fire before the context timer is scheduled.
 		// This descriptor has only our context deadline (or its cancellation
 		// callback's immediate deadline), so join that notification before

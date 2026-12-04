@@ -308,7 +308,11 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		ctx, stop = context.WithDeadline(ctx, time.Unix(0, pending.DeadlineUnixNano))
 		defer stop()
 		var raw []byte
-		raw, e = readCensusDurableInput(ctx, input)
+		if pending.Contract.RouteHeader != "" {
+			raw, e = readCensusDurableInputBound(ctx, input, int64(pending.Contract.MaxSubmissionBytes))
+		} else {
+			raw, e = readCensusDurableInput(ctx, input)
+		}
 		if e == nil {
 			result, e = store.Submit(ctx, run, task, args[3], raw)
 		}

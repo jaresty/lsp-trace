@@ -254,7 +254,9 @@ class SingleProfile(unittest.TestCase):
             self.assertIn('A()', supplied['Unit']['Body'])
             adapter = dict(status='COMPLETE',text=json.dumps(semantic,separators=(',',':')),tokens=0,
                 load_ms=0,run_ms=0,cancelled=False,decode_status=0,grammar='',context_tokens=0)
-            raw = (json.dumps(adapter,separators=(',',':'))+'\n').encode()
+            header = task['Contract']['RouteHeader']
+            self.assertEqual(header.split(), ['mixed-describe.v2', run, tid, f'{run}-{i:06d}', task['InputSHA256']])
+            raw = (header+'\n'+json.dumps(adapter,separators=(',',':'))+'\n').encode()
             if i == 0:
                 prior, prior_raw = ops['submit'].copy(), raw
                 if negative == 'foreign':
@@ -276,6 +278,7 @@ class SingleProfile(unittest.TestCase):
             saved = json.loads(base64.b64decode(receipt['Data'],validate=True))
             self.assertEqual((saved['TaskID'],saved['RunID'],saved['Judgment']), (tid,run,semantic))
             self.assertEqual((saved['Authority'],saved['Accepted']), (0,False))
+            self.assertEqual(saved['VerifiedRouteHeader'], header)
             self.assertEqual(saved['Item']['Request'],supplied['Request']['record_id'])
             self.assertEqual(saved['Item']['Unit'],supplied['Unit']['ID'])
             self.assertEqual(saved['Item']['Input']['ID'],hashlib.sha256(data).hexdigest())

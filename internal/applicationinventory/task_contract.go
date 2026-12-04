@@ -12,6 +12,7 @@ import (
 // Static bounded task metadata, like status, is uncharged. This does not enlarge
 // persisted prompts, claim allocations, evidence limits or semantic budgets.
 type TaskContract struct {
+	RouteHeader        string `json:",omitempty"` // mixed-only first line, excluding LF
 	Version            string
 	ResponseSchema     string
 	Encoding           string
