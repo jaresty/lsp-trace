@@ -133,6 +133,18 @@ func retainedLinuxSpent(h durableInventoryHead) ([14]uint64, bool) {
 	if h.Acquisition != nil {
 		spent = h.Acquisition.Charged
 	}
+	if m := h.MixedAdmission; m != nil {
+		_, v, ok := m.Charges()
+		if !ok {
+			return spent, false
+		}
+		for i, n := range v {
+			if n > ^uint64(0)-spent[i] {
+				return spent, false
+			}
+			spent[i] += n
+		}
+	}
 	_, _, extra, ok := is.InventoryLinuxTotalsV1(h.Linux)
 	if !ok {
 		return spent, false

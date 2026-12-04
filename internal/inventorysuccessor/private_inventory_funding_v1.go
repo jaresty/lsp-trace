@@ -86,6 +86,7 @@ func (c InventoryNativeClaimV1) Valid() bool {
 }
 
 type inventoryParentViewV1 struct {
+	MixedAdmission                       *MixedAdmissionCursor  `json:",omitempty"`
 	Linux                                *InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Phase, Status, TaskID string
 	Deadline, RunDeadline                int64
@@ -114,6 +115,9 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	if _, present := fields["RetainedInput"]; present && (h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "RetainedPreparation") {
+		return h, nil, ErrPrivateDiscoveryOperationV2
+	}
+	if h.MixedAdmission != nil && (h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "RetainedAcquisition") {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	if _, present := fields["Closure"]; present {

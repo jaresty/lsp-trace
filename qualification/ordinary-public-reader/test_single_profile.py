@@ -68,6 +68,12 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_acquisition(self):
         self.qualify_mixed(False)
 
+    def test_mixed_stale_acquire(self):
+        self.qualify_mixed(False, check_stale=True)
+
+    def test_mixed_acquisition_after_admission(self):
+        self.qualify_mixed(True, acquisition_only=True)
+
     def test_mixed_describe(self):
         self.qualify_mixed(True)
 
@@ -79,9 +85,9 @@ class SingleProfile(unittest.TestCase):
             with self.subTest(shape=shape):
                 self.qualify_mixed(True, first_only=True, shape=shape)
 
-    def qualify_mixed(self, require_task, first_only=False, shape='reference'):
+    def qualify_mixed(self, require_task, first_only=False, shape='reference', acquisition_only=False, check_stale=False):
         root = pathlib.Path(os.environ['RUN']).resolve()
-        case = root / ('mixed-first-'+shape if first_only else 'mixed-describe' if require_task else 'mixed-positive'); case.mkdir()
+        case = root / ('mixed-first-'+shape if first_only else 'mixed-after-admission' if acquisition_only else 'mixed-describe' if require_task else 'mixed-stale' if check_stale else 'mixed-positive'); case.mkdir()
         ws = case / 'workspace'; ws.mkdir()
         pub = case / 'publication'; pub.mkdir(mode=0o700)
         home = case / 'home'; home.mkdir(mode=0o700)
@@ -116,7 +122,7 @@ class SingleProfile(unittest.TestCase):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
             acquire = state['Operations']['acquire']
             state = invoke(acquire)
-            if not require_task:  # existing stale-command regression only
+            if check_stale:  # dedicated stale-command regression only
                 invoke(acquire, stale=True)
             self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
             self.assertEqual(state['RunID'], run)
@@ -178,10 +184,17 @@ class SingleProfile(unittest.TestCase):
             self.assertEqual(len(local), 1); self.assertTrue(local.isdisjoint(sessions)); sessions.update(local)
             self.assertEqual(len((case/(role+'.launch')).read_text().splitlines()), 1)
 
+        if acquisition_only:
+            self.assertGreaterEqual(reopened['Admissions'], 1)
+            describe_input(store, run, reopened['Head'], None, (ws/roles[0][1]).as_uri(),
+                           (roles[0][2]+'\n').encode())
+            return
         if not require_task:
             return
         # Only the fresh public status is a handoff. The evidence inspection
         # above qualifies the fixture; it does not supply any caller arguments.
+        self.assertEqual(reopened['Admissions'], 2,
+                         'second retained routed original has no durable admission')
         self.assertIn('task', reopened['Operations'],
                       'two retained routed originals but fresh mixed Describe task not advertised')
         task = invoke(reopened['Operations']['task'])

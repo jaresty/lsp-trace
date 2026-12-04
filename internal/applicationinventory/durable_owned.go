@@ -388,7 +388,7 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 			result.AcquisitionVerification = "UNVERIFIED_REQUIRES_FUNDED_PREFIX_CHECK"
 			result.RetainedInput = h.RetainedInput
 		}
-		if (h.Status == "PARTIAL" || h.Status == "INPUT_ADMITTED" && h.OrdinaryReader != nil && h.RetainedInput != nil) && h.Acquisition != nil && h.Acquisition.Retained > 0 && h.Acquisition.Slot == nil && h.Acquisition.Inspection == nil {
+		if h.MixedAdmission == nil && (h.Status == "PARTIAL" || h.Status == "INPUT_ADMITTED" && h.OrdinaryReader != nil && h.RetainedInput != nil) && h.Acquisition != nil && h.Acquisition.Retained > 0 && h.Acquisition.Slot == nil && h.Acquisition.Inspection == nil {
 			c, e := s.ownedConfig(h)
 			if e != nil {
 				return InventoryJobStatus{}, e

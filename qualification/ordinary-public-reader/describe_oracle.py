@@ -43,17 +43,19 @@ def describe_input(store, run, head_id, task_id, uri, source):
     outer = fields(raw_head)
     assert 'sha256:' + sha(outer['Content']) == json.loads(outer['Digest'])
     h = json.loads(outer['Content'])
-    assert h['Status'] == 'INPUT_ADMITTED' and h['Sequence'] == 1
     assert h['RunID'] == run
-    if task_id is None:  # first mixed admission, not a fabricated reader task
-        assert h['RetainedInput'].get('Mixed') is True and 'OrdinaryReader' not in h
+    if task_id is None:  # Follow the first mixed receipt, not a purported task.
+        assert h['MixedAdmission']['Claim']['Mixed'] is True
+        admission = h['MixedAdmission']['Admission']
     else:
+        assert h['Sequence'] == 1 and h['Status'] == 'INPUT_ADMITTED'
         assert h['OrdinaryReader']['ID'] == task_id
-    a = json.loads(object_at('inventory-admission-', h['Input']))
+        admission = h['Input']
+    a = json.loads(object_at('inventory-admission-', admission))
     assert a['Schema'] == 'lsp-trace.ordinary-input-admission.v1'
     assert a['RunID'] == run and a['Index'] == a['Binding']['Index'] == 0
     assert a['Previous'] == {'ID':'','Bytes':0}
-    assert a['Binding']['Provenance'] == h['RetainedInput']['Parent']
+    assert a['Binding']['Provenance'] == (h['RetainedInput'] if task_id else h['MixedAdmission']['Claim'])['Parent']
     raw = object_at('inventory-evidence-', a['Evidence'])
     e = json.loads(raw)
     assert e['Schema'] == 'lsp-trace.inventory-prepared-evidence.v1'

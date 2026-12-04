@@ -41,6 +41,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	MixedAdmission                                       *is.MixedAdmissionCursor       `json:",omitempty"`
 	OrdinaryReader                                       *ordinaryReader                `json:",omitempty"`
 	RetainedInput                                        *is.RetainedPreparerClaim      `json:",omitempty"`
 	Linux                                                *is.InventoryLinuxStateV1      `json:",omitempty"`

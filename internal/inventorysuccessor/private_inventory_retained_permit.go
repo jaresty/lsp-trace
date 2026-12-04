@@ -164,7 +164,20 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 	bad := func() (InventoryNativePermitV1, error) {
 		return InventoryNativePermitV1{}, ErrPrivateDiscoveryOperationV2
 	}
-	if ctx == nil || ctx.Err() != nil || old.Schema != h.Schema || old.Native != nil || h.Native == nil || !h.Native.Valid() || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.Outcome != "CLAIMED" || h.Native.RunID != h.RunID || h.RunID != old.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || selector != "inventory-run-"+h.RunID+".json" || old.Selected != nil || h.Selected != nil || h.Sequence != 0 || old.Sequence != 0 || h.RunDeadline != 0 || old.Deadline != 0 || old.TaskID != "" || h.Phase != "RetainedAcquisition" || h.Status != "CLAIMED" || (old.Phase != "ReadyForAcquisition" && old.Phase != "RetainedAcquisition") || (old.Status != "READY" && old.Status != "PARTIAL") || !hashV2("sha256:"+h.TaskID) || h.Deadline != h.Native.Binding.Deadline.UnixNano() || !time.Now().Before(h.Native.Binding.Deadline) || time.Until(h.Native.Binding.Deadline) > 15*time.Second {
+	seq := 0
+	absolute := old
+	if m := old.MixedAdmission; m != nil {
+		if len(before) > 16384 || !m.predecessor(ctx, old, oldFields) {
+			return bad()
+		}
+		seq = 1
+		var err error
+		absolute, _, err = inventoryParentDecodeContextV1(ctx, m.Before)
+		if err != nil {
+			return bad()
+		}
+	}
+	if ctx == nil || ctx.Err() != nil || old.Schema != h.Schema || old.Native != nil || h.Native == nil || !h.Native.Valid() || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.Outcome != "CLAIMED" || h.Native.RunID != h.RunID || h.RunID != old.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || selector != "inventory-run-"+h.RunID+".json" || old.Selected != nil || h.Selected != nil || h.Sequence != seq || old.Sequence != seq || h.RunDeadline != 0 || old.Deadline != 0 || old.TaskID != "" || h.Phase != "RetainedAcquisition" || h.Status != "CLAIMED" || (old.Phase != "ReadyForAcquisition" && old.Phase != "RetainedAcquisition") || (old.Status != "READY" && old.Status != "PARTIAL") || !hashV2("sha256:"+h.TaskID) || h.Deadline != h.Native.Binding.Deadline.UnixNano() || !time.Now().Before(h.Native.Binding.Deadline) || time.Until(h.Native.Binding.Deadline) > 15*time.Second {
 		return bad()
 	}
 	ctx, cancel := retainedVerificationContextV1(ctx, h.Native.Binding.Deadline)
@@ -243,7 +256,17 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 	if a.Operations != 0 || a.Retained != a.Batches || (a.Retained == 0) != (a.Prefix == (publication.StoredObject{})) || a.Retained > 0 && !a.Prefix.Valid() || a.Batches > 0 && a.BatchQueries != b.BatchQueries {
 		return bad()
 	}
-	if !retainedAbsolutePredecessorV1(old, a, en, c, len(raw)) {
+	if m := old.MixedAdmission; m != nil {
+		if !c.AcquisitionLimits.SelectMixedPair || len(c.AcquisitionLimits.OrdinaryInput) == 0 || c.AcquisitionLimits.MaxOperations != 2 || len(members) != 2 || members[0].Value.LanguageID == members[1].Value.LanguageID {
+			return bad()
+		}
+		for i, n := range m.Claim.Allocation {
+			if b.Charged[i] > c.AcquisitionLimits.Vector[i] || n > c.AcquisitionLimits.Vector[i]-b.Charged[i] {
+				return bad()
+			}
+		}
+	}
+	if !retainedAbsolutePredecessorV1(absolute, a, en, c, len(raw)) {
 		return bad()
 	}
 	// The fresh CAS has already paid the exact declared traversal ceiling.

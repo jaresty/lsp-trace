@@ -107,6 +107,38 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if m := h.MixedAdmission; m != nil {
+		paid, _, ok := m.Charges()
+		if !ok || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedAcquisition" || h.OrdinaryReader != nil || h.RetainedInput != nil || h.Sequence != 1 || h.Input != m.Admission || h.OutputBytes != m.EvidenceBytes || h.Work != 32*h.Used || h.Used < paid || h.Packets < 2 || h.Acquisition == nil || h.Acquisition.Batches > 2 || h.Acquisition.Retained < 1 || h.Acquisition.Inspections != 0 || h.Acquisition.Inspection != nil {
+			return false
+		}
+		var prior durableInventoryHead
+		if decodeInventoryHead(m.Before, &prior) != nil || prior.MixedAdmission != nil || prior.RetainedInput != nil || prior.RunID != h.RunID || prior.State != h.State || prior.Acquisition == nil || prior.Acquisition.Prefix != m.Claim.Prefix || prior.Acquisition.Retained != 1 || prior.Acquisition.Done || prior.Acquisition.Batches != 1 || !retainedAcquisitionHeadValid(prior) || m.Claim.RunID != h.RunID || m.Claim.Denominator != prior.Acquisition.Denominator || m.Claim.Ordinal >= prior.Acquisition.Next.Ordinal {
+			return false
+		}
+		// Reconstruct the exact admitted boundary from the frozen terminal and
+		// recorded stage debits. Its digest, not the pre-admission terminal's
+		// digest, must fund the second native claim.
+		prior.MixedAdmission, prior.Input, prior.Sequence, prior.OutputBytes = m, m.Admission, 1, m.EvidenceBytes
+		prior.Used += paid
+		prior.Work, prior.Packets = 32*prior.Used, prior.Packets+2
+		if h.Acquisition.Batches == 1 && !reflect.DeepEqual(h, prior) {
+			return false
+		}
+		if h.Native != nil {
+			boundary, err := encodeInventoryHead(prior)
+			if err != nil || h.Native.Ordinal != 1 || h.Native.ParentHead != cat.NativeDigestV3(boundary) {
+				return false
+			}
+		}
+		h.MixedAdmission = nil
+		h.Input = publication.StoredObject{}
+		h.OutputBytes = 0
+		h.Sequence = 0
+		h.Used -= paid
+		h.Work = 32 * h.Used
+		h.Packets -= 2
+	}
 	if h.RetainedInput != nil {
 		return retainedPreparerHeadValid(h)
 	}

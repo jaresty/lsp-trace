@@ -177,7 +177,14 @@ func retainedHistoricalClaimV1(ctx context.Context, before, claimed []byte, c re
 	if e != nil {
 		return bad
 	}
-	if c.AcquisitionLimits == nil || h.Schema != InventoryRetainedHeadVersionV1 || p.Schema != h.Schema || p.RunID != h.RunID || p.State != h.State || p.Native != nil || p.Selected != nil || h.Selected != nil || p.Sequence != 0 || h.Sequence != 0 || p.Deadline != 0 || p.TaskID != "" || p.RunDeadline != 0 || h.RunDeadline != 0 || a.Slot != nil || a.Inspection != nil || a.Inspections > ^uint64(0)-a.Retained || a.Done || a.Operations != 0 || a.Retained != index || a.Batches != index || index >= c.AcquisitionLimits.MaxOperations || h.Native == nil || !h.Native.Valid() || h.Native.Outcome != "CLAIMED" || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.RunID != h.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || h.Native.Ordinal != int(index) || h.Native.ChildNamespace != InventoryNamespaceV1("native", h.RunID, int(index)) || h.Status != "CLAIMED" || h.Phase != "RetainedAcquisition" || h.Deadline != h.Native.Binding.Deadline.UnixNano() || h.Deadline <= 0 || !hashV2("sha256:"+h.TaskID) || !reflect.DeepEqual(h.Native.Members, []sessionruntime.PrivateDiscoveryMember{member.Value}) {
+	seq := 0
+	if m := p.MixedAdmission; m != nil {
+		if index != 1 || !m.predecessor(ctx, p, pf) || c.AcquisitionLimits == nil || !c.AcquisitionLimits.SelectMixedPair || len(c.AcquisitionLimits.OrdinaryInput) == 0 {
+			return bad
+		}
+		seq = 1
+	}
+	if c.AcquisitionLimits == nil || h.Schema != InventoryRetainedHeadVersionV1 || p.Schema != h.Schema || p.RunID != h.RunID || p.State != h.State || p.Native != nil || p.Selected != nil || h.Selected != nil || p.Sequence != seq || h.Sequence != seq || p.Deadline != 0 || p.TaskID != "" || p.RunDeadline != 0 || h.RunDeadline != 0 || a.Slot != nil || a.Inspection != nil || a.Inspections > ^uint64(0)-a.Retained || a.Done || a.Operations != 0 || a.Retained != index || a.Batches != index || index >= c.AcquisitionLimits.MaxOperations || h.Native == nil || !h.Native.Valid() || h.Native.Outcome != "CLAIMED" || h.Native.Schema != "lsp-trace.inventory-native-claim.v3" || h.Native.RunID != h.RunID || h.Native.ParentHead != cat.NativeDigestV3(before) || h.Native.Ordinal != int(index) || h.Native.ChildNamespace != InventoryNamespaceV1("native", h.RunID, int(index)) || h.Status != "CLAIMED" || h.Phase != "RetainedAcquisition" || h.Deadline != h.Native.Binding.Deadline.UnixNano() || h.Deadline <= 0 || !hashV2("sha256:"+h.TaskID) || !reflect.DeepEqual(h.Native.Members, []sessionruntime.PrivateDiscoveryMember{member.Value}) {
 		return bad
 	}
 	var en retainedEnumerationV1
@@ -212,7 +219,14 @@ func retainedHistoricalClaimV1(ctx context.Context, before, claimed []byte, c re
 		}
 		v[i] += n
 		a.HistoryVector[i] += n
-		if a.Charged[i] > c.AcquisitionLimits.Vector[i] || v[i] > c.AcquisitionLimits.Vector[i]-a.Charged[i] {
+		ceiling := c.AcquisitionLimits.Vector[i]
+		if m := p.MixedAdmission; m != nil {
+			if m.Claim.Allocation[i] > ceiling {
+				return bad
+			}
+			ceiling -= m.Claim.Allocation[i]
+		}
+		if a.Charged[i] > ceiling || v[i] > ceiling-a.Charged[i] {
 			return bad
 		}
 		a.Charged[i] += v[i]
@@ -312,8 +326,19 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 	}
 	ref := a.Prefix
 	seen := map[string]bool{}
+	walkHead := current
 	count, inspections := a.Retained, a.Inspections
 	for remaining := count + inspections; remaining > 0; remaining-- {
+		if count == 1 && inspections == 0 && fields["MixedAdmission"] != nil {
+			prior, delta, err := inventoryParentDecodeContextV1(ctx, walkHead)
+			if err != nil || prior.MixedAdmission == nil || !c.AcquisitionLimits.SelectMixedPair || len(members) != 2 || members[0].Value.LanguageID == members[1].Value.LanguageID || !prior.MixedAdmission.predecessor(ctx, prior, delta) {
+				return bad
+			}
+			_, fields, err = inventoryParentDecodeContextV1(ctx, prior.MixedAdmission.Before)
+			if err != nil {
+				return bad
+			}
+		}
 		if meter.checkpoint(ctx) != nil || seen[ref.ID] {
 			return bad
 		}
@@ -400,6 +425,7 @@ func verifyRetainedHistoryV1(ctx context.Context, root *publication.Root, curren
 		count--
 		meter.capture = nil
 		fields = pf
+		walkHead = ev.ReservationBefore
 		ref = record.Previous
 	}
 	if ref != (publication.StoredObject{}) || meter.bytes != 0 || meter.objects != 0 {

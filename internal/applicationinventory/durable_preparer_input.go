@@ -167,6 +167,7 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 	}
 	policy := c.AcquisitionLimits.OrdinaryInput
 	var record publication.StoredObject
+	var recordBytes []byte
 	var evidenceBytes uint64
 	var reader *ordinaryReader
 	var selected sc.PrivateSelectedResultV2
@@ -251,6 +252,9 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 		if err != nil || !bytes.Equal(got, raw) {
 			return ErrDurableInventory
 		}
+		if mixed {
+			recordBytes = raw
+		}
 		if policy.ReaderBytes == 0 {
 			return nil
 		}
@@ -315,6 +319,11 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 	}
 	h.Deadline = 0
 	h.TaskID = ""
+	if mixed {
+		h.MixedAdmission = &is.MixedAdmissionCursor{Before: old, Charged: b, Record: recordBytes, Claim: g, Admission: record, EvidenceBytes: evidenceBytes}
+		h.RetainedInput = nil
+		h.Phase, h.Status = "RetainedAcquisition", "PARTIAL"
+	}
 	if _, e = s.change(ctx, b, h); e != nil {
 		return publication.StoredObject{}, e
 	}
