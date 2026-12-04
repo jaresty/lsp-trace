@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"lsp-trace/internal/lspwire"
@@ -115,6 +116,24 @@ func claimDirectionalHangOnce(direction string) bool {
 	return true
 }
 
+// Readers treat an existing malformed marker as corruption. Keep the public
+// name untouched until the complete marker has been written and closed.
+func publishSchedulingMarker(path string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".fake-lsp-scheduled-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString("scheduled\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 func run(stdin io.Reader, stdout, stderr io.Writer) int {
 	errout := &cappedWriter{w: stderr, remaining: maxStderrBytes}
 	if socket := os.Getenv("LSP_TRACE_FAKE_LSP_SCHEDULE_BARRIER"); socket != "" {
@@ -146,7 +165,7 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	trace("spawn")
 	if marker := os.Getenv("LSP_TRACE_FAKE_LSP_SCHEDULED"); marker != "" {
-		if err := os.WriteFile(marker, []byte("scheduled\n"), 0o600); err != nil {
+		if err := publishSchedulingMarker(marker); err != nil {
 			fmt.Fprintf(errout, "fake-lsp scheduling marker: %v\n", err)
 			return fixtureInputErrorCode
 		}
