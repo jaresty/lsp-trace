@@ -11,6 +11,9 @@ import (
 )
 
 func TestRetainedQualificationClosedProjection(t *testing.T) {
+	if hostedRetainedClass("private-canary", "D", "R") != "other" || hostedRetainedClass("D", "D", "R") != "D" {
+		t.Fatal("family class not closed")
+	}
 	for _, tc := range []struct {
 		data []byte
 		want string
@@ -24,7 +27,7 @@ func TestRetainedQualificationClosedProjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = f.Write(tc.data); err != nil {
+		if _, err = f.WriteAt(tc.data, is.RetainedQualificationBindingBytes); err != nil {
 			t.Fatal(err)
 		}
 		got := hostedRetainedStage(f)

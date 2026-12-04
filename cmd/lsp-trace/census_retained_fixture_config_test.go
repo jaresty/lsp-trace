@@ -26,7 +26,7 @@ func hostedRetainedFixtureOptions(t *testing.T, workspace string) censusCLIOptio
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lsp-trace")
 	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
+		t.Fatal("fixture profile directory creation failed")
 	}
 	config, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

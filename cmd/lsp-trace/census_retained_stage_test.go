@@ -3,7 +3,10 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"os/exec"
@@ -49,8 +52,23 @@ func attachHostedRetainedStage(cmd *exec.Cmd) *os.File {
 		f.Close()
 		return nil
 	}
+	var token [is.RetainedQualificationBindingBytes]byte
+	if _, err = rand.Read(token[:]); err != nil {
+		f.Close()
+		return nil
+	}
+	if n, err := f.WriteAt(token[:], 0); err != nil || n != len(token) {
+		f.Close()
+		return nil
+	}
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) != nil {
+		f.Close()
+		return nil
+	}
+	proof := is.RetainedQualificationProof(token, uint64(st.Dev), uint64(st.Ino))
 	cmd.ExtraFiles = []*os.File{f}
-	cmd.Env = append(cmd.Environ(), "LSP_TRACE_QUALIFICATION_STAGE_FD=3")
+	cmd.Env = append(cmd.Environ(), is.RetainedQualificationBinding+"="+hex.EncodeToString(proof[:]))
 	return f
 }
 
@@ -59,7 +77,7 @@ func hostedRetainedStage(f *os.File) string {
 		return "unobserved"
 	}
 	var b [3]byte
-	n, err := f.ReadAt(b[:], 0)
+	n, err := f.ReadAt(b[:], is.RetainedQualificationBindingBytes)
 	if n != 2 || err != io.EOF {
 		return "unobserved"
 	}

@@ -3,26 +3,71 @@
 package inventorysuccessor
 
 import (
+	"crypto/subtle"
+	"encoding/hex"
 	"os"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-var retainedQualificationEnabled = func() bool {
-	if os.Getenv("LSP_TRACE_QUALIFICATION_STAGE_FD") != "3" {
-		return false
+// Bind before provider startup. The inherited number is only a candidate;
+// retain an independently owned CLOEXEC duplicate, never the number itself.
+var retainedQualificationSink = func() *os.File {
+	token := os.Getenv(RetainedQualificationBinding)
+	_ = os.Unsetenv(RetainedQualificationBinding)
+	if len(os.Args) != 8 || os.Args[1] != "census" || os.Args[2] != "durable" || os.Args[3] != "acquire" || os.Args[6] != "--store" {
+		return nil
 	}
-	// ExtraFiles descriptors survive this exec. Do not pass the capability
-	// or its enable switch on to a provider or any descendant.
-	syscall.CloseOnExec(3)
-	_ = os.Unsetenv("LSP_TRACE_QUALIFICATION_STAGE_FD")
-	return true
+	// Reserved only in this tagged acquire: even an orphan ExtraFiles slot
+	// (missing/invalid binding) must not be inherited on provider exec.
+	if _, err := unix.FcntlInt(3, unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+		return nil
+	}
+	f := bindRetainedRecipient(3, token)
+	if f != nil {
+		_ = unix.Close(3) // validated handoff; the duplicate now owns the capability
+	}
+	return f
 }()
+var retainedQualificationEnabled = retainedQualificationSink != nil
 
-// Only the qualification child has both the build tag and the explicitly
-// inherited descriptor. This is a best-effort, two-byte observation: never
-// retain the cause, retry an operation, or change its result on write failure.
+func bindRetainedRecipient(candidate int, token string) *os.File {
+	var want, got [RetainedQualificationBindingBytes]byte
+	if len(token) != 2*len(want) {
+		return nil
+	}
+	if _, err := hex.Decode(want[:], []byte(token)); err != nil {
+		return nil
+	}
+	fd, err := unix.FcntlInt(uintptr(candidate), unix.F_DUPFD_CLOEXEC, 4)
+	if err != nil {
+		return nil
+	}
+	f := os.NewFile(uintptr(fd), "retained-qualification")
+	var st unix.Stat_t
+	reject := func() *os.File { _ = f.Close(); return nil }
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 0 || st.Size != int64(len(want)) {
+		return reject()
+	}
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil || flags&unix.O_ACCMODE != unix.O_RDWR || flags&unix.O_APPEND != 0 {
+		return reject()
+	}
+	if n, err := f.ReadAt(got[:], 0); err != nil || n != len(got) {
+		return reject()
+	}
+	proof := RetainedQualificationProof(got, uint64(st.Dev), uint64(st.Ino))
+	if subtle.ConstantTimeCompare(want[:], proof[:]) != 1 {
+		return reject()
+	}
+	if _, err = f.Seek(int64(len(want)), 0); err != nil {
+		return reject()
+	}
+	return f
+}
+
 func recordRetainedQualification(boundary byte, err error) {
-	if !retainedQualificationEnabled {
+	if retainedQualificationSink == nil {
 		return
 	}
 	var record = [2]byte{boundary, 0}
@@ -31,5 +76,5 @@ func recordRetainedQualification(boundary byte, err error) {
 			record[1] = byte(d.Stage)
 		}
 	}
-	_, _ = syscall.Write(3, record[:])
+	_, _ = retainedQualificationSink.Write(record[:])
 }

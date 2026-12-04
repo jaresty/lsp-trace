@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,19 @@ while True:
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
+	checked := filepath.Join(dir, "checked-success")
+	if err := os.WriteFile(checked, []byte(`#!/usr/bin/python3
+import os, stat, sys
+if 'LSP_TRACE_QUALIFICATION_STAGE_BINDING' in os.environ: sys.exit(2)
+for fd in range(3,128):
+    try: info = os.fstat(fd)
+    except OSError: continue
+    if stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and info.st_size == 32: sys.exit(2)
+p = os.path.join(os.path.dirname(__file__), 'fake-lsp')
+os.execv(p,[p])
+`), 0700); err != nil {
+		t.Fatal("fixture setup failed")
+	}
 	for _, tc := range []struct {
 		name, command, stage string
 		exit                 int
@@ -57,7 +71,9 @@ while True:
 		{"missing-executable", filepath.Join(dir, "missing"), "unobserved", 1},
 		{"exit-during-initialize", early, "execute-before-query-callback/unknown", 1},
 		{"exit-at-symbols", late, "execute-query-callback-entered/consume", 1},
-		{"mock-success", fake, "batch-result-returned", 0},
+		{"missing-switch", checked, "unobserved", 0},
+		{"mismatched-switch", checked, "unobserved", 0},
+		{"mock-success", checked, "batch-result-returned", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("LSP_TRACE_RETAINED_GOPLS", tc.command)
@@ -79,6 +95,12 @@ while True:
 				t.Fatal("stage channel unavailable")
 			}
 			defer f.Close()
+			switch tc.name {
+			case "missing-switch":
+				cmd.Env = os.Environ()
+			case "mismatched-switch":
+				cmd.Env = append(os.Environ(), "LSP_TRACE_QUALIFICATION_STAGE_BINDING="+strings.Repeat("00", 32))
+			}
 			var refusal hostedRefusalStatus
 			cmd.Stderr = &refusal
 			raw, _ := cmd.Output()

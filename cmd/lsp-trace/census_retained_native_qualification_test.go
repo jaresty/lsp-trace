@@ -31,24 +31,24 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	}
 	workspace, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
-		t.Fatal(e)
+		t.Fatal("workspace canonicalization failed")
 	}
 	sources := map[string][]byte{"a.go": []byte("package retained\nfunc One() {}\nfunc Two() {}\n"), "b.go": []byte("package retained\nfunc Three() {}\nfunc Four() {}\n")}
 	sourcesByURI := map[string][]byte{}
 	for name, body := range sources {
 		sourcesByURI[(&url.URL{Scheme: "file", Path: filepath.Join(workspace, name)}).String()] = body
 		if e := os.WriteFile(filepath.Join(workspace, name), body, 0600); e != nil {
-			t.Fatal(e)
+			t.Fatal("source fixture creation failed")
 		}
 	}
 	if e := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module retained.test\n\ngo 1.26\n"), 0600); e != nil {
-		t.Fatal(e)
+		t.Fatal("module fixture creation failed")
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("LSP_TRACE_RETAINED_GOPLS") == "" {
 		// Resolve only in this opt-in native fixture, never in the pure tests.
 		path, err := exec.LookPath("gopls")
 		if err != nil || !filepath.IsAbs(path) {
-			t.Fatal("absolute hosted gopls prerequisite", err)
+			t.Fatal("absolute hosted gopls prerequisite")
 		}
 		t.Setenv("LSP_TRACE_RETAINED_GOPLS", path)
 	}
@@ -65,12 +65,12 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "lsp-trace")
 	goBinary, err := exec.LookPath("go")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("Go build tool unavailable")
 	}
 	build := []string{"go", "build", "-buildvcs=false"}
 	if runtime.GOOS == "darwin" {
 		// Only the first acquire child gets an active diagnostic descriptor.
-		t.Setenv("LSP_TRACE_QUALIFICATION_STAGE_FD", "")
+		t.Setenv(is.RetainedQualificationBinding, "")
 		build = append(build, "-tags=lsp_trace_retained_stage")
 	}
 	runHostedRetainedCLI(t, ctx, goBinary, append(build, "-o", binary, "."))
@@ -79,7 +79,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	store := hostedRetainedExpectedStore(options.PublicationRoot, publication.StorageDirectoryName)
 	view := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, start), "", store)
 	if view.Enumeration == nil || !view.Enumeration.Closed || !view.Enumeration.DenominatorComplete || view.Enumeration.UnknownRemainder || view.Enumeration.Counts.Selected != 2 || (view.Acquisition != nil && (view.Acquisition.Retained != 0 || view.Acquisition.Done)) {
-		t.Fatal("frozen two-member start missing", view)
+		t.Fatal("frozen two-member start missing")
 	}
 	initial := view
 	denominator := ""
@@ -92,7 +92,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			t.Fatal("acquisition progression/frozen population drift", i)
 		}
 		if err := hostedRetainedProgress(next.Acquisition.Retained, initial.Enumeration.Counts.Selected, next.Acquisition.Done); err != nil {
-			t.Fatal(err)
+			t.Fatal("acquisition progression invalid")
 		}
 		denominator = next.Acquisition.Denominator
 		prefixes[i] = next.Acquisition.Prefix
@@ -119,7 +119,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			Operations map[string][]string
 		}
 		if err := hostedRetainedDecode(runHostedRetainedCLI(t, ctx, binary, argv), &envelope); err != nil {
-			t.Fatal("inspection envelope", err)
+			t.Fatal("inspection envelope invalid")
 		}
 		data := envelope.Inspection
 		if data.RunID != status.RunID || data.Evidence.RunID != status.RunID || data.Head == "" || data.Head == status.Head || data.Record != prefixes[1-i] || data.Record != ref || data.Evidence.BatchOrdinal != 1-i || data.Evidence.Denominator != denominator || data.Evidence.ParentHead != publication.DigestForTest(data.Evidence.ReservationClaim) || len(data.Evidence.ReservationBefore) == 0 || data.Qualification == "" {
@@ -141,10 +141,12 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			uris[f.URI] = true
 			expectedSource, present := sourcesByURI[f.URI]
 			if !present {
-				t.Fatal("family outside frozen source population", f.URI)
+				t.Fatal("family outside frozen source population")
 			}
 			if f.Disposition != "OBSERVED" && f.Disposition != "OBSERVED_EMPTY" {
-				t.Fatalf("unexpected gap for controlled independent functions: %+v", f)
+				t.Fatalf("retained family disposition not observed: family=%s disposition=%s",
+					hostedRetainedClass(f.Family, "SYMBOLS", "D", "R", "INCOMING", "OUTGOING"),
+					hostedRetainedClass(f.Disposition, "UNSUPPORTED", "UNAVAILABLE", "UNATTEMPTED", "UNCERTAIN_SPENT"))
 			}
 			raw, ok := data.Artifacts[f.Original.ID]
 			if !ok || len(raw) != f.Original.Bytes || publication.DigestForTest(raw) != "sha256:"+f.Original.ID {
@@ -160,7 +162,7 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			counts[f.Family]++
 			if f.Family == "INCOMING" || f.Family == "OUTGOING" {
 				if !f.Proof.Valid() || !f.Composite.Valid() || f.ConversionUnavailable {
-					t.Fatal("native proof/composite missing", f.Family)
+					t.Fatal("native proof/composite missing")
 				}
 				var original sessionruntime.PrivateDirectionalEvidenceViewV2
 				if json.Unmarshal(raw, &original) != nil || len(original.Requests) != 3 || original.Session.Generation != f.Generation || original.Request.URI != f.URI {
@@ -190,26 +192,36 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 			}
 		}
 		if len(uris) != 1 {
-			t.Fatal("batch must bind one actual member", uris)
+			t.Fatal("batch must bind one actual member")
 		}
 		for uri := range uris {
 			if memberURIs[uri] {
-				t.Fatal("repeated member", uri)
+				t.Fatal("repeated member")
 			}
 			memberURIs[uri] = true
 		}
 		ref = previous
 	}
 	if len(memberURIs) != 2 || counts["SYMBOLS"] != 2 || ref != (publication.StoredObject{}) || counts["D"] != 4 || counts["R"] != 4 || counts["INCOMING"] != 4 || counts["OUTGOING"] != 4 {
-		t.Fatal("plural full-family/fourth-query retention missing", counts)
+		t.Fatal("plural full-family/fourth-query retention missing")
 	}
+}
+
+// Return only a caller-supplied constant, never an unknown envelope value.
+func hostedRetainedClass(value string, allowed ...string) string {
+	for _, label := range allowed {
+		if value == label {
+			return label
+		}
+	}
+	return "other"
 }
 
 func requireHostedRetainedOperation(t *testing.T, actual, expected []string) []string {
 	t.Helper()
 	argv, err := hostedRetainedOperationArgv(actual, expected)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("advertised operation binding invalid")
 	}
 	return argv
 }
@@ -218,16 +230,16 @@ func decodeHostedRetainedOwner(t *testing.T, raw []byte, run, store string) cens
 	t.Helper()
 	var v censusOwnerView
 	if err := hostedRetainedDecode(raw, &v); err != nil {
-		t.Fatal("owner envelope", err)
+		t.Fatal("owner envelope invalid")
 	}
 	if run == "" {
 		run = v.RunID
 	}
 	if err := hostedRetainedBinding(v.RunID, v.Head, run, v.Head); err != nil {
-		t.Fatal(err)
+		t.Fatal("owner run/head binding invalid")
 	}
 	if v.Schema != "lsp-trace.census-owner.v1" || !hostedRetainedStoreMatches(v.Store, store) || v.Admissions != 0 || v.TaskID != "" || !strings.HasPrefix(v.Qualification, "Retained acquisition only;") || !strings.Contains(v.Qualification, "no aggregate graph, semantic admission, review, publication, or native qualification") {
-		t.Fatal("owner identity/retained-only qualification", v)
+		t.Fatal("owner identity/retained-only qualification")
 	}
 	return v
 }
