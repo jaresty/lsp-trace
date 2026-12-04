@@ -303,15 +303,13 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			e = ai.ErrDurableInventory
 			break
 		}
-		var raw []byte
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		var response func() ([]byte, error)
 		if args[0] == "propose" {
-			raw, e = readCensusDurableInputBound(ctx, input, 65536)
+			response = func() ([]byte, error) { return readCensusDurableInputBound(ctx, input, 65536) }
 		}
-		if e == nil {
-			result, e = store.CallerGroup(ctx, run, task, raw, args[0] == "proposal")
-		}
+		result, e = store.CallerGroup(ctx, run, task, response, args[0] == "proposal")
 	case "submit":
 		if len(args) != 4 {
 			e = ai.ErrDurableInventory

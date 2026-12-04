@@ -26,7 +26,7 @@ func (m *mixedDescribeCursor) groupRevision() string {
 }
 
 // CallerGroup is a supplied-decision operation, not a native catalog capability.
-func (s DurableStore) CallerGroup(ctx context.Context, run, task string, answer []byte, read bool) (any, error) {
+func (s DurableStore) CallerGroup(ctx context.Context, run, task string, input func() ([]byte, error), read bool) (any, error) {
 	bad := func() (any, error) { return nil, ErrDurableInventory }
 	h, old, e := s.headContext(ctx, run)
 	if e != nil || h.TaskID != task || h.MixedDescribe == nil {
@@ -48,7 +48,17 @@ func (s DurableStore) CallerGroup(ctx context.Context, run, task string, answer 
 		b, e := publication.ReadObject(s.Root, "inventory-group-proposal-", *m.Proposal)
 		return json.RawMessage(b), e
 	}
-	if t.Contract.Operations["propose"] == nil || len(answer) > 65536 {
+	if t.Contract.Operations["propose"] == nil || input == nil || !mixedDebit(&h, mixedSealCost) {
+		return bad()
+	}
+	m.GroupClaim = true
+	claim, e := s.change(ctx, old, h)
+	if e != nil {
+		return bad()
+	}
+	// Only the winner consumes stdin. A body failure leaves the paid claim spent.
+	answer, e := input()
+	if e != nil || ctx.Err() != nil || len(answer) > 65536 {
 		return bad()
 	}
 	var d cat.NativeDecisionV3
@@ -67,14 +77,6 @@ func (s DurableStore) CallerGroup(ctx context.Context, run, task string, answer 
 			}
 			members[id] = true
 		}
-	}
-	if !mixedDebit(&h, mixedSealCost) {
-		return bad()
-	}
-	m.GroupClaim = true
-	claim, e := s.change(ctx, old, h)
-	if e != nil {
-		return bad()
 	}
 	for i, x := range m.Items {
 		b, e := publication.ReadObject(s.Root, "inventory-caller-judgment-", m.Judgments[i])

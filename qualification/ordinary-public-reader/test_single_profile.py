@@ -80,7 +80,7 @@ class SingleProfile(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
-        for mode in ('group-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race'):
+        for mode in ('group-proposal', 'group-bad-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race'):
             with self.subTest(mode=mode):
                 self.qualify_mixed(True, negative=mode)
 
@@ -348,9 +348,42 @@ class SingleProfile(unittest.TestCase):
             for pos in (4, 5):  # wrong run, then wrong task
                 wrong = ops['propose'].copy(); wrong[pos] = '0' * 64
                 rejected(wrong, raw)
-            rejected(ops['propose'], json.dumps(dict(decision, predecessor='sha256:'+'0'*64)).encode())
             premature = ops['propose'].copy(); premature[3] = 'review'; premature.insert(6,'sha256:'+'0'*64); rejected(premature,raw)
-            result = invoke(ops['propose'], answer=raw)
+            def open_input(argv):
+                with (case/'invocations.jsonl').open('a') as log: print(json.dumps(argv),file=log)
+                return subprocess.Popen(argv, executable=root/'reader', cwd=case, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        env={'HOME':str(home),'TMPDIR':str(root/'tmp'),'PATH':'/nonexistent'})
+            def refuse_before_eof(argv):
+                with open_input(argv) as other:
+                    try: self.assertNotEqual(other.wait(timeout=5),0)
+                    finally:
+                        if other.poll() is None: other.kill()
+            if negative in ('group-proposal','group-bad-proposal'):
+                before,_=snapshot()
+                wrong_task = ops['propose'].copy(); wrong_task[5] = '0'*64
+                refuse_before_eof(wrong_task); self.assertEqual(snapshot()[0],before)
+                with open_input(ops['propose']) as writer:
+                    try:
+                        deadline=time.monotonic()+5
+                        while True:
+                            claim,_=snapshot()
+                            if claim['Status']=='UNCERTAIN_SPENT': break
+                            self.assertLess(time.monotonic(),deadline,'no paid proposer claim before stdin'); time.sleep(0.02)
+                        self.assertEqual((claim['Used']-before['Used'],claim['Packets']-before['Packets']),(16<<20,1))
+                        refuse_before_eof(ops['propose']); self.assertEqual(snapshot()[0],claim)
+                        print(negative, 'paid before stdin: bytes',claim['Used']-before['Used'],'packets',claim['Packets']-before['Packets'],'loser refused before EOF',flush=True)
+                        self.assertFalse(list(store.glob('inventory-group-proposal-*.json')))
+                        bad = negative=='group-bad-proposal'
+                        out,err=writer.communicate(json.dumps(dict(decision,predecessor='sha256:'+'0'*64)).encode() if bad else raw,timeout=10)
+                    finally:
+                        if writer.poll() is None: writer.kill()
+                if bad:
+                    self.assertNotEqual(writer.returncode,0); self.assertEqual(snapshot()[0],claim)
+                    spent=invoke(ops['current_task']); self.assertNotIn('proposal',spent['Contract']['Operations']); self.assertNotIn('propose',spent['Contract']['Operations'])
+                    self.assertFalse(list(store.glob('inventory-group-proposal-*.json'))); return
+                self.assertEqual(writer.returncode,0,err); result=json.loads(out)
+            else: result = invoke(ops['propose'], answer=raw)
             self.assertEqual(result['Status'], 'PROPOSAL_RETAINED')
             proposal_task = invoke(ops['current_task']); proposal = invoke(proposal_task['Contract']['Operations']['proposal'])
             self.assertEqual((proposal['RunID'], proposal['Decision'], proposal['Authority'], proposal['Accepted']),

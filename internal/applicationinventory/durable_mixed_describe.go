@@ -270,7 +270,7 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 			if c.AcquisitionLimits != nil && c.AcquisitionLimits.CallerGrouping {
 				if !m.GroupClaim {
 					t.Contract.Operations["propose"] = []string{"lsp-trace", "census", "durable", "propose", h.RunID, h.TaskID}
-					t.Contract.ResponseSchema = "Initial NativeDecisionV3, affected=[], members from reopened judgment Item.Evidence.ID; actor CALLER_SUPPLIED. Proposal only."
+					t.Contract.ResponseSchema = "Initial NativeDecisionV3, affected=[], members from reopened judgment Item.Evidence.ID; actor CALLER_SUPPLIED. Proposal only. The exact advertised proposer claims its allowance before reading stdin; a wrong body predecessor or invalid body leaves the claim spent without a proposal."
 					b, _ := json.Marshal(cat.NativeDecisionV3{Predecessor: m.groupRevision(), Actor: t.Actor, Reason: "membership unresolved", Affected: []string{}, Groups: []cat.NativeGroupV3{}})
 					t.Contract.Example = string(b)
 				} else if m.Proposal != nil {
