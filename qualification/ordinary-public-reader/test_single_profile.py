@@ -48,6 +48,53 @@ def mixed_role_evidence(case, role):
     return f'{role}={marker}/{last}'
 
 
+def mixed_post_status(prior, reader, ws, env):
+    # Only the advertised, exact read-only command. Never reconstruct a missing
+    # operation or follow another operation returned by this diagnostic.
+    import tempfile
+    try:
+        run, store = prior['RunID'], prior['Store']
+        argv = prior['Operations']['status']
+        if argv != ['lsp-trace', 'census', 'durable', 'status', run, '--store', store]:
+            return {}
+        cap = 1 << 20
+        def limit_output():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (cap+1, cap+1))
+        with tempfile.TemporaryFile(dir=env['TMPDIR']) as out:
+            result = subprocess.run(argv, executable=reader, cwd=ws, env=env, timeout=5,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                                    preexec_fn=limit_output)
+            if result.returncode or out.tell() > cap:
+                return {}
+            out.seek(0)
+            post = json.load(out)
+        if (isinstance(post, dict) and post.get('Schema') == 'lsp-trace.census-owner.v1'
+                and post.get('RunID') == run and post.get('Store') == store):
+            return post
+    except (KeyError, TypeError, OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        pass  # Diagnostic failure must not displace the original acquire refusal.
+    return {}
+
+
+def mixed_status_fields(prior, post):
+    def count(value, maximum):
+        return value if type(value) is int and 0 <= value <= maximum else 'unknown'
+    fields = []
+    for label, state in [('prior', prior), ('post', post)]:
+        acq = state.get('Acquisition')
+        if not isinstance(acq, dict):
+            acq = {}
+        slot = ('absent' if acq and 'Slot' not in acq else
+                'present' if isinstance(acq.get('Slot'), dict) else 'unknown')
+        done = acq.get('Done')
+        fields.extend([f"{label}_retained={count(acq.get('Retained'), 2)}", f'{label}_slot={slot}',
+                       f"{label}_done={str(done).lower() if type(done) is bool else 'unknown'}",
+                       f"{label}_admissions={count(state.get('Admissions'), 2)}"])
+    a, b = (count(s.get('Packets'), 2**64-1) for s in (prior, post))
+    delta = b-a if type(a) is int and type(b) is int and b >= a else 'unknown'
+    return ' '.join([*fields, f'packet_delta={delta}', 'child_disposition=unavailable'])
+
+
 def verify_mixed_wire(expected, transcripts):
     # Expected roles originate in the trusted test configuration, not CLI outputs.
     actual = {role: [row for row in rows if 'document' in row]
@@ -116,6 +163,25 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_reviewed_v3(self):
         self.qualify_mixed(True, negative='group-proposal')
 
+    def test_mixed_status_unavailable(self):
+        from unittest.mock import patch
+        run, store = 'test-run', 'test-store'
+        status = ['lsp-trace', 'census', 'durable', 'status', run, '--store', store]
+        state = {'RunID':run, 'Store':store, 'Operations':{'status':status}}
+        env = {'TMPDIR':os.environ['TMPDIR']}
+        with patch.object(subprocess, 'run', side_effect=OSError('PRIVATE_CANARY')) as launch:
+            self.assertEqual(mixed_post_status(state, 'unused', '.', env), {})
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0], status)
+            launch.reset_mock()
+            state['Operations']['status'] = [*status[:3], 'acquire', *status[4:]]
+            self.assertEqual(mixed_post_status(state, 'unused', '.', env), {})
+            launch.assert_not_called()
+        self.assertEqual(mixed_status_fields({}, {}),
+                         'prior_retained=unknown prior_slot=unknown prior_done=unknown prior_admissions=unknown '
+                         'post_retained=unknown post_slot=unknown post_done=unknown post_admissions=unknown '
+                         'packet_delta=unknown child_disposition=unavailable')
+
     def test_mixed_acquire_failure_evidence(self):
         from contextlib import redirect_stderr
         from io import StringIO
@@ -143,7 +209,12 @@ class SingleProfile(unittest.TestCase):
                         self.qualify_mixed(True, negative='group-proposal')
                 expected = ('go=present/unknown typescript=absent/unavailable' if ordinal == 0 else
                             'go=present/exit typescript=present/unknown')
-                self.assertEqual(log.getvalue(), f'mixed-acquire ordinal={ordinal} role={role} prior_retained={ordinal} {expected}\n')
+                prior = ('prior_retained=unknown prior_slot=unknown prior_done=unknown' if ordinal == 0 else
+                         'prior_retained=1 prior_slot=absent prior_done=false')
+                self.assertEqual(log.getvalue(), f'mixed-acquire ordinal={ordinal} role={role} {prior} '
+                                 f'prior_admissions={ordinal} post_retained={ordinal} post_slot=present '
+                                 f'post_done=false post_admissions={ordinal} packet_delta=1 '
+                                 f'child_disposition=unavailable {expected}\n')
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
@@ -230,10 +301,13 @@ class SingleProfile(unittest.TestCase):
             try:
                 state = invoke(acquire)
             except AssertionError:
-                prior = (state.get('Acquisition') or {}).get('Retained', 0)
-                prior = prior if type(prior) is int and prior in (0, 1, 2) else 'unknown'
-                print(f'mixed-acquire ordinal={ordinal} role={role} prior_retained={prior}',
-                      *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)
+                post = mixed_post_status(state, root/'reader', ws,
+                                         {'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                try:
+                    print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post),
+                          *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)
+                except OSError:
+                    pass  # Even an unavailable diagnostic stream cannot replace the refusal.
                 raise
             if check_stale:  # dedicated stale-command regression only
                 self.assertNotEqual(invoke(acquire, stale=True), 0)
