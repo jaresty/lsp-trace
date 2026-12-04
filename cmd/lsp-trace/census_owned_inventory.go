@@ -309,6 +309,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			limits.CallerGrouping = true
 			limits.CallerReview = true
 			limits.LocalInventory = true
+			limits.PortableInventory = true
 			// Preserve the unique live transfer within each paid batch. This does
 			// not authorize staging, admission or publication.
 			limits.SelectMixedPair = true

@@ -14,6 +14,7 @@ import (
 const localPrefix = "inventory-local-provisional-"
 
 type localMember struct {
+	Anchor                        string `json:",omitempty"`
 	File                          string
 	Evidence, Judgment, Admission publication.StoredObject
 }
@@ -30,6 +31,7 @@ type LocalInventory struct {
 	Authority             int
 	Accepted              bool
 	Completeness          string
+	Explanation           *portableExplanation `json:",omitempty"`
 }
 
 func (s DurableStore) attachLocal(t *DurableTask, ref publication.StoredObject, inv *LocalInventory) {
@@ -45,17 +47,32 @@ func (s DurableStore) projectLocal(h durableInventoryHead, p mixedProposal) (*Lo
 	if p.Schema != "lsp-trace.ordinary-caller-review.v1" || p.RunID != h.RunID || p.TaskID != h.TaskID || p.Decision.Predecessor != "sha256:"+m.Proposal.ID || p.Items != m.Items || p.Judgments != m.Judgments || p.Authority != 0 || p.Accepted {
 		return nil, ErrDurableInventory
 	}
-	if _, e := publication.ReadObject(s.Root, "inventory-group-proposal-", *m.Proposal); e != nil {
+	proposalRaw, e := publication.ReadObject(s.Root, "inventory-group-proposal-", *m.Proposal)
+	if e != nil {
 		return nil, e
 	}
 	inv := &LocalInventory{Groups: []localGroup{}, Schema: "lsp-trace.ordinary-local-inventory.v1", Status: "PROVISIONAL", RunID: h.RunID, Review: *m.Review, Proposal: *m.Proposal, Completeness: "UNKNOWN"}
+	cfg, e := s.ownedConfig(h)
+	if e != nil || cfg.AcquisitionLimits == nil {
+		return nil, ErrDurableInventory
+	}
+	portable := cfg.AcquisitionLimits.PortableInventory
+	if portable {
+		inv.Schema = "lsp-trace.ordinary-local-inventory.v2"
+		inv.Explanation = &portableExplanation{Items: map[string]portableItem{}, AuditNote: "RunID, Review, Proposal, Evidence, Judgment and Admission identify optional external audit records; the explanation does not require them."}
+	}
 	byID := map[string]localMember{}
 	for i, x := range m.Items {
+		var judgment []byte
 		for _, v := range []struct {
 			prefix string
 			ref    publication.StoredObject
 		}{{"inventory-caller-judgment-", m.Judgments[i]}, {"inventory-admission-", x.Admission}, {"inventory-evidence-", x.Evidence}} {
-			if _, e := publication.ReadObject(s.Root, v.prefix, v.ref); e != nil {
+			data, e := publication.ReadObject(s.Root, v.prefix, v.ref)
+			if v.prefix == "inventory-caller-judgment-" {
+				judgment = data
+			}
+			if e != nil {
 				return nil, e
 			}
 		}
@@ -64,7 +81,17 @@ func (s DurableStore) projectLocal(h durableInventoryHead, p mixedProposal) (*Lo
 		if e != nil || json.Unmarshal(raw, &in) != nil || in.Unit.ID != x.Unit || in.Unit.URI == "" {
 			return nil, ErrDurableInventory
 		}
-		byID[x.Evidence.ID] = localMember{in.Unit.URI, x.Evidence, m.Judgments[i], x.Admission}
+		member := localMember{File: in.Unit.URI, Evidence: x.Evidence, Judgment: m.Judgments[i], Admission: x.Admission}
+		if portable {
+			item, e := makePortableItem(cfg.Enumeration.Workspace, raw, judgment)
+			if e != nil {
+				return nil, e
+			}
+			member.Anchor = fmt.Sprintf("item-%d", i+1)
+			member.File = item.File
+			inv.Explanation.Items[member.Anchor] = item
+		}
+		byID[x.Evidence.ID] = member
 	}
 	for _, g := range p.Decision.Groups {
 		out := localGroup{ID: g.ID, Name: g.Label, Description: g.Reason}
@@ -76,6 +103,11 @@ func (s DurableStore) projectLocal(h durableInventoryHead, p mixedProposal) (*Lo
 			out.Members = append(out.Members, member)
 		}
 		inv.Groups = append(inv.Groups, out)
+	}
+	if portable {
+		if e := inv.finishExplanation(proposalRaw, p, byID); e != nil {
+			return nil, e
+		}
 	}
 	return inv, nil
 }

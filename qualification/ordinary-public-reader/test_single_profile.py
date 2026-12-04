@@ -459,11 +459,20 @@ class SingleProfile(unittest.TestCase):
             self.assertEqual([g['Name'] for g in inventory['Groups']], [g['label'] for g in correction['groups']])
             self.assertEqual([[m['Evidence'] for m in g['Members']] for g in inventory['Groups']], [[j['Item']['Evidence']] for j in receipts])
             self.assertEqual([[m['Judgment'] for m in g['Members']] for g in inventory['Groups']], [[j] for j in proposal['Judgments']])
-            self.assertEqual([[m['File'] for m in g['Members']] for g in inventory['Groups']], [[(ws / role[1]).as_uri()] for role in roles])
+            self.assertEqual([[m['File'] for m in g['Members']] for g in inventory['Groups']], [[role[1]] for role in roles])
+            alone = root / 'standalone'; alone.mkdir(mode=0o700)
+            only = alone/'inventory.json'; shutil.copyfile(path,only)
+            # The child receives only document bytes and checker source; deny opening any
+            # fixture data (including workspace, store and the copied path) after exec.
+            checker = pathlib.Path(__file__).with_name('portable_oracle.py').read_text()
+            policy = '(version 1)(allow default)(deny network*)(deny file-read* (subpath '+json.dumps(str(root))+'))'
+            checked = subprocess.run(['/usr/bin/sandbox-exec','-p',policy,'/usr/bin/python3','-IB','-c',checker],
+                                     cwd=alone,env={'PATH':'/nonexistent'},input=only.read_bytes(),capture_output=True)
+            self.assertEqual(checked.returncode,0,checked.stderr); self.assertEqual(list(alone.iterdir()),[only])
             reopen = reviewed['Contract']['Operations']['local-result']; self.assertIn('sha256:'+inventory['Review']['ID'],reopen)
             self.assertEqual(invoke(reopen),inventory)
             self.assertEqual([g['Description'] for g in inventory['Groups']], [g['reason'] for g in correction['groups']])
-            self.assertEqual((inventory['Schema'],inventory['Authority'],inventory['Completeness']), ('lsp-trace.ordinary-local-inventory.v1',0,'UNKNOWN'))
+            self.assertEqual((inventory['Schema'],inventory['Authority'],inventory['Completeness']), ('lsp-trace.ordinary-local-inventory.v2',0,'UNKNOWN'))
             self.assertIn(str(path),reviewed['Summary']); self.assertIn('2 groups',reviewed['Summary'])
             self.assertEqual((reviewed['Phase'], reviewed['Status']), ('Reviewed','REVIEW_RETAINED'))
             status,_ = snapshot(); self.assertEqual((status['Phase'],status['Status']), ('Reviewed','REVIEW_RETAINED'))
