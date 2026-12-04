@@ -96,6 +96,63 @@ func TestRetainedCheckpointPrivateV3BeforeFreezeDamagedMiddle(t *testing.T) {
 	}
 }
 
+// Exercise resume's validated opener, not the terminal-only ledger opener.
+func TestRetainedCheckpointPrivateV3CurrentLedgerAdmission(t *testing.T) {
+	for _, mode := range []string{"valid", "damaged_current", "extra_next", "torn_next"} {
+		t.Run(mode, func(t *testing.T) {
+			grant := pageAllowancePrivateV3()
+			l, path, app := ledgerFixturePrivateV3(t, grant)
+			g, tip, spent := l.Tip()
+			name := func(i uint64) string { return filepath.Join(path, ledgerNamePrivateV3(i)) }
+			switch mode {
+			case "extra_next": // Real successor: its presence, not malformed content, must refuse.
+				left := grant
+				if err := l.state.reserve(PageCostPrivateV3{Work: 1}, &left); err != nil {
+					t.Fatal(err)
+				}
+			case "torn_next", "damaged_current":
+				i := g
+				if mode == "torn_next" {
+					i++
+				}
+				if err := os.WriteFile(name(i), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			budget := grant
+			current, err := OpenValidatedCurrentLedgerPrivateV3(context.Background(), path, app, grant, g, tip, &budget)
+			if budget.Work >= grant.Work {
+				t.Fatal("bootstrap not charged")
+			}
+			if mode == "valid" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer current.Close()
+				next, _, after := current.Tip()
+				if !current.valid() || next != g+1 || after.Work <= spent.Work {
+					t.Fatal("valid tip not admitted and charged")
+				}
+				return
+			}
+			// ErrInvalid distinguishes admission refusal from a later create-only collision.
+			if !errors.Is(err, ErrInvalid) || current.valid() {
+				t.Fatalf("want ledger refusal, got %v", err)
+			}
+			absent := g + 1
+			if mode != "damaged_current" {
+				absent++
+			}
+			if _, err := os.Lstat(name(absent)); !os.IsNotExist(err) {
+				t.Fatalf("unexpected journal advance: %v", err)
+			}
+		})
+	}
+}
+
 func TestRetainedCheckpointPrivateV3BootstrapFrontier(t *testing.T) {
 	for _, n := range []int{0, 1, 7} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {

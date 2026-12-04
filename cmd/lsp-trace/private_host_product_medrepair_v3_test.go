@@ -20,7 +20,7 @@ import (
 
 // None_Model; direct retained-core pause, actual CLI resume admission, new allowance.
 func TestHostProductCLIResumeAdmissionFailureQualified(t *testing.T) {
-	for _, mode := range []string{"source", "corrupt_ledger", "stale_tip", "bootstrap", "transfer", "runtime_grant"} {
+	for _, mode := range []string{"source", "corrupt_ledger", "bootstrap", "transfer", "runtime_grant"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, mode, "") })
 	}
 }
@@ -273,10 +273,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			}
 		case "corrupt_ledger":
 			if e = os.WriteFile(filepath.Join(r.AuxiliaryRoot, "ledger", fmt.Sprintf("reservation-%020d.json", first.LedgerGeneration)), []byte("{}"), 0600); e != nil {
-				t.Fatal(e)
-			}
-		case "stale_tip":
-			if e = os.WriteFile(filepath.Join(r.AuxiliaryRoot, "ledger", fmt.Sprintf("reservation-%020d.json", first.LedgerGeneration+1)), []byte("{}"), 0600); e != nil {
 				t.Fatal(e)
 			}
 		case "transfer":
