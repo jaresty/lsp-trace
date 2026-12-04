@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -147,167 +145,11 @@ func hostProductServerPinV3(r hostProductRequestV3) error {
 	}
 	return nil
 }
-func runPrivateHostProductV3(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fail := func(phase string) int { fmt.Fprintf(stderr, "private host product: %s\n", phase); return 1 }
-	if len(args) == 0 {
-		return fail("INVALID_INVOCATION")
-	}
-	// Retire before arity/config admission, signal setup, claims, publication or
-	// process creation. Other operations retain their existing contracts.
-	if args[0] == "run" {
-		return fail("RETIRED_OPERATION_RUN: use ordinary census; historical V3 guarantees are not a drop-in contract")
-	}
-	if args[0] == "ready" {
-		if len(args) != 5 {
-			return fail("INVALID_READY")
-		}
-		if product.MarkReady(args[1], product.Ready{Protocol: product.Protocol, Role: args[2], LaunchID: args[3], PromptSHA256: args[4]}) != nil {
-			return fail("READY_REFUSED")
-		}
-		return 0
-	}
-	if args[0] == "wait" {
-		if len(args) != 5 {
-			return fail("INVALID_WAIT")
-		}
-		seq, e := strconv.ParseUint(args[3], 10, 64)
-		if e != nil {
-			return fail("INVALID_SEQUENCE")
-		}
-		ms, e := strconv.Atoi(args[4])
-		if e != nil || ms < 1 || ms > 3600000 {
-			return fail("INVALID_WAIT_BOUND")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(ms)*time.Millisecond)
-		defer cancel()
-		b, e := product.WaitBundle(ctx, args[1], args[2], seq)
-		if e != nil {
-			return fail("TERMINAL_OR_WAIT_DEADLINE")
-		}
-		json.NewEncoder(stdout).Encode(b)
-		return 0
-	}
-	if args[0] == "respond" {
-		if len(args) != 4 {
-			return fail("INVALID_RESPONSE")
-		}
-		seq, e := strconv.ParseUint(args[3], 10, 64)
-		if e != nil {
-			return fail("INVALID_SEQUENCE")
-		}
-		raw, e := io.ReadAll(io.LimitReader(stdin, 64<<10+1))
-		if e != nil || len(raw) > 64<<10 || product.Submit(args[1], args[2], seq, raw) != nil {
-			return fail("RESPONSE_REFUSED")
-		}
-		return 0
-	}
-	if len(args) != 2 {
-		return fail("INVALID_INVOCATION")
-	}
-	requestPath := args[1]
-	r, e := readHostProductRequestV3(requestPath)
-	if e != nil {
-		return fail("CONFIG_ADMISSION_REFUSED")
-	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	ctx, deadline := context.WithTimeout(ctx, time.Duration(r.OperationTimeoutMS)*time.Millisecond)
-	defer deadline()
-	emitEarly := func(phase, class string) int {
-		report, e := product.DeliverEarlyFailure(r.Configuration, phase, class)
-		encodeHostProductV3(stdout, report)
-		_ = hostProductMailboxV3(r).Terminal(report)
-		if e != nil {
-			return fail("REPORT_REFUSED")
-		}
-		return 1
-	}
-	switch args[0] {
-	case "fail":
-		if e = setupHostProductV3(r); e != nil {
-			return fail("CLOSED_STORE_ADMISSION_REFUSED")
-		}
-		report, e := product.DeliverEarlyFailure(r.Configuration, "HOST_TOOL_PREFLIGHT", "HOST_TOOL_UNAVAILABLE")
-		if e != nil {
-			return fail("REPORT_REFUSED")
-		}
-		encodeHostProductV3(stdout, report)
-		return 1
-	case "setup":
-		if e = setupHostProductV3(r); e != nil {
-			return fail("CLOSED_STORE_ADMISSION_REFUSED")
-		}
-		type roleTask struct{ Role, Prompt, PromptSHA256 string }
-		return encodeHostProductV3(stdout, struct {
-			Profile, Mailbox, GrantRequired string
-			RoleTasks                       []roleTask
-		}{product.Profile, hostProductMailboxV3(r).Directory, hostProductRequestDigestV3(r), []roleTask{{"interpreter", product.RolePrompt("interpreter"), product.PromptDigest("interpreter")}, {"reviewer", product.RolePrompt("reviewer"), product.PromptDigest("reviewer")}}})
-	case "preview":
-		f, e := hostProductPreviewV3(ctx, r)
-		if e != nil {
-			return fail("SOURCE_PREVIEW_REFUSED")
-		}
-		return encodeHostProductV3(stdout, struct {
-			Profile, ScopeSHA256, GrantRequired string
-			FileDenominator                     int
-		}{product.Profile, pilot.Digest(f.ManifestBytes()), hostProductRequestDigestV3(r), r.FileDenominator})
-	case "acquire":
-		if r.RuntimeGrantSHA256 != hostProductRequestDigestV3(r) || setupHostProductV3(r) != nil || hostProductMailboxV3(r).CheckReady() != nil {
-			return fail("RUNTIME_ADMISSION_REFUSED")
-		}
-		if product.CheckOriginalFresh(r.Configuration) != nil {
-			return emitEarly("ORIGINAL_CLAIM_PREFLIGHT", "ORIGINAL_CLAIM_SPENT")
-		}
-		if hostProductServerPinV3(r) != nil {
-			return emitEarly("PROVIDER_EXECUTABLE_PIN", "SERVER_PIN_REFUSED")
-		}
-		frozen, e := hostProductPreviewV3(ctx, r)
-		if e != nil || pilot.Digest(frozen.ManifestBytes()) != r.Configuration.ScopeSHA256 {
-			return emitEarly("SOURCE_SCOPE_PREFLIGHT", "STALE_SOURCE_GRANT_REFUSED")
-		}
-		if e = product.ClaimOriginal(r.Configuration); e != nil {
-			return fail("ORIGINAL_CLAIM_SPENT")
-		}
-		d := productionCensusRunnerDependencies()
-		d.runPrivateInventory = func(o censusCLIOptions, c censusCoreConfig, out, errout io.Writer) int {
-			return acquireHostProductV3(ctx, r, frozen, o, c, out, errout)
-		}
-		code := runCensusWithDependencies(append(append([]string{}, r.CensusArguments...), "--private-inventory-config", requestPath), stdout, stderr, d)
-		if code != 0 {
-			product.DeliverEarlyFailure(r.Configuration, "ORIGINAL_ACQUISITION", "FAILED_OR_CLEANUP_UNVERIFIED")
-		}
-		return code
-	case "resume":
-		if r.RuntimeGrantSHA256 != hostProductRequestDigestV3(r) || setupHostProductV3(r) != nil || hostProductMailboxV3(r).CheckReady() != nil {
-			return emitEarly("RETAINED_RUNTIME_PREFLIGHT", "RETAINED_RUNTIME_ADMISSION_REFUSED")
-		}
-		t, e := product.ReadTransfer(filepath.Join(r.AuxiliaryRoot, "transfer.json"))
-		if e != nil {
-			return emitEarly("RETAINED_TRANSFER_READ", "TRANSFER_REFUSED")
-		}
-		if validateHostProductTransferV3(r, t) != nil {
-			return emitEarly("TRANSFER_METADATA_PINS", "TRANSFER_PIN_REFUSED")
-		}
-		bootstrap := r.BootstrapAllowance
-		report, runErr := product.Continue(ctx, r.Configuration, t, &bootstrap, hostProductMailboxV3(r))
-		_ = hostProductMailboxV3(r).Terminal(report)
-		code := encodeHostProductV3(stdout, report)
-		if runErr != nil {
-			return 1
-		}
-		return code
-	default:
-		return fail("INVALID_PRIVATE_OPERATION")
-	}
-}
 func encodeHostProductV3(out io.Writer, v any) int {
 	if json.NewEncoder(out).Encode(v) != nil {
 		return 1
 	}
 	return 0
-}
-func acquireHostProductV3(ctx context.Context, r hostProductRequestV3, frozen pilot.FrozenScopePrivateV2, o censusCLIOptions, c censusCoreConfig, out, errout io.Writer) int {
-	return acquireHostProductWithCleanupV3(ctx, r, frozen, o, c, out, errout, 3*time.Second)
 }
 func acquireHostProductWithCleanupV3(ctx context.Context, r hostProductRequestV3, frozen pilot.FrozenScopePrivateV2, o censusCLIOptions, c censusCoreConfig, out, errout io.Writer, cleanupGrace time.Duration) int {
 	return acquireHostProductWithHookV3(ctx, r, frozen, o, c, out, errout, cleanupGrace, nil)

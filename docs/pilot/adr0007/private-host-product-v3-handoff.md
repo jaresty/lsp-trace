@@ -1,5 +1,7 @@
 # Private existing-host V3.1 product slice — pending parent review
 
+> Historical handoff only. The entire `private-host-v3` command has since been removed. The invocation and contracts below describe the recorded revision, not current instructions.
+
 ## Delivered controlled slice
 
 Base/final Git HEAD remains `f7a95454a76bbdb5330e4e9589df12115113ad8c`; no staging, commit or push. This is a private bounded product route, not another resource-helper-only increment and not full arbitrary-total application acceptance.

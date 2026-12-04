@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func TestHostProductContinueEarlyRefusalRejectsFabricatedCanonicalReport(t *testing.T) {
+func TestHostProductEarlyFailureRejectsFabricatedCanonicalReport(t *testing.T) {
 	c := testConfig(t)
 	if e := Initialize(c); e != nil {
 		t.Fatal(e)
@@ -33,9 +33,9 @@ func TestHostProductContinueEarlyRefusalRejectsFabricatedCanonicalReport(t *test
 	if e = os.WriteFile(filepath.Join(c.Store, "result/report.json"), []byte(`{}`), 0600); e != nil {
 		t.Fatal(e)
 	}
-	r, e := Continue(context.Background(), c, Transfer{}, nil, nil)
-	if e == nil || r.Status != "FAILED" || r.Admission == nil || r.Admission.Coverage != "UNKNOWN" || r.Completed != 0 || r.Gaps != 0 || r.Pending != c.Requested || len(r.Candidates) != 0 || len(r.TargetGaps) != 0 || r.Admission.PriorMachinePaths != [2]string{} || r.Admission.PriorHumanPaths != [2]string{} {
-		t.Fatal("ASSERT_CONTINUE_EARLY_QUALIFIED_CANONICAL_OBSERVATION", e)
+	r, e := DeliverEarlyFailure(c, "ADMISSION", "REFUSED")
+	if e != nil || r.Status != "FAILED" || r.Admission == nil || r.Admission.Coverage != "UNKNOWN" || r.Completed != 0 || r.Gaps != 0 || r.Pending != c.Requested || len(r.Candidates) != 0 || len(r.TargetGaps) != 0 || r.Admission.PriorMachinePaths != [2]string{} || r.Admission.PriorHumanPaths != [2]string{} {
+		t.Fatal("ASSERT_EARLY_QUALIFIED_CANONICAL_OBSERVATION", e)
 	}
 	for _, p := range r.HumanPaths {
 		raw, e := os.ReadFile(filepath.Join(c.Store, p))
@@ -45,7 +45,7 @@ func TestHostProductContinueEarlyRefusalRejectsFabricatedCanonicalReport(t *test
 	}
 	bad := c
 	bad.ApprovalSHA256 = "invalid"
-	r, e = Continue(context.Background(), bad, Transfer{}, nil, nil)
+	r, e = DeliverEarlyFailure(bad, "ADMISSION", "REFUSED")
 	if e == nil || r.Profile != Profile || r.Status != "FAILED" || r.Admission == nil || r.Admission.Counts != "UNKNOWN" {
 		t.Fatal("ASSERT_INVALID_CONFIG_SAFE_UNKNOWN_REPORT")
 	}

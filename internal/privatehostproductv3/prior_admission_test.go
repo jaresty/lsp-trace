@@ -4,7 +4,6 @@ package privatehostproductv3
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,8 +106,9 @@ func TestHostProductPriorQuartetTopology(t *testing.T) {
 				}
 				retained[p] = b
 			}
-			got, e := Continue(context.Background(), c, Transfer{}, nil, nil)
-			if e == nil || got.Profile != Profile || got.Status != "FAILED" || got.Accepted || got.Authority != 0 || got.SourceCompleteness != "UNKNOWN" || got.FeatureIdentity != "UNRESOLVED" || got.AbsenceInference != "PROHIBITED" {
+			got, e := DeliverEarlyFailure(c, "ADMISSION", "REFUSED")
+			invalidStore := mode == "symlink" || mode == "hardlink" || mode == "mode"
+			if (e != nil) != invalidStore || got.Profile != Profile || got.Status != "FAILED" || got.Accepted || got.Authority != 0 || got.SourceCompleteness != "UNKNOWN" || got.FeatureIdentity != "UNRESOLVED" || got.AbsenceInference != "PROHIBITED" {
 				t.Fatal("ASSERT_SAFE_QUALIFIED_DTO", e)
 			}
 			if mode == "symlink" || mode == "hardlink" || mode == "mode" {

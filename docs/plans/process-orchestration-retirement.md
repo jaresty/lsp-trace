@@ -1,6 +1,10 @@
 # Incremental process-orchestration retirement
 
-Status: first approved unit VERIFIED at `55681170cfa5d3ef04215e48faa763801b48efb6`
+Current standalone V3 disposition: the entire `private-host-v3` command and its retained executor are retired. The earlier `run`-only decision below is historical; `acquire` and `resume` are no longer supported. The cohort and application entrypoints still use shared request, acquisition, transfer and store checks. Their contracts are not withdrawn. Ordinary census does not replay old requests.
+
+The removed CLI and pilot tests no longer count as qualified coverage. Darwin root assignment uses fresh Go listings, not a replacement selector or skip waiver. Keep the ordinary reviewed-v3 and historical application-inventory owner postchecks, package ownership and historical pins unchanged.
+
+Historical status: first approved unit VERIFIED at `55681170cfa5d3ef04215e48faa763801b48efb6`
 by bounded hosted run `46135449970`. Second approved unit (Program C self-reexec)
 is implemented for independent review; its hosted CI and source-pin disposition remain pending.
 First-unit baseline: `08e00b587c3448906d585fd48e48fb5acd07492c`.

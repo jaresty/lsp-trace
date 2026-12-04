@@ -12,7 +12,7 @@ import (
 
 // The value validator can distinguish a stale resume token or a status with
 // the wrong failure shape. It cannot authenticate labels, config digests or
-// reservation observations. The CLI store matrix covers those history joins.
+// reservation observations. TestPopulatedPriorPublication covers those store history joins.
 func TestRapidPriorPublicationValues(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		c, r := drawReportIdentity(t)

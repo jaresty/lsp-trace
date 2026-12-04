@@ -3,13 +3,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +20,6 @@ import (
 // Own controlled stdio producer, never gopls or an external application. This
 // supplies native documentSymbol/CALLS responses for exact own bodies.
 func TestHostProductCLIOwnedServer(t *testing.T) { serveHostProductOwned(t, 20) }
-func TestHostProductCLIOwnedTrio(t *testing.T)   { serveHostProductOwned(t, 3) }
 
 func serveHostProductOwned(t *testing.T, count int) {
 	if os.Getenv("LSP_HOST_PRODUCT_OWNED_SERVER") != "1" {
@@ -121,53 +117,4 @@ func hostProductRequestFixtureN(t *testing.T, count int, serverTest string) (hos
 		t.Fatal("request")
 	}
 	return r, path, base
-}
-func TestHostProductCLIProductionAdmissionBeforeClaim(t *testing.T) {
-	r, path, _ := hostProductCLIRequestFixture(t)
-	var out, errout bytes.Buffer
-	if runPrivateHostProductV3([]string{"setup", path}, bytes.NewReader(nil), &out, &errout) != 0 {
-		t.Fatal(errout.String())
-	}
-	if os.WriteFile(filepath.Join(r.Configuration.Store, "foreign-scope.json"), []byte("{}"), 0600) != nil {
-		t.Fatal("foreign")
-	}
-	if runPrivateHostProductV3([]string{"acquire", path}, bytes.NewReader(nil), io.Discard, io.Discard) == 0 {
-		t.Fatal("ASSERT_PRODUCTION_CLOSED_STORE_REFUSAL")
-	}
-	if _, e := os.Stat(filepath.Join(r.Configuration.Store, "claim/claim-00000000.json")); !os.IsNotExist(e) {
-		t.Fatal("ASSERT_NO_CLAIM_BEFORE_PRODUCTION_ADMISSION")
-	}
-}
-
-// Shared retained-core coverage; single-command run orchestration is retired.
-func TestHostProductRetainedCoreTwenty(t *testing.T) {
-	r, path, base := hostProductCLIRequestFixture(t)
-	// The real executable is deliberately local to this controlled test. No global
-	// install, live provider/model, SDK or daemon is introduced.
-	tool := filepath.Join(base, "lsp-trace")
-	build := exec.Command("go", "build", "-o", tool, ".")
-	if raw, e := build.CombinedOutput(); e != nil {
-		t.Fatalf("build %v %s", e, raw)
-	}
-	report, e := runHostProductFixtureCommand(t, tool, "retained-core", path, r)
-	if e != nil {
-		t.Fatalf("ASSERT_RETAINED_CORE_TWENTY_PRODUCT: %v failure=%+v", e, report.Failure)
-	}
-	if report.Completed != 20 || report.Pending != 0 || report.Status != "PROVISIONAL" || report.Spend.Calls != 40 || len(report.Candidates) != 20 || report.Accepted || report.Authority != 0 {
-		t.Fatalf("ASSERT_ACTUAL_CLI_TWENTY_PRODUCT: %+v", report)
-	}
-	for _, paths := range [][2]string{report.MachinePaths, report.HumanPaths} {
-		a, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[0]))
-		if e != nil {
-			t.Fatal(e)
-		}
-		b, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[1]))
-		if e != nil || !bytes.Equal(a, b) {
-			t.Fatal("ASSERT_ACTUAL_CLI_PAIRED_VIEWS", e)
-		}
-	}
-	if _, e := os.Stat(filepath.Join(r.Configuration.Store, "claim/claim-00000000.json")); e != nil {
-		t.Fatal("ASSERT_ACTUAL_CLI_ORIGINAL_CLAIM", e)
-	}
-	t.Log("ASSERT_RETAINED_CORE_TWENTY_PRODUCT: PASS; controlled acquire plus direct retained core, predetermined payloads, not single-command orchestration or live inference")
 }
