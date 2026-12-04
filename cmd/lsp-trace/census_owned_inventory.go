@@ -495,6 +495,7 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	}
 	return 0
 }
+
 // Only post-acquisition operations are available here: completion cannot retry or reserve.
 type censusRetainedFinisher interface {
 	CompleteRetainedAcquisition(context.Context, string, string, is.InventoryRetainedResultV1) (ai.InventoryJobStatus, error)
