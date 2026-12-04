@@ -90,6 +90,15 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_wrong_member_submit(self):
         self.qualify_mixed(True, negative='wrong-member')
 
+    def test_mixed_exact_limits(self):
+        self.qualify_mixed(True, negative='limits')
+
+    def test_mixed_semantic_over(self):
+        self.qualify_mixed(True, negative='semantic-over')
+
+    def test_mixed_last_page_fault(self):
+        self.qualify_mixed(True, negative='page-fault')
+
     def test_mixed_terminal_replay(self):
         self.qualify_mixed(True, negative='terminal')
 
@@ -242,6 +251,19 @@ class SingleProfile(unittest.TestCase):
             data = bytearray()
             while len(data) < len(expected):
                 argv = ops['read'].copy(); argv[7:9] = [str(len(data)), '1024']
+                if negative == 'page-fault' and i == 0 and 0 < len(expected)-len(data) <= 1024:
+                    # Independent fault injection only: never use the store to construct an argv.
+                    path = store / ('inventory-input-'+task['InputSHA256'][7:]+'.json')
+                    original = path.read_bytes(); before, _ = snapshot()
+                    try:
+                        path.write_bytes(original[:-1]+bytes([original[-1]^1]))
+                        self.assertNotEqual(invoke(argv, stale=True), 0)
+                    finally:
+                        path.write_bytes(original)
+                    after, _ = snapshot()
+                    self.assertEqual(after['Packets']-before['Packets'], 1)
+                    self.assertEqual(after['Used']-before['Used'], 6*len(expected)+2*(len(expected)-len(data))+16384)
+                    rejected(ops['submit'],task['Contract']['Example'].encode())
                 page = invoke(argv)
                 self.assertEqual((page['TaskID'], page['Offset'], page['Total']), (tid, len(data), len(expected)))
                 part = base64.b64decode(page['Data'], validate=True); self.assertTrue(part); data.extend(part)
@@ -252,11 +274,31 @@ class SingleProfile(unittest.TestCase):
                 provided_behavior=dict(value='calls A within its body',consumer_relative=False),
                 boundary_contribution=language+' source-local function',limitations=['No verified consumer.'])
             self.assertIn('A()', supplied['Unit']['Body'])
+            if negative == 'limits':
+                semantic['target_role']='recursive local function'; semantic['boundary_contribution']='source-local function'
             adapter = dict(status='COMPLETE',text=json.dumps(semantic,separators=(',',':')),tokens=0,
                 load_ms=0,run_ms=0,cancelled=False,decode_status=0,grammar='',context_tokens=0)
             header = task['Contract']['RouteHeader']
             self.assertEqual(header.split(), ['mixed-describe.v2', run, tid, f'{run}-{i:06d}', task['InputSHA256']])
             raw = (header+'\n'+json.dumps(adapter,separators=(',',':'))+'\n').encode()
+            if negative in ('limits','semantic-over'):
+                target = 2048 + int(negative == 'semantic-over')
+                adapter['text'] += ' ' * (target-len(adapter['text'].encode()))
+                self.assertEqual(len(adapter['text'].encode()),target)
+                def frame():
+                    return (header+'\n'+json.dumps(adapter,separators=(',',':'))+'\n').encode()
+                if negative == 'semantic-over':
+                    before, judgments = snapshot()
+                    self.assertNotEqual(invoke(ops['submit'], stale=True, answer=frame()),0)
+                    after, saved = snapshot(); self.assertEqual(saved, judgments)
+                    self.assertEqual((after['Used']-before['Used'], after['Packets']-before['Packets']), (1<<20,1))
+                    spent=invoke(after['Operations']['task']);self.assertEqual(spent['Status'],'UNCERTAIN_SPENT');return
+                # Replace trailing spaces by tabs: identical decoded length, one extra encoded byte per tab.
+                padding=4096-len(frame()); self.assertGreater(padding,0)
+                self.assertEqual(adapter['text'][-padding:],' '*padding)
+                adapter['text']=adapter['text'][:-padding]+'\t'*padding; raw=frame()
+                self.assertEqual(len(raw),4096); rejected(ops['submit'],raw+b' ')
+                if i: self.assertEqual(raw.split(b'\n',1)[1],prior_raw.split(b'\n',1)[1])
             if i == 0:
                 prior, prior_raw = ops['submit'].copy(), raw
                 if negative == 'foreign':
