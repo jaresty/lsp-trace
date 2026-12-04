@@ -1,0 +1,24 @@
+PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld: backend-fixture
+PASS frozen wire: backend-fixture file:///private/tmp/mixed-describe-evidence.ji4EHk/single/backend-fixture/folder/a.ts typescript
+PASS independent bytes / reject rehashed Interpreter mutation / original bytes: backend-fixture
+PASS same-run admission + fresh exact read: backend-fixture 7862 sha256:9ccf9220a63f7d8880685c732e7c3070d299ec57aff8602164d3c1f310205637
+PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld: renamed-fixture
+PASS frozen wire: renamed-fixture file:///private/tmp/mixed-describe-evidence.ji4EHk/single/renamed-fixture/folder/a.sample typescript
+PASS independent bytes / reject rehashed Interpreter mutation / original bytes: renamed-fixture
+PASS same-run admission + fresh exact read: renamed-fixture 7874 sha256:8caecc344d2a34c1ab0e4b496df29369ccc067d81c5f75e72e6388ad8e128090
+PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld: drift-fixture
+PASS frozen wire: drift-fixture file:///private/tmp/mixed-describe-evidence.ji4EHk/single/drift-fixture/folder/a.ts typescript
+PASS independent bytes / reject rehashed Interpreter mutation / original bytes: drift-fixture
+PASS same-run admission + fresh exact read: drift-fixture 7854 sha256:6a3fe06c6489cc3ed75caaaa849334c777aa35b5f67464ceee8576d2e2a21607
+PASS pre-start launch fields/addition refused, ambiguity/no match/mixed withheld: argv-drift-fixture
+PASS frozen wire: argv-drift-fixture file:///private/tmp/mixed-describe-evidence.ji4EHk/single/argv-drift-fixture/folder/a.ts typescript
+PASS independent bytes / reject rehashed Interpreter mutation / original bytes: argv-drift-fixture
+PASS same-run admission + fresh exact read: argv-drift-fixture 7874 sha256:cf6639e8ec81aa130369e8186bd737325656ef3bd7c0006fb486c5b5f864a7cb
+PASS frozen wire: named-fixture file:///private/tmp/mixed-describe-evidence.ji4EHk/single/named-fixture/folder/a.ts typescript
+PASS independent bytes / reject rehashed Interpreter mutation / original bytes: named-fixture
+PASS same-run admission + fresh exact read: named-fixture 7854 sha256:e92400644ff461222ea557c437bc0d52139b9e9ea41654640df7207730e48319
+.
+----------------------------------------------------------------------
+Ran 1 test in 19.183s
+
+OK

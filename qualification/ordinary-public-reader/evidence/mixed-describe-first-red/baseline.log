@@ -1,0 +1,13 @@
+F
+======================================================================
+FAIL: test_mixed_acquisition (__main__.SingleProfile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/schwa/dev/lsp-trace-mixed-describe-clean/qualification/ordinary-public-reader/test_single_profile.py", line 152, in test_mixed_acquisition
+    self.assertIn('task', reopened['Operations'],
+AssertionError: 'task' not found in {'status': ['lsp-trace', 'census', 'durable', 'status', 'c7c0a8df2480669e4b7bcc61fcdebb94143f9bbde9f96f9342970c86abdb86c9', '--store', '/private/tmp/mixed-describe-evidence.ji4EHk/red/mixed-positive/publication/durable-quota-v1']} : two retained routed originals but fresh mixed Describe task not advertised
+
+----------------------------------------------------------------------
+Ran 1 test in 2.337s
+
+FAILED (failures=1)

@@ -1,0 +1,15 @@
+F
+======================================================================
+FAIL: test_mixed_describe (__main__.SingleProfile)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/schwa/dev/lsp-trace-mixed-describe-clean/qualification/ordinary-public-reader/test_single_profile.py", line 72, in test_mixed_describe
+    self.qualify_mixed(True)
+  File "/Users/schwa/dev/lsp-trace-mixed-describe-clean/qualification/ordinary-public-reader/test_single_profile.py", line 164, in qualify_mixed
+    self.assertIn('task', reopened['Operations'],
+AssertionError: 'task' not found in {'status': ['lsp-trace', 'census', 'durable', 'status', '0d5407d27e681b0e6ce85e74c28f08e5553f332f95d581b86a45bcf26d24153b', '--store', '/private/tmp/mixed-describe-evidence.ji4EHk/live/mixed-describe/publication/durable-quota-v1']} : two retained routed originals but fresh mixed Describe task not advertised
+
+----------------------------------------------------------------------
+Ran 1 test in 1.887s
+
+FAILED (failures=1)
