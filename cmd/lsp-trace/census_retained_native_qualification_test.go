@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
@@ -68,7 +67,13 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runHostedRetainedCLI(t, ctx, goBinary, []string{"go", "build", "-buildvcs=false", "-o", binary, "."})
+	build := []string{"go", "build", "-buildvcs=false"}
+	if runtime.GOOS == "darwin" {
+		// Only the first acquire child gets an active diagnostic descriptor.
+		t.Setenv("LSP_TRACE_QUALIFICATION_STAGE_FD", "")
+		build = append(build, "-tags=lsp_trace_retained_stage")
+	}
+	runHostedRetainedCLI(t, ctx, goBinary, append(build, "-o", binary, "."))
 	start := hostedRetainedStartArgv(options.Workspace, options.PublicationRoot, options.Profile, options.InventoryInterpreter, options.InventoryReviewer, options.StorageBytes, options.AcquisitionBytes, options.AcquisitionBatches, options.AcquisitionQueries, options.Sources)
 	// --publication-root is the parent; durable --store operations use its owned child.
 	store := hostedRetainedExpectedStore(options.PublicationRoot, publication.StorageDirectoryName)
@@ -81,7 +86,8 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	prefixes := make([]publication.StoredObject, 2)
 	for i := 0; i < 2; i++ {
 		argv := requireHostedRetainedOperation(t, view.Operations["acquire"], censusOwnerArgv(view.Store, "acquire", view.RunID, view.Head))
-		next := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, argv), initial.RunID, initial.Store)
+		raw := runHostedRetainedChild(t, ctx, binary, argv, runtime.GOOS == "darwin" && i == 0)
+		next := decodeHostedRetainedOwner(t, raw, initial.RunID, initial.Store)
 		if next.Head == view.Head || next.Acquisition == nil || next.Acquisition.Retained != uint64(i+1) || next.Acquisition.Denominator == "" || (i > 0 && next.Acquisition.Denominator != denominator) || !reflect.DeepEqual(next.Enumeration, initial.Enumeration) || next.JobExpiry != initial.JobExpiry || !next.Acquisition.Prefix.Valid() || next.Acquisition.Slot != nil {
 			t.Fatal("acquisition progression/frozen population drift", i)
 		}
@@ -231,23 +237,36 @@ func decodeHostedRetainedOwner(t *testing.T, raw []byte, run, store string) cens
 // nonzero child exit; Wait always runs exactly once after a successful Start.
 func runHostedRetainedCLI(t *testing.T, ctx context.Context, executable string, argv []string) []byte {
 	t.Helper()
+	return runHostedRetainedChild(t, ctx, executable, argv, false)
+}
+
+func runHostedRetainedChild(t *testing.T, ctx context.Context, executable string, argv []string, observe bool) []byte {
+	t.Helper()
 	if len(argv) < 2 || ctx.Err() != nil {
 		t.Fatal("invalid/unfunded child invocation")
 	}
 	cmd := exec.CommandContext(ctx, executable, argv[1:]...)
 	cmd.WaitDelay = time.Second // inside the shared outer ceiling, not new authority
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stdout bytes.Buffer
+	var refusal hostedRefusalStatus
+	cmd.Stdout, cmd.Stderr = &stdout, &refusal
+	var stage *os.File
+	if observe {
+		stage = attachHostedRetainedStage(cmd)
+		if stage != nil {
+			defer stage.Close()
+		}
+	}
 	receipt := hostedRetainedCLIReceipt{Exit: -1}
 	if err := cmd.Start(); err != nil {
-		receipt.StartError = fmt.Sprintf("%T: %v", err, err)
+		receipt.StartError = "start-failed"
 	} else {
 		receipt.Started, receipt.PID = true, cmd.Process.Pid
 		err := cmd.Wait()
 		receipt.Waited = true
 		if err != nil {
-			receipt.WaitError = fmt.Sprintf("%T: %v", err, err)
+			receipt.WaitError = "wait-failed"
 		}
 		if cmd.ProcessState != nil {
 			receipt.WaitPID, receipt.Exit = cmd.ProcessState.Pid(), cmd.ProcessState.ExitCode()
@@ -255,9 +274,13 @@ func runHostedRetainedCLI(t *testing.T, ctx context.Context, executable string, 
 	}
 	receipt.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	receipt.Cancelled = errors.Is(ctx.Err(), context.Canceled)
-	t.Logf("ordinary child argv=%q receipt=%+v", argv, receipt)
+	if observe {
+		t.Logf("ordinary first acquire receipt=%+v retained_batch=%s", receipt, hostedRetainedStage(stage))
+	} else {
+		t.Logf("ordinary child receipt=%+v", receipt)
+	}
 	if err := receipt.success(); err != nil {
-		t.Fatalf("%v; stderr=%s", err, stderr.String())
+		t.Fatalf("%v; public_status=%s", err, refusal.label())
 	}
 	return stdout.Bytes()
 }

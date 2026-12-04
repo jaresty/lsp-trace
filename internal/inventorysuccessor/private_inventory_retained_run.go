@@ -223,7 +223,9 @@ func ObserveRetainedQueriesV1(ctx context.Context, r retainedDiscoveryClientV1, 
 // parent CAS funded both native work and every bounded conversion before Execute.
 // No M/P/S, semantic admission, or provider request occurs during conversion.
 func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDiscoveryV1, c sessionruntime.PrivateDiscoveryConstruction) (InventoryRetainedResultV1, error) {
+	boundary := RetainedBatchInput
 	bad := func(e error) (InventoryRetainedResultV1, error) {
+		recordRetainedQualification(boundary, e)
 		if e == nil {
 			e = ErrPrivateDiscoveryOperationV2
 		}
@@ -242,9 +244,18 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(nil)
 	}
 	var families []InventoryRetainedFamilyV1
+	boundary = RetainedBatchExecute
 	e = o.Execute(ctx, c, func(ctx context.Context, r *sessionruntime.PrivateDiscoverySession) error {
 		var err error
+		// The callback is synchronous. Compile out its diagnostic capture in
+		// the ordinary build; never add a field to funded construction identity.
+		if retainedQualificationEnabled {
+			boundary = RetainedBatchQueries
+		}
 		families, err = ObserveRetainedQueriesV1(ctx, r, c.Members[0], progress.BatchQueries)
+		if retainedQualificationEnabled && err == nil {
+			boundary = RetainedBatchAfterQueries
+		}
 		return err
 	})
 	completion := o.Complete(ctx)
@@ -252,8 +263,10 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(e)
 	}
 	if completion != nil {
+		boundary = RetainedBatchComplete
 		return bad(completion)
 	}
+	boundary = RetainedBatchMaterialize
 	methods := o.OwnedMethods()
 	if !methods.Available() {
 		// Unsupported document symbols has no completed method original to transfer.
@@ -469,5 +482,6 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(nil)
 	}
 	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: retainedBatchSchemaForPolicyV2(s.permit.originalRetention), RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
+	recordRetainedQualification(RetainedBatchResult, nil)
 	return InventoryRetainedResultV1{&inventoryRetainedResultV1{stageMixed: s.permit.stageMixed, selection: pick, root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
 }
