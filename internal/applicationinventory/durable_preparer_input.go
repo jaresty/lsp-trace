@@ -57,7 +57,7 @@ func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 	}
 	a := h.Acquisition
 	cost, v := is.RetainedPreparerQuote()
-	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || a.Done == g.Mixed || a.Retained != 1 || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.Used > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
+	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || g.Batch < 0 || g.Batch > 1 || (g.Batch == 1) != (h.MixedAdmission != nil) || g.Batch == 1 && !g.Mixed || a.Done != (!g.Mixed || g.Batch == 1) || a.Retained != uint64(1+g.Batch) || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.Used > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
 		return false
 	}
 	if g.CallerBytes != 0 {
@@ -67,10 +67,13 @@ func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 		h.Used -= g.CallerBytes
 		h.Packets--
 		if g.Output.Valid() {
-			if h.Status != "INPUT_ADMITTED" || h.Sequence != 1 || !h.Input.Valid() || h.OutputBytes == 0 || h.OutputBytes > ordinaryInputPolicy().EvidenceBytes {
+			if h.Status != "INPUT_ADMITTED" || h.Sequence != 1+g.Batch || !h.Input.Valid() || h.OutputBytes == 0 || h.OutputBytes > uint64(1+g.Batch)*ordinaryInputPolicy().EvidenceBytes {
 				return false
 			}
 			h.Input, h.OutputBytes, h.Sequence, h.Status = publication.StoredObject{}, 0, 0, "INPUT_RETAINED"
+			if m := h.MixedAdmission; m != nil {
+				h.Input, h.OutputBytes, h.Sequence = m.Admission, m.EvidenceBytes, 1
+			}
 		}
 	}
 	if g.Output == (publication.StoredObject{}) {
@@ -127,7 +130,13 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 		return bad()
 	}
 	cost, v := is.RetainedPreparerQuote()
-	a := h.Acquisition
+	if h.Sequence >= c.MaxAdmissions {
+		return bad()
+	}
+	spent, valid := retainedLinuxSpent(h)
+	if !valid {
+		return bad()
+	}
 	q, ok := quoteInventoryOperation("prepare-retained", "H_LOGICAL_BYTES", h.Used, h.Limit, cost)
 	if !ok {
 		return bad()
@@ -136,7 +145,7 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 		return publication.StoredObject{}, e
 	}
 	for i, n := range v {
-		q, ok = quoteInventoryOperation("prepare-retained", fmt.Sprintf("NATIVE_VECTOR_%02d", i), a.Charged[i], c.AcquisitionLimits.Vector[i], n)
+		q, ok = quoteInventoryOperation("prepare-retained", fmt.Sprintf("NATIVE_VECTOR_%02d", i), spent[i], c.AcquisitionLimits.Vector[i], n)
 		if !ok {
 			return bad()
 		}
@@ -231,6 +240,10 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 		if !ref.Valid() || evidenceBytes > policy.EvidenceBytes {
 			return ErrDurableInventory
 		}
+		if evidenceBytes > c.MaxAdmittedEvidenceBytes || h.OutputBytes > c.MaxAdmittedEvidenceBytes-evidenceBytes {
+			return ErrDurableInventory
+		}
+		evidenceBytes += h.OutputBytes
 		node := ownedAdmissionRecord{Schema: "lsp-trace.ordinary-input-admission.v1", RunID: run, LeadID: lead, Index: h.Sequence, Previous: h.Input, Evidence: ref, Binding: InventoryAdmissionBinding{Index: h.Sequence, Provenance: g.Parent, SourceUnitID: unit.ID, RequestID: req.RecordID}, Payload: payload, AdmittedEvidenceBytes: evidenceBytes}
 		// Charge the bounded encoding separately, before constructing it. The
 		// second reservation covers storing and verifying those exact bytes.
@@ -315,11 +328,11 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 			return bad()
 		}
 		h.OrdinaryReader = reader
-		h.Input, h.OutputBytes, h.Sequence, h.Status = record, evidenceBytes, 1, "INPUT_ADMITTED"
+		h.Input, h.OutputBytes, h.Sequence, h.Status = record, evidenceBytes, h.Sequence+1, "INPUT_ADMITTED"
 	}
 	h.Deadline = 0
 	h.TaskID = ""
-	if mixed {
+	if mixed && g.Batch == 0 {
 		h.MixedAdmission = &is.MixedAdmissionCursor{Before: old, Charged: b, Record: recordBytes, Claim: g, Admission: record, EvidenceBytes: evidenceBytes}
 		h.RetainedInput = nil
 		h.Phase, h.Status = "RetainedAcquisition", "PARTIAL"

@@ -28,7 +28,7 @@ def fields(raw):
         i = end + 1
 
 
-def describe_input(store, run, head_id, task_id, uri, source):
+def describe_input(store, run, head_id, task_id, uri, source, index=0):
     """Only head, admission, and evidence are read. Never follow OrdinaryReader.Input."""
     def object_at(prefix, ref):
         assert re.fullmatch('[0-9a-f]{64}', ref['ID'])
@@ -46,20 +46,21 @@ def describe_input(store, run, head_id, task_id, uri, source):
     assert h['RunID'] == run
     if task_id is None:  # Follow the first mixed receipt, not a purported task.
         assert h['MixedAdmission']['Claim']['Mixed'] is True
-        admission = h['MixedAdmission']['Admission']
+        assert index in (0, 1)
+        admission = h['MixedAdmission']['Admission'] if index == 0 else h['Input']
     else:
         assert h['Sequence'] == 1 and h['Status'] == 'INPUT_ADMITTED'
         assert h['OrdinaryReader']['ID'] == task_id
         admission = h['Input']
     a = json.loads(object_at('inventory-admission-', admission))
     assert a['Schema'] == 'lsp-trace.ordinary-input-admission.v1'
-    assert a['RunID'] == run and a['Index'] == a['Binding']['Index'] == 0
-    assert a['Previous'] == {'ID':'','Bytes':0}
-    assert a['Binding']['Provenance'] == (h['RetainedInput'] if task_id else h['MixedAdmission']['Claim'])['Parent']
+    assert a['RunID'] == run and a['Index'] == a['Binding']['Index'] == index
+    assert a['Previous'] == ({'ID':'','Bytes':0} if index == 0 else h['MixedAdmission']['Admission'])
+    assert a['Binding']['Provenance'] == (h['RetainedInput'] if task_id or index else h['MixedAdmission']['Claim'])['Parent']
     raw = object_at('inventory-evidence-', a['Evidence'])
     e = json.loads(raw)
     assert e['Schema'] == 'lsp-trace.inventory-prepared-evidence.v1'
-    assert e['RunID'] == run and e['LeadID'] == a['LeadID'] == run + '-000000'
+    assert e['RunID'] == run and e['LeadID'] == a['LeadID'] == f'{run}-{index:06d}'
     unit, request, host = e['Unit'], e['Request'], e['Host']
     assert unit['URI'] == uri and unit['Body'].encode() + b'\n' == source
     assert unit['SourceDigest'] == 'sha256:' + sha(source)

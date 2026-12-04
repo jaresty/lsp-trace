@@ -117,7 +117,7 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 	if _, present := fields["RetainedInput"]; present && (h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "RetainedPreparation") {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
-	if h.MixedAdmission != nil && (h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "RetainedAcquisition") {
+	if h.MixedAdmission != nil && (h.Schema != InventoryRetainedHeadVersionV1 || (h.Phase != "RetainedAcquisition" && !(h.Phase == "RetainedPreparation" && fields["RetainedInput"] != nil))) {
 		return h, nil, ErrPrivateDiscoveryOperationV2
 	}
 	if _, present := fields["Closure"]; present {

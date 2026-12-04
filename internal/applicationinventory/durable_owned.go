@@ -305,6 +305,9 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 	if ownedPhase(h) {
 		task = ""
 	}
+	if h.MixedDescribe != nil && h.Phase != "Sealing" {
+		task = h.TaskID
+	}
 	if h.OrdinaryReader != nil {
 		t, err := s.ordinaryTask(ctx, h, "")
 		if err != nil {
@@ -603,6 +606,9 @@ func (s DurableStore) Seal(ctx context.Context, run, expectedHead string) (Durab
 	h, old, e := s.head(run)
 	if e != nil {
 		return bad(e)
+	}
+	if h.Schema == retainedAcquisitionHeadVersion {
+		return s.sealMixed(ctx, h, old, expectedHead)
 	}
 	connected := is.InventoryConnectedHead(h.Schema)
 	sealCost := ownedSealCost

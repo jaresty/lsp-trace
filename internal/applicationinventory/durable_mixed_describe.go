@@ -1,0 +1,327 @@
+//go:build darwin || linux
+
+package applicationinventory
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	dw "lsp-trace/internal/describeworker"
+	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"time"
+)
+
+// Ordinary caller judgments are explicitly not worker execution or publication.
+// Both admissions stay on the same head throughout; none of the worker-pinned
+// connected, singleton read-only, or review/publication gates are relaxed.
+const mixedSealCost uint64 = 16 << 20  // two bounded admission/evidence reads, validation, projection, store and readback
+const mixedSubmitCost uint64 = 1 << 20 // bounded 4KiB supplied adapter and receipt
+const mixedTaskWindow = 30 * time.Second
+
+type mixedDescribeItem struct {
+	Admission, Evidence, Input publication.StoredObject
+	Lead, Request, Unit        string
+}
+type mixedDescribeCursor struct {
+	Parent           string
+	Items            [2]mixedDescribeItem
+	Judgments        [2]publication.StoredObject
+	Cursor           int
+	Pages, BytesRead [4]uint64 // input0,input1,judgment0,judgment1
+	Forward          [2]int
+}
+
+func (m *mixedDescribeCursor) ref(i int) publication.StoredObject {
+	if i < 2 {
+		return m.Items[i].Input
+	}
+	return m.Judgments[i-2]
+}
+func (m *mixedDescribeCursor) id(i int) string {
+	ref := "review-required"
+	if i < 2 {
+		ref = m.Items[i].Input.ID
+	}
+	return cat.NativeDigestV3([]byte(fmt.Sprintf("ordinary-caller-describe.v1/%s/%d/%s", m.Parent, i, ref)))[7:]
+}
+func mixedDebit(h *durableInventoryHead, n uint64) bool {
+	if h.Used > h.Limit || n > h.Limit-h.Used || h.Packets >= 1<<20 {
+		return false
+	}
+	h.Used += n
+	h.Work = 32 * h.Used
+	h.Packets++
+	return true
+}
+func mixedDescribeValid(h durableInventoryHead) bool {
+	m := h.MixedDescribe
+	if m == nil || h.Schema != retainedAcquisitionHeadVersion || h.MixedAdmission == nil || h.RetainedInput == nil || h.RetainedInput.Batch != 1 || h.Sequence != 2 || !inventoryAcquisitionDigest(m.Parent) || m.Cursor < 0 || m.Cursor > 2 || h.Used > h.Limit || h.Work != 32*h.Used {
+		return false
+	}
+	spent, packets := mixedSealCost, uint64(1)
+	submits := m.Cursor
+	if h.Phase == "Sealing" {
+		if h.Status != "CLAIMED" || h.TaskID != "" || h.Deadline <= 0 || *m != (mixedDescribeCursor{Parent: m.Parent}) {
+			return false
+		}
+	} else {
+		for i, x := range m.Items {
+			a := h.MixedAdmission.Admission
+			if i == 1 {
+				a = h.Input
+			}
+			if x.Admission != a || !x.Evidence.Valid() || x.Evidence.Bytes > 128<<10 || !x.Input.Valid() || x.Input.Bytes > 128<<10 || x.Lead != fmt.Sprintf("%s-%06d", h.RunID, i) || x.Request == "" || x.Unit == "" || m.Forward[i] < 0 || m.Forward[i] > x.Input.Bytes || uint64(m.Forward[i]) > m.BytesRead[i] {
+				return false
+			}
+			if i < m.Cursor {
+				if !m.Judgments[i].Valid() || m.Judgments[i].Bytes > 16384 || m.Forward[i] != x.Input.Bytes {
+					return false
+				}
+			} else if m.Judgments[i] != (publication.StoredObject{}) {
+				return false
+			}
+			if i > m.Cursor && (m.Pages[i] != 0 || m.Forward[i] != 0) {
+				return false
+			}
+		}
+		if m.Items[0].Unit == m.Items[1].Unit || m.Items[0].Request == m.Items[1].Request || h.TaskID != m.id(m.Cursor) {
+			return false
+		}
+		if m.Cursor == 2 {
+			if h.Phase != "AwaitingReview" || h.Status != "JUDGMENTS_RETAINED" || h.Deadline != 0 {
+				return false
+			}
+		} else if h.Phase != "Describe" || h.Deadline <= 0 || (h.Status != "PENDING" && h.Status != "CLAIMED") {
+			return false
+		} else if h.Status == "CLAIMED" {
+			submits++
+		}
+	}
+	spent += uint64(submits) * mixedSubmitCost
+	packets += uint64(submits)
+	for i, p := range m.Pages {
+		n := m.BytesRead[i]
+		r := m.ref(i)
+		if p > 1<<20 || (p > 0 && !r.Valid()) || n < p || n > p*uint64(min(32768, r.Bytes)) {
+			return false
+		}
+		spent += p*(6*uint64(r.Bytes)+16384) + 2*n
+		packets += p
+	}
+	if spent > h.Used || packets > h.Packets {
+		return false
+	}
+	h.Used -= spent
+	h.Work = h.Used * 32
+	h.Packets -= packets
+	h.MixedDescribe = nil
+	h.Phase, h.Status, h.TaskID, h.Deadline = "RetainedPreparation", "INPUT_ADMITTED", "", 0
+	raw, err := encodeInventoryHead(h)
+	return err == nil && cat.NativeDigestV3(raw) == m.Parent && retainedPreparerHeadValid(h)
+}
+func (s DurableStore) sealMixed(ctx context.Context, h durableInventoryHead, old []byte, expected string) (DurableTask, error) {
+	bad := func() (DurableTask, error) { return DurableTask{}, ErrDurableInventory }
+	if ctx == nil || ctx.Err() != nil || h.MixedDescribe != nil || h.Sequence != 2 || h.Status != "INPUT_ADMITTED" || h.MixedAdmission == nil || h.RetainedInput == nil || h.RetainedInput.Batch != 1 || cat.NativeDigestV3(old) != expected {
+		return bad()
+	}
+	c, err := s.ownedConfig(h)
+	if err != nil || c.MaxAdmissions != 2 || !mixedDebit(&h, mixedSealCost) {
+		return bad()
+	}
+	m := &mixedDescribeCursor{Parent: expected}
+	h.MixedDescribe = m
+	h.Phase, h.Status = "Sealing", "CLAIMED"
+	h.Deadline = time.Now().Add(c.OperationWindow).UnixNano()
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
+	defer cancel()
+	claimed, err := s.change(ctx, old, h)
+	if err != nil {
+		return DurableTask{}, err
+	}
+	last := h.Input
+	remaining := h.OutputBytes
+	for i := 1; i >= 0; i-- {
+		if !last.Valid() || last.Bytes > 16384 {
+			return bad()
+		}
+		raw, e := publication.ReadObject(s.Root, "inventory-admission-", last)
+		var a ownedAdmissionRecord
+		lead := fmt.Sprintf("%s-%06d", h.RunID, i)
+		g := h.RetainedInput
+		if i == 0 {
+			g = &h.MixedAdmission.Claim
+			if last != h.MixedAdmission.Admission {
+				return bad()
+			}
+		}
+		if e != nil || strictInventory(raw, &a) != nil || a.Schema != "lsp-trace.ordinary-input-admission.v1" || a.RunID != h.RunID || a.LeadID != lead || a.Index != i || a.Binding.Index != i || a.Binding.Provenance != g.Parent || !a.Evidence.Valid() || a.Evidence.Bytes > 128<<10 || a.AdmittedEvidenceBytes != remaining || uint64(a.Evidence.Bytes) > remaining {
+			return bad()
+		}
+		remaining -= uint64(a.Evidence.Bytes)
+		raw, e = publication.ReadObject(s.Root, "inventory-evidence-", a.Evidence)
+		if e != nil {
+			return bad()
+		}
+		projected, e := sc.OrdinaryDescribeInput(raw, h.RunID, lead, a.Binding.SourceUnitID, a.Binding.RequestID)
+		if e != nil || len(projected) > 128<<10 {
+			return bad()
+		}
+		input, e := publication.StoreObject(s.Root, "inventory-input-", projected)
+		if e != nil {
+			return bad()
+		}
+		check, e := publication.ReadObject(s.Root, "inventory-input-", input)
+		if e != nil || !bytes.Equal(check, projected) {
+			return bad()
+		}
+		m.Items[i] = mixedDescribeItem{last, a.Evidence, input, lead, a.Binding.RequestID, a.Binding.SourceUnitID}
+		last = a.Previous
+	}
+	if remaining != 0 || last != (publication.StoredObject{}) {
+		return bad()
+	}
+	h.TaskID = m.id(0)
+	h.Deadline = time.Now().Add(mixedTaskWindow).UnixNano()
+	h.Phase, h.Status = "Describe", "PENDING"
+	if _, err = s.change(ctx, claimed, h); err != nil {
+		return DurableTask{}, err
+	}
+	return s.mixedTask(ctx, h, h.TaskID)
+}
+func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id string) (DurableTask, error) {
+	m := h.MixedDescribe
+	if ctx == nil || ctx.Err() != nil || h.Phase == "Sealing" || id != "" && id != h.TaskID {
+		return DurableTask{}, ErrDurableInventory
+	}
+	t := DurableTask{Schema: "lsp-trace.durable-inventory-task.v1", RunID: h.RunID, TaskID: h.TaskID, Phase: h.Phase, Status: h.Status, Sequence: m.Cursor + 1, Used: h.Used, Work: h.Work, Packets: h.Packets, Actor: "CALLER_SUPPLIED", Role: "interpreter", Completeness: "UNKNOWN", DeadlineUnixNano: h.Deadline}
+	if m.Cursor < 2 {
+		if h.Status == "CLAIMED" {
+			t.Status = "UNCERTAIN_SPENT"
+		} else if time.Now().UnixNano() >= h.Deadline {
+			t.Status = "EXPIRED"
+		}
+		r := m.Items[m.Cursor].Input
+		t.InputSHA256 = "sha256:" + r.ID
+		t.Artifacts = append(t.Artifacts, sc.DurableDescribeArtifactV1{ID: "input", Bytes: r.Bytes})
+	}
+	t.Contract = taskContract(t)
+	delete(t.Contract.Operations, "result")
+	if t.Status != "PENDING" {
+		delete(t.Contract.Operations, "read")
+		delete(t.Contract.Operations, "submit")
+	}
+	for i := 0; i < m.Cursor; i++ {
+		name := fmt.Sprintf("judgment-%d", i)
+		t.Artifacts = append(t.Artifacts, sc.DurableDescribeArtifactV1{ID: name, Bytes: m.Judgments[i].Bytes})
+		t.Contract.Operations[name] = []string{"lsp-trace", "census", "durable", "read", h.RunID, h.TaskID, name, "0", "32768"}
+	}
+	t.Contract.RunByteLimit = h.Limit
+	t.Contract.RunPacketLimit = 1 << 20
+	t.Contract.MaxSubmissionBytes = 4096
+	t.Contract.MaxSemanticBytes = 2048
+	t.Contract.Rules = "Execute advertised argv. For input decode Data pages in order, advancing offset by decoded length; verify InputSHA256. Send one canonical supplied adapter on stdin before the deadline. COMPLETE, unresolved consumer and non-consumer-relative behavior only. A claim is spent before parsing; never retry a spent claim. Saved judgments reference the original admission, evidence and delivered input. Caller judgment is not execution, review, publication or acceptance."
+	return t, nil
+}
+func (s DurableStore) readMixed(ctx context.Context, h durableInventoryHead, old []byte, id, artifact string, at, limit int) (sc.DurableDescribePageV1, error) {
+	bad := func() (sc.DurableDescribePageV1, error) { return sc.DurableDescribePageV1{}, ErrDurableInventory }
+	m := h.MixedDescribe
+	t, e := s.mixedTask(ctx, h, id)
+	if e != nil || id != h.TaskID {
+		return bad()
+	}
+	i := m.Cursor
+	prefix := "inventory-input-"
+	if artifact == "input" {
+		if t.Status != "PENDING" || at > m.Forward[i] {
+			return bad()
+		}
+	} else {
+		i = -1
+		for j := 0; j < m.Cursor; j++ {
+			if artifact == fmt.Sprintf("judgment-%d", j) {
+				i = j + 2
+			}
+		}
+		if i < 0 {
+			return bad()
+		}
+		prefix = "inventory-caller-judgment-"
+	}
+	r := m.ref(i)
+	cost, n, e := durablePageQuote(r.Bytes, at, limit)
+	if e != nil || !mixedDebit(&h, cost) {
+		return bad()
+	}
+	m.Pages[i]++
+	m.BytesRead[i] += uint64(n)
+	if i < 2 && at <= m.Forward[i] {
+		m.Forward[i] = max(m.Forward[i], at+n)
+	}
+	if _, e = s.change(ctx, old, h); e != nil {
+		return bad()
+	}
+	raw, e := publication.ReadObject(s.Root, prefix, r)
+	if e != nil || ctx.Err() != nil {
+		return bad()
+	}
+	return sc.DurableDescribePageV1{RunID: h.RunID, TaskID: id, ArtifactID: artifact, Offset: at, Total: r.Bytes, Data: bytes.Clone(raw[at : at+n])}, nil
+}
+func (s DurableStore) submitMixed(ctx context.Context, h durableInventoryHead, old []byte, id, role string, answer []byte) (DurableTask, error) {
+	bad := func() (DurableTask, error) { return DurableTask{}, ErrDurableInventory }
+	m := h.MixedDescribe
+	t, e := s.mixedTask(ctx, h, id)
+	if e != nil || id != h.TaskID || t.Status != "PENDING" || role != t.Role || m.Forward[m.Cursor] != m.Items[m.Cursor].Input.Bytes || !mixedDebit(&h, mixedSubmitCost) {
+		return bad()
+	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
+	defer cancel()
+	h.Status = "CLAIMED"
+	claim, e := s.change(ctx, old, h)
+	if e != nil {
+		return bad()
+	}
+	candidate, e := dw.ParseSuppliedTerminalResponse(answer, ordinaryInputPolicy().ResponseLimits)
+	if e != nil {
+		return bad()
+	}
+	v := candidate.Semantic()
+	if v.Verdict != "COMPLETE" || v.ConsumerNeed.Status != "UNRESOLVED" || v.ConsumerNeed.Value != "" || v.ProvidedBehavior.ConsumerRelative {
+		return bad()
+	}
+	x := m.Items[m.Cursor]
+	raw, e := json.Marshal(struct {
+		Schema, RunID, TaskID, Origin, Execution string
+		Item                                     mixedDescribeItem
+		Judgment                                 json.RawMessage
+		AdapterSHA256                            string
+		Authority                                int
+		Accepted                                 bool
+	}{"lsp-trace.ordinary-caller-judgment.v1", h.RunID, id, dw.SuppliedTerminalResponseOnly, dw.NoProcessOrHostExecutionVerified, x, candidate.CanonicalSemantic(), candidate.RawAdapterDigest(), 0, false})
+	if e != nil || len(raw) > 16384 {
+		return bad()
+	}
+	ref, e := publication.StoreObject(s.Root, "inventory-caller-judgment-", raw)
+	if e != nil {
+		return bad()
+	}
+	check, e := publication.ReadObject(s.Root, "inventory-caller-judgment-", ref)
+	if e != nil || !bytes.Equal(check, raw) {
+		return bad()
+	}
+	m.Judgments[m.Cursor] = ref
+	m.Cursor++
+	h.TaskID = m.id(m.Cursor)
+	if m.Cursor == 2 {
+		h.Phase, h.Status, h.Deadline = "AwaitingReview", "JUDGMENTS_RETAINED", 0
+	} else {
+		h.Status = "PENDING"
+		h.Deadline = time.Now().Add(mixedTaskWindow).UnixNano()
+	}
+	if _, e = s.change(ctx, claim, h); e != nil {
+		return bad()
+	}
+	return s.mixedTask(ctx, h, h.TaskID)
+}

@@ -41,6 +41,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	MixedDescribe                                        *mixedDescribeCursor           `json:",omitempty"`
 	MixedAdmission                                       *is.MixedAdmissionCursor       `json:",omitempty"`
 	OrdinaryReader                                       *ordinaryReader                `json:",omitempty"`
 	RetainedInput                                        *is.RetainedPreparerClaim      `json:",omitempty"`
@@ -544,6 +545,9 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 	if e != nil {
 		return DurableTask{}, e
 	}
+	if h.MixedDescribe != nil {
+		return s.mixedTask(ctx, h, task)
+	}
 	if h.OrdinaryReader != nil {
 		return s.ordinaryTask(ctx, h, task)
 	}
@@ -613,6 +617,9 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 	if e != nil {
 		return sc.DurableDescribePageV1{}, e
 	}
+	if h.MixedDescribe != nil {
+		return s.readMixed(ctx, h, old, task, artifact, offset, limit)
+	}
 	if h.OrdinaryReader != nil {
 		return s.readOrdinaryPage(ctx, h, old, task, artifact, offset, limit)
 	}
@@ -653,6 +660,9 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	h, old, e := s.head(run)
 	if e != nil {
 		return bad(e)
+	}
+	if h.MixedDescribe != nil {
+		return s.submitMixed(ctx, h, old, task, role, answer)
 	}
 	if ctx == nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
 		return bad(ErrDurableInventory)

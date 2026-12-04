@@ -26,7 +26,11 @@ func runRetainedPreparer(ctx context.Context, root *publication.Root, p *retaine
 		return empty, nil, e
 	}
 	cfg := PrivateSelectedConfigurationV2{RunID: g.RunID, Lineage: "ordinary-retained", SeedNamespace: "inventory-selected-v1", Seed: 7, Attempts: [3]string{hashLabelV2(g.NativeParent + "/M"), hashLabelV2(g.NativeParent + "/P"), hashLabelV2(g.NativeParent + "/S")}, ExpectedSourceAuthorization: g.Denominator, ContractInput: input, Contract: contract, SourceLimits: tp.PrivateSourceLimits{MaxDocumentBytes: 1 << 20, MaxTotalBytes: 8 << 20, MaxObjects: 1000, MaxWork: 10000}}
-	child, e := root.OpenPrivateChild("inventory-preparer-"+g.RunID, true)
+	namespace := "inventory-preparer-" + g.RunID
+	if g.Mixed && g.Batch == 1 {
+		namespace += "-1"
+	}
+	child, e := root.OpenPrivateChild(namespace, true)
 	if e != nil {
 		return empty, nil, e
 	}

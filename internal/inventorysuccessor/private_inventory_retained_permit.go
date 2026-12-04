@@ -42,6 +42,7 @@ type retainedProgressV1 struct {
 	Inspection                             *InventoryRetainedInspectionClaimV1 `json:",omitempty"`
 }
 type retainedConfigV1 struct {
+	MaxAdmissions                 int
 	LinuxPolicy                   *InventoryLinuxConfigV1 `json:",omitempty"`
 	Schema, Scope, ResourcePolicy string
 	BudgetBytes                   uint64
@@ -286,7 +287,7 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 	}
 	single := c.AcquisitionLimits.PrepareFirst && len(members) == 1 && h.Native.Ordinal == 0
 	mixed := c.AcquisitionLimits.SelectMixedPair && c.AcquisitionLimits.MaxOperations == 2 && len(members) == 2 && members[0].Value.LanguageID != members[1].Value.LanguageID
-	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), selectLivePair: single || mixed, stageMixed: mixed && len(c.AcquisitionLimits.OrdinaryInput) > 0 && string(c.AcquisitionLimits.OrdinaryInput) != "null", claim: *h.Native}}, nil
+	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), selectLivePair: single || mixed, stageMixed: mixed && (h.Native.Ordinal == 0 || c.MaxAdmissions == 2 && old.MixedAdmission != nil) && len(c.AcquisitionLimits.OrdinaryInput) > 0 && string(c.AcquisitionLimits.OrdinaryInput) != "null", claim: *h.Native}}, nil
 }
 
 // Pure absolute origin for BOTH independent consumers. Fresh CAS is not owner

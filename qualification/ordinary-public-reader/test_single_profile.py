@@ -104,11 +104,11 @@ class SingleProfile(unittest.TestCase):
             if role == 'go' and shape != 'reference': args.append(shape)
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
-        def invoke(argv, stale=False):
+        def invoke(argv, stale=False, answer=None):
             with (case/'invocations.jsonl').open('a') as log:
                 log.write(json.dumps(argv)+'\n')
             p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
-                               capture_output=True, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                               capture_output=True, input=answer, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
             if stale:
                 self.assertNotEqual(p.returncode, 0); return
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
@@ -200,6 +200,53 @@ class SingleProfile(unittest.TestCase):
         task = invoke(reopened['Operations']['task'])
         self.assertEqual((task['RunID'], task['TaskID']), (run, reopened['TaskID']))
         self.assertIn('read', task['Contract']['Operations'])
+        # The caller follows public argv only. The oracle independently qualifies
+        # the delivered bytes; nothing it reads supplies a command or judgment.
+        receipt_refs = []
+        for i, (language, filename, body) in enumerate(roles):
+            tid = task['TaskID']; ops = task['Contract']['Operations']
+            self.assertEqual(task['Status'], 'PENDING')
+            self.assertIn('submit', ops)
+            current = invoke(reopened['Operations']['status'])
+            expected = describe_input(store, run, current['Head'], None,
+                                      (ws/filename).as_uri(), (body+'\n').encode(), i)
+            data = bytearray()
+            while len(data) < len(expected):
+                argv = ops['read'].copy(); argv[7:9] = [str(len(data)), '1024']
+                page = invoke(argv)
+                self.assertEqual((page['TaskID'], page['Offset'], page['Total']), (tid, len(data), len(expected)))
+                part = base64.b64decode(page['Data'], validate=True); self.assertTrue(part); data.extend(part)
+            verify_delivery(expected, data, task['InputSHA256'])
+            supplied = json.loads(data)
+            semantic = dict(verdict='COMPLETE',target_role='function A in '+filename,
+                consumer_need=dict(status='UNRESOLVED',value=''),
+                provided_behavior=dict(value='calls A within its body',consumer_relative=False),
+                boundary_contribution=language+' source-local function',limitations=['No verified consumer.'])
+            self.assertIn('A()', supplied['Unit']['Body'])
+            adapter = dict(status='COMPLETE',text=json.dumps(semantic,separators=(',',':')),tokens=0,
+                load_ms=0,run_ms=0,cancelled=False,decode_status=0,grammar='',context_tokens=0)
+            raw = (json.dumps(adapter,separators=(',',':'))+'\n').encode()
+            task = invoke(ops['submit'], answer=raw)
+            self.assertNotEqual(task['TaskID'], tid)
+            self.assertEqual(task['RunID'],run)
+            # A fresh process reopens the saved judgment with exact evidence links.
+            task = invoke(invoke(current['Operations']['status'])['Operations']['task'])
+            receipt = invoke(task['Contract']['Operations'][f'judgment-{i}'])
+            saved = json.loads(base64.b64decode(receipt['Data'],validate=True))
+            self.assertEqual((saved['TaskID'],saved['RunID'],saved['Judgment']), (tid,run,semantic))
+            self.assertEqual((saved['Authority'],saved['Accepted']), (0,False))
+            self.assertEqual(saved['Item']['Request'],supplied['Request']['record_id'])
+            self.assertEqual(saved['Item']['Unit'],supplied['Unit']['ID'])
+            self.assertEqual(saved['Item']['Input']['ID'],hashlib.sha256(data).hexdigest())
+            admission_raw = (store/('inventory-admission-'+saved['Item']['Admission']['ID']+'.json')).read_bytes()
+            self.assertEqual(hashlib.sha256(admission_raw).hexdigest(),saved['Item']['Admission']['ID'])
+            self.assertEqual(json.loads(admission_raw)['Evidence'],saved['Item']['Evidence'])
+            receipt_refs.append(saved['Item']['Admission']['ID'])
+            (case/f'judgment-{i}.json').write_text(json.dumps(saved))
+        self.assertNotEqual(*receipt_refs)
+        self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
+        self.assertNotIn('submit',task['Contract']['Operations'])
+        self.assertNotIn('result',task['Contract']['Operations'])
 
     def test_default_go_start_only(self):
         root = pathlib.Path(os.environ['RUN']).resolve()

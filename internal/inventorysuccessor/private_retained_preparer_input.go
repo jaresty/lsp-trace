@@ -25,6 +25,7 @@ type retainedPreparationInput struct {
 // Identity indexes an existing immutable prefix. It is provenance, never an
 // execution handle. No reader of a reopened record can populate the opaque input.
 type RetainedPreparerClaim struct {
+	Batch                                    int    `json:",omitempty"`
 	Mixed                                    bool   `json:",omitempty"`
 	CallerBytes                              uint64 `json:",omitempty"`
 	H                                        uint64
@@ -74,14 +75,14 @@ func (r InventoryRetainedResultV1) preparerClaim(ctx context.Context, root *publ
 	}
 	h, f, e := inventoryParentDecodeV1(raw)
 	var a retainedProgressV1
-	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != s.evidence.RunID || h.Status != "PARTIAL" || json.Unmarshal(f["Acquisition"], &a) != nil || (!mixed && (!a.Done || a.Retained != 1)) || (mixed && (s.evidence.BatchOrdinal != 0 || a.Retained != 1 || a.Done || a.Slot != nil || a.Inspection != nil)) {
+	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != s.evidence.RunID || h.Status != "PARTIAL" || json.Unmarshal(f["Acquisition"], &a) != nil || (!mixed && (!a.Done || a.Retained != 1)) || (mixed && (s.evidence.BatchOrdinal < 0 || s.evidence.BatchOrdinal > 1 || a.Retained != uint64(s.evidence.BatchOrdinal+1) || (s.evidence.BatchOrdinal == 1) != (h.MixedAdmission != nil) || a.Done != (s.evidence.BatchOrdinal == 1) || a.Slot != nil || a.Inspection != nil)) {
 		return RetainedPreparerClaim{}, false
 	}
 	if s.selection.terminal.Load() != hashLabelV2(string(raw)) {
 		return RetainedPreparerClaim{}, false
 	}
 	cost, v := RetainedPreparerQuote()
-	return RetainedPreparerClaim{Mixed: mixed, H: cost, Allocation: v, RunID: h.RunID, Parent: hashLabelV2(string(raw)), NativeParent: s.evidence.ParentHead, Denominator: s.evidence.Denominator, Prefix: a.Prefix, Ordinal: s.selection.ordinal, Deadline: s.deadline.UnixNano()}, true
+	return RetainedPreparerClaim{Batch: s.evidence.BatchOrdinal, Mixed: mixed, H: cost, Allocation: v, RunID: h.RunID, Parent: hashLabelV2(string(raw)), NativeParent: s.evidence.ParentHead, Denominator: s.evidence.Denominator, Prefix: a.Prefix, Ordinal: s.selection.ordinal, Deadline: s.deadline.UnixNano()}, true
 }
 
 // StagePreparerInput takes a real parent CAS and consumes live custody exactly
@@ -121,6 +122,7 @@ func (r InventoryRetainedResultV1) StagePreparerInput(ctx context.Context, proof
 	}
 	raw, e := publication.ReadObject(root, "inventory-owned-config-", h.State)
 	var cfg struct {
+		MaxAdmissions     int
 		Schema            string
 		BudgetBytes       uint64
 		AcquisitionLimits *struct {
@@ -132,8 +134,18 @@ func (r InventoryRetainedResultV1) StagePreparerInput(ctx context.Context, proof
 	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Schema != "lsp-trace.inventory-retained-config.v1" || cfg.BudgetBytes != h.Limit || cfg.AcquisitionLimits == nil || (!want.Mixed && !cfg.AcquisitionLimits.PrepareFirst || want.Mixed && !cfg.AcquisitionLimits.SelectMixedPair) {
 		return bad()
 	}
+	if want.Batch == 1 && (cfg.MaxAdmissions != 2 || old.MixedAdmission == nil) {
+		return bad()
+	}
 	for i, n := range v {
 		l := cfg.AcquisitionLimits.Vector[i]
+		if want.Batch == 1 {
+			first := old.MixedAdmission.Claim.Allocation[i]
+			if first > l {
+				return bad()
+			}
+			l -= first
+		}
 		if a.Charged[i] > l || n > l-a.Charged[i] {
 			return bad()
 		}

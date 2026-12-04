@@ -83,6 +83,9 @@ func RetainedAcquisitionConfig(c scopejob.Config, logicalBytes uint64, limits In
 		p := ordinaryInputPolicy()
 		limits.OrdinaryInput = &p
 	}
+	if limits.SelectMixedPair && !limits.PrepareFirst && limits.MaxOperations == 2 && len(limits.LanguageRoutes) > 1 {
+		base.MaxAdmissions = int(limits.MaxOperations)
+	}
 	base.AcquisitionLimits = &limits
 	if !retainedAcquisitionConfigValid(base) {
 		return OwnedInventoryConfig{}, ErrDurableInventory
@@ -101,12 +104,24 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	if p := c.AcquisitionLimits.OrdinaryInput; p != nil && !(c.AcquisitionLimits.PrepareFirst && (*p == ordinaryInputPolicy() || *p == legacy) || c.AcquisitionLimits.SelectMixedPair && !c.AcquisitionLimits.PrepareFirst && c.AcquisitionLimits.MaxOperations == 2 && *p == legacy) {
 		return false
 	}
+	if c.MaxAdmissions == 2 {
+		if !c.AcquisitionLimits.SelectMixedPair || c.AcquisitionLimits.PrepareFirst || c.AcquisitionLimits.MaxOperations != 2 || len(c.AcquisitionLimits.LanguageRoutes) < 2 || c.AcquisitionLimits.OrdinaryInput == nil {
+			return false
+		}
+		c.MaxAdmissions = 1 /* underlying metadata-only enumeration contract */
+	}
 	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil
 	c.BudgetBytes = c.Enumeration.Budget.LogicalBytes
 	return ownedConfigValid(c)
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if h.MixedDescribe != nil {
+		return mixedDescribeValid(h)
+	}
+	if h.RetainedInput != nil {
+		return retainedPreparerHeadValid(h)
+	}
 	if m := h.MixedAdmission; m != nil {
 		paid, _, ok := m.Charges()
 		if !ok || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedAcquisition" || h.OrdinaryReader != nil || h.RetainedInput != nil || h.Sequence != 1 || h.Input != m.Admission || h.OutputBytes != m.EvidenceBytes || h.Work != 32*h.Used || h.Used < paid || h.Packets < 2 || h.Acquisition == nil || h.Acquisition.Batches > 2 || h.Acquisition.Retained < 1 || h.Acquisition.Inspections != 0 || h.Acquisition.Inspection != nil {
@@ -138,9 +153,6 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		h.Used -= paid
 		h.Work = 32 * h.Used
 		h.Packets -= 2
-	}
-	if h.RetainedInput != nil {
-		return retainedPreparerHeadValid(h)
 	}
 	if h.Schema != retainedAcquisitionHeadVersion {
 		return false

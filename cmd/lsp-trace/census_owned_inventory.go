@@ -135,6 +135,12 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 			v.Operations["inspect-retained"] = censusOwnerArgv(s.Directory, "inspect-retained", run, st.Head)
 		}
 		v.Qualification = "Retained acquisition only; no aggregate graph, semantic admission, review, publication, or native qualification. Unattempted families are not observed-empty. Reopened claims are uncertain-spent and cannot be replayed. Status and batch previews do not verify retained history; acquire must first pay and pass the independent prefix check."
+		if st.Admissions == 2 && st.TaskID != "" && (st.Phase == "Describe" || st.Phase == "AwaitingReview") {
+			v.Capability = "ORDINARY_CALLER_DESCRIBE"
+			v.Qualification = "Two verified ordinary admissions; caller judgments only. Review and publication remain separate and unavailable."
+			v.Operations["task"] = censusOwnerArgv(s.Directory, "task", run, st.TaskID)
+			return v, nil
+		}
 		if st.Status == "INPUT_ADMITTED" && st.TaskID != "" {
 			v.Capability = "PREPARED_DESCRIBE_INPUT_AVAILABLE"
 			v.Qualification = "One same-run ordinary prepared input; read only. No worker lease, Seal, review or publication."
@@ -305,10 +311,10 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			limits.SelectMixedPair = true
 			_, stageVector := is.RetainedPreparerQuote()
 			for i, n := range stageVector {
-				if n > ^uint64(0)-limits.Vector[i] {
+				if n > (^uint64(0)-limits.Vector[i])/2 {
 					return fail(ai.ErrDurableInventory)
 				}
-				limits.Vector[i] += n // capacity for the first stage; no debit here
+				limits.Vector[i] += 2 * n // capacity only; each live member must fund its own stage
 			}
 			_, history, ok := is.InventoryRetainedHistoryQuoteV1(1, 1<<20, 32)
 			if !ok {
@@ -532,8 +538,15 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 			return censusRetainedAcquireFailure(censusAcquireStatusAfterRetained, err)
 		}
 		st, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
-		if err == nil && result.HasMixedPreparerInput() && st.Acquisition.Retained == 1 {
+		if err == nil && result.HasMixedPreparerInput() {
 			_, err = s.StageMixedPreparerInput(ctx, run, st.Head, result)
+			if err == nil && st.Acquisition.Retained == 2 {
+				var ready ai.InventoryJobStatus
+				ready, err = s.JobStatus(ctx, run)
+				if err == nil {
+					_, err = s.Seal(ctx, run, ready.Head)
+				}
+			}
 			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
 		}
 		if err == nil && result.HasRetainedPreparerInput() {
