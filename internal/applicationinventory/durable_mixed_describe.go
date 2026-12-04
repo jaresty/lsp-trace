@@ -32,6 +32,7 @@ type mixedDescribeCursor struct {
 	Cursor           int
 	Pages, BytesRead [4]uint64 // input0,input1,judgment0,judgment1
 	Forward          [2]int
+	VerifiedFrontier bool `json:",omitempty"` // absent on legacy heads: their current frontier records reservations only
 }
 
 func (m *mixedDescribeCursor) ref(i int) publication.StoredObject {
@@ -248,6 +249,10 @@ func (s DurableStore) readMixed(ctx context.Context, h durableInventoryHead, old
 	i := m.Cursor
 	prefix := "inventory-input-"
 	if artifact == "input" {
+		if !m.VerifiedFrontier && i < 2 {
+			m.Forward[i] = 0
+			m.VerifiedFrontier = true
+		} // require fresh verification, never reprice old reads
 		if t.Status != "PENDING" || at > m.Forward[i] {
 			return bad()
 		}
@@ -270,23 +275,54 @@ func (s DurableStore) readMixed(ctx context.Context, h durableInventoryHead, old
 	}
 	m.Pages[i]++
 	m.BytesRead[i] += uint64(n)
-	if i < 2 && at <= m.Forward[i] {
-		m.Forward[i] = max(m.Forward[i], at+n)
+	if i < 2 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.Unix(0, h.Deadline))
+		defer cancel()
 	}
-	if _, e = s.change(ctx, old, h); e != nil {
+	reserved, e := s.change(ctx, old, h)
+	if e != nil {
 		return bad()
 	}
-	raw, e := publication.ReadObject(s.Root, prefix, r)
-	if e != nil || ctx.Err() != nil {
+	read := func() ([]byte, error) {
+		raw, err := publication.ReadObject(s.Root, prefix, r)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.Clone(raw[at : at+n]), nil
+	}
+	live := func() bool { return ctx.Err() == nil && (i >= 2 || time.Now().UnixNano() < h.Deadline) }
+	data, e := finishReservedMixedRead(read, live, func() error {
+		if i < 2 && at+n > m.Forward[i] {
+			m.Forward[i] = at + n
+			_, err := s.change(ctx, reserved, h)
+			return err
+		}
+		return nil
+	})
+	if e != nil {
 		return bad()
 	}
-	return sc.DurableDescribePageV1{RunID: h.RunID, TaskID: id, ArtifactID: artifact, Offset: at, Total: r.Bytes, Data: bytes.Clone(raw[at : at+n])}, nil
+	return sc.DurableDescribePageV1{RunID: h.RunID, TaskID: id, ArtifactID: artifact, Offset: at, Total: r.Bytes, Data: data}, nil
+}
+
+// The reservation already exists. Verification can record progress, never a
+// second debit or client delivery. A late return cannot expose page bytes.
+func finishReservedMixedRead(read func() ([]byte, error), live func() bool, verified func() error) ([]byte, error) {
+	data, e := read()
+	if e != nil || !live() {
+		return nil, ErrDurableInventory
+	}
+	if e = verified(); e != nil || !live() {
+		return nil, ErrDurableInventory
+	}
+	return data, nil
 }
 func (s DurableStore) submitMixed(ctx context.Context, h durableInventoryHead, old []byte, id, role string, answer []byte) (DurableTask, error) {
 	bad := func() (DurableTask, error) { return DurableTask{}, ErrDurableInventory }
 	m := h.MixedDescribe
 	t, e := s.mixedTask(ctx, h, id)
-	if e != nil || id != h.TaskID || t.Status != "PENDING" || role != t.Role || m.Forward[m.Cursor] != m.Items[m.Cursor].Input.Bytes || len(answer) > t.Contract.MaxSubmissionBytes || !bytes.HasPrefix(answer, []byte(t.Contract.RouteHeader+"\n")) || !mixedDebit(&h, mixedSubmitCost) {
+	if e != nil || id != h.TaskID || t.Status != "PENDING" || role != t.Role || !m.VerifiedFrontier || m.Forward[m.Cursor] != m.Items[m.Cursor].Input.Bytes || len(answer) > t.Contract.MaxSubmissionBytes || !bytes.HasPrefix(answer, []byte(t.Contract.RouteHeader+"\n")) || !mixedDebit(&h, mixedSubmitCost) {
 		return bad()
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
