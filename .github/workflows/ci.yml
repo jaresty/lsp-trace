@@ -209,17 +209,43 @@ jobs:
           import os, runpy, tempfile
           from pathlib import Path
           runner = runpy.run_path('scripts/run-ci-shard.py')
-          base = Path(tempfile.mkdtemp(prefix='go-test-current-inventory-', dir=os.environ['RUNNER_TEMP']))
-          invocation = {'id': 'current-inventory', 'packages': ['lsp-trace/cmd/lsp-trace'],
-                        'roots': ['TestCensusOwnedPublicCaller'], 'selector': '^TestCensusOwnedPublicCaller$'}
+          base = Path(tempfile.mkdtemp(prefix='go-test-ordinary-reviewed-v3-', dir=os.environ['RUNNER_TEMP']))
+          invocation = {'id': 'ordinary-reviewed-v3', 'packages': ['lsp-trace/cmd/lsp-trace'],
+                        'roots': ['TestOrdinaryReviewedInventoryV3'], 'selector': '^TestOrdinaryReviewedInventoryV3$'}
           argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
                   './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
           runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-          invocation.update(runner['capture'](argv, base, 'current-inventory', runner['launch']))
+          invocation.update(runner['capture'](argv, base, 'ordinary-reviewed-v3', runner['launch']))
           runner['save'](base / 'manifest.json', invocation)
           result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
           runner['save'](base / 'go-test-summary.json', result)
           print('Current inventory postcheck:', result['status'], result['errors'])
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
+      - name: Check historical inventory owner
+        # Independent capture survives unrelated test failures, never failed setup or cancellation.
+        if: ${{ !cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
+        env:
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          GOTOOLCHAIN: local
+          GOTELEMETRY: 'off'
+        run: |
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          base = Path(tempfile.mkdtemp(prefix='go-test-historical-inventory-owner-', dir=os.environ['RUNNER_TEMP']))
+          invocation = {'id': 'historical-inventory-owner', 'packages': ['lsp-trace/internal/applicationinventory'],
+                        'roots': ['TestInventoryReferencePublication', 'TestInventorySemanticRefusal'], 'selector': '^(TestInventoryReferencePublication|TestInventorySemanticRefusal)$'}
+          argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
+                  './internal/applicationinventory', '-run', invocation['selector'], '-count=1', '-timeout=3m']
+          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+          invocation.update(runner['capture'](argv, base, 'historical-inventory-owner', runner['launch']))
+          runner['save'](base / 'manifest.json', invocation)
+          result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
+          runner['save'](base / 'go-test-summary.json', result)
+          print('Historical inventory postcheck:', result['status'], result['errors'])
           raise SystemExit(0 if result['status'] == 'success' else 1)
           PY
       - name: Check retained ordinary originals across files

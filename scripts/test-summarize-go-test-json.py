@@ -83,10 +83,10 @@ def fake_gopls_identity(module, runner, base):
 class PostcheckTest(unittest.TestCase):
     def setUp(self):
         self.module = runpy.run_path(str(SCRIPT))
-        self.root = 'TestCensusOwnedPublicCaller'
+        self.root = 'TestOrdinaryReviewedInventoryV3'
         self.package = 'lsp-trace/cmd/lsp-trace'
         self.expected_argv = ['go', 'test', '-json', './cmd/lsp-trace', '-run', '^' + self.root + '$', '-count=1']
-        self.invocation = {'id': 'current-inventory', 'packages': [self.package],
+        self.invocation = {'id': 'ordinary-reviewed-v3', 'packages': [self.package],
                            'roots': [self.root], 'selector': '^' + self.root + '$',
                            'stdout': 'raw.jsonl', 'state': 'finished', 'exit_code': 0}
 
@@ -124,7 +124,7 @@ class PostcheckTest(unittest.TestCase):
 
     def test_missing_alternative_is_failure(self):
         self.check_records(self.passing(), roots=[self.root, 'TestMissing'],
-                           selector='^(TestCensusOwnedPublicCaller|TestMissing)$')
+                           selector='^(TestOrdinaryReviewedInventoryV3|TestMissing)$')
 
     def test_skip_unfinished_and_missing_run_are_failure(self):
         for records in ([self.event('start'), self.event('run', self.root),
@@ -154,7 +154,7 @@ class PostcheckTest(unittest.TestCase):
         code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
         runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
         expected_argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
-                         './cmd/lsp-trace', '-run', '^TestCensusOwnedPublicCaller$', '-count=1', '-timeout=3m']
+                         './cmd/lsp-trace', '-run', '^TestOrdinaryReviewedInventoryV3$', '-count=1', '-timeout=3m']
         for mode in ('pass', 'empty', 'nonzero', 'signal', 'interrupt'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 calls = []
@@ -172,10 +172,10 @@ class PostcheckTest(unittest.TestCase):
                 local_runner = dict(runner, launch=fake)
                 with mock.patch.dict(os.environ, RUNNER_TEMP=td), mock.patch('runpy.run_path', return_value=local_runner):
                     with self.assertRaises(SystemExit) as stopped:
-                        exec(compile(code, 'ci-current-inventory-postcheck', 'exec'), {})
+                        exec(compile(code, 'ci-ordinary-reviewed-v3-postcheck', 'exec'), {})
                 self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
                 self.assertEqual(calls, [expected_argv])
-                bases = list(Path(td).glob('go-test-current-inventory-*'))
+                bases = list(Path(td).glob('go-test-ordinary-reviewed-v3-*'))
                 self.assertEqual(len(bases), 1)
                 base = bases[0]
                 receipt = json.loads((base / 'manifest.json').read_text())
@@ -184,7 +184,7 @@ class PostcheckTest(unittest.TestCase):
                 result = json.loads((base / 'go-test-summary.json').read_text())
                 self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
                 for name in ('stdout.jsonl', 'stderr.txt', 'command.json'):
-                    self.assertTrue((base / 'current-inventory' / name).is_file())
+                    self.assertTrue((base / 'ordinary-reviewed-v3' / name).is_file())
                 if mode in ('signal', 'interrupt'):
                     self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
                     self.assertNotIn('stdout_sha256', receipt)

@@ -78,9 +78,12 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_describe(self):
         self.qualify_mixed(True)
 
+    def test_mixed_reviewed_v3(self):
+        self.qualify_mixed(True, negative='group-proposal')
+
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
-        for mode in ('group-proposal', 'group-bad-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race', 'group-result-overflow'):
+        for mode in ('group-bad-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race', 'group-result-overflow'):
             with self.subTest(mode=mode):
                 self.qualify_mixed(True, negative=mode)
 
@@ -163,7 +166,7 @@ class SingleProfile(unittest.TestCase):
             state = invoke(acquire)
             if check_stale:  # dedicated stale-command regression only
                 self.assertNotEqual(invoke(acquire, stale=True), 0)
-            self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
+            self.assertEqual(invoke(state['Operations']['status']), state)
             self.assertEqual(state['RunID'], run)
             self.assertEqual(state['Acquisition']['Retained'], ordinal+1)
             self.assertEqual(state['Enumeration']['Counts']['supported_unacquired'], 2)
@@ -480,7 +483,9 @@ class SingleProfile(unittest.TestCase):
             policy = '(version 1)(allow default)(deny network*)(deny file-read* (subpath '+json.dumps(str(root))+'))'
             checked = subprocess.run(['/usr/bin/sandbox-exec','-p',policy,'/usr/bin/python3','-IB','-c',checker],
                                      cwd=alone,env={'PATH':'/nonexistent'},input=only.read_bytes(),capture_output=True)
-            self.assertEqual(checked.returncode,0,checked.stderr); self.assertEqual(list(alone.iterdir()),[only])
+            self.assertEqual(checked.returncode,0,checked.stderr)
+            self.assertEqual(checked.stdout.strip(), b'PASS standalone WHAT WHERE WHY and uncertainty; not an authenticity verdict')
+            self.assertEqual(list(alone.iterdir()),[only])
             reopen = reviewed['Contract']['Operations']['local-result']; self.assertIn('sha256:'+inventory['Review']['ID'],reopen)
             self.assertEqual(invoke(reopen),inventory)
             self.assertEqual([g['Description'] for g in inventory['Groups']], [g['reason'] for g in correction['groups']])
@@ -516,6 +521,7 @@ class SingleProfile(unittest.TestCase):
                 finally:
                     target.write_bytes(saved)
             self.assertEqual(invoke(reopen),inventory)
+            print('PASS fresh reviewed v3: standalone copy verified', flush=True)
             return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])

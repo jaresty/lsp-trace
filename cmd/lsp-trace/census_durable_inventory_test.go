@@ -22,7 +22,7 @@ import (
 )
 
 // Historical v2 producer fixture plus public stored-task command compatibility.
-// New ordinary entry/operations are exercised by TestCensusOwnedPublicCaller.
+// New ordinary entry/operations are exercised by TestOrdinaryReviewedInventoryV3.
 func TestCensusHistoricalDurableInventoryProcesses(t *testing.T) {
 	for _, mode := range []string{"same-thread", "distinct-declared", "publication-root"} {
 		t.Run(mode, func(t *testing.T) { runCensusDefaultDurableInventoryProcesses(t, mode) })

@@ -200,7 +200,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         # Evaluate the actual workflow's bounded Actions expression vocabulary.
         # Status functions suppress Actions' implicit success() prefix.
         import re
-        names = ('Check retained ordinary originals across files', 'Check current inventory owner')
+        names = ('Check retained ordinary originals across files', 'Check current inventory owner', 'Check historical inventory owner')
         job = self.workflow['jobs']['test-darwin']
         def eligible(expression, shard, outcomes, prior_success=True, cancelled=False):
             expression = expression.strip()
@@ -267,8 +267,8 @@ class ExecutionEnvelopeTest(unittest.TestCase):
     def test_current_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
         name = 'Check current inventory owner'
         mutations = [
-            ('TestCensusOwnedPublicCaller', 'TestCensusDefaultDurableInventoryProcesses'),
-            ("'roots': ['TestCensusOwnedPublicCaller']", "'roots': []"),
+            ('TestOrdinaryReviewedInventoryV3', 'TestCensusDefaultDurableInventoryProcesses'),
+            ("'roots': ['TestOrdinaryReviewedInventoryV3']", "'roots': []"),
             ("'-json', ", ''),
             ("'-race', ", ''),
             ("'-timeout=3m'", "'-timeout=30m'"),
@@ -279,7 +279,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             ("python3 - <<'PY'", "python3 - <<'PY' | tee ignored.log"),
             ("runner['save'](base / 'manifest.json', invocation)", ''),
             ("runner['save'](base / 'go-test-summary.json', result)", ''),
-            ("prefix='go-test-current-inventory-'", "prefix='unuploaded-'"),
+            ("prefix='go-test-ordinary-reviewed-v3-'", "prefix='unuploaded-'"),
         ]
         for old, new in mutations:
             with self.subTest(old=old, new=new):
@@ -291,8 +291,16 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         def remove_guard(job):
             step = self.checker['step_by_name'](job, name)
             prefix = step['run'].split("python3 - <<'PY'", 1)[0]
-            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusOwnedPublicCaller$' -count=1 -timeout=3m"
+            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestOrdinaryReviewedInventoryV3$' -count=1 -timeout=3m"
         self.assertTrue(self.changed(remove_guard))
+
+    def test_historical_inventory_requires_both_owner_roots(self):
+        for root in ('TestInventoryReferencePublication', 'TestInventorySemanticRefusal'):
+            with self.subTest(root=root):
+                def mutate(job):
+                    step = self.checker['step_by_name'](job, 'Check historical inventory owner')
+                    step['run'] = step['run'].replace(root, 'TestMissing')
+                self.assertTrue(self.changed(mutate))
 
     def test_linux_retained_uses_actual_pinned_gopls(self):
         job = self.workflow['jobs']['test-linux']

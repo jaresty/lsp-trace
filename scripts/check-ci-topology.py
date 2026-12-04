@@ -103,13 +103,13 @@ CURRENT_INVENTORY_POSTCHECK = """python3 - <<'PY'
 import os, runpy, tempfile
 from pathlib import Path
 runner = runpy.run_path('scripts/run-ci-shard.py')
-base = Path(tempfile.mkdtemp(prefix='go-test-current-inventory-', dir=os.environ['RUNNER_TEMP']))
-invocation = {'id': 'current-inventory', 'packages': ['lsp-trace/cmd/lsp-trace'],
-              'roots': ['TestCensusOwnedPublicCaller'], 'selector': '^TestCensusOwnedPublicCaller$'}
+base = Path(tempfile.mkdtemp(prefix='go-test-ordinary-reviewed-v3-', dir=os.environ['RUNNER_TEMP']))
+invocation = {'id': 'ordinary-reviewed-v3', 'packages': ['lsp-trace/cmd/lsp-trace'],
+              'roots': ['TestOrdinaryReviewedInventoryV3'], 'selector': '^TestOrdinaryReviewedInventoryV3$'}
 argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
         './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
 runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-invocation.update(runner['capture'](argv, base, 'current-inventory', runner['launch']))
+invocation.update(runner['capture'](argv, base, 'ordinary-reviewed-v3', runner['launch']))
 runner['save'](base / 'manifest.json', invocation)
 result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
 runner['save'](base / 'go-test-summary.json', result)
@@ -238,6 +238,14 @@ POSTCHECKS = {
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
     'Check current inventory owner': (
         INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK,
+        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
+    'Check historical inventory owner': (
+        INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK
+        .replace('ordinary-reviewed-v3', 'historical-inventory-owner')
+        .replace('cmd/lsp-trace', 'internal/applicationinventory')
+        .replace("['TestOrdinaryReviewedInventoryV3']", "['TestInventoryReferencePublication', 'TestInventorySemanticRefusal']")
+        .replace('^TestOrdinaryReviewedInventoryV3$', '^(TestInventoryReferencePublication|TestInventorySemanticRefusal)$')
+        .replace('Current inventory postcheck:', 'Historical inventory postcheck:'),
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
     'Check retained ordinary originals across files': (
         RETAINED_NATIVE_CONDITION, RETAINED_NATIVE_POSTCHECK,

@@ -151,119 +151,52 @@ func (c *publicCLI) input(task publicTaskReply) []byte {
 	}
 	return all
 }
-func TestCensusOwnedPublicCaller(t *testing.T) {
-	c := newPublicCLI(t)
-	v := c.start()
-	if v.Capability != "BOUNDED_ACQUISITION_READY" || v.Enumeration.Counts.Selected != 17 || v.Enumeration.Counts.NotSource != 1 {
-		t.Fatal("initial scope", v)
-	}
-	first := c.acquire(v)
-	if first.Status != "READY" || first.Admissions != 1 {
-		t.Fatal("clean pause", first)
-	}
-	// The next command is a fresh process using only returned argv. No owner or
-	// evidence object crosses this boundary. Stale exact-head acquisition refuses.
-	c.call(v.Operations["acquire"], nil, false)
-	// The first command process and its <=15s native lease are both gone.
-	// Waiting is not a new reservation, expiry reset, or permission to replay.
-	time.Sleep(15*time.Second + 20*time.Millisecond)
-	var paused publicOwnerReply
-	if json.Unmarshal(c.call(first.Operations["status"], nil, true), &paused) != nil || paused.Head != first.Head || paused.Used != first.Used || paused.Packets != first.Packets || paused.Admissions != 1 || paused.Status != "READY" {
-		t.Fatal("ADMITTED_PAUSE_CHANGED_LEDGER", paused)
-	}
-	t.Log("ADMITTED_PAUSE_AFTER_NATIVE_WINDOW: unchanged exact head/bytes/packets; remaining-only fresh process follows")
-	second := c.acquire(paused)
-	if second.Admissions != 2 || second.Capability != "READY_TO_SEAL" {
-		t.Fatal("remaining batch", second)
-	}
-	task := c.task(second.Operations["seal"], nil)
-	roles := []string{}
-	var previousSubmit []string
-	for task.Phase != "Published" {
-		input := c.input(task)
-		roles = append(roles, task.Role)
-		wrong := append([]string(nil), task.Contract.Operations["submit"]...)
-		wrong[6] = "wrong-role"
-		c.call(wrong, []byte("{}"), false)
-		if previousSubmit != nil {
-			c.call(previousSubmit, []byte("{}"), false)
-		}
-		answer := []byte(task.Contract.Example) // mechanical schema fixture, never an authored judgment
-		if task.Phase == "Describe" {
-			var body map[string]json.RawMessage
-			if json.Unmarshal(input, &body) != nil || body["OriginalReferences"] == nil {
-				t.Fatal("ORIGINAL_R_MISSING")
-			}
-		} else {
-			var catalog struct {
-				Revision string
-				Evidence []map[string]json.RawMessage `json:"evidence"`
-			}
-			if json.Unmarshal(input, &catalog) != nil || len(catalog.Evidence) != 2 {
-				t.Fatal("catalog input")
-			}
-			for _, e := range catalog.Evidence {
-				if e["OriginalReferences"] == nil || e["InventoryAdmission"] == nil {
-					t.Fatal("ADMISSION_PROVENANCE_MISSING")
-				}
-			}
-			answer = bytes.ReplaceAll(answer, []byte("CURRENT_INPUT_REVISION"), []byte(catalog.Revision))
-		}
-		previousSubmit = task.Contract.Operations["submit"]
-		task = c.task(previousSubmit, answer)
-	}
-	if strings.Join(roles, ",") != "interpreter,interpreter,interpreter,reviewer" || task.SemanticReservedNS != 2400000000000 {
-		t.Fatal("four separate stages", roles)
-	}
-	raw := c.call(task.Contract.Operations["result"], nil, true)
-	var report struct {
-		Published, Accepted               bool
-		Authority, SuccessfulDescriptions int
-		UntouchedGaps                     []string
-	}
-	if json.Unmarshal(raw, &report) != nil || !report.Published || report.Accepted || report.Authority != 0 || report.SuccessfulDescriptions != 2 {
-		t.Fatal("qualified report", string(raw))
-	}
-	targets := 0
-	for _, g := range report.UntouchedGaps {
-		if strings.HasPrefix(g, "ORIGINAL_REFERENCE_TARGET;") {
-			targets++
-		}
-	}
-	if targets != 2 {
-		t.Fatal("ORIGINAL_R_PROVENANCE_LOST")
-	}
-	c.call(second.Operations["seal"], nil, false) // no reseal or new semantic lease
-	type fileRow struct {
-		Path   string
-		Bytes  int64
-		SHA256 string
-	}
-	var files []fileRow
-	if err := filepath.WalkDir(second.Store, func(path string, d os.DirEntry, e error) error {
-		if e != nil {
-			return e
-		}
-		if d.Type().IsRegular() {
-			raw, e := os.ReadFile(path)
-			if e != nil {
-				return e
-			}
-			rel, e := filepath.Rel(second.Store, path)
-			if e != nil {
-				return e
-			}
-			hash := sha256.Sum256(raw)
-			files = append(files, fileRow{rel, int64(len(raw)), hex.EncodeToString(hash[:])})
-		}
-		return nil
-	}); err != nil {
+
+// New public invocations no longer enter the fixed-17 seal protocol. Its
+// publication and refusal controls live at the applicationinventory owner.
+func TestOrdinaryReviewedInventoryV3(t *testing.T) {
+	run := filepath.Join(t.TempDir(), "run")
+	// Obtain setup-go's offline module cache before the runner isolates HOME.
+	cache, err := exec.Command("go", "env", "-json", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	census, _ := json.Marshal(files)
-	t.Log("PUBLIC_STORE_FILES " + string(census))
-	t.Logf("PUBLIC_PROTOCOL_COMPLETE steps=%d undocumented_steps=0 manual_evidence_transforms=0 mechanical_judgments=4 independent_judgments=0", c.steps)
+	var paths struct{ GOMODCACHE, GOCACHE string }
+	if err := json.Unmarshal(cache, &paths); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "../../qualification/ordinary-public-reader/single-profile.sh", "--reviewed-v3")
+	cmd.Env = append(os.Environ(), "RUN="+run, "GOMODCACHE="+paths.GOMODCACHE, "GOCACHE="+paths.GOCACHE)
+	output, err := cmd.CombinedOutput()
+	if err != nil || !reviewedFixturePassed(output) {
+		t.Fatalf("reviewed inventory fixture: %v\n%s", err, output)
+	}
+	t.Log("fresh mixed public review: sandbox verified standalone inventory v3")
 }
+
+func reviewedFixturePassed(output []byte) bool {
+	for _, line := range strings.Split(string(output), "\n") {
+		if line == "PASS fresh reviewed v3: standalone copy verified" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestReviewedFixtureSkipIsNotPass(t *testing.T) {
+	// This real legacy fixture exits successfully without running its body when
+	// no historical binary is configured. Process success alone is insufficient.
+	cmd := exec.Command("/usr/bin/python3", "-B", "../../qualification/ordinary-public-reader/test_single_profile.py", "SingleProfile.test_review_old_ordinary_run")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	output, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(output, []byte("skipped=1")) || reviewedFixturePassed(output) {
+		t.Fatalf("expected a successful but unqualified skip: %v\n%s", err, output)
+	}
+	if reviewedFixturePassed([]byte("Ran 0 tests\nOK\n")) {
+		t.Fatal("empty Python suite accepted as reviewed inventory")
+	}
+}
+
 func TestCensusOwnedExpiredTask(t *testing.T) {
 	c := newPublicCLI(t)
 	v := c.acquire(c.acquire(c.start("--semantic-window", "1s")))
