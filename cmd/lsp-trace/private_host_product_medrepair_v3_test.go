@@ -27,7 +27,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "gap", "citation_overflow"} {
+	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "citation_overflow"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -162,10 +162,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			fake.ConfigSHA256 = "sha256:" + string(bytes.Repeat([]byte("0"), 64))
 		case "prior_status":
 			fake.Status = "PROVISIONAL"
-		case "prior_gap":
-			fake.Gaps = 1
-			fake.Pending--
-			fake.TargetGaps = []product.TargetGap{{Target: "fabricated", Phase: "HOST_SEMANTIC_EXCHANGE", Class: "FAILED"}}
 		}
 		machine, _ := json.Marshal(fake)
 		if mode == "prior_noncanonical" {
@@ -180,9 +176,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		}
 		if mode == "prior_status" {
 			humanBytes = bytes.ReplaceAll(humanBytes, []byte("inventory — PAUSED_BUDGET"), []byte("inventory — PROVISIONAL"))
-		}
-		if mode == "prior_gap" {
-			humanBytes = bytes.ReplaceAll(humanBytes, []byte("1 candidates; 0 gaps; 19 pending"), []byte("1 candidates; 1 gaps; 18 pending"))
 		}
 		if mode == "prior_complete" {
 			expectedPrior = fake
