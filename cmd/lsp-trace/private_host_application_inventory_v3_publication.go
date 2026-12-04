@@ -156,9 +156,14 @@ func applicationInventoryTerminalV3(a *product.ApplicationJournal, q product.Inv
 	return code
 }
 
+type applicationObservationPublication struct {
+	check   func(*applicationFinalizeLane) error
+	publish func(*os.Root, string, []byte, bool, ...*applicationFinalizeLane) error
+}
+
 // Called only AFTER the unchanged root-wide attempt charge at the ordinary
 // finalization entry. There is no early V3 parsing/publication bypass.
-func applicationInventoryFinalizeV3(args []string, raw []byte, store string, p applicationFinalizePolicy, lane *applicationFinalizeLane, input io.Reader, out, errout io.Writer) int {
+func applicationInventoryFinalizeV3(args []string, raw []byte, store string, p applicationFinalizePolicy, lane *applicationFinalizeLane, input io.Reader, out, errout io.Writer, publication applicationObservationPublication) int {
 	fail := func(s string) int { fmt.Fprintln(errout, "private application inventory HOST V3:", s); return 1 }
 	q, e := product.DecodeInventoryRequestV3(raw)
 	if e != nil || lane.check() != nil || q.Configuration.Store != store || product.ApplicationConfigDigest(q.Configuration) != p.ApplicationSHA256 {
@@ -228,7 +233,21 @@ func applicationInventoryFinalizeV3(args []string, raw []byte, store string, p a
 		ReviewMode                                                              string `json:",omitempty"`
 	}{"private-application-inventory-host-observation.v3", kind, p.ApplicationSHA256, args[2], pilot.Digest(terminal), t.InventoryHead, 0, false, "UNKNOWN", t.OriginalCleanup, string(q.Inventory.ReviewMode)}
 	b, _ := json.Marshal(view)
-	if lane.check() != nil || applicationFinalizePublish(lane.root, "host-observation-"+args[2][7:]+".json", b, true, lane) != nil || lane.check() != nil {
+	// Only the qualification writer observes the evaluated boundary. Never expose
+	// raw errors or infer whether a failed publisher left bytes on disk.
+	stage := ""
+	switch {
+	case publication.check(lane) != nil:
+		stage = "pre_check"
+	case publication.publish(lane.root, "host-observation-"+args[2][7:]+".json", b, true, lane) != nil:
+		stage = "publish"
+	case publication.check(lane) != nil:
+		stage = "post_check"
+	}
+	if stage != "" {
+		if observer, ok := errout.(interface{ observationPublicationFailed(string) }); ok {
+			observer.observationPublicationFailed(stage)
+		}
 		return fail("FINALIZE_PUBLICATION_FAILED_CHARGED")
 	}
 	return encodeHostProductV3(out, view)

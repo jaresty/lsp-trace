@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func reviewModeControllerV3(t *testing.T, mode cat.ReviewModeV3, scope, assertion string) (inventoryTestSession, applicationInventoryTerminalRecordV3) {
@@ -23,11 +24,22 @@ func reviewModeControllerV3(t *testing.T, mode cat.ReviewModeV3, scope, assertio
 	return s, inventoryTestRun(t, s, nil, assertion)
 }
 
+type observationQualification struct {
+	bytes.Buffer
+	stages []string
+}
+
+func (q *observationQualification) observationPublicationFailed(stage string) {
+	q.stages = append(q.stages, stage)
+}
+
 func TestCensusReviewModeControllerFinalizeV3(t *testing.T) {
 	s, terminal := reviewModeControllerV3(t, cat.ReviewModeSameThreadV3, "same-thread-terminal-fixture", "ASSERT_REVIEW_CONTROLLER_FINALIZE")
-	n, out, diagnostic := inventoryTestEntry([]string{"finalize", s.path, s.runID}, inventoryTestReturns(s, terminal))
-	if n != 0 || !bytes.Contains(out, []byte("SCRIPTED_CONTRACT_RETURNS_NOT_AGENTS")) {
-		t.Fatal("ASSERT_REVIEW_CONTROLLER_FINALIZE", n, string(out), diagnostic)
+	var out bytes.Buffer
+	var diagnostic observationQualification
+	n := runPrivateHostApplication([]string{"finalize", s.path, s.runID}, bytes.NewReader(inventoryTestReturns(s, terminal)), &out, &diagnostic)
+	if n != 0 || !bytes.Contains(out.Bytes(), []byte("SCRIPTED_CONTRACT_RETURNS_NOT_AGENTS")) {
+		t.Fatal("ASSERT_REVIEW_CONTROLLER_FINALIZE", n, out.String(), diagnostic.String(), "observation_publication_boundary", diagnostic.stages)
 	}
 	var publication product.InventoryPublicationV3
 	if product.ReadApplicationRecord(s.q.Configuration.Store, terminal.InventoryHead, &publication) != nil || product.VerifyInventoryPublicationV3(publication, inventoryTestTyped(t, s.q)) != nil {
@@ -38,6 +50,71 @@ func TestCensusReviewModeControllerFinalizeV3(t *testing.T) {
 		t.Fatal("ASSERT_REVIEW_CONTROLLER_FINALIZE", "source changed", err)
 	}
 	t.Log("ASSERT_REVIEW_CONTROLLER_FINALIZE: PASS")
+}
+
+func TestCensusReviewModeObservationPublicationBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		stage             string
+		checks, publishes int
+	}{{"pre_check", 1, 0}, {"publish", 1, 1}, {"post_check", 2, 1}} {
+		t.Run(tc.stage, func(t *testing.T) {
+			s, terminal := reviewModeControllerV3(t, cat.ReviewModeSameThreadV3, "same-thread-terminal-fixture", "ASSERT_OBSERVATION_BOUNDARY")
+			store := s.q.Configuration.Store
+			path := filepath.Join(store, "host-observation-"+s.runID[7:]+".json")
+			const prior = "private-conflicting-observation"
+			if tc.stage == "publish" {
+				if err := os.WriteFile(path, []byte(prior), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var checks, publishes int
+			ops := applicationObservationPublication{
+				check: func(l *applicationFinalizeLane) error {
+					checks++
+					if tc.stage == "pre_check" || tc.stage == "post_check" && checks == 2 {
+						l.deadline = time.Time{}
+					}
+					return l.check()
+				},
+				publish: func(root *os.Root, name string, raw []byte, equal bool, lanes ...*applicationFinalizeLane) error {
+					publishes++
+					return applicationFinalizePublish(root, name, raw, equal, lanes...)
+				},
+			}
+			var out bytes.Buffer
+			var diagnostic observationQualification
+			n := applicationFinalizeDispatchWithObservation([]string{"finalize", s.path, s.runID}, bytes.NewReader(inventoryTestReturns(s, terminal)), &out, &diagnostic, ops)
+			if n != 1 || out.Len() != 0 || diagnostic.String() != "private application inventory HOST V3: FINALIZE_PUBLICATION_FAILED_CHARGED\n" {
+				t.Fatalf("public failure changed: exit=%d stdout=%d diagnostic=%q", n, out.Len(), diagnostic.String())
+			}
+			if len(diagnostic.stages) != 1 || diagnostic.stages[0] != tc.stage || checks != tc.checks || publishes != tc.publishes {
+				t.Fatalf("boundary=%v checks=%d publishes=%d", diagnostic.stages, checks, publishes)
+			}
+			claims, err := filepath.Glob(filepath.Join(store, "host-finalize-attempt-*.json"))
+			if err != nil || len(claims) != 1 || filepath.Base(claims[0]) != "host-finalize-attempt-00.json" {
+				t.Fatalf("wrong charge: %v %v", claims, err)
+			}
+			if raw, err := os.ReadFile(claims[0]); err != nil || string(raw) != "1" {
+				t.Fatal("charge not retained", err)
+			}
+			raw, err := os.ReadFile(path)
+			switch tc.stage {
+			case "pre_check":
+				if !os.IsNotExist(err) {
+					t.Fatal("unexpected observation", err)
+				}
+			case "publish":
+				if err != nil || string(raw) != prior {
+					t.Fatal("existing observation not preserved", err)
+				}
+			case "post_check":
+				var view struct{ Schema, RunID, InventoryHead string }
+				if err != nil || json.Unmarshal(raw, &view) != nil || view.Schema != "private-application-inventory-host-observation.v3" || view.RunID != s.runID || view.InventoryHead != terminal.InventoryHead {
+					t.Fatal("missing bound observation after successful publisher", err)
+				}
+			}
+		})
+	}
 }
 
 func TestCensusReviewModeFinalReportingV3(t *testing.T) {

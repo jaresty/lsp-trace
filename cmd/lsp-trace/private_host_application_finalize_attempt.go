@@ -70,6 +70,10 @@ func applicationPrepareFinalize(a *product.ApplicationJournal, path, id string) 
 // A root-wide pool prevents run aliases, roles, reasons and new tickets from
 // replenishing attempts. Existing empty/torn claims are spent forever.
 func applicationFinalizeDispatch(args []string, stdin io.Reader, out, errout io.Writer) int {
+	return applicationFinalizeDispatchWithObservation(args, stdin, out, errout, applicationObservationPublication{(*applicationFinalizeLane).check, applicationFinalizePublish})
+}
+
+func applicationFinalizeDispatchWithObservation(args []string, stdin io.Reader, out, errout io.Writer, observation applicationObservationPublication) int {
 	fail := func(s string) int { fmt.Fprintln(errout, "private application HOST:", s); return 1 }
 	if len(args) != 3 || !validApplicationDigest(args[2]) {
 		return fail("INVALID_FINALIZE")
@@ -133,7 +137,7 @@ func applicationFinalizeDispatch(args []string, stdin io.Reader, out, errout io.
 		return fail("FINALIZE_SLICE_EXPIRED_CHARGED")
 	}
 	if isApplicationInventoryV3(raw) {
-		return applicationInventoryFinalizeV3(args, raw, locator.Configuration.Store, p, lane, stdin, out, errout)
+		return applicationInventoryFinalizeV3(args, raw, locator.Configuration.Store, p, lane, stdin, out, errout, observation)
 	}
 	r, e := decodeHostApplicationRaw(raw, true, lane)
 	if lane.check() != nil {
