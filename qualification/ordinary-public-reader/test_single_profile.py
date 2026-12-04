@@ -443,7 +443,16 @@ class SingleProfile(unittest.TestCase):
             rops = invoke(ops['current_task'])['Contract']['Operations']; self.assertNotIn('review',rops)
             disposition = invoke(rops['review-decision']); self.assertEqual(disposition['Decision'],correction)
             self.assertEqual((disposition['RunID'],disposition['Items'],disposition['Judgments'],disposition['Authority'],disposition['Accepted']), (run,proposal['Items'],proposal['Judgments'],0,False))
-            self.assertEqual(invoke(rops['proposal']), proposal); rejected(review,answer); rejected(publication,None)
+            self.assertFalse(ws.exists(), 'reopen witness requires the original source path to be absent')
+            original = invoke(rops['proposal'])
+            self.assertEqual(original, proposal)
+            members = [j['Item']['Evidence']['ID'] for j in receipts]
+            def partition(record):
+                return [group['members'] for group in record['Decision']['groups']]
+            self.assertEqual((partition(original), partition(disposition)),
+                             ([members], [[m] for m in members]),
+                             'fresh public readers must distinguish together from keep apart')
+            rejected(review,answer); rejected(publication,None)
             return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])
