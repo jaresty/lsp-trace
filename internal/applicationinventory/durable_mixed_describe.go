@@ -26,6 +26,9 @@ type mixedDescribeItem struct {
 	Lead, Request, Unit        string
 }
 type mixedDescribeCursor struct {
+	Local            *publication.StoredObject `json:",omitempty"`
+	LocalClaim       bool                      `json:",omitempty"`
+	LocalReads       uint64                    `json:",omitempty"`
 	ReviewClaim      bool                      `json:",omitempty"`
 	Review           *publication.StoredObject `json:",omitempty"`
 	GroupClaim       bool                      `json:",omitempty"`
@@ -94,6 +97,15 @@ func mixedDescribeValid(h durableInventoryHead) bool {
 			}
 		}
 		if m.Items[0].Unit == m.Items[1].Unit || m.Items[0].Request == m.Items[1].Request || h.TaskID != m.id(m.Cursor) {
+			return false
+		}
+		if m.LocalClaim {
+			if !m.ReviewClaim || m.LocalReads > 1<<20 || (m.Local == nil) != (m.Review == nil) || (m.Local != nil && (!m.Local.Valid() || m.Local.Bytes > 128<<10)) {
+				return false
+			}
+			spent += mixedSealCost * (1 + m.LocalReads)
+			packets += m.LocalReads
+		} else if m.Local != nil || m.LocalReads != 0 {
 			return false
 		}
 		if (m.ReviewClaim || m.Review != nil) && m.Cursor != 2 {
@@ -280,12 +292,21 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 						t.Role = "reviewer"
 						t.Actor = "CALLER_SUPPLIED_REVIEW"
 						t.Contract.Rules = "Caller-supplied review step only; no authenticated identity, acceptance or publication. Exact addressed review claims its allowance before reading the bounded response."
+						if c.AcquisitionLimits.LocalInventory {
+							t.Contract.Rules = "Caller-supplied review, not authenticated identity or acceptance. Finishing review saves the private local provisional inventory. Exact addressed review claims its allowance before reading stdin."
+						}
+						if m.LocalClaim != (m.ReviewClaim && c.AcquisitionLimits.LocalInventory) {
+							return DurableTask{}, ErrDurableInventory
+						}
 						if !m.ReviewClaim {
 							t.Contract.Operations["review"] = []string{"lsp-trace", "census", "durable", "review", h.RunID, h.TaskID, rev}
 							t.Contract.ResponseSchema = "Full replacement NativeDecisionV3; predecessor is argv revision, actor CALLER_SUPPLIED_REVIEW. affected lists exactly changed or removed proposal groups; members use same eligible Evidence.ID values. Up to 65536 bytes."
 						} else {
 							t.Status = h.Status
 							if m.Review != nil {
+								if m.Local != nil {
+									t.Contract.Operations["local-result"] = []string{"lsp-trace", "census", "durable", "local-result", h.RunID, h.TaskID, "sha256:" + m.Review.ID}
+								}
 								t.Contract.Operations["review-decision"] = []string{"lsp-trace", "census", "durable", "review-decision", h.RunID, h.TaskID, rev}
 							}
 						}

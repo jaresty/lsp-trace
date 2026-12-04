@@ -36,7 +36,16 @@ func (s DurableStore) CallerReview(ctx context.Context, run, task, revision, ope
 		raw, e := publication.ReadObject(s.Root, prefix, *m.Review)
 		return json.RawMessage(raw), e
 	}
-	if input == nil || !mixedDebit(&h, mixedSealCost) {
+	cfg, e := s.ownedConfig(h)
+	if e != nil || cfg.AcquisitionLimits == nil {
+		return bad()
+	}
+	cost := mixedSealCost
+	if cfg.AcquisitionLimits.LocalInventory {
+		m.LocalClaim = true
+		cost += mixedSealCost
+	}
+	if input == nil || !mixedDebit(&h, cost) {
 		return bad()
 	}
 	m.ReviewClaim = true
@@ -106,9 +115,32 @@ func (s DurableStore) CallerReview(ctx context.Context, run, task, revision, ope
 		return bad()
 	}
 	m.Review = &r
+	var inventory *LocalInventory
+	if m.LocalClaim {
+		inventory, e = s.projectLocal(h, p)
+		if e != nil {
+			return bad()
+		}
+		raw, e := json.Marshal(inventory)
+		if e != nil || len(raw) > 128<<10 {
+			return bad()
+		}
+		ref, e := publication.StoreObject(s.Root, localPrefix, raw)
+		if e != nil {
+			return bad()
+		}
+		m.Local = &ref
+	}
 	h.Phase, h.Status = "Reviewed", "REVIEW_RETAINED"
 	if _, e = s.change(ctx, claim, h); e != nil {
 		return bad()
 	}
-	return s.mixedTask(ctx, h, task)
+	t, e = s.mixedTask(ctx, h, task)
+	if e != nil {
+		return bad()
+	}
+	if inventory != nil {
+		s.attachLocal(&t, *m.Local, inventory)
+	}
+	return t, nil
 }

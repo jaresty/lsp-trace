@@ -70,6 +70,9 @@ type durableInventoryHead struct {
 	Closure                                              *connectedClosureV1          `json:",omitempty"`
 }
 type DurableTask struct {
+	Inventory                                                                               *LocalInventory                `json:",omitempty"`
+	InventoryPath                                                                           string                         `json:",omitempty"`
+	Summary                                                                                 string                         `json:",omitempty"`
 	InputSHA256                                                                             string                         `json:",omitempty"`
 	SemanticPolicy                                                                          *cat.InventorySemanticPolicyV1 `json:",omitempty"`
 	TaskIssuedNS                                                                            int64                          `json:",omitempty"`

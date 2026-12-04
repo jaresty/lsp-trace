@@ -84,6 +84,10 @@ class SingleProfile(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.qualify_mixed(True, negative=mode)
 
+    @unittest.skipUnless(os.environ.get('OLD_ORDINARY_READER'), 'requires pinned pre-local-result reader')
+    def test_review_old_ordinary_run(self):
+        self.qualify_mixed(True, negative='group-proposal', legacy_start=os.environ['OLD_ORDINARY_READER'])
+
     def test_mixed_duplicate_submit(self):
         self.qualify_mixed(True, negative='duplicate')
 
@@ -117,7 +121,7 @@ class SingleProfile(unittest.TestCase):
             with self.subTest(shape=shape):
                 self.qualify_mixed(True, first_only=True, shape=shape)
 
-    def qualify_mixed(self, require_task, first_only=False, shape='reference', acquisition_only=False, check_stale=False, negative=None, foreign=None):
+    def qualify_mixed(self, require_task, first_only=False, shape='reference', acquisition_only=False, check_stale=False, negative=None, foreign=None, legacy_start=None):
         root = pathlib.Path(os.environ['RUN']).resolve()
         case = root / ('mixed-'+negative if negative else 'mixed-first-'+shape if first_only else 'mixed-after-admission' if acquisition_only else 'mixed-describe' if require_task else 'mixed-stale' if check_stale else 'mixed-positive'); case.mkdir()
         ws = case / 'workspace'; ws.mkdir()
@@ -139,7 +143,8 @@ class SingleProfile(unittest.TestCase):
         def invoke(argv, stale=False, answer=None):
             with (case/'invocations.jsonl').open('a') as log:
                 log.write(json.dumps(argv)+'\n')
-            p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
+            reader = legacy_start if legacy_start and argv[2] == str(ws) else root/'reader'
+            p = subprocess.run(argv, executable=reader, cwd=ws if ws.exists() else case, timeout=45,
                                capture_output=True, input=answer, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
             if stale:
                 return p.returncode
@@ -419,7 +424,7 @@ class SingleProfile(unittest.TestCase):
                     claimed,_ = snapshot()
                     if claimed['Status']=='UNCERTAIN_SPENT': break
                     self.assertLess(time.monotonic(),deadline); time.sleep(0.02)
-                self.assertEqual((claimed['Used']-before['Used'],claimed['Packets']-before['Packets']), (16<<20,1))
+                self.assertEqual((claimed['Used']-before['Used'],claimed['Packets']-before['Packets']), ((16 if legacy_start else 32)<<20,1))
                 rejected(review,answer)
                 if negative=='group-finish-race':
                     self.assertEqual(invoke(proposal_task['Contract']['Operations']['proposal']),proposal)
@@ -433,15 +438,40 @@ class SingleProfile(unittest.TestCase):
                 if proc.poll() is None: proc.kill(); proc.wait()
             if negative!='group-proposal':
                 self.assertNotEqual(proc.returncode,0); self.assertEqual(snapshot()[0],claimed)
-                self.assertNotIn('review-decision',invoke(ops['current_task'])['Contract']['Operations'])
+                failed_ops = invoke(ops['current_task'])['Contract']['Operations']
+                self.assertNotIn('review-decision',failed_ops); self.assertNotIn('local-result',failed_ops)
+                self.assertNotIn(b'InventoryPath',out)
                 # A lost finish CAS may leave an unreferenced content object, never a disposition.
                 if negative!='group-finish-race': self.assertFalse(list(store.glob('inventory-caller-review-*.json')))
                 return
             self.assertEqual(proc.returncode,0,err); reviewed=json.loads(out)
+            if legacy_start:
+                self.assertEqual(reviewed['Status'],'REVIEW_RETAINED')
+                self.assertNotIn('InventoryPath',reviewed); self.assertNotIn('local-result',reviewed['Contract']['Operations'])
+                self.assertFalse(list(store.glob('inventory-local-provisional-*.json')))
+                self.assertEqual(invoke(reviewed['Contract']['Operations']['review-decision'])['Decision'],correction)
+                return
+            self.assertTrue(reviewed.get('InventoryPath'), 'completed review did not return a saved inventory path')
+            path = pathlib.Path(reviewed['InventoryPath']); self.assertEqual(path.parent,store)
+            inventory = reviewed['Inventory']; self.assertEqual(json.loads(path.read_bytes()),inventory)
+            self.assertEqual(list(inventory)[0],'Groups')
+            self.assertEqual((inventory['RunID'],inventory['Proposal']['ID'],inventory['Status'],inventory['Accepted']), (run,revision[7:],'PROVISIONAL',False))
+            self.assertEqual([g['Name'] for g in inventory['Groups']], [g['label'] for g in correction['groups']])
+            self.assertEqual([[m['Evidence'] for m in g['Members']] for g in inventory['Groups']], [[j['Item']['Evidence']] for j in receipts])
+            self.assertEqual([[m['Judgment'] for m in g['Members']] for g in inventory['Groups']], [[j] for j in proposal['Judgments']])
+            self.assertEqual([[m['File'] for m in g['Members']] for g in inventory['Groups']], [[(ws / role[1]).as_uri()] for role in roles])
+            reopen = reviewed['Contract']['Operations']['local-result']; self.assertIn('sha256:'+inventory['Review']['ID'],reopen)
+            self.assertEqual(invoke(reopen),inventory)
+            self.assertEqual([g['Description'] for g in inventory['Groups']], [g['reason'] for g in correction['groups']])
+            self.assertEqual((inventory['Schema'],inventory['Authority'],inventory['Completeness']), ('lsp-trace.ordinary-local-inventory.v1',0,'UNKNOWN'))
+            self.assertIn(str(path),reviewed['Summary']); self.assertIn('2 groups',reviewed['Summary'])
             self.assertEqual((reviewed['Phase'], reviewed['Status']), ('Reviewed','REVIEW_RETAINED'))
             status,_ = snapshot(); self.assertEqual((status['Phase'],status['Status']), ('Reviewed','REVIEW_RETAINED'))
             rops = invoke(ops['current_task'])['Contract']['Operations']; self.assertNotIn('review',rops)
             disposition = invoke(rops['review-decision']); self.assertEqual(disposition['Decision'],correction)
+            review_file = store/('inventory-caller-review-'+inventory['Review']['ID']+'.json')
+            self.assertEqual(hashlib.sha256(review_file.read_bytes()).hexdigest(),inventory['Review']['ID'])
+            self.assertEqual(json.loads(review_file.read_bytes()),disposition)
             self.assertEqual((disposition['RunID'],disposition['Items'],disposition['Judgments'],disposition['Authority'],disposition['Accepted']), (run,proposal['Items'],proposal['Judgments'],0,False))
             self.assertFalse(ws.exists(), 'reopen witness requires the original source path to be absent')
             original = invoke(rops['proposal'])
@@ -453,6 +483,18 @@ class SingleProfile(unittest.TestCase):
                              ([members], [[m] for m in members]),
                              'fresh public readers must distinguish together from keep apart')
             rejected(review,answer); rejected(publication,None)
+            wrong = reopen.copy(); wrong[6] = revision; rejected(wrong,None)
+            self.assertEqual([len((case/(role+'.launch')).read_text().splitlines()) for role,_,_ in roles],[1,1])
+            # Damage one independently named link at a time, without changing the ordinary run head.
+            for target in (path, review_file, store/('inventory-group-proposal-'+revision[7:]+'.json'),
+                           *(store/('inventory-caller-judgment-'+j['ID']+'.json') for j in proposal['Judgments']),
+                           *(store/('inventory-evidence-'+j['Item']['Evidence']['ID']+'.json') for j in receipts)):
+                saved = target.read_bytes(); target.write_bytes(b'!' + saved[1:])
+                try:
+                    self.assertNotEqual(invoke(reopen,stale=True),0,'verified reader accepted corruption: '+target.name)
+                finally:
+                    target.write_bytes(saved)
+            self.assertEqual(invoke(reopen),inventory)
             return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])

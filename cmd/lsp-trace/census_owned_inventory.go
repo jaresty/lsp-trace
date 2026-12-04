@@ -308,6 +308,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		if runtime.GOOS == "darwin" && len(routes) > 1 && o.AcquisitionBatches == 2 {
 			limits.CallerGrouping = true
 			limits.CallerReview = true
+			limits.LocalInventory = true
 			// Preserve the unique live transfer within each paid batch. This does
 			// not authorize staging, admission or publication.
 			limits.SelectMixedPair = true

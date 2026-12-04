@@ -49,6 +49,7 @@ type OrdinaryLanguageRoute struct {
 }
 
 type InventoryAcquisitionLimits struct {
+	LocalInventory         bool                    `json:",omitempty"` // frozen only on newly created ordinary paired jobs
 	CallerReview           bool                    `json:",omitempty"`
 	CallerGrouping         bool                    `json:",omitempty"` // frozen only for newly created ordinary paired runs
 	LanguageRoutes         []OrdinaryLanguageRoute `json:",omitempty"`
@@ -99,6 +100,9 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	if c.Schema != retainedAcquisitionConfigVersion || c.AcquisitionLimits == nil || !c.AcquisitionLimits.valid() ||
 		c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || c.Enumeration == nil || c.NativeProfile != nil ||
 		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
+		return false
+	}
+	if c.AcquisitionLimits.LocalInventory && (c.MaxAdmissions != 2 || !c.AcquisitionLimits.CallerGrouping || !c.AcquisitionLimits.CallerReview) {
 		return false
 	}
 	legacy := ordinaryInputPolicy()

@@ -290,6 +290,12 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			break
 		}
 		result, e = store.Read(ctx, run, task, args[3], offset, limit)
+	case "local-result":
+		if len(args) != 4 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		result, e = store.LocalResult(ctx, run, task, args[3])
 	case "review", "review-decision":
 		if len(args) != 4 {
 			e = ai.ErrDurableInventory
