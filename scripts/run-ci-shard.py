@@ -327,6 +327,9 @@ def main():
         context = {'platform': env['GOOS'], 'goarch': env['GOARCH'], 'revision': head,
                    'toolchain': env['GOVERSION'], 'goflags': env['GOFLAGS'], 'cgo_enabled': env['CGO_ENABLED'],
                    'go_env': env}
+        if args.platform == 'darwin' and args.shard in ('darwin-2', 'darwin-3'):
+            import darwin_execution
+            return darwin_execution.produce(globals(), args.shard, context, base, launch, os.environ)
         return run_shard(shard, context, base)
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError, KeyboardInterrupt, CaptureUnresolved) as exc:
         incomplete = {'version': 1, 'state': 'incomplete', 'errors': [], 'invocations': [], 'blocked_packages': []}

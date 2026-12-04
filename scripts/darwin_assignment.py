@@ -43,7 +43,7 @@ def capture(base, prefix, argv):
     return receipt, S['checked_capture'](base, receipt, argv)
 
 
-def assignment(bases, attempt):
+def assignment(bases, attempt, *, before_execution=False):
     """Derive rows from listing and committed package policy; check archived plans independently."""
     require(set(attempt) == {'repository', 'revision', 'run_id', 'run_attempt'} and
             re.fullmatch(r'[\w.-]+/[\w.-]+', attempt['repository']) and
@@ -66,8 +66,9 @@ def assignment(bases, attempt):
                 [env[k] for k in ('GOVERSION','GOARCH','GOFLAGS','CGO_ENABLED')], 'build environment')
         require(inv['version'] == 1 and inv['inventory_id'] == C['inventory_identity'](inv), 'raw inventory custody')
         # Preserve producer-side pre/post checks, not a claim of rehashing host files here.
-        require(READ(base, 'checker.json') == dict(state='checked', errors=[], inventory_id=inv['inventory_id']) and
-                READ(base, 'checker-final.json') == dict(state='checked', errors=[]), 'source qualification')
+        require(READ(base, 'checker.json') == dict(state='checked', errors=[], inventory_id=inv['inventory_id']), 'source qualification')
+        if not before_execution:
+            require(READ(base, 'checker-final.json') == dict(state='checked', errors=[]), 'final source qualification')
         custody[owner] = inv['inventory_id']
         shard = next(s for s in shards if s['id'] == owner)
         require(set(inv['packages']) == (set(shard['packages']) & C['BATCH_PACKAGES']), 'inventory packages')
@@ -107,7 +108,7 @@ def assignment(bases, attempt):
 MOVED = {f'lsp-trace_cmd_lsp-trace-{i:04d}' for i in range(1, 91)}
 
 
-def join(expected, artifacts):
+def join(expected, artifacts, *, verified_custody=None):
     """expected is the trusted result of assignment(), never a worker-supplied plan."""
     require(expected['version'] == VERSION and set(artifacts) == set(OWNERS), 'assignment/runner set')
     selected_passed = 0
@@ -117,7 +118,7 @@ def join(expected, artifacts):
         rows = [r for r in expected['rows'] if r['runner'] == runner]
         require(binding['version'] == VERSION and binding['runner'] == runner and
                 binding['attempt'] == expected['attempt'] and binding['semantic'] == expected['semantic'] and
-                binding['custody'] == expected['custody'], 'attempt, runner or authority mismatch')
+                binding['custody'] == (verified_custody[runner] if verified_custody is not None else expected['custody']), 'attempt, runner or authority mismatch')
         ids = [r['id'] for r in rows]
         require(len(set(ids)) == len(ids) and sorted(p.name for p in (base/'invocations').iterdir()) == sorted(ids), 'command directory set')
         observed = binding['commands']

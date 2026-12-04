@@ -22,7 +22,7 @@ jobs:
       - name: Check Python syntax
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m py_compile scripts/retain-qualification.py scripts/check-program-c-profiles.py scripts/test-program-c-profiles.py scripts/check-program-c-gate-ii.py scripts/test-program-c-gate-ii.py scripts/check-program-c-gate-ii-v4.py scripts/test-program-c-gate-ii-v4.py scripts/check-ci-shards.py scripts/generate-ci-shards.py scripts/map-ci-affected-packages.py scripts/summarize-go-test-json.py scripts/check-ci-topology.py scripts/test-ci-shards.py scripts/test-ci-affected-packages.py scripts/test-summarize-go-test-json.py scripts/test-ci-topology.py scripts/run-ci-shard.py scripts/test-run-ci-shard.py
+        run: python3 -m py_compile scripts/retain-qualification.py scripts/check-program-c-profiles.py scripts/test-program-c-profiles.py scripts/check-program-c-gate-ii.py scripts/test-program-c-gate-ii.py scripts/check-program-c-gate-ii-v4.py scripts/test-program-c-gate-ii-v4.py scripts/check-ci-shards.py scripts/generate-ci-shards.py scripts/map-ci-affected-packages.py scripts/summarize-go-test-json.py scripts/check-ci-topology.py scripts/test-ci-shards.py scripts/test-ci-affected-packages.py scripts/test-summarize-go-test-json.py scripts/test-ci-topology.py scripts/run-ci-shard.py scripts/test-run-ci-shard.py scripts/darwin_assignment.py scripts/darwin_execution.py scripts/test-darwin-execution.py
       - name: Check Program C profiles
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -319,6 +319,7 @@ jobs:
         env: *retained-env
         run: *retained-command
       - name: Upload shard timing
+        id: timing
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -327,6 +328,9 @@ jobs:
             ${{ runner.temp }}/go-test-*/**
 
   test-darwin:
+    outputs:
+      darwin2: ${{ matrix.shard.id == 'darwin-2' && steps.timing.outputs.artifact-id || '' }}
+      darwin3: ${{ matrix.shard.id == 'darwin-3' && steps.timing.outputs.artifact-id || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -368,9 +372,30 @@ jobs:
     needs: [quality, elixir-companion, test-linux, test-darwin, unix-vet-build, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Require distinct Darwin producer artifact IDs
+        env:
+          D2: ${{ needs.test-darwin.outputs.darwin2 }}
+          D3: ${{ needs.test-darwin.outputs.darwin3 }}
+        run: '[[ "$D2" =~ ^[1-9][0-9]*$ && "$D3" =~ ^[1-9][0-9]*$ && "$D2" != "$D3" ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.test-darwin.outputs.darwin2 }}
+          path: ${{ runner.temp }}/darwin-join/darwin-2
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.test-darwin.outputs.darwin3 }}
+          path: ${{ runner.temp }}/darwin-join/darwin-3
+          merge-multiple: true
+      - name: Join Darwin execution evidence
+        id: darwin_join
+        run: python3 scripts/darwin_execution.py "$RUNNER_TEMP/darwin-join"
       - name: Require every qualification job
+        if: always()
         env:
           RESULTS: ${{ toJSON(needs) }}
+          JOINED: ${{ steps.darwin_join.outcome }}
         run: |
           python3 - <<'PY'
           import json, os, sys
@@ -379,5 +404,7 @@ jobs:
           if bad:
               print(f"required jobs did not succeed: {bad}", file=sys.stderr)
               raise SystemExit(1)
+          if os.environ['JOINED'] != 'success':
+              raise SystemExit('Darwin execution evidence not qualified')
           print("repository qualified")
           PY

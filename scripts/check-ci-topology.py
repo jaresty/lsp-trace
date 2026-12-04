@@ -20,6 +20,7 @@ NEW_PYTHON_FILES = [
     "scripts/summarize-go-test-json.py", "scripts/check-ci-topology.py", "scripts/test-ci-shards.py",
     "scripts/test-ci-affected-packages.py", "scripts/test-summarize-go-test-json.py", "scripts/test-ci-topology.py",
     "scripts/run-ci-shard.py", "scripts/test-run-ci-shard.py",
+    "scripts/darwin_assignment.py", "scripts/darwin_execution.py", "scripts/test-darwin-execution.py",
 ]
 
 
@@ -295,6 +296,11 @@ def validate_shard_envelope(job, platform, errors):
     """Bounded contract for the existing shared steps, including their containers."""
     name = 'test-' + platform
     allowed_job_keys = {'strategy', 'runs-on', 'env', 'steps', 'if', 'continue-on-error', 'timeout-minutes'}
+    if platform == 'darwin':
+        allowed_job_keys.add('outputs')
+        outputs = {f'darwin{i}': "${{ matrix.shard.id == 'darwin-%d' && steps.timing.outputs.artifact-id || '' }}" % i for i in (2, 3)}
+        if job.get('outputs') != outputs:
+            fail(errors, 'test-darwin: producer artifact ID mapping mismatch')
     if not condition_matches(job) or not unmasked(job) or set(job) - allowed_job_keys:
         fail(errors, f'{name}: required job execution contract mismatch')
     if job.get('env') != {'PLATFORM': platform}:
@@ -336,7 +342,7 @@ def validate_shard_envelope(job, platform, errors):
         if label == 'Run shard once and summarize':
             common_ok = common_ok and step.get('shell') == 'bash' and 'uses' not in step
         if label == 'Upload shard timing':
-            common_ok = (common_ok and step.get('uses') == 'actions/upload-artifact@v4'
+            common_ok = (common_ok and step.get('id') == 'timing' and step.get('uses') == 'actions/upload-artifact@v4'
                          and 'run' not in step and set(step.get('with', {})) == {'name', 'path'})
         if not common_ok:
             fail(errors, f'{name}: {label} execution contract mismatch')
@@ -410,6 +416,21 @@ def validate(data):
         fail(errors, "repository-qualified: must use if: always()")
     if set(aggregate.get("needs", [])) != REQUIRED_NEEDS:
         fail(errors, "repository-qualified: needs mismatch")
+    ids = {f'D{i}': '${{ needs.test-darwin.outputs.darwin%d }}' % i for i in (2, 3)}
+    required_prefix = [{'uses': 'actions/checkout@v4'},
+                       {'name': 'Require distinct Darwin producer artifact IDs', 'env': ids,
+                        'run': '[[ "$D2" =~ ^[1-9][0-9]*$ && "$D3" =~ ^[1-9][0-9]*$ && "$D2" != "$D3" ]]'}]
+    required_prefix += [{'uses': 'actions/download-artifact@v4', 'with': {
+        'artifact-ids': ids[f'D{i}'], 'path': '${{ runner.temp }}/darwin-join/darwin-%d' % i,
+        'merge-multiple': True}} for i in (2, 3)]
+    required_prefix.append({'name':'Join Darwin execution evidence', 'id':'darwin_join', 'run':'python3 scripts/darwin_execution.py "$RUNNER_TEMP/darwin-join"'})
+    aggregate_steps = aggregate.get('steps', [])
+    final = aggregate_steps[-1] if aggregate_steps else {}
+    expected_env = {'RESULTS': '${{ toJSON(needs) }}', 'JOINED': '${{ steps.darwin_join.outcome }}'}
+    if (aggregate_steps[:-1] != required_prefix or final.get('if') != 'always()'
+            or not unmasked(aggregate) or not unmasked(final) or final.get('env') != expected_env
+            or "if os.environ['JOINED'] != 'success':" not in final.get('run', '')):
+        fail(errors, 'repository-qualified: unmasked same-run Darwin evidence join required')
     aggregate_run = "\n".join(str(step.get("run", "")) for step in aggregate.get("steps", []))
     if 'value["result"] != "success"' not in aggregate_run:
         fail(errors, "repository-qualified: must require every needs result == success")

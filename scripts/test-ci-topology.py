@@ -252,6 +252,18 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                         self.checker['step_by_name'](job, name)['if'] = bad_expression
                     self.assertTrue(self.changed(mutate), 'topology must reject unsafe or suppressing gates')
 
+    def test_darwin_transport_provenance_is_not_optional(self):
+        mutations = [lambda jobs: jobs['test-darwin']['outputs'].pop('darwin3'),
+                     lambda jobs: jobs['repository-qualified']['steps'][2]['with'].update(
+                         {'artifact-ids': '${{ needs.test-darwin.outputs.darwin3 }}'}),
+                     lambda jobs: jobs['repository-qualified']['steps'][3]['with'].update({'run-id': '17'}),
+                     lambda jobs: jobs['repository-qualified']['steps'][4].update({'continue-on-error': True}),
+                     lambda jobs: jobs['repository-qualified']['steps'][-1]['env'].update(JOINED='success')]
+        for mutate in mutations:
+            data = copy.deepcopy(self.workflow)
+            mutate(data['jobs'])
+            self.assertTrue(self.checker['validate'](data))
+
     def test_early_failures_preserve_downstream_eligibility(self):
         job = self.workflow['jobs']['test-darwin']
         setup = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
