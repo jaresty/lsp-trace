@@ -47,6 +47,7 @@ type retainedConfigV1 struct {
 	BudgetBytes                   uint64
 	Enumeration                   *scopejob.Config
 	AcquisitionLimits             *struct {
+		SelectMixedPair                       bool `json:",omitempty"`
 		PrepareFirst                          bool `json:",omitempty"`
 		MaxQueriesPerOperation, MaxOperations uint64
 		Vector                                [14]uint64
@@ -259,7 +260,9 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 	if e != nil || !bytes.Equal(current, after) || ctx.Err() != nil || !time.Now().Before(h.Native.Binding.Deadline) {
 		return bad()
 	}
-	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), prepareFirst: c.AcquisitionLimits.PrepareFirst && len(members) == 1 && h.Native.Ordinal == 0, claim: *h.Native}}, nil
+	single := c.AcquisitionLimits.PrepareFirst && len(members) == 1 && h.Native.Ordinal == 0
+	mixed := c.AcquisitionLimits.SelectMixedPair && c.AcquisitionLimits.MaxOperations == 2 && len(members) == 2 && members[0].Value.LanguageID != members[1].Value.LanguageID
+	return InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: selector, schema: h.Schema, claimed: bytes.Clone(after), before: bytes.Clone(before), retainedMembers: len(members), selectLivePair: single || mixed, claim: *h.Native}}, nil
 }
 
 // Pure absolute origin for BOTH independent consumers. Fresh CAS is not owner

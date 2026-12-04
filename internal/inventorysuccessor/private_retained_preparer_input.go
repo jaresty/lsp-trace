@@ -52,7 +52,9 @@ func RetainedPreparerQuote() (uint64, [14]uint64) {
 	return p.ControlBytes + extra.LogicalBytes, v.vector()
 }
 func (r InventoryRetainedResultV1) HasRetainedPreparerInput() bool {
-	return r.state != nil && r.state.selection != nil && r.state.selection.native.state != nil && r.state.selection.method != (sessionruntime.RetainedGroupingTransfer{})
+	// Only the one-member parent owns the existing staging transition. A live
+	// mixed pair alone cannot be spent against that parent or imply admission.
+	return r.state != nil && r.state.totalMembers == 1 && r.state.selection != nil && r.state.selection.native.state != nil && r.state.selection.method != (sessionruntime.RetainedGroupingTransfer{})
 }
 func (r InventoryRetainedResultV1) PreparerClaim(ctx context.Context, root *publication.Root, raw []byte) (RetainedPreparerClaim, bool) {
 	s := r.state

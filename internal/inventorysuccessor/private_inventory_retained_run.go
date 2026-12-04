@@ -266,7 +266,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(e)
 	}
 	var pick *retainedPreparationInput
-	prepare := s.permit.prepareFirst && s.permit.schema == InventoryRetainedHeadVersionV1 && s.permit.retainedMembers == 1
+	prepare := s.permit.selectLivePair && s.permit.schema == InventoryRetainedHeadVersionV1
 	var ambiguous bool
 	// On the opt-in path convert C before retiring D/R. Keep at most one
 	// converted candidate, and never reorder the durable evidence sequence.

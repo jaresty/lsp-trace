@@ -52,6 +52,7 @@ type InventoryAcquisitionLimits struct {
 	LanguageRoutes         []OrdinaryLanguageRoute `json:",omitempty"`
 	Provider               *OrdinaryProviderRoute  `json:",omitempty"`
 	OrdinaryInput          *OrdinaryInputPolicy    `json:",omitempty"`
+	SelectMixedPair        bool                    `json:",omitempty"`
 	PrepareFirst           bool                    `json:",omitempty"`
 	MaxQueriesPerOperation uint64
 	MaxOperations          uint64
