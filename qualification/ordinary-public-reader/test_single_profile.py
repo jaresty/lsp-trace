@@ -71,9 +71,17 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_describe(self):
         self.qualify_mixed(True)
 
-    def qualify_mixed(self, require_task):
+    def test_mixed_first_admission(self):
+        self.qualify_mixed(True, first_only=True)
+
+    def test_mixed_ineligible_first(self):
+        for shape in ('empty', 'ambiguous'):
+            with self.subTest(shape=shape):
+                self.qualify_mixed(True, first_only=True, shape=shape)
+
+    def qualify_mixed(self, require_task, first_only=False, shape='reference'):
         root = pathlib.Path(os.environ['RUN']).resolve()
-        case = root / ('mixed-describe' if require_task else 'mixed-positive'); case.mkdir()
+        case = root / ('mixed-first-'+shape if first_only else 'mixed-describe' if require_task else 'mixed-positive'); case.mkdir()
         ws = case / 'workspace'; ws.mkdir()
         pub = case / 'publication'; pub.mkdir(mode=0o700)
         home = case / 'home'; home.mkdir(mode=0o700)
@@ -87,6 +95,7 @@ class SingleProfile(unittest.TestCase):
             provider = case / (role+'.py')
             shutil.copyfile(pathlib.Path(__file__).with_name('stdio_fixture.py'), provider)
             args = [str(provider), 'fixture-only', str(case / (role+'.wire')), role+'-fixture']
+            if role == 'go' and shape != 'reference': args.append(shape)
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
         def invoke(argv, stale=False):
@@ -116,6 +125,18 @@ class SingleProfile(unittest.TestCase):
             rows = [json.loads(line) for line in (case/(role+'.wire')).read_text().splitlines()]
             self.assertEqual([r for r in rows if 'document' in r],
                              [{'document':(ws/filename).as_uri(), 'language':role}])
+            if first_only:
+                fresh = invoke(state['Operations']['status'])
+                if shape != 'reference':
+                    self.assertEqual(fresh['Admissions'], 0)
+                    self.assertFalse(fresh.get('RetainedInput'))
+                    self.assertIn('acquire', fresh['Operations'])
+                    return
+                self.assertEqual(fresh['Admissions'], 1, 'first eligible mixed member has no durable admission')
+                describe_input(pathlib.Path(fresh['Store']), run, fresh['Head'], None,
+                               (ws/filename).as_uri(), (roles[ordinal][2]+'\n').encode())
+                self.assertFalse((case/'typescript.launch').exists())
+                return
         verify_mixed_wire({role:[{'document':(ws/filename).as_uri(), 'language':role}]
                            for role, filename, _ in roles},
                           {role:[json.loads(s) for s in (case/(role+'.wire')).read_text().splitlines()]

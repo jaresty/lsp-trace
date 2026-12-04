@@ -25,6 +25,7 @@ type retainedPreparationInput struct {
 // Identity indexes an existing immutable prefix. It is provenance, never an
 // execution handle. No reader of a reopened record can populate the opaque input.
 type RetainedPreparerClaim struct {
+	Mixed                                    bool   `json:",omitempty"`
 	CallerBytes                              uint64 `json:",omitempty"`
 	H                                        uint64
 	Allocation                               [14]uint64
@@ -56,21 +57,31 @@ func (r InventoryRetainedResultV1) HasRetainedPreparerInput() bool {
 	// mixed pair alone cannot be spent against that parent or imply admission.
 	return r.state != nil && r.state.totalMembers == 1 && r.state.selection != nil && r.state.selection.native.state != nil && r.state.selection.method != (sessionruntime.RetainedGroupingTransfer{})
 }
-func (r InventoryRetainedResultV1) PreparerClaim(ctx context.Context, root *publication.Root, raw []byte) (RetainedPreparerClaim, bool) {
+func (r InventoryRetainedResultV1) HasMixedPreparerInput() bool {
 	s := r.state
-	if !r.HasRetainedPreparerInput() || !s.terminalTaken.Load() || s.root != root || ctx == nil || ctx.Err() != nil || !time.Now().Before(s.deadline) {
+	return s != nil && s.stageMixed && s.totalMembers == 2 && s.selection != nil && s.selection.native.state != nil && s.selection.method != (sessionruntime.RetainedGroupingTransfer{})
+}
+func (r InventoryRetainedResultV1) PreparerClaim(ctx context.Context, root *publication.Root, raw []byte) (RetainedPreparerClaim, bool) {
+	return r.preparerClaim(ctx, root, raw, false)
+}
+func (r InventoryRetainedResultV1) MixedPreparerClaim(ctx context.Context, root *publication.Root, raw []byte) (RetainedPreparerClaim, bool) {
+	return r.preparerClaim(ctx, root, raw, true)
+}
+func (r InventoryRetainedResultV1) preparerClaim(ctx context.Context, root *publication.Root, raw []byte, mixed bool) (RetainedPreparerClaim, bool) {
+	s := r.state
+	if (!mixed && !r.HasRetainedPreparerInput() || mixed && !r.HasMixedPreparerInput()) || !s.terminalTaken.Load() || s.root != root || ctx == nil || ctx.Err() != nil || !time.Now().Before(s.deadline) {
 		return RetainedPreparerClaim{}, false
 	}
 	h, f, e := inventoryParentDecodeV1(raw)
 	var a retainedProgressV1
-	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != s.evidence.RunID || h.Status != "PARTIAL" || json.Unmarshal(f["Acquisition"], &a) != nil || !a.Done || a.Retained != 1 {
+	if e != nil || h.Schema != InventoryRetainedHeadVersionV1 || h.RunID != s.evidence.RunID || h.Status != "PARTIAL" || json.Unmarshal(f["Acquisition"], &a) != nil || (!mixed && (!a.Done || a.Retained != 1)) || (mixed && (s.evidence.BatchOrdinal != 0 || a.Retained != 1 || a.Done || a.Slot != nil || a.Inspection != nil)) {
 		return RetainedPreparerClaim{}, false
 	}
 	if s.selection.terminal.Load() != hashLabelV2(string(raw)) {
 		return RetainedPreparerClaim{}, false
 	}
 	cost, v := RetainedPreparerQuote()
-	return RetainedPreparerClaim{H: cost, Allocation: v, RunID: h.RunID, Parent: hashLabelV2(string(raw)), NativeParent: s.evidence.ParentHead, Denominator: s.evidence.Denominator, Prefix: a.Prefix, Ordinal: s.selection.ordinal, Deadline: s.deadline.UnixNano()}, true
+	return RetainedPreparerClaim{Mixed: mixed, H: cost, Allocation: v, RunID: h.RunID, Parent: hashLabelV2(string(raw)), NativeParent: s.evidence.ParentHead, Denominator: s.evidence.Denominator, Prefix: a.Prefix, Ordinal: s.selection.ordinal, Deadline: s.deadline.UnixNano()}, true
 }
 
 // StagePreparerInput takes a real parent CAS and consumes live custody exactly
@@ -83,7 +94,7 @@ func (r InventoryRetainedResultV1) StagePreparerInput(ctx context.Context, proof
 	if e != nil {
 		return bad()
 	}
-	want, ok := r.PreparerClaim(ctx, root, before)
+	want, ok := r.preparerClaim(ctx, root, before, r.HasMixedPreparerInput())
 	if !ok {
 		return bad()
 	}
@@ -113,11 +124,12 @@ func (r InventoryRetainedResultV1) StagePreparerInput(ctx context.Context, proof
 		Schema            string
 		BudgetBytes       uint64
 		AcquisitionLimits *struct {
-			Vector       [14]uint64
-			PrepareFirst bool
+			Vector          [14]uint64
+			PrepareFirst    bool
+			SelectMixedPair bool
 		}
 	}
-	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Schema != "lsp-trace.inventory-retained-config.v1" || cfg.BudgetBytes != h.Limit || cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PrepareFirst {
+	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Schema != "lsp-trace.inventory-retained-config.v1" || cfg.BudgetBytes != h.Limit || cfg.AcquisitionLimits == nil || (!want.Mixed && !cfg.AcquisitionLimits.PrepareFirst || want.Mixed && !cfg.AcquisitionLimits.SelectMixedPair) {
 		return bad()
 	}
 	for i, n := range v {

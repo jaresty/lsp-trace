@@ -21,6 +21,9 @@ func retainedPreparerHeadValid(h durableInventoryHead) bool {
 // Restore the exact paid acquisition predecessor, never a new lease.
 func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 	g := h.RetainedInput
+	if g.Mixed && (h.OrdinaryReader != nil || g.CallerBytes != 0 && g.CallerBytes != ordinaryInputPolicy().CallerBytes) {
+		return false
+	}
 	if r := h.OrdinaryReader; r != nil {
 		if h.Status != "INPUT_ADMITTED" || !validDurableID(r.ID) || !r.Input.Valid() || r.Input.Bytes > int(ordinaryInputPolicy().EvidenceBytes) || r.Spent > h.Used || r.Pages > h.Packets || h.Work != h.Used*32 {
 			return false
@@ -54,7 +57,7 @@ func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 	}
 	a := h.Acquisition
 	cost, v := is.RetainedPreparerQuote()
-	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || !a.Done || a.Retained != 1 || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.Used > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
+	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || a.Done == g.Mixed || a.Retained != 1 || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.Used > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
 		return false
 	}
 	if g.CallerBytes != 0 {
@@ -100,17 +103,27 @@ func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 // Legacy input-only configurations never admit. A paid but interrupted claim
 // is not an admission, even if immutable objects were already stored.
 func (s DurableStore) StageRetainedPreparerInput(ctx context.Context, run, expected string, r is.InventoryRetainedResultV1) (publication.StoredObject, error) {
+	return s.stagePreparerInput(ctx, run, expected, r, false)
+}
+func (s DurableStore) StageMixedPreparerInput(ctx context.Context, run, expected string, r is.InventoryRetainedResultV1) (publication.StoredObject, error) {
+	return s.stagePreparerInput(ctx, run, expected, r, true)
+}
+func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected string, r is.InventoryRetainedResultV1, mixed bool) (publication.StoredObject, error) {
 	bad := func() (publication.StoredObject, error) { return publication.StoredObject{}, ErrDurableInventory }
 	h, old, e := s.headContext(ctx, run)
 	if e != nil || cat.NativeDigestV3(old) != expected {
 		return bad()
 	}
-	g, ok := r.PreparerClaim(ctx, s.Root, old)
+	claim := r.PreparerClaim
+	if mixed {
+		claim = r.MixedPreparerClaim
+	}
+	g, ok := claim(ctx, s.Root, old)
 	if !ok {
 		return bad()
 	}
 	c, e := s.ownedConfig(h)
-	if e != nil || !retainedAcquisitionConfigValid(c) || !c.AcquisitionLimits.PrepareFirst {
+	if e != nil || !retainedAcquisitionConfigValid(c) || (!mixed && !c.AcquisitionLimits.PrepareFirst || mixed && (!c.AcquisitionLimits.SelectMixedPair || c.AcquisitionLimits.OrdinaryInput == nil)) {
 		return bad()
 	}
 	cost, v := is.RetainedPreparerQuote()

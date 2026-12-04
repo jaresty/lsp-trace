@@ -132,6 +132,7 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 // Only a fresh successful parent CAS can supply its consumed publication proof.
 type InventoryNativePermitV1 struct{ state *inventoryNativePermitV1 }
 type inventoryNativePermitV1 struct {
+	stageMixed        bool
 	selectLivePair    bool   // opt-in from the immutable configuration of a NEW ordinary run
 	originalRetention string // copied only from the independently verified immutable config
 	linuxHistory      *InventoryLinuxPreparationHistoryV1

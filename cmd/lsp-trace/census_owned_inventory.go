@@ -303,6 +303,13 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			// Preserve the unique live transfer within each paid batch. This does
 			// not authorize staging, admission or publication.
 			limits.SelectMixedPair = true
+			_, stageVector := is.RetainedPreparerQuote()
+			for i, n := range stageVector {
+				if n > ^uint64(0)-limits.Vector[i] {
+					return fail(ai.ErrDurableInventory)
+				}
+				limits.Vector[i] += n // capacity for the first stage; no debit here
+			}
 			_, history, ok := is.InventoryRetainedHistoryQuoteV1(1, 1<<20, 32)
 			if !ok {
 				return fail(ai.ErrDurableInventory)
@@ -525,6 +532,10 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 			return censusRetainedAcquireFailure(censusAcquireStatusAfterRetained, err)
 		}
 		st, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
+		if err == nil && result.HasMixedPreparerInput() && st.Acquisition.Retained == 1 {
+			_, err = s.StageMixedPreparerInput(ctx, run, st.Head, result)
+			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
+		}
 		if err == nil && result.HasRetainedPreparerInput() {
 			_, err = s.StageRetainedPreparerInput(ctx, run, st.Head, result)
 			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)

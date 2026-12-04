@@ -38,6 +38,7 @@ type InventoryRetainedBatchEvidenceV1 struct {
 }
 type InventoryRetainedResultV1 struct{ state *inventoryRetainedResultV1 }
 type inventoryRetainedResultV1 struct {
+	stageMixed    bool
 	selection     *retainedPreparationInput
 	used          atomic.Bool
 	terminalTaken atomic.Bool
@@ -468,5 +469,5 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return bad(nil)
 	}
 	result := InventoryRetainedBatchEvidenceV1{LinuxPreparation: s.permit.linuxHistory, Schema: retainedBatchSchemaForPolicyV2(s.permit.originalRetention), RunID: s.permit.claim.RunID, ParentHead: hashLabelV2(string(s.permit.claimed)), Denominator: s.permit.claim.Binding.DenominatorDigest, BatchOrdinal: s.permit.claim.Ordinal, Families: families, Unknown: unknown, ReservationBefore: bytes.Clone(s.permit.before), ReservationClaim: bytes.Clone(s.permit.claimed)}
-	return InventoryRetainedResultV1{&inventoryRetainedResultV1{selection: pick, root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
+	return InventoryRetainedResultV1{&inventoryRetainedResultV1{stageMixed: s.permit.stageMixed, selection: pick, root: s.permit.root, claimed: bytes.Clone(s.permit.claimed), deadline: s.permit.claim.Binding.Deadline, evidence: result, totalMembers: s.permit.retainedMembers}}, nil
 }

@@ -74,6 +74,11 @@ func RetainedAcquisitionConfig(c scopejob.Config, logicalBytes uint64, limits In
 	}
 	base.Schema = retainedAcquisitionConfigVersion
 	base.BudgetBytes = logicalBytes
+	if limits.SelectMixedPair && !limits.PrepareFirst && limits.OrdinaryInput == nil {
+		p := ordinaryInputPolicy()
+		p.ReaderBytes = 0
+		limits.OrdinaryInput = &p
+	}
 	if limits.PrepareFirst && limits.OrdinaryInput == nil {
 		p := ordinaryInputPolicy()
 		limits.OrdinaryInput = &p
@@ -93,7 +98,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	}
 	legacy := ordinaryInputPolicy()
 	legacy.ReaderBytes = 0
-	if p := c.AcquisitionLimits.OrdinaryInput; p != nil && (!c.AcquisitionLimits.PrepareFirst || (*p != ordinaryInputPolicy() && *p != legacy)) {
+	if p := c.AcquisitionLimits.OrdinaryInput; p != nil && !(c.AcquisitionLimits.PrepareFirst && (*p == ordinaryInputPolicy() || *p == legacy) || c.AcquisitionLimits.SelectMixedPair && !c.AcquisitionLimits.PrepareFirst && c.AcquisitionLimits.MaxOperations == 2 && *p == legacy) {
 		return false
 	}
 	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil

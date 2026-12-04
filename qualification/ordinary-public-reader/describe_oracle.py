@@ -44,7 +44,11 @@ def describe_input(store, run, head_id, task_id, uri, source):
     assert 'sha256:' + sha(outer['Content']) == json.loads(outer['Digest'])
     h = json.loads(outer['Content'])
     assert h['Status'] == 'INPUT_ADMITTED' and h['Sequence'] == 1
-    assert h['RunID'] == run and h['OrdinaryReader']['ID'] == task_id
+    assert h['RunID'] == run
+    if task_id is None:  # first mixed admission, not a fabricated reader task
+        assert h['RetainedInput'].get('Mixed') is True and 'OrdinaryReader' not in h
+    else:
+        assert h['OrdinaryReader']['ID'] == task_id
     a = json.loads(object_at('inventory-admission-', h['Input']))
     assert a['Schema'] == 'lsp-trace.ordinary-input-admission.v1'
     assert a['RunID'] == run and a['Index'] == a['Binding']['Index'] == 0
