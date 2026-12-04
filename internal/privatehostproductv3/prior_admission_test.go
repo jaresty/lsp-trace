@@ -12,7 +12,7 @@ import (
 
 // None_Model: deterministic local publication/custody tests, not model judgment.
 func TestHostProductPriorQuartetTopology(t *testing.T) {
-	for _, mode := range []string{"second_machine", "human", "outside", "symlink", "hardlink", "mode", "noncanonical", "counts", "profile", "lifecycle", "empty_complete"} {
+	for _, mode := range []string{"second_machine", "human", "outside", "outside_machine", "symlink", "hardlink", "mode", "noncanonical", "counts", "profile", "lifecycle", "empty_complete"} {
 		t.Run(mode, func(t *testing.T) {
 			c := testConfig(t)
 			if e := Initialize(c); e != nil {
@@ -37,6 +37,9 @@ func TestHostProductPriorQuartetTopology(t *testing.T) {
 			fake := prior
 			fake.ReportRevision = 2
 			fake.MachinePaths, fake.HumanPaths = reportPaths(3)
+			if mode == "outside_machine" {
+				fake.MachinePaths[1] = "/outside/report.json"
+			}
 			if mode == "outside" {
 				fake.HumanPaths[0] = "/outside/inventory.md"
 			}
@@ -113,12 +116,12 @@ func TestHostProductPriorQuartetTopology(t *testing.T) {
 					t.Fatal("ASSERT_INVALID_STORE_NO_PAIRS")
 				}
 			} else {
-				want := prior.MachinePaths
+				wantMachine, wantHuman := prior.MachinePaths, prior.HumanPaths
 				if mode == "empty_complete" {
-					want = mp
+					wantMachine, wantHuman = mp, hp
 				}
-				if got.Admission.PriorMachinePaths != want {
-					t.Fatal("ASSERT_ONLY_COMPLETE_PRIOR", got.Admission.PriorMachinePaths, want)
+				if got.Admission.PriorMachinePaths != wantMachine || got.Admission.PriorHumanPaths != wantHuman {
+					t.Fatalf("ASSERT_ONLY_COMPLETE_PRIOR machine=%v want=%v human=%v want=%v", got.Admission.PriorMachinePaths, wantMachine, got.Admission.PriorHumanPaths, wantHuman)
 				}
 				for _, paths := range [][2]string{got.Admission.PriorMachinePaths, got.Admission.PriorHumanPaths} {
 					a, e := os.ReadFile(filepath.Join(c.Store, paths[0]))

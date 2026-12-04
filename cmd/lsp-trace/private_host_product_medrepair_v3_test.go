@@ -28,7 +28,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status"} {
+	for _, mode := range []string{"partial", "earlypartial", "candidate", "lifecycle", "complete", "checkpoint", "reservation", "config", "status"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -123,8 +123,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		fake.MachinePaths = [2]string{"result/report-00000003.json", "result/report-00000004.json"}
 		fake.HumanPaths = [2]string{"result/inventory-00000003.md", "result/inventory-00000004.md"}
 		switch mode {
-		case "prior_outside_paths":
-			fake.MachinePaths[1] = "/outside/report.json"
 		case "prior_candidate":
 			fake.Candidates = append([]product.Candidate(nil), first.Candidates...)
 			fake.Candidates[0].WorkingLabel = "fabricated owner"
@@ -179,9 +177,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			fake.Status = "PROVISIONAL"
 		}
 		machine, _ := json.Marshal(fake)
-		if mode == "prior_noncanonical" {
-			machine = append([]byte(" "), machine...)
-		}
 		humanBytes := prior[first.HumanPaths[0]]
 		if mode == "prior_candidate" {
 			humanBytes = bytes.ReplaceAll(humanBytes, []byte(first.Candidates[0].WorkingLabel), []byte(fake.Candidates[0].WorkingLabel))
@@ -204,12 +199,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			b := machine
 			if i > 1 {
 				b = humanBytes
-			}
-			if mode == "prior_machine_mismatch" && i == 1 {
-				b = []byte("{}")
-			}
-			if mode == "prior_human_mismatch" && i == 3 {
-				b = []byte("different human")
 			}
 			if e = os.WriteFile(filepath.Join(r.Configuration.Store, p), b, 0600); e != nil {
 				t.Fatal(e)
