@@ -28,7 +28,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "candidate", "lifecycle", "complete", "checkpoint", "reservation", "config", "status"} {
+	for _, mode := range []string{"partial", "candidate", "lifecycle", "complete", "checkpoint", "reservation", "config", "status"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -193,7 +193,7 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		// Human views do not advertise their own paths; unchanged normal-report
 		// fields regenerate identical bytes even in the higher namespace.
 		for i, p := range []string{"result/report-00000003.json", "result/report-00000004.json", "result/inventory-00000003.md", "result/inventory-00000004.md"} {
-			if (mode == "prior_partial" || mode == "prior_earlypartial") && i > 0 {
+			if mode == "prior_partial" && i > 0 {
 				break
 			}
 			b := machine
@@ -228,72 +228,83 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		}
 	}
 	t.Logf("HOST_PRODUCT_FIXTURE_TIMING phase=%s elapsed=%s", phase, time.Since(started))
-	var final product.Report
-	if mode == "prior_earlypartial" {
-		phase, started = "early-failure-delivery", time.Now()
-		final, e = product.DeliverEarlyFailure(r.Configuration, "CONTROLLED_EARLY_FAILURE", "RETAINED_ADMISSION_REFUSED")
-	} else {
-		phase, started = "resume-inclusive", time.Now()
-		final, e = runHostProductFixtureCommand(t, tool, "resume", path, r)
-	}
-	t.Logf("HOST_PRODUCT_FIXTURE_TIMING phase=%s elapsed=%s", phase, time.Since(started))
-	phase = ""
-	if (e == nil && mode != "prior_earlypartial") || (e != nil && mode == "prior_earlypartial") || final.Profile != product.Profile || final.Status != "FAILED" || final.Failure == nil || final.Completed != first.Completed || final.Pending != first.Pending || final.Gaps != first.Gaps || !reflect.DeepEqual(final.Candidates, first.Candidates) {
-		t.Fatalf("ASSERT_RESUME_ADMISSION_QUALIFIED_RETAINED_FAILURE: profile=%q status=%q completed=%d pending=%d failure=%+v err=%v", final.Profile, final.Status, final.Completed, final.Pending, final.Failure, e)
-	}
-	if final.Accepted || final.Authority != 0 || final.SourceCompleteness != "UNKNOWN" || final.FeatureIdentity != "UNRESOLVED" || final.AbsenceInference != "PROHIBITED" {
-		t.Fatal("ASSERT_RESUME_NO_AUTHORITY_PROMOTION")
-	}
-	for p, before := range prior {
-		after, e := os.ReadFile(filepath.Join(r.Configuration.Store, p))
-		if e != nil || !bytes.Equal(before, after) {
-			t.Fatal("ASSERT_RESUME_PRIOR_VIEWS_IMMUTABLE")
+	checkDelivery := func(t *testing.T, final product.Report) {
+		t.Helper()
+		if final.Profile != product.Profile || final.Status != "FAILED" || final.Failure == nil || final.Completed != first.Completed || final.Pending != first.Pending || final.Gaps != first.Gaps || !reflect.DeepEqual(final.Candidates, first.Candidates) {
+			t.Fatalf("ASSERT_RESUME_ADMISSION_QUALIFIED_RETAINED_FAILURE: profile=%q status=%q completed=%d pending=%d failure=%+v", final.Profile, final.Status, final.Completed, final.Pending, final.Failure)
 		}
-	}
-	after, e := os.ReadFile(claimPath)
-	if e != nil || !bytes.Equal(claim, after) {
-		t.Fatal("ASSERT_RESUME_NO_ORIGINAL_REPLAY")
-	}
-	for _, paths := range [][2]string{final.MachinePaths, final.HumanPaths} {
-		if paths[0] == "" || paths[0] == first.MachinePaths[0] || paths[0] == first.HumanPaths[0] {
-			t.Fatal("ASSERT_RESUME_NEW_IMMUTABLE_PAIR")
+		if final.Accepted || final.Authority != 0 || final.SourceCompleteness != "UNKNOWN" || final.FeatureIdentity != "UNRESOLVED" || final.AbsenceInference != "PROHIBITED" {
+			t.Fatal("ASSERT_RESUME_NO_AUTHORITY_PROMOTION")
 		}
-		a, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[0]))
-		if e != nil {
-			t.Fatal(e)
+		for p, before := range prior {
+			after, e := os.ReadFile(filepath.Join(r.Configuration.Store, p))
+			if e != nil || !bytes.Equal(before, after) {
+				t.Fatal("ASSERT_RESUME_PRIOR_VIEWS_IMMUTABLE")
+			}
 		}
-		b, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[1]))
-		if e != nil || !bytes.Equal(a, b) {
-			t.Fatal("ASSERT_RESUME_NEW_IMMUTABLE_PAIR")
+		after, e := os.ReadFile(claimPath)
+		if e != nil || !bytes.Equal(claim, after) {
+			t.Fatal("ASSERT_RESUME_NO_ORIGINAL_REPLAY")
 		}
-	}
-	if final.LedgerTip != first.LedgerTip || final.LedgerGeneration != first.LedgerGeneration || final.Spend.Calls != first.Spend.Calls {
-		t.Fatal("ASSERT_RESUME_PRIOR_LEDGER_OBSERVATION_NOT_RECOMPUTED")
-	}
-	// Inspect additive qualification via JSON so this regression compiles before repair.
-	raw, _ = json.Marshal(final)
-	var fields map[string]json.RawMessage
-	json.Unmarshal(raw, &fields)
-	var admission struct {
-		CurrentValidation, LedgerValidation, SourceValidation, Coverage string
-		PriorMachinePaths, PriorHumanPaths                              [2]string
-	}
-	if json.Unmarshal(fields["Admission"], &admission) != nil || admission.CurrentValidation != "FAILED" || admission.LedgerValidation != "UNKNOWN" || admission.SourceValidation != "UNKNOWN" || admission.Coverage != "PREVIOUS_REPORT_OBSERVATION" || admission.PriorMachinePaths != expectedPrior.MachinePaths || admission.PriorHumanPaths != expectedPrior.HumanPaths {
-		t.Fatal("ASSERT_RESUME_PREVIOUS_NOT_CURRENT_VALIDATION")
-	}
-	if len(mode) > 6 && mode[:6] == "prior_" {
-		var qualification struct{ PriorPublicationValidation string }
-		if json.Unmarshal(fields["Admission"], &qualification) != nil || qualification.PriorPublicationValidation != map[bool]string{true: "LOCAL_CONSISTENCY_ONLY", false: "UNKNOWN"}[mode == "prior_complete"] {
-			t.Fatal("ASSERT_INCOMPLETE_LATER_PUBLICATION_EXPLICIT_UNKNOWN")
+		for _, paths := range [][2]string{final.MachinePaths, final.HumanPaths} {
+			if paths[0] == "" || paths[0] == first.MachinePaths[0] || paths[0] == first.HumanPaths[0] {
+				t.Fatal("ASSERT_RESUME_NEW_IMMUTABLE_PAIR")
+			}
+			a, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[0]))
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, e := os.ReadFile(filepath.Join(r.Configuration.Store, paths[1]))
+			if e != nil || !bytes.Equal(a, b) {
+				t.Fatal("ASSERT_RESUME_NEW_IMMUTABLE_PAIR")
+			}
 		}
-		for _, paths := range [][2]string{admission.PriorMachinePaths, admission.PriorHumanPaths} {
-			a, err := os.ReadFile(filepath.Join(r.Configuration.Store, paths[0]))
-			b, err2 := os.ReadFile(filepath.Join(r.Configuration.Store, paths[1]))
-			if err != nil || err2 != nil || !bytes.Equal(a, b) {
-				t.Fatal("ASSERT_ADMITTED_PRIOR_PATHS_EXIST_EXACT")
+		if final.LedgerTip != first.LedgerTip || final.LedgerGeneration != first.LedgerGeneration || final.Spend.Calls != first.Spend.Calls {
+			t.Fatal("ASSERT_RESUME_PRIOR_LEDGER_OBSERVATION_NOT_RECOMPUTED")
+		}
+		// Inspect additive qualification via JSON so this regression compiles before repair.
+		raw, _ = json.Marshal(final)
+		var fields map[string]json.RawMessage
+		json.Unmarshal(raw, &fields)
+		var admission struct {
+			CurrentValidation, LedgerValidation, SourceValidation, Coverage string
+			PriorMachinePaths, PriorHumanPaths                              [2]string
+		}
+		if json.Unmarshal(fields["Admission"], &admission) != nil || admission.CurrentValidation != "FAILED" || admission.LedgerValidation != "UNKNOWN" || admission.SourceValidation != "UNKNOWN" || admission.Coverage != "PREVIOUS_REPORT_OBSERVATION" || admission.PriorMachinePaths != expectedPrior.MachinePaths || admission.PriorHumanPaths != expectedPrior.HumanPaths {
+			t.Fatal("ASSERT_RESUME_PREVIOUS_NOT_CURRENT_VALIDATION")
+		}
+		if len(mode) > 6 && mode[:6] == "prior_" {
+			var qualification struct{ PriorPublicationValidation string }
+			if json.Unmarshal(fields["Admission"], &qualification) != nil || qualification.PriorPublicationValidation != map[bool]string{true: "LOCAL_CONSISTENCY_ONLY", false: "UNKNOWN"}[mode == "prior_complete"] {
+				t.Fatal("ASSERT_INCOMPLETE_LATER_PUBLICATION_EXPLICIT_UNKNOWN")
+			}
+			for _, paths := range [][2]string{admission.PriorMachinePaths, admission.PriorHumanPaths} {
+				a, err := os.ReadFile(filepath.Join(r.Configuration.Store, paths[0]))
+				b, err2 := os.ReadFile(filepath.Join(r.Configuration.Store, paths[1]))
+				if err != nil || err2 != nil || !bytes.Equal(a, b) {
+					t.Fatal("ASSERT_ADMITTED_PRIOR_PATHS_EXIST_EXACT")
+				}
 			}
 		}
 	}
+	if mode == "prior_partial" || mode == "prior_complete" {
+		t.Run("direct_delivery", func(t *testing.T) {
+			forkHostProductResults(t, old.Store)
+			got, err := product.DeliverEarlyFailure(r.Configuration, "CONTROLLED_EARLY_FAILURE", "RETAINED_ADMISSION_REFUSED")
+			if err != nil {
+				t.Fatalf("direct delivery: %v", err)
+			}
+			checkDelivery(t, got)
+		})
+	}
+	phase, started = "resume-inclusive", time.Now()
+	final, e := runHostProductFixtureCommand(t, tool, "resume", path, r)
+	if exit, ok := e.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("expected resume exit 1: %v", e)
+	}
+	t.Logf("HOST_PRODUCT_FIXTURE_TIMING phase=%s elapsed=%s", phase, time.Since(started))
+	phase = ""
+	checkDelivery(t, final)
 	if mode == "prior_lifecycle" {
 		// Replay selection on the same genuine evidence, with a fresh result
 		// directory. Preserve the entire negative CLI delivery untouched.

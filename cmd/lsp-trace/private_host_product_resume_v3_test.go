@@ -131,6 +131,43 @@ func runHostProductFixtureCommand(t *testing.T, tool, operation, path string, r 
 	}
 	return report, e
 }
+
+// forkHostProductResults runs an observation against a private copy of the
+// result namespace. The original paused publication is restored for the next
+// observation; the claim, page ledger and source are never copied or reset.
+func forkHostProductResults(t *testing.T, store string) {
+	t.Helper()
+	root := filepath.Join(store, "result")
+	original := filepath.Join(t.TempDir(), "original")
+	if err := os.Rename(root, original); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Rename(root, original+"-observed"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(original, root); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		b, err := os.ReadFile(filepath.Join(original, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, entry.Name()), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 	r, path, base := hostProductCLIRequestFixture(t)
 	r.Configuration.MaxCalls = 2
@@ -163,6 +200,24 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 	r.Configuration.MaxCalls = 40
 	r.Configuration.ApprovalSHA256 = product.ConfigDigest(r.Configuration)
 	r.RuntimeGrantSHA256 = hostProductRequestDigestV3(r)
+	t.Run("stale_cursor", func(t *testing.T) {
+		forkHostProductResults(t, old.Store)
+		stale := r.Configuration
+		stale.StartBatch--
+		stale.ApprovalSHA256 = product.ConfigDigest(stale)
+		if err := product.ValidateConfig(stale); err != nil {
+			t.Fatal(err)
+		}
+		transfer, err := product.ReadTransfer(filepath.Join(r.AuxiliaryRoot, "transfer.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bootstrap := r.BootstrapAllowance
+		report, err := product.Continue(context.Background(), stale, transfer, &bootstrap, hostProductMailboxV3(r))
+		if !errors.Is(err, product.ErrInvalid) || report.Status != "FAILED" || report.Admission == nil || report.Admission.PriorMachinePaths != first.MachinePaths || report.NextBatch != first.NextBatch || report.Spend.Calls != first.Spend.Calls || bootstrap != r.BootstrapAllowance {
+			t.Fatalf("ASSERT_STALE_CURSOR_REFUSED_BEFORE_BOOTSTRAP: error=%v cursor=%d calls=%d", err, report.NextBatch, report.Spend.Calls)
+		}
+	})
 	path2 := filepath.Join(base, "request-v2.json")
 	raw, _ = json.Marshal(r)
 	os.WriteFile(path2, raw, 0600)
