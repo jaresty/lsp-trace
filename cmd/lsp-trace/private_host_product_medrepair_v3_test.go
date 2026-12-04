@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,7 +28,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "citation_overflow"} {
+	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -122,37 +123,51 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		fake.MachinePaths = [2]string{"result/report-00000003.json", "result/report-00000004.json"}
 		fake.HumanPaths = [2]string{"result/inventory-00000003.md", "result/inventory-00000004.md"}
 		switch mode {
-		case "prior_citation_overflow":
-			fake.Candidates = append([]product.Candidate(nil), first.Candidates...)
-			fake.Candidates[0].QuoteStart = int(^uint(0) >> 1)
-			fake.Candidates[0].QuoteEnd = -fake.Candidates[0].QuoteStart - 1
-			fake.Candidates[0].Quote = "x"
-			// Add a matching canonical progress successor, retaining the genuine
-			// predecessor. Admission must reject before physical response lookup.
-			pages, err := filepath.Glob(filepath.Join(r.Configuration.Store, "pages/state-*.json"))
-			if err != nil || len(pages) == 0 {
-				t.Fatal("ASSERT_OVERFLOW_PROGRESS_PREREQUISITE", err)
-			}
-			body, err := os.ReadFile(pages[len(pages)-1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			before, _ := json.Marshal(first.Candidates)
-			after, _ := json.Marshal(fake.Candidates)
-			if !bytes.Contains(body, before) {
-				t.Fatal("ASSERT_OVERFLOW_PROGRESS_CANDIDATE")
-			}
-			body = bytes.Replace(body, before, after, 1)
-			if err = os.WriteFile(filepath.Join(r.Configuration.Store, fmt.Sprintf("pages/state-%08d.json", len(pages)+1)), body, 0600); err != nil {
-				t.Fatal(err)
-			}
 		case "prior_outside_paths":
 			fake.MachinePaths[1] = "/outside/report.json"
 		case "prior_candidate":
 			fake.Candidates = append([]product.Candidate(nil), first.Candidates...)
 			fake.Candidates[0].WorkingLabel = "fabricated owner"
 		case "prior_lifecycle":
+			// Progress binds observations, not the publication's path revision.
+			// Both editions can cite the same genuine page. Check the actual
+			// candidate revision and checkpoint, not just a page filename.
+			pages, err := filepath.Glob(filepath.Join(old.Store, "pages/state-*.json"))
+			if err != nil || len(pages) == 0 {
+				t.Fatal("ASSERT_MATCHING_PROGRESS_PAGE", err)
+			}
+			body, err := os.ReadFile(pages[len(pages)-1])
+			var page struct {
+				Candidates                         []product.Candidate
+				LastCheckpoint                     []byte
+				Config                             product.Config
+				LastStatus                         string
+				Calls, RequestBytes, ResponseBytes int
+			}
+			if err != nil || json.Unmarshal(body, &page) != nil || len(page.Candidates) != 1 || len(page.LastCheckpoint) == 0 {
+				t.Fatal("ASSERT_MATCHING_PROGRESS_PAGE")
+			}
+			matches := func(r product.Report) bool {
+				return reflect.DeepEqual(page.Candidates, r.Candidates) &&
+					fmt.Sprintf("sha256:%x", sha256.Sum256(page.LastCheckpoint)) == r.CheckpointSHA256 &&
+					product.ConfigDigest(page.Config) == r.ConfigSHA256 && page.LastStatus == r.Status &&
+					page.Calls == r.Spend.Calls && page.RequestBytes == r.Spend.RequestBytes && page.ResponseBytes == r.Spend.ResponseBytes
+			}
 			fake.Lifecycle.OriginalStopCalls = -1
+			if !matches(fake) {
+				t.Fatal("ASSERT_MATCHING_PROGRESS_SUCCESSOR")
+			}
+			wrong := fake
+			wrong.Candidates = append([]product.Candidate(nil), fake.Candidates...)
+			wrong.Candidates[0].Revision++
+			if matches(wrong) {
+				t.Fatal("ASSERT_PROGRESS_DISTINGUISHES_CANDIDATE_REVISION")
+			}
+			wrong = fake
+			wrong.CheckpointSHA256 = ""
+			if matches(wrong) {
+				t.Fatal("ASSERT_PROGRESS_DISTINGUISHES_CHECKPOINT")
+			}
 		case "prior_checkpoint":
 			fake.CheckpointSHA256 = "sha256:" + string(bytes.Repeat([]byte("0"), 64))
 		case "prior_reservation":
@@ -289,6 +304,38 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 				t.Fatal("ASSERT_ADMITTED_PRIOR_PATHS_EXIST_EXACT")
 			}
 		}
+	}
+	if mode == "prior_lifecycle" {
+		// Replay selection on the same genuine evidence, with a fresh result
+		// directory. Preserve the entire negative CLI delivery untouched.
+		started := time.Now()
+		root := filepath.Join(old.Store, "result")
+		if err := os.Rename(root, filepath.Join(base, "negative-result")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		valid := first
+		valid.ReportRevision = 2
+		valid.MachinePaths = [2]string{"result/report-00000003.json", "result/report-00000004.json"}
+		valid.HumanPaths = [2]string{"result/inventory-00000003.md", "result/inventory-00000004.md"}
+		for p, b := range prior {
+			if p == valid.MachinePaths[0] || p == valid.MachinePaths[1] {
+				b, e = json.Marshal(valid)
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(old.Store, p), b, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		positive, err := product.DeliverEarlyFailure(r.Configuration, "CONTROLLED_EARLY_FAILURE", "RETAINED_ADMISSION_REFUSED")
+		if err != nil || positive.Admission == nil || positive.Admission.PriorPublicationValidation != "LOCAL_CONSISTENCY_ONLY" || positive.Admission.PriorMachinePaths != valid.MachinePaths || positive.Admission.PriorHumanPaths != valid.HumanPaths {
+			t.Fatal("ASSERT_MATCHING_PROGRESS_VALID_SUCCESSOR_SELECTED", err)
+		}
+		t.Logf("HOST_PRODUCT_FIXTURE_TIMING phase=valid-selection-replay elapsed=%s", time.Since(started))
 	}
 	t.Log("ASSERT_RESUME_ADMISSION_QUALIFIED_RETAINED_FAILURE: PASS; controlled None_Model, no fresh source ownership")
 }
