@@ -77,6 +77,10 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_describe(self):
         self.qualify_mixed(True)
 
+    @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
+    def test_mixed_group_proposal(self):
+        self.qualify_mixed(True, negative='group-proposal')
+
     def test_mixed_duplicate_submit(self):
         self.qualify_mixed(True, negative='duplicate')
 
@@ -330,6 +334,11 @@ class SingleProfile(unittest.TestCase):
             receipt_refs.append(saved['Item']['Admission']['ID'])
             (case/f'judgment-{i}.json').write_text(json.dumps(saved))
         self.assertNotEqual(*receipt_refs)
+        if negative == 'group-proposal':
+            ops = task['Contract']['Operations']
+            self.assertIn('propose', ops, 'two verified reopened judgments but no advertised propose command')
+            self.assertEqual(ops['propose'][:3], ['lsp-trace', 'census', 'durable'])
+            return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])
         self.assertNotIn('result',task['Contract']['Operations'])
