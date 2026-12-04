@@ -143,8 +143,10 @@ func forkHostProductResults(t *testing.T, store string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.Rename(root, original+"-observed"); err != nil {
-			t.Fatal(err)
+		// Only root is the disposable observation copy. It may not exist
+		// if setup failed before Mkdir; always attempt the restore.
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove result copy: %v", err)
 		}
 		if err := os.Rename(original, root); err != nil {
 			t.Fatal(err)
@@ -200,7 +202,7 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 	r.Configuration.MaxCalls = 40
 	r.Configuration.ApprovalSHA256 = product.ConfigDigest(r.Configuration)
 	r.RuntimeGrantSHA256 = hostProductRequestDigestV3(r)
-	t.Run("stale_cursor", func(t *testing.T) {
+	if !t.Run("stale_cursor", func(t *testing.T) {
 		forkHostProductResults(t, old.Store)
 		stale := r.Configuration
 		stale.StartBatch--
@@ -217,7 +219,9 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 		if !errors.Is(err, product.ErrInvalid) || report.Status != "FAILED" || report.Admission == nil || report.Admission.PriorMachinePaths != first.MachinePaths || report.NextBatch != first.NextBatch || report.Spend.Calls != first.Spend.Calls || bootstrap != r.BootstrapAllowance {
 			t.Fatalf("ASSERT_STALE_CURSOR_REFUSED_BEFORE_BOOTSTRAP: error=%v cursor=%d calls=%d", err, report.NextBatch, report.Spend.Calls)
 		}
-	})
+	}) {
+		return
+	}
 	path2 := filepath.Join(base, "request-v2.json")
 	raw, _ = json.Marshal(r)
 	os.WriteFile(path2, raw, 0600)

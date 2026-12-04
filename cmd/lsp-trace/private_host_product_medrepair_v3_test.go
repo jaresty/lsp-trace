@@ -288,14 +288,16 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		}
 	}
 	if mode == "prior_partial" || mode == "prior_complete" {
-		t.Run("direct_delivery", func(t *testing.T) {
+		if !t.Run("direct_delivery", func(t *testing.T) {
 			forkHostProductResults(t, old.Store)
 			got, err := product.DeliverEarlyFailure(r.Configuration, "CONTROLLED_EARLY_FAILURE", "RETAINED_ADMISSION_REFUSED")
 			if err != nil {
 				t.Fatalf("direct delivery: %v", err)
 			}
 			checkDelivery(t, got)
-		})
+		}) {
+			return
+		}
 	}
 	phase, started = "resume-inclusive", time.Now()
 	final, e := runHostProductFixtureCommand(t, tool, "resume", path, r)
