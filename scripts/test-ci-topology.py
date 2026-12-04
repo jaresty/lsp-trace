@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Original topology guards, migrated from pipeline statuses to checked-plan exit."""
+import itertools
+import re
 import subprocess
 import copy
 import runpy
@@ -12,6 +14,21 @@ CHECK = ROOT / 'scripts/check-ci-topology.py'
 WORKFLOW = ROOT / '.github/workflows/ci.yml'
 COMMAND = '          exec python3 scripts/run-ci-shard.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" --revision "$GITHUB_SHA" --output "$telemetry_dir"\n'
 TELEMETRY = '          telemetry_dir=$(mktemp -d "$RUNNER_TEMP/go-test-${{ matrix.shard.id }}-XXXXXX")\n'
+
+
+def eligible(expression, shard, outcomes, prior_success=True, cancelled=False):
+    expression = expression.strip()
+    if expression.startswith('${{'):
+        expression = expression[3:-2].strip()
+    explicit_status = re.search(r'\b(success|failure|cancelled|always)\(\)', expression)
+    if not explicit_status and not prior_success:
+        return False
+    expression = expression.replace('!cancelled()', str(not cancelled))
+    expression = expression.replace('success()', str(prior_success)).replace('always()', 'True')
+    expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(outcomes.get('race_ready', 'missing')))
+    expression = expression.replace('matrix.shard.id', repr(shard))
+    expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
+    return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
 
 
 class TopologyTest(unittest.TestCase):
@@ -171,7 +188,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             with self.subTest(value=value):
                 def mutate(job):
                     job['if'] = value
-                    self.checker['step_by_name'](job, 'Run shard once and summarize')['if'] = value
+                    self.checker['step_by_name'](job, 'Validate manifest and resolve packages')['if'] = value
                     job['continue-on-error'] = False
                 self.assertEqual(self.changed(mutate), [])
 
@@ -199,31 +216,17 @@ class ExecutionEnvelopeTest(unittest.TestCase):
     def test_postchecks_run_after_unrelated_failure_but_require_setup(self):
         # Evaluate the actual workflow's bounded Actions expression vocabulary.
         # Status functions suppress Actions' implicit success() prefix.
-        import re
-        names = ('Check retained ordinary originals across files', 'Check current inventory owner', 'Check historical inventory owner')
+        names = ('Check retained ordinary originals across files', 'Check retained ordinary originals across files (Darwin)', 'Check current inventory owner', 'Check historical inventory owner')
         job = self.workflow['jobs']['test-darwin']
-        def eligible(expression, shard, outcomes, prior_success=True, cancelled=False):
-            expression = expression.strip()
-            if expression.startswith('${{'):
-                expression = expression[3:-2].strip()
-            explicit_status = re.search(r'\b(success|failure|cancelled|always)\(\)', expression)
-            if not explicit_status and not prior_success:
-                return False
-            expression = expression.replace('!cancelled()', str(not cancelled))
-            expression = expression.replace('success()', str(prior_success)).replace('always()', 'True')
-            expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(outcomes.get('race_ready', 'missing')))
-            expression = expression.replace('matrix.shard.id', repr(shard))
-            expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
-            return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
         good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
         for name in names:
             with self.subTest(postcheck=name):
                 step = self.checker['step_by_name'](job, name)
                 self.assertIsNotNone(step, 'strict postcheck must be independent of earlier shell commands')
                 expression = step['if']
-                self.assertTrue(eligible(expression, 'darwin-1', good, prior_success=False),
+                self.assertEqual(eligible(expression, 'darwin-1', good, prior_success=False), name != names[0],
                                 'earlier caller failure must not suppress strict capture')
-                self.assertTrue(eligible(expression, 'darwin-1', good))
+                self.assertEqual(eligible(expression, 'darwin-1', good), name != names[0])
                 self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
                 self.assertFalse(eligible(expression, 'linux-1', good))
                 self.assertFalse(eligible(expression, 'darwin-2', good))
@@ -232,7 +235,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                 for key in ('linux_normal', 'linux_race', 'race_ready'):
                     for outcome in ('missing', 'failure', 'skipped', 'cancelled', 'quarantined', 'false'):
                         self.assertFalse(eligible(expression, 'linux-4', dict(native_good, **{key: outcome}), prior_success=False))
-                        self.assertTrue(eligible(expression, 'darwin-1', dict(native_good, **{key: outcome}), prior_success=False))
+                        self.assertEqual(eligible(expression, 'darwin-1', dict(native_good, **{key: outcome}), prior_success=False), name != names[0])
                 self.assertFalse(eligible(expression, 'linux-4', good, cancelled=True))
                 for prerequisite in good:
                     for outcome in ('failure', 'skipped', 'cancelled'):
@@ -248,6 +251,41 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                     def mutate(job):
                         self.checker['step_by_name'](job, name)['if'] = bad_expression
                     self.assertTrue(self.changed(mutate), 'topology must reject unsafe or suppressing gates')
+
+    def test_early_failures_preserve_downstream_eligibility(self):
+        job = self.workflow['jobs']['test-darwin']
+        setup = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
+        labels = ('Run shard once and summarize', 'Check controlled inventory source identity',
+                  'Check Go-only normal-folder caller', 'Check durable inventory and legacy Describe across process exit')
+        for bits in itertools.product((False, True), repeat=7):
+            current, retained, shard, source, folder, setup_ok, cancelled = bits
+            outcomes = dict(setup, gopls='success' if setup_ok else 'failure')
+            prior = current and retained and setup_ok and not cancelled
+            expected = setup_ok and not cancelled
+            for label, result, step_id in zip(labels, (shard, source, folder, True),
+                                              ('shard_run', 'source_identity', 'folder_caller', 'durable')):
+                expression = self.checker['step_by_name'](job, label)['if']
+                actual = eligible(expression, 'darwin-1', outcomes, prior, cancelled)
+                self.assertEqual(actual, expected, (bits, label))
+                outcomes[step_id] = ('success' if result else 'failure') if actual else 'skipped'
+                prior = prior and (not actual or result)
+                expected = expected and result
+
+    def test_early_path_regressions_rejected(self):
+        for label in ('Check current inventory owner', 'Check retained ordinary originals across files (Darwin)', 'Run shard once and summarize',
+                      'Check controlled inventory source identity', 'Check Go-only normal-folder caller',
+                      'Check durable inventory and legacy Describe across process exit'):
+            for mode in ('omit', 'duplicate', 'late', 'mask', 'implicit-success', 'always'):
+                with self.subTest(label=label, mode=mode):
+                    def mutate(job):
+                        step = self.checker['step_by_name'](job, label)
+                        if mode == 'omit': job['steps'].remove(step)
+                        elif mode == 'duplicate': job['steps'].append(copy.deepcopy(step))
+                        elif mode == 'late': job['steps'].append(job['steps'].pop(job['steps'].index(step)))
+                        elif mode == 'mask': step['continue-on-error'] = True
+                        elif mode == 'implicit-success': del step['if']
+                        else: step['if'] = 'always()'
+                    self.assertTrue(self.changed(mutate))
 
     def test_postcheck_prerequisite_ids_are_bound_to_actual_setup(self):
         for label, expected in (('actions/checkout@v4', 'checkout'), ('actions/setup-go@v5', 'setup_go'),

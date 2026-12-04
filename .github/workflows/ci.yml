@@ -116,7 +116,94 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('binary=' + receipt['path'] + '\nidentity=' + str(base) + '\n')
           PY
+      - name: Check current inventory owner
+        # Independent capture survives unrelated test failures, never failed setup or cancellation.
+        if: ${{ !cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
+        env:
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          GOTOOLCHAIN: local
+          GOTELEMETRY: 'off'
+        run: |
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          base = Path(tempfile.mkdtemp(prefix='go-test-ordinary-reviewed-v3-', dir=os.environ['RUNNER_TEMP']))
+          invocation = {'id': 'ordinary-reviewed-v3', 'packages': ['lsp-trace/cmd/lsp-trace'],
+                        'roots': ['TestOrdinaryReviewedInventoryV3'], 'selector': '^TestOrdinaryReviewedInventoryV3$'}
+          argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
+                  './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
+          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+          invocation.update(runner['capture'](argv, base, 'ordinary-reviewed-v3', runner['launch']))
+          runner['save'](base / 'manifest.json', invocation)
+          result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
+          runner['save'](base / 'go-test-summary.json', result)
+          # Child output stays in the artifact; only fixed diagnostic categories reach the log.
+          reason = 'capture identity mismatch or unsuccessful exit' if 'unsuccessful or mismatched capture identity' in result['errors'] else 'see shard timing artifact'
+          print('Current inventory postcheck:', 'success' if result['status'] == 'success' else 'failure: ' + reason)
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
+      - name: Check retained ordinary originals across files (Darwin)
+        if: ${{ !cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
+        env: &retained-env
+          RETAINED_SHARD: ${{ matrix.shard.id }}
+          LSP_TRACE_RETAINED_GOPLS: ${{ steps.gopls.outputs.binary }}
+          GOPLS_IDENTITY: ${{ steps.gopls.outputs.identity }}
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          GOTOOLCHAIN: local
+          GOTELEMETRY: 'off'
+        run: &retained-command |
+          python3 - <<'PY'
+          import os, runpy, tempfile
+          from pathlib import Path
+          runner = runpy.run_path('scripts/run-ci-shard.py')
+          base = Path(tempfile.mkdtemp(prefix='go-test-retained-native-', dir=os.environ['RUNNER_TEMP']))
+          identity_base = Path(os.environ['GOPLS_IDENTITY'])
+          try:
+              identity = runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS'])
+          except (OSError, ValueError, KeyError) as error:
+              print('gopls identity prerequisite refused; retained capture not started')
+              raise SystemExit(1)
+          def checked_launch(argv, stdout, stderr):
+              if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
+                  raise ValueError('gopls identity changed before launch')
+              return runner['launch'](argv, stdout, stderr)
+          context = {'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+                     'revision': os.environ['GITHUB_SHA'], 'job': os.environ['GITHUB_JOB'],
+                     'platform': os.environ['PLATFORM'], 'shard': os.environ['RETAINED_SHARD'], 'mode': 'retained-native',
+                     'attempt': base.name, 'gopls_binary': os.environ['LSP_TRACE_RETAINED_GOPLS'],
+                     'gopls_pin': identity['version'], 'backend': 'ordinary-linux-v1' if os.environ['PLATFORM'] == 'linux' else 'retained-darwin-v1'}
+          invocation = {'id': 'retained-native', 'packages': ['lsp-trace/cmd/lsp-trace'],
+                        'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles'],
+                        'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context, 'gopls_identity': identity}
+          # Two sequential 15s acquisition leases, then remaining last-lease wait;
+          # 2m adds setup/reopen/inspection allowance, not a measured runtime claim.
+          argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
+                  './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=2m']
+          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
+          invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))
+          runner['save'](base / 'manifest.json', invocation)
+          result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
+          if invocation.get('capture_stability') != 'quarantined-mutable':
+              try:
+                  if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
+                      raise ValueError('gopls identity changed after capture')
+              except (OSError, ValueError, KeyError) as error:
+                  result['status'] = 'failure'
+                  result['errors'].append(str(error))
+          result['context'] = context
+          result['gopls_identity'] = identity
+          runner['save'](base / 'go-test-summary.json', result)
+          # Child output stays in the artifact; only fixed diagnostic categories reach the log.
+          reason = 'capture identity mismatch or unsuccessful exit' if 'unsuccessful or mismatched capture identity' in result['errors'] else 'see shard timing artifact'
+          print('Retained native postcheck:', 'success' if result['status'] == 'success' else 'failure: ' + reason)
+          raise SystemExit(0 if result['status'] == 'success' else 1)
+          PY
       - name: Run shard once and summarize
+        # An independent Darwin capture failure must not suppress the original shard.
+        if: ${{ success() || (!cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success') }}
         id: shard_run
         shell: bash
         run: |
@@ -178,13 +265,15 @@ jobs:
           raise SystemExit(0 if result['status'] == 'success' else 1)
           PY
       - name: Check controlled inventory source identity
-        if: matrix.shard.id == 'linux-1' || matrix.shard.id == 'darwin-1'
+        id: source_identity
+        if: ${{ (success() && matrix.shard.id == 'linux-1') || (!cancelled() && matrix.shard.id == 'darwin-1' && steps.shard_run.outcome == 'success') }}
         run: go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m
       - name: Check Go-only normal-folder caller
-        if: matrix.shard.id == 'darwin-1'
+        id: folder_caller
+        if: ${{ (!cancelled() && matrix.shard.id == 'darwin-1' && steps.source_identity.outcome == 'success') }}
         run: go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFolder(GoHost|HostNeutralBuild|AdmissionRequest|CrossFileInventory)$' -count=1 -timeout=2m
       - name: Check durable inventory and legacy Describe across process exit
-        if: matrix.shard.id == 'darwin-1'
+        if: ${{ (!cancelled() && matrix.shard.id == 'darwin-1' && steps.folder_caller.outcome == 'success') }}
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'
@@ -196,32 +285,6 @@ jobs:
           go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m
           go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m
           go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m
-      - name: Check current inventory owner
-        # Independent capture survives unrelated test failures, never failed setup or cancellation.
-        if: ${{ !cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
-        env:
-          GOPROXY: 'off'
-          GOSUMDB: 'off'
-          GOTOOLCHAIN: local
-          GOTELEMETRY: 'off'
-        run: |
-          python3 - <<'PY'
-          import os, runpy, tempfile
-          from pathlib import Path
-          runner = runpy.run_path('scripts/run-ci-shard.py')
-          base = Path(tempfile.mkdtemp(prefix='go-test-ordinary-reviewed-v3-', dir=os.environ['RUNNER_TEMP']))
-          invocation = {'id': 'ordinary-reviewed-v3', 'packages': ['lsp-trace/cmd/lsp-trace'],
-                        'roots': ['TestOrdinaryReviewedInventoryV3'], 'selector': '^TestOrdinaryReviewedInventoryV3$'}
-          argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
-                  './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
-          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-          invocation.update(runner['capture'](argv, base, 'ordinary-reviewed-v3', runner['launch']))
-          runner['save'](base / 'manifest.json', invocation)
-          result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
-          runner['save'](base / 'go-test-summary.json', result)
-          print('Current inventory postcheck:', result['status'], result['errors'])
-          raise SystemExit(0 if result['status'] == 'success' else 1)
-          PY
       - name: Check historical inventory owner
         # Independent capture survives unrelated test failures, never failed setup or cancellation.
         if: ${{ !cancelled() && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
@@ -252,60 +315,9 @@ jobs:
         # Hosted-only ordinary Linux qualification joins the existing Darwin fixture.
         # Four flat functions in two files; no nested-fixture coverage claim.
         # !cancelled() overrides implicit success(), with actual successful prerequisites below.
-        if: ${{ !cancelled() && (matrix.shard.id == 'darwin-1' || (matrix.shard.id == 'linux-4' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' && steps.linux_race.outcome == 'success')) && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
-        env:
-          RETAINED_SHARD: ${{ matrix.shard.id }}
-          LSP_TRACE_RETAINED_GOPLS: ${{ steps.gopls.outputs.binary }}
-          GOPLS_IDENTITY: ${{ steps.gopls.outputs.identity }}
-          GOPROXY: 'off'
-          GOSUMDB: 'off'
-          GOTOOLCHAIN: local
-          GOTELEMETRY: 'off'
-        run: |
-          python3 - <<'PY'
-          import os, runpy, tempfile
-          from pathlib import Path
-          runner = runpy.run_path('scripts/run-ci-shard.py')
-          base = Path(tempfile.mkdtemp(prefix='go-test-retained-native-', dir=os.environ['RUNNER_TEMP']))
-          identity_base = Path(os.environ['GOPLS_IDENTITY'])
-          try:
-              identity = runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS'])
-          except (OSError, ValueError, KeyError) as error:
-              print('gopls identity prerequisite refused:', error)
-              raise SystemExit(1)
-          def checked_launch(argv, stdout, stderr):
-              if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
-                  raise ValueError('gopls identity changed before launch')
-              return runner['launch'](argv, stdout, stderr)
-          context = {'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
-                     'revision': os.environ['GITHUB_SHA'], 'job': os.environ['GITHUB_JOB'],
-                     'platform': os.environ['PLATFORM'], 'shard': os.environ['RETAINED_SHARD'], 'mode': 'retained-native',
-                     'attempt': base.name, 'gopls_binary': os.environ['LSP_TRACE_RETAINED_GOPLS'],
-                     'gopls_pin': identity['version'], 'backend': 'ordinary-linux-v1' if os.environ['PLATFORM'] == 'linux' else 'retained-darwin-v1'}
-          invocation = {'id': 'retained-native', 'packages': ['lsp-trace/cmd/lsp-trace'],
-                        'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles'],
-                        'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context, 'gopls_identity': identity}
-          # Two sequential 15s acquisition leases, then remaining last-lease wait;
-          # 2m adds setup/reopen/inspection allowance, not a measured runtime claim.
-          argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
-                  './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=2m']
-          runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-          invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))
-          runner['save'](base / 'manifest.json', invocation)
-          result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
-          if invocation.get('capture_stability') != 'quarantined-mutable':
-              try:
-                  if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
-                      raise ValueError('gopls identity changed after capture')
-              except (OSError, ValueError, KeyError) as error:
-                  result['status'] = 'failure'
-                  result['errors'].append(str(error))
-          result['context'] = context
-          result['gopls_identity'] = identity
-          runner['save'](base / 'go-test-summary.json', result)
-          print('Retained native postcheck:', result['status'], result['errors'])
-          raise SystemExit(0 if result['status'] == 'success' else 1)
-          PY
+        if: ${{ !cancelled() && (matrix.shard.id == 'linux-4' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' && steps.linux_race.outcome == 'success') && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' }}
+        env: *retained-env
+        run: *retained-command
       - name: Upload shard timing
         if: always()
         uses: actions/upload-artifact@v4

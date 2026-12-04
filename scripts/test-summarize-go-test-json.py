@@ -193,7 +193,7 @@ class PostcheckTest(unittest.TestCase):
         # Execute only the actual embedded Python with an injected fake launcher.
         # This is accounting evidence, never native qualification or a Go invocation.
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        marker = '      - name: Check retained ordinary originals across files\n'
+        marker = '      - name: Check retained ordinary originals across files (Darwin)\n'
         self.assertIn(marker, workflow, 'retained native postcheck must exist')
         block = workflow.split(marker, 1)[1].split('      - name:', 1)[0]
         code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
