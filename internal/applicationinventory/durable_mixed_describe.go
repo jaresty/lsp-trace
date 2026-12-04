@@ -26,6 +26,9 @@ type mixedDescribeItem struct {
 	Lead, Request, Unit        string
 }
 type mixedDescribeCursor struct {
+	GroupClaim       bool                      `json:",omitempty"`
+	Proposal         *publication.StoredObject `json:",omitempty"`
+	ProposalReads    uint64                    `json:",omitempty"`
 	Parent           string
 	Items            [2]mixedDescribeItem
 	Judgments        [2]publication.StoredObject
@@ -89,6 +92,18 @@ func mixedDescribeValid(h durableInventoryHead) bool {
 			}
 		}
 		if m.Items[0].Unit == m.Items[1].Unit || m.Items[0].Request == m.Items[1].Request || h.TaskID != m.id(m.Cursor) {
+			return false
+		}
+		if m.GroupClaim {
+			if m.Cursor != 2 || !m.VerifiedFrontier || m.ProposalReads > 1<<20 {
+				return false
+			}
+			spent += mixedSealCost + m.ProposalReads*mixedSubmitCost
+			packets += 1 + m.ProposalReads
+			if m.Proposal != nil && (!m.Proposal.Valid() || m.Proposal.Bytes > 128<<10) {
+				return false
+			}
+		} else if m.Proposal != nil || m.ProposalReads != 0 {
 			return false
 		}
 		if m.Cursor == 2 {
@@ -227,6 +242,25 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 		t.Contract.Encoding = ""
 		t.Contract.Example = ""
 		t.Contract.ResponseSchema = "No submission."
+		if m.Cursor == 2 && m.VerifiedFrontier {
+			c, err := s.ownedConfig(h)
+			if err != nil {
+				return DurableTask{}, err
+			}
+			if c.AcquisitionLimits != nil && c.AcquisitionLimits.CallerGrouping {
+				if !m.GroupClaim {
+					t.Contract.Operations["propose"] = []string{"lsp-trace", "census", "durable", "propose", h.RunID, h.TaskID}
+					t.Contract.ResponseSchema = "Initial NativeDecisionV3, affected=[], members from reopened judgment Item.Evidence.ID; actor CALLER_SUPPLIED. Proposal only."
+					b, _ := json.Marshal(cat.NativeDecisionV3{Predecessor: m.groupRevision(), Actor: t.Actor, Reason: "membership unresolved", Affected: []string{}, Groups: []cat.NativeGroupV3{}})
+					t.Contract.Example = string(b)
+				} else if m.Proposal != nil {
+					t.Status = "PROPOSAL_RETAINED"
+					t.Contract.Operations["proposal"] = []string{"lsp-trace", "census", "durable", "proposal", h.RunID, h.TaskID}
+				} else {
+					t.Status = "UNCERTAIN_SPENT"
+				}
+			}
+		}
 		t.Contract.MaxSubmissionBytes = 0
 		t.Contract.MaxSemanticBytes = 0
 		return t, nil

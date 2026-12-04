@@ -306,6 +306,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		// the second launch. This is not a debit or an increase to the caller's
 		// logical byte limit; reservation still quotes the actual retained prefix.
 		if runtime.GOOS == "darwin" && len(routes) > 1 && o.AcquisitionBatches == 2 {
+			limits.CallerGrouping = true
 			// Preserve the unique live transfer within each paid batch. This does
 			// not authorize staging, admission or publication.
 			limits.SelectMixedPair = true

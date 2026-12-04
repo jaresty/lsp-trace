@@ -49,6 +49,7 @@ type OrdinaryLanguageRoute struct {
 }
 
 type InventoryAcquisitionLimits struct {
+	CallerGrouping         bool                    `json:",omitempty"` // frozen only for newly created ordinary paired runs
 	LanguageRoutes         []OrdinaryLanguageRoute `json:",omitempty"`
 	Provider               *OrdinaryProviderRoute  `json:",omitempty"`
 	OrdinaryInput          *OrdinaryInputPolicy    `json:",omitempty"`

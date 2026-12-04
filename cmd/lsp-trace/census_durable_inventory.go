@@ -290,6 +290,20 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			break
 		}
 		result, e = store.Read(ctx, run, task, args[3], offset, limit)
+	case "propose", "proposal":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		var raw []byte
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if args[0] == "propose" {
+			raw, e = readCensusDurableInputBound(ctx, input, 65536)
+		}
+		if e == nil {
+			result, e = store.CallerGroup(ctx, run, task, raw, args[0] == "proposal")
+		}
 	case "submit":
 		if len(args) != 4 {
 			e = ai.ErrDurableInventory

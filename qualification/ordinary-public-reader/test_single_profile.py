@@ -337,7 +337,29 @@ class SingleProfile(unittest.TestCase):
         if negative == 'group-proposal':
             ops = task['Contract']['Operations']
             self.assertIn('propose', ops, 'two verified reopened judgments but no advertised propose command')
-            self.assertEqual(ops['propose'][:3], ['lsp-trace', 'census', 'durable'])
+            decision = json.loads(task['Contract']['Example'])
+            receipts = [json.loads((case/f'judgment-{i}.json').read_bytes()) for i in range(2)]
+            decision['groups'] = [dict(id='tentative', label='caller hypothesis', reason='pending review',
+                                       members=[j['Item']['Evidence']['ID'] for j in receipts])]
+            raw = json.dumps(decision).encode()
+            for pos in (4, 5):  # wrong run, then wrong task
+                wrong = ops['propose'].copy(); wrong[pos] = '0' * 64
+                rejected(wrong, raw)
+            rejected(ops['propose'], json.dumps(dict(decision, predecessor='sha256:'+'0'*64)).encode())
+            result = invoke(ops['propose'], answer=raw)
+            self.assertEqual(result['Status'], 'PROPOSAL_RETAINED')
+            proposal_task = invoke(ops['current_task']); proposal = invoke(proposal_task['Contract']['Operations']['proposal'])
+            self.assertEqual((proposal['RunID'], proposal['Decision'], proposal['Authority'], proposal['Accepted']),
+                             (run, decision, 0, False))
+            self.assertEqual(proposal['Items'], [j['Item'] for j in receipts])
+            self.assertEqual([j['ID'] for j in proposal['Judgments']],
+                             [hashlib.sha256((store/('inventory-caller-judgment-'+r['ID']+'.json')).read_bytes()).hexdigest()
+                              for r in proposal['Judgments']])
+            for r, receipt in zip(proposal['Judgments'], receipts):
+                self.assertEqual(json.loads((store/('inventory-caller-judgment-'+r['ID']+'.json')).read_bytes()), receipt)
+            rejected(ops['propose'], raw)
+            self.assertNotIn('result', proposal_task['Contract']['Operations'])
+            publication = ops['propose'].copy(); publication[3] = 'result'; rejected(publication, None)
             return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])
