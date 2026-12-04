@@ -4,6 +4,7 @@ package applicationinventory
 
 import (
 	"encoding/json"
+	"lsp-trace/internal/scopejob"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -11,15 +12,17 @@ import (
 	"unicode"
 )
 
-// Bounded explanatory projection. Never serialize source text, prompts, configs,
+// Bounded private explanation. V3 permits attributed caller quotes and narrow
+// source excerpts. Never include full transcripts, prompts, configs,
 // environment, provider returns, host identifiers or local absolute locations.
 // Caller prose remains private caller evidence, not independently verified truth.
 type portableExplanation struct {
-	Items                        map[string]portableItem
-	ProposedGroups               []portableGroup
-	ProposalReason, ReviewReason string
-	AffectedProposalGroups       []string
-	AuditNote                    string
+	ProposalRole, ReviewRole, FileSemantics string `json:",omitempty"`
+	Items                                   map[string]portableItem
+	ProposedGroups                          []portableGroup
+	ProposalReason, ReviewReason            string
+	AffectedProposalGroups                  []string
+	AuditNote                               string
 }
 type portableGroup struct {
 	ID, Name, Description string
@@ -36,6 +39,7 @@ type portableJudgment struct {
 }
 type portablePoint struct{ Line, Character int }
 type portableObservation struct {
+	Language, Status, Excerpt                string `json:",omitempty"`
 	Start, End, SelectionStart, SelectionEnd portablePoint
 	PositionEncoding, Basis                  string
 	Identifier, SoleCallSpelling             string `json:",omitempty"`
@@ -51,6 +55,9 @@ func portableText(s string) bool {
 }
 
 func makePortableItem(workspace string, input, receipt []byte) (portableItem, error) {
+	return projectPortableItem(workspace, input, receipt, nil)
+}
+func projectPortableItem(workspace string, input, receipt []byte, policy *scopejob.SelectionPolicy) (portableItem, error) {
 	var out portableItem
 	var in struct {
 		Unit struct {
@@ -75,7 +82,7 @@ func makePortableItem(workspace string, input, receipt []byte) (portableItem, er
 		return out, ErrDurableInventory
 	}
 	file, e := filepath.Rel(workspace, u.Path)
-	if e != nil || !filepath.IsLocal(file) || file == "." || !portableText(file) {
+	if e != nil || !filepath.IsLocal(file) || file == "." || (policy == nil && !portableText(file)) || strings.Contains(file, `\`) || strings.IndexFunc(file, unicode.IsControl) >= 0 {
 		return out, ErrDurableInventory
 	}
 	out.File = filepath.ToSlash(file)
@@ -85,7 +92,7 @@ func makePortableItem(workspace string, input, receipt []byte) (portableItem, er
 		return out, ErrDurableInventory
 	}
 	for _, s := range append([]string{v.Role, v.Behavior.Value, v.Boundary}, v.Limitations...) {
-		if !portableText(s) {
+		if policy == nil && !portableText(s) || len(s) > 4096 {
 			return out, ErrDurableInventory
 		}
 	}
@@ -99,6 +106,14 @@ func makePortableItem(workspace string, input, receipt []byte) (portableItem, er
 		return out, ErrDurableInventory
 	}
 	out.Observation.Basis = "Provider-reported document symbol; zero-based display and selection ranges. No source excerpt retained; behavior is the caller's interpretation, not a verified call edge."
+	if policy != nil {
+		lang, e := policy.Resolve(file)
+		if e != nil {
+			return out, e
+		}
+		attributeForm(&out.Observation, lang, in.Unit.Body)
+		return out, nil
+	}
 	if match := soleCall.FindStringSubmatch(in.Unit.Body); match != nil {
 		out.Observation.Identifier = match[1]
 		out.Observation.SoleCallSpelling = match[2]
@@ -116,16 +131,22 @@ func (inv *LocalInventory) finishExplanation(raw []byte, review mixedProposal, m
 	x.ReviewReason = review.Decision.Reason
 	x.AffectedProposalGroups = review.Decision.Affected
 	x.ProposedGroups = []portableGroup{}
-	if !portableText(x.ProposalReason) || !portableText(x.ReviewReason) {
+	admit := portableText
+	if inv.Schema == "lsp-trace.ordinary-local-inventory.v3" {
+		x.ProposalRole = original.Decision.Actor
+		x.ReviewRole = review.Decision.Actor
+		admit = func(s string) bool { return len(s) <= 4096 }
+	}
+	if !admit(x.ProposalReason) || !admit(x.ReviewReason) {
 		return ErrDurableInventory
 	}
 	for _, g := range inv.Groups {
-		if !portableText(g.ID) || !portableText(g.Name) || !portableText(g.Description) {
+		if !admit(g.ID) || !admit(g.Name) || !admit(g.Description) {
 			return ErrDurableInventory
 		}
 	}
 	for _, g := range original.Decision.Groups {
-		if !portableText(g.ID) || !portableText(g.Label) || !portableText(g.Reason) {
+		if !admit(g.ID) || !admit(g.Label) || !admit(g.Reason) {
 			return ErrDurableInventory
 		}
 		pg := portableGroup{ID: g.ID, Name: g.Label, Description: g.Reason}

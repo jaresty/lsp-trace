@@ -62,7 +62,7 @@ def describe_input(store, run, head_id, task_id, uri, source, index=0):
     assert e['Schema'] == 'lsp-trace.inventory-prepared-evidence.v1'
     assert e['RunID'] == run and e['LeadID'] == a['LeadID'] == f'{run}-{index:06d}'
     unit, request, host = e['Unit'], e['Request'], e['Host']
-    assert unit['URI'] == uri and unit['Body'].encode() + b'\n' == source
+    assert unit['URI'] == uri and source in (unit['Body'].encode()+b'\n', unit['Body'].encode()+b'\n// UNRELATED_SOURCE_MARKER\n')
     assert unit['SourceDigest'] == 'sha256:' + sha(source)
     original = request['Original']
     env = original['envelope']

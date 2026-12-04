@@ -80,7 +80,7 @@ class SingleProfile(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
-        for mode in ('group-proposal', 'group-bad-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race'):
+        for mode in ('group-proposal', 'group-bad-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race', 'group-result-overflow'):
             with self.subTest(mode=mode):
                 self.qualify_mixed(True, negative=mode)
 
@@ -132,6 +132,8 @@ class SingleProfile(unittest.TestCase):
         project.write_text('[file_associations]\n"*.sample" = "typescript"\n')
         roles = [('go', 'a.go', 'func     A() { A(); }'),
                  ('typescript', 'b.sample', 'function A() { A(); }')]
+        if negative == 'group-proposal':
+            roles = [(role,name,body+'\n// UNRELATED_SOURCE_MARKER') for role,name,body in roles]
         for role, filename, body in roles:
             (ws / filename).write_text(body+'\n')
             provider = case / (role+'.py')
@@ -349,6 +351,10 @@ class SingleProfile(unittest.TestCase):
             receipts = [json.loads((case/f'judgment-{i}.json').read_bytes()) for i in range(2)]
             decision['groups'] = [dict(id='tentative', label='caller hypothesis', reason='pending review',
                                        members=[j['Item']['Evidence']['ID'] for j in receipts])]
+            if negative == 'group-result-overflow':
+                # Both individual decisions fit. Go's HTML-safe JSON encoding
+                # expands each '&' to six bytes when their histories are combined.
+                decision['groups'][0].update(label='&'*4000, reason='&'*4000)
             raw = json.dumps(decision).encode()
             for pos in (4, 5):  # wrong run, then wrong task
                 wrong = ops['propose'].copy(); wrong[pos] = '0' * 64
@@ -407,7 +413,10 @@ class SingleProfile(unittest.TestCase):
             self.assertEqual(snapshot()[0]['Status'], 'PROPOSAL_RETAINED')
             revision = review[6]; self.assertTrue(revision.startswith('sha256:'))
             self.assertEqual(json.loads((store/('inventory-group-proposal-'+revision[7:]+'.json')).read_bytes()), proposal)
-            correction = dict(predecessor=revision, actor=proposal_task['Actor'], reason='No shared consumer was established; keep the two observations separate.', affected=['tentative'], groups=[dict(id=f'observation-{i}', label=f'Observation {i}', reason='Independent evidence pending consumer verification', members=[j['Item']['Evidence']['ID']]) for i,j in enumerate(receipts)])
+            correction = dict(predecessor=revision, actor=proposal_task['Actor'], reason='Caller quote: function A() { A(); }. No shared consumer was established; keep the two observations separate.', affected=['tentative'], groups=[dict(id=f'observation-{i}', label=f'Observation {i}', reason='Independent evidence pending consumer verification', members=[j['Item']['Evidence']['ID']]) for i,j in enumerate(receipts)])
+            if negative == 'group-result-overflow':
+                for group in correction['groups']:
+                    group.update(label='&'*4000,reason='&'*4000)
             answer = json.dumps(correction).encode()
             for pos in (4,5,6):
                 wrong = review.copy(); wrong[pos] = '0'*64; rejected(wrong,answer)
@@ -442,7 +451,10 @@ class SingleProfile(unittest.TestCase):
                 self.assertNotIn('review-decision',failed_ops); self.assertNotIn('local-result',failed_ops)
                 self.assertNotIn(b'InventoryPath',out)
                 # A lost finish CAS may leave an unreferenced content object, never a disposition.
-                if negative!='group-finish-race': self.assertFalse(list(store.glob('inventory-caller-review-*.json')))
+                if negative=='group-result-overflow':
+                    self.assertTrue(list(store.glob('inventory-caller-review-*.json')), 'must reach aggregate output encoding after retaining review bytes')
+                    self.assertFalse(list(store.glob('inventory-local-provisional-*.json')))
+                elif negative!='group-finish-race': self.assertFalse(list(store.glob('inventory-caller-review-*.json')))
                 return
             self.assertEqual(proc.returncode,0,err); reviewed=json.loads(out)
             if legacy_start:
@@ -472,7 +484,7 @@ class SingleProfile(unittest.TestCase):
             reopen = reviewed['Contract']['Operations']['local-result']; self.assertIn('sha256:'+inventory['Review']['ID'],reopen)
             self.assertEqual(invoke(reopen),inventory)
             self.assertEqual([g['Description'] for g in inventory['Groups']], [g['reason'] for g in correction['groups']])
-            self.assertEqual((inventory['Schema'],inventory['Authority'],inventory['Completeness']), ('lsp-trace.ordinary-local-inventory.v2',0,'UNKNOWN'))
+            self.assertEqual((inventory['Schema'],inventory['Authority'],inventory['Completeness']), ('lsp-trace.ordinary-local-inventory.v3',0,'UNKNOWN'))
             self.assertIn(str(path),reviewed['Summary']); self.assertIn('2 groups',reviewed['Summary'])
             self.assertEqual((reviewed['Phase'], reviewed['Status']), ('Reviewed','REVIEW_RETAINED'))
             status,_ = snapshot(); self.assertEqual((status['Phase'],status['Status']), ('Reviewed','REVIEW_RETAINED'))

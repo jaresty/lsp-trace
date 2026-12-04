@@ -61,6 +61,14 @@ func (s DurableStore) projectLocal(h durableInventoryHead, p mixedProposal) (*Lo
 		inv.Schema = "lsp-trace.ordinary-local-inventory.v2"
 		inv.Explanation = &portableExplanation{Items: map[string]portableItem{}, AuditNote: "RunID, Review, Proposal, Evidence, Judgment and Admission identify optional external audit records; the explanation does not require them."}
 	}
+	attributed := cfg.AcquisitionLimits.AttributedInventory
+	if attributed {
+		if cfg.Enumeration.Selection == nil {
+			return nil, ErrDurableInventory
+		}
+		inv.Schema = "lsp-trace.ordinary-local-inventory.v3"
+		inv.Explanation.FileSemantics = "workspace-relative display label; not an open path"
+	}
 	byID := map[string]localMember{}
 	for i, x := range m.Items {
 		var judgment []byte
@@ -83,7 +91,13 @@ func (s DurableStore) projectLocal(h durableInventoryHead, p mixedProposal) (*Lo
 		}
 		member := localMember{File: in.Unit.URI, Evidence: x.Evidence, Judgment: m.Judgments[i], Admission: x.Admission}
 		if portable {
-			item, e := makePortableItem(cfg.Enumeration.Workspace, raw, judgment)
+			var item portableItem
+			var e error
+			if attributed {
+				item, e = projectPortableItem(cfg.Enumeration.Workspace, raw, judgment, cfg.Enumeration.Selection)
+			} else {
+				item, e = makePortableItem(cfg.Enumeration.Workspace, raw, judgment)
+			}
 			if e != nil {
 				return nil, e
 			}

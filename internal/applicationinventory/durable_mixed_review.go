@@ -121,8 +121,8 @@ func (s DurableStore) CallerReview(ctx context.Context, run, task, revision, ope
 		if e != nil {
 			return bad()
 		}
-		raw, e := json.Marshal(inventory)
-		if e != nil || len(raw) > 128<<10 {
+		raw, e := encodeLocalInventory(inventory)
+		if e != nil {
 			return bad()
 		}
 		ref, e := publication.StoreObject(s.Root, localPrefix, raw)
