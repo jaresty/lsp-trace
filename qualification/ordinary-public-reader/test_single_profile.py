@@ -66,8 +66,14 @@ class SingleProfile(unittest.TestCase):
                               [json.loads(line) for line in wire.read_text().splitlines()])
 
     def test_mixed_acquisition(self):
+        self.qualify_mixed(False)
+
+    def test_mixed_describe(self):
+        self.qualify_mixed(True)
+
+    def qualify_mixed(self, require_task):
         root = pathlib.Path(os.environ['RUN']).resolve()
-        case = root / 'mixed-positive'; case.mkdir()
+        case = root / ('mixed-describe' if require_task else 'mixed-positive'); case.mkdir()
         ws = case / 'workspace'; ws.mkdir()
         pub = case / 'publication'; pub.mkdir(mode=0o700)
         home = case / 'home'; home.mkdir(mode=0o700)
@@ -83,11 +89,13 @@ class SingleProfile(unittest.TestCase):
             args = [str(provider), 'fixture-only', str(case / (role+'.wire')), role+'-fixture']
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
-        def invoke(argv):
+        def invoke(argv, stale=False):
             with (case/'invocations.jsonl').open('a') as log:
                 log.write(json.dumps(argv)+'\n')
             p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
                                capture_output=True, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+            if stale:
+                self.assertNotEqual(p.returncode, 0); return
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
         state = invoke(['lsp-trace','census',str(ws),'--publication-root',str(pub),
                         '--acquisition-batches','2','--acquisition-bytes','2147483648'])
@@ -99,6 +107,8 @@ class SingleProfile(unittest.TestCase):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
             acquire = state['Operations']['acquire']
             state = invoke(acquire)
+            if not require_task:  # existing stale-command regression only
+                invoke(acquire, stale=True)
             self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
             self.assertEqual(state['RunID'], run)
             self.assertEqual(state['Acquisition']['Retained'], ordinal+1)
@@ -147,6 +157,8 @@ class SingleProfile(unittest.TestCase):
             self.assertEqual(len(local), 1); self.assertTrue(local.isdisjoint(sessions)); sessions.update(local)
             self.assertEqual(len((case/(role+'.launch')).read_text().splitlines()), 1)
 
+        if not require_task:
+            return
         # Only the fresh public status is a handoff. The evidence inspection
         # above qualifies the fixture; it does not supply any caller arguments.
         self.assertIn('task', reopened['Operations'],
