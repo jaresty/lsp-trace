@@ -169,9 +169,25 @@ func TestRetainedCheckpointPrivateV3BootstrapFrontier(t *testing.T) {
 			if e := l.Close(); e != nil {
 				t.Fatal(e)
 			}
-			zero := PageCostPrivateV3{}
-			if _, e := OpenValidatedCurrentLedgerPrivateV3(ctx, path, app, grant, g, tip, &zero); !errors.Is(e, ErrPagesPausedPrivateV3) {
-				t.Fatal("zero", e)
+			// Independent V3 schedule: one 4 KiB header per record plus one
+			// 512 KiB metadata read. Each read includes its sentinel byte;
+			// neither the caller debit nor the predicate uses journal write cost.
+			records := uint64(n + 1)
+			bytes := records*(4096+1) + (512<<10 + 1)
+			cost := PageCostPrivateV3{8 * bytes, 16 * bytes, 0, (records + 1) * (2*18*(256*4+8) + 64)}
+			for _, short := range []PageCostPrivateV3{
+				{cost.LogicalBytes - 1, cost.ReadHashBytes, 0, cost.Work},
+				{cost.LogicalBytes, cost.ReadHashBytes - 1, 0, cost.Work},
+				{cost.LogicalBytes, cost.ReadHashBytes, 0, cost.Work - 1},
+			} {
+				budget := short
+				current, err := OpenValidatedCurrentLedgerPrivateV3(ctx, path, app, grant, g, tip, &budget)
+				if !errors.Is(err, ErrPagesPausedPrivateV3) || current.valid() || budget != short {
+					t.Fatalf("short budget %+v: got %+v, valid=%v, err=%v", short, budget, current.valid(), err)
+				}
+				if _, err := os.Lstat(filepath.Join(path, ledgerNamePrivateV3(g+1))); !os.IsNotExist(err) {
+					t.Fatalf("short budget changed journal: %v", err)
+				}
 			}
 			dead, cancel := context.WithCancel(ctx)
 			cancel()
@@ -179,14 +195,23 @@ func TestRetainedCheckpointPrivateV3BootstrapFrontier(t *testing.T) {
 			if _, e := OpenValidatedCurrentLedgerPrivateV3(dead, path, app, grant, g, tip, &budget); e == nil || budget != grant {
 				t.Fatal("cancel", e)
 			}
+			// Reuse the existing three journal histories: exact on 0 and 7,
+			// one above in each dimension on 1 (including zero-cost writes).
+			var slack uint64
+			if n == 1 {
+				slack = 1
+			}
+			budget = PageCostPrivateV3{cost.LogicalBytes + slack, cost.ReadHashBytes + slack, slack, cost.Work + slack}
 			current, e := OpenValidatedCurrentLedgerPrivateV3(ctx, path, app, grant, g, tip, &budget)
-			if e != nil {
-				t.Fatal(e)
+			if e != nil || !current.valid() || budget != (PageCostPrivateV3{slack, slack, slack, slack}) {
+				t.Fatalf("funded boundary: valid=%v remaining=%+v err=%v", current.valid(), budget, e)
 			}
 			defer current.Close()
-			_, _, after := current.Tip()
-			if !spent.fits(after) || after == spent || budget == grant {
-				t.Fatal("ASSERT_ALL_LATEST_CHARGES_PRESERVED")
+			want := PageCostPrivateV3{spent.LogicalBytes + cost.LogicalBytes + 16384, spent.ReadHashBytes + cost.ReadHashBytes + 16384, spent.WriteBytes + 4096, spent.Work + cost.Work + 32}
+			next, digest, after := current.Tip()
+			record, raw, err := readLedgerRecordPrivateV3(current.state.root, g+1)
+			if next != g+1 || after != want || err != nil || record.Cumulative != want || digest != Digest(raw) {
+				t.Fatalf("ASSERT_ALL_LATEST_CHARGES_PRESERVED: generation=%d spent=%+v journal=%+v want=%+v err=%v", next, after, record.Cumulative, want, err)
 			}
 			if _, e := json.Marshal(current); e == nil {
 				t.Fatal("opaque")
