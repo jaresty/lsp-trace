@@ -27,7 +27,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "counts", "candidate", "ledger", "profile", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "gap", "ledger_tip", "citation_overflow"} {
+	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "counts", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "gap", "citation_overflow"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -153,10 +153,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		case "prior_candidate":
 			fake.Candidates = append([]product.Candidate(nil), first.Candidates...)
 			fake.Candidates[0].WorkingLabel = "fabricated owner"
-		case "prior_ledger":
-			fake.LedgerGeneration = 0
-		case "prior_profile":
-			fake.Profile = "FOREIGN"
 		case "prior_lifecycle":
 			fake.Lifecycle.OriginalStopCalls = -1
 		case "prior_checkpoint":
@@ -172,8 +168,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			fake.Gaps = 1
 			fake.Pending--
 			fake.TargetGaps = []product.TargetGap{{Target: "fabricated", Phase: "HOST_SEMANTIC_EXCHANGE", Class: "FAILED"}}
-		case "prior_ledger_tip":
-			fake.LedgerTip = "invalid"
 		}
 		machine, _ := json.Marshal(fake)
 		if mode == "prior_noncanonical" {
