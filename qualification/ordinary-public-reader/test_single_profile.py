@@ -8,6 +8,7 @@ import resource
 import signal
 import subprocess
 import unittest
+import time
 
 from describe_oracle import describe_input, verify_delivery
 
@@ -79,7 +80,9 @@ class SingleProfile(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
-        self.qualify_mixed(True, negative='group-proposal')
+        for mode in ('group-proposal', 'group-invalid-member', 'group-wrong-revision', 'group-oversize', 'group-finish-race'):
+            with self.subTest(mode=mode):
+                self.qualify_mixed(True, negative=mode)
 
     def test_mixed_duplicate_submit(self):
         self.qualify_mixed(True, negative='duplicate')
@@ -334,7 +337,7 @@ class SingleProfile(unittest.TestCase):
             receipt_refs.append(saved['Item']['Admission']['ID'])
             (case/f'judgment-{i}.json').write_text(json.dumps(saved))
         self.assertNotEqual(*receipt_refs)
-        if negative == 'group-proposal':
+        if (negative or '').startswith('group-'):
             ops = task['Contract']['Operations']
             self.assertIn('propose', ops, 'two verified reopened judgments but no advertised propose command')
             decision = json.loads(task['Contract']['Example'])
@@ -346,6 +349,7 @@ class SingleProfile(unittest.TestCase):
                 wrong = ops['propose'].copy(); wrong[pos] = '0' * 64
                 rejected(wrong, raw)
             rejected(ops['propose'], json.dumps(dict(decision, predecessor='sha256:'+'0'*64)).encode())
+            premature = ops['propose'].copy(); premature[3] = 'review'; premature.insert(6,'sha256:'+'0'*64); rejected(premature,raw)
             result = invoke(ops['propose'], answer=raw)
             self.assertEqual(result['Status'], 'PROPOSAL_RETAINED')
             proposal_task = invoke(ops['current_task']); proposal = invoke(proposal_task['Contract']['Operations']['proposal'])
@@ -355,11 +359,58 @@ class SingleProfile(unittest.TestCase):
             self.assertEqual([j['ID'] for j in proposal['Judgments']],
                              [hashlib.sha256((store/('inventory-caller-judgment-'+r['ID']+'.json')).read_bytes()).hexdigest()
                               for r in proposal['Judgments']])
+            self.assertIn('review', proposal_task['Contract']['Operations'], 'reopened proposal has no separate review')
             for r, receipt in zip(proposal['Judgments'], receipts):
                 self.assertEqual(json.loads((store/('inventory-caller-judgment-'+r['ID']+'.json')).read_bytes()), receipt)
             rejected(ops['propose'], raw)
             self.assertNotIn('result', proposal_task['Contract']['Operations'])
             publication = ops['propose'].copy(); publication[3] = 'result'; rejected(publication, None)
+            review = proposal_task['Contract']['Operations']['review']
+            self.assertEqual(snapshot()[0]['Status'], 'PROPOSAL_RETAINED')
+            revision = review[6]; self.assertTrue(revision.startswith('sha256:'))
+            self.assertEqual(json.loads((store/('inventory-group-proposal-'+revision[7:]+'.json')).read_bytes()), proposal)
+            correction = dict(predecessor=revision, actor=proposal_task['Actor'], reason='No shared consumer was established; keep the two observations separate.', affected=['tentative'], groups=[dict(id=f'observation-{i}', label=f'Observation {i}', reason='Independent evidence pending consumer verification', members=[j['Item']['Evidence']['ID']]) for i,j in enumerate(receipts)])
+            answer = json.dumps(correction).encode()
+            for pos in (4,5,6):
+                wrong = review.copy(); wrong[pos] = '0'*64; rejected(wrong,answer)
+            # Withhold stdin until a fresh process sees the paid claim. The loser
+            # must not ingest its response, reserve again, or finish the claim.
+            before,_ = snapshot()
+            with (case/'invocations.jsonl').open('a') as log: log.write(json.dumps(review)+'\n')
+            proc = subprocess.Popen(review, executable=root/'reader', cwd=case, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env={'HOME':str(home),'TMPDIR':str(root/'tmp'),'PATH':'/nonexistent'})
+            try:
+                deadline=time.monotonic()+5
+                while True:
+                    claimed,_ = snapshot()
+                    if claimed['Status']=='UNCERTAIN_SPENT': break
+                    self.assertLess(time.monotonic(),deadline); time.sleep(0.02)
+                self.assertEqual((claimed['Used']-before['Used'],claimed['Packets']-before['Packets']), (16<<20,1))
+                rejected(review,answer)
+                if negative=='group-finish-race':
+                    self.assertEqual(invoke(proposal_task['Contract']['Operations']['proposal']),proposal)
+                    claimed,_=snapshot()  # paid read moves head, invalidating review's finish CAS
+                if negative=='group-invalid-member':
+                    correction['groups'][0]['members']=['unknown']; answer=json.dumps(correction).encode()
+                if negative=='group-wrong-revision': answer=json.dumps(dict(correction,predecessor='sha256:'+'0'*64)).encode()
+                if negative=='group-oversize': answer=b' '*65537
+                out,err=proc.communicate(answer,timeout=10)
+            finally:
+                if proc.poll() is None: proc.kill(); proc.wait()
+            if negative!='group-proposal':
+                self.assertNotEqual(proc.returncode,0); self.assertEqual(snapshot()[0],claimed)
+                self.assertNotIn('review-decision',invoke(ops['current_task'])['Contract']['Operations'])
+                # A lost finish CAS may leave an unreferenced content object, never a disposition.
+                if negative!='group-finish-race': self.assertFalse(list(store.glob('inventory-caller-review-*.json')))
+                return
+            self.assertEqual(proc.returncode,0,err); reviewed=json.loads(out)
+            self.assertEqual((reviewed['Phase'], reviewed['Status']), ('Reviewed','REVIEW_RETAINED'))
+            status,_ = snapshot(); self.assertEqual((status['Phase'],status['Status']), ('Reviewed','REVIEW_RETAINED'))
+            rops = invoke(ops['current_task'])['Contract']['Operations']; self.assertNotIn('review',rops)
+            disposition = invoke(rops['review-decision']); self.assertEqual(disposition['Decision'],correction)
+            self.assertEqual((disposition['RunID'],disposition['Items'],disposition['Judgments'],disposition['Authority'],disposition['Accepted']), (run,proposal['Items'],proposal['Judgments'],0,False))
+            self.assertEqual(invoke(rops['proposal']), proposal); rejected(review,answer); rejected(publication,None)
             return
         self.assertEqual((task['Phase'],task['Status']),('AwaitingReview','JUDGMENTS_RETAINED'))
         self.assertNotIn('submit',task['Contract']['Operations'])

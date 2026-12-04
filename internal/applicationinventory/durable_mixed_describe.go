@@ -26,6 +26,8 @@ type mixedDescribeItem struct {
 	Lead, Request, Unit        string
 }
 type mixedDescribeCursor struct {
+	ReviewClaim      bool                      `json:",omitempty"`
+	Review           *publication.StoredObject `json:",omitempty"`
 	GroupClaim       bool                      `json:",omitempty"`
 	Proposal         *publication.StoredObject `json:",omitempty"`
 	ProposalReads    uint64                    `json:",omitempty"`
@@ -94,6 +96,9 @@ func mixedDescribeValid(h durableInventoryHead) bool {
 		if m.Items[0].Unit == m.Items[1].Unit || m.Items[0].Request == m.Items[1].Request || h.TaskID != m.id(m.Cursor) {
 			return false
 		}
+		if (m.ReviewClaim || m.Review != nil) && m.Cursor != 2 {
+			return false
+		}
 		if m.GroupClaim {
 			if m.Cursor != 2 || !m.VerifiedFrontier || m.ProposalReads > 1<<20 {
 				return false
@@ -107,7 +112,22 @@ func mixedDescribeValid(h durableInventoryHead) bool {
 			return false
 		}
 		if m.Cursor == 2 {
-			if h.Phase != "AwaitingReview" || h.Status != "JUDGMENTS_RETAINED" || h.Deadline != 0 {
+			validStatus := h.Status == "JUDGMENTS_RETAINED" || (m.Proposal != nil && h.Status == "PROPOSAL_RETAINED")
+			if m.ReviewClaim {
+				if m.Proposal == nil {
+					return false
+				}
+				spent += mixedSealCost
+				packets++
+				validStatus = m.Review == nil && h.Status == "UNCERTAIN_SPENT" || m.Review != nil && m.Review.Valid() && m.Review.Bytes <= 128<<10 && h.Status == "REVIEW_RETAINED"
+			} else if m.Review != nil {
+				return false
+			}
+			phase := "AwaitingReview"
+			if m.Review != nil {
+				phase = "Reviewed"
+			}
+			if h.Phase != phase || !validStatus || h.Deadline != 0 {
 				return false
 			}
 		} else if h.Phase != "Describe" || h.Deadline <= 0 || (h.Status != "PENDING" && h.Status != "CLAIMED") {
@@ -255,6 +275,21 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 					t.Contract.Example = string(b)
 				} else if m.Proposal != nil {
 					t.Status = "PROPOSAL_RETAINED"
+					if c.AcquisitionLimits.CallerReview {
+						rev := "sha256:" + m.Proposal.ID
+						t.Role = "reviewer"
+						t.Actor = "CALLER_SUPPLIED_REVIEW"
+						t.Contract.Rules = "Caller-supplied review step only; no authenticated identity, acceptance or publication. Exact addressed review claims its allowance before reading the bounded response."
+						if !m.ReviewClaim {
+							t.Contract.Operations["review"] = []string{"lsp-trace", "census", "durable", "review", h.RunID, h.TaskID, rev}
+							t.Contract.ResponseSchema = "Full replacement NativeDecisionV3; predecessor is argv revision, actor CALLER_SUPPLIED_REVIEW. affected lists exactly changed or removed proposal groups; members use same eligible Evidence.ID values. Up to 65536 bytes."
+						} else {
+							t.Status = h.Status
+							if m.Review != nil {
+								t.Contract.Operations["review-decision"] = []string{"lsp-trace", "census", "durable", "review-decision", h.RunID, h.TaskID, rev}
+							}
+						}
+					}
 					t.Contract.Operations["proposal"] = []string{"lsp-trace", "census", "durable", "proposal", h.RunID, h.TaskID}
 				} else {
 					t.Status = "UNCERTAIN_SPENT"
@@ -262,6 +297,10 @@ func (s DurableStore) mixedTask(ctx context.Context, h durableInventoryHead, id 
 			}
 		}
 		t.Contract.MaxSubmissionBytes = 0
+		if t.Contract.Operations["review"] != nil || t.Contract.Operations["propose"] != nil {
+			t.Contract.MaxSubmissionBytes = 65536
+			t.Contract.Encoding = "One bounded UTF-8 NativeDecisionV3 JSON object."
+		}
 		t.Contract.MaxSemanticBytes = 0
 		return t, nil
 	}

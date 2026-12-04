@@ -306,6 +306,17 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 		task = ""
 	}
 	if h.MixedDescribe != nil && h.Phase != "Sealing" {
+		// Older proposal heads retained their group state in the cursor only.
+		if h.MixedDescribe.GroupClaim {
+			switch {
+			case h.MixedDescribe.Review != nil:
+				status = "REVIEW_RETAINED"
+			case h.MixedDescribe.ReviewClaim || h.MixedDescribe.Proposal == nil:
+				status = "UNCERTAIN_SPENT"
+			default:
+				status = "PROPOSAL_RETAINED"
+			}
+		}
 		task = h.TaskID
 	}
 	if h.OrdinaryReader != nil {

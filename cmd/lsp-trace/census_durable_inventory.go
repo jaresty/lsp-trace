@@ -290,6 +290,14 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			break
 		}
 		result, e = store.Read(ctx, run, task, args[3], offset, limit)
+	case "review", "review-decision":
+		if len(args) != 4 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		result, e = store.CallerReview(ctx, run, task, args[3], args[0], func() ([]byte, error) { return readCensusDurableInputBound(ctx, input, 65536) })
 	case "propose", "proposal":
 		if len(args) != 3 {
 			e = ai.ErrDurableInventory

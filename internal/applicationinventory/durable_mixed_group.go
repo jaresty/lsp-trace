@@ -110,6 +110,7 @@ func (s DurableStore) CallerGroup(ctx context.Context, run, task string, answer 
 		return bad()
 	}
 	m.Proposal = &r
+	h.Status = "PROPOSAL_RETAINED"
 	if _, e = s.change(ctx, claim, h); e != nil {
 		return bad()
 	}
