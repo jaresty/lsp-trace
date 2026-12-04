@@ -130,6 +130,13 @@ func TestPopulatedPriorPublication(t *testing.T) {
 			if a == nil || a.PriorMachinePaths != want.MachinePaths || a.PriorHumanPaths != want.HumanPaths {
 				t.Fatalf("wrong selected quartet: want edition %d, admission %+v", want.ReportRevision, a)
 			}
+			wantValidation := "UNKNOWN"
+			if mode == "valid" {
+				wantValidation = "LOCAL_CONSISTENCY_ONLY"
+			}
+			if a.PriorPublicationValidation != wantValidation {
+				t.Fatalf("PriorPublicationValidation = %q, want %q", a.PriorPublicationValidation, wantValidation)
+			}
 			if got.Status != "FAILED" || got.Accepted || got.Authority != 0 || a.Coverage != "PREVIOUS_REPORT_OBSERVATION" || a.Counts != "PREVIOUS_REPORT_OBSERVATION" || a.LedgerObservation != "PREVIOUS_REPORT_OBSERVATION_NOT_RECOMPUTED" || a.CurrentValidation != "FAILED" || a.SourceValidation != "UNKNOWN" || a.LedgerValidation != "UNKNOWN" || a.UnadmittedPublications != (mode != "valid") || !reflect.DeepEqual(got.Spend, first.Spend) || !reflect.DeepEqual(got.Candidates, first.Candidates) || got.CheckpointSHA256 != first.CheckpointSHA256 || got.LedgerTip != first.LedgerTip || got.LedgerGeneration != first.LedgerGeneration {
 				t.Fatal("delivery lost qualified prior observation")
 			}
