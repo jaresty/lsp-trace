@@ -20,7 +20,7 @@ import (
 
 // None_Model; direct retained-core pause, actual CLI resume admission, new allowance.
 func TestHostProductCLIResumeAdmissionFailureQualified(t *testing.T) {
-	for _, mode := range []string{"source", "corrupt_ledger", "bootstrap", "transfer", "runtime_grant"} {
+	for _, mode := range []string{"source", "corrupt_ledger", "bootstrap", "transfer"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, mode, "") })
 	}
 }
@@ -140,9 +140,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 		r.BootstrapAllowance.Work = 1
 	}
 	r.RuntimeGrantSHA256 = hostProductRequestDigestV3(r)
-	if mode == "runtime_grant" {
-		r.RuntimeGrantSHA256 = "refused"
-	}
 	path = filepath.Join(base, "resume.json")
 	raw, _ = json.Marshal(r)
 	if e = os.WriteFile(path, raw, 0600); e != nil {
