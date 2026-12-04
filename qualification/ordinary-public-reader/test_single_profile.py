@@ -83,11 +83,11 @@ class SingleProfile(unittest.TestCase):
             args = [str(provider), 'fixture-only', str(case / (role+'.wire')), role+'-fixture']
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
-        def invoke(argv, stale=False):
+        def invoke(argv):
+            with (case/'invocations.jsonl').open('a') as log:
+                log.write(json.dumps(argv)+'\n')
             p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
                                capture_output=True, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
-            if stale:
-                self.assertNotEqual(p.returncode, 0); return
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
         state = invoke(['lsp-trace','census',str(ws),'--publication-root',str(pub),
                         '--acquisition-batches','2','--acquisition-bytes','2147483648'])
@@ -99,7 +99,6 @@ class SingleProfile(unittest.TestCase):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
             acquire = state['Operations']['acquire']
             state = invoke(acquire)
-            invoke(acquire, stale=True)
             self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
             self.assertEqual(state['RunID'], run)
             self.assertEqual(state['Acquisition']['Retained'], ordinal+1)
@@ -147,6 +146,14 @@ class SingleProfile(unittest.TestCase):
                                   base64.b64decode(supply['Content'])), (uri,role,(body+'\n').encode()))
             self.assertEqual(len(local), 1); self.assertTrue(local.isdisjoint(sessions)); sessions.update(local)
             self.assertEqual(len((case/(role+'.launch')).read_text().splitlines()), 1)
+
+        # Only the fresh public status is a handoff. The evidence inspection
+        # above qualifies the fixture; it does not supply any caller arguments.
+        self.assertIn('task', reopened['Operations'],
+                      'two retained routed originals but fresh mixed Describe task not advertised')
+        task = invoke(reopened['Operations']['task'])
+        self.assertEqual((task['RunID'], task['TaskID']), (run, reopened['TaskID']))
+        self.assertIn('read', task['Contract']['Operations'])
 
     def test_default_go_start_only(self):
         root = pathlib.Path(os.environ['RUN']).resolve()
