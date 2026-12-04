@@ -6,11 +6,46 @@ import os
 import pathlib
 import resource
 import signal
+import stat
 import subprocess
+import sys
 import unittest
 import time
 
 from describe_oracle import describe_input, verify_delivery
+
+
+def mixed_role_evidence(case, role):
+    # Presence is a file observation, not an outcome of the provider process.
+    try:
+        marker = 'present' if stat.S_ISREG((case/(role+'.launch')).lstat().st_mode) else 'unknown'
+    except FileNotFoundError:
+        marker = 'absent'
+    except OSError:
+        marker = 'unknown'
+    methods = ('initialize', 'initialized', 'textDocument/didOpen', 'textDocument/documentSymbol',
+               'textDocument/definition', 'textDocument/references', 'textDocument/prepareCallHierarchy',
+               'callHierarchy/incomingCalls', 'callHierarchy/outgoingCalls', 'shutdown', 'exit')
+    last = 'unavailable'
+    try:
+        fd = os.open(case/(role+'.wire'), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as stream:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raw = stream.read(65537)
+                if len(raw) > 65536:
+                    last = 'unknown'
+                else:
+                    for line in raw.splitlines():
+                        row = json.loads(line)
+                        if not isinstance(row, dict):
+                            last = 'unknown'; break
+                        if 'method' in row:
+                            last = row['method'] if row['method'] in methods else 'unknown'
+    except (ValueError, RecursionError):
+        last = 'unknown'
+    except OSError:
+        last = 'unavailable'
+    return f'{role}={marker}/{last}'
 
 
 def verify_mixed_wire(expected, transcripts):
@@ -80,6 +115,35 @@ class SingleProfile(unittest.TestCase):
 
     def test_mixed_reviewed_v3(self):
         self.qualify_mixed(True, negative='group-proposal')
+
+    def test_mixed_acquire_failure_evidence(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        root = pathlib.Path(os.environ['RUN']).resolve()
+        copyfile = shutil.copyfile
+        for ordinal, role in enumerate(('go', 'typescript')):
+            with self.subTest(role=role), TemporaryDirectory(dir=root) as scratch:
+                work = pathlib.Path(scratch)
+                (work/'tmp').mkdir()
+                (work/'reader').symlink_to(root/'reader')
+                def copy_with_fault(src, dst):
+                    if dst.name != role+'.py':
+                        return copyfile(src, dst)
+                    # Refuse during real acquisition after writing controlled evidence.
+                    dst.write_text("from pathlib import Path\nimport sys\n"
+                                   "Path(__file__).with_suffix('.launch').write_text('PRIVATE_CANARY')\n"
+                                   "Path(sys.argv[2]).write_text(" + repr(
+                                       '{\"method\":\"initialize\"}\n' + ('{\"method\":\"PRIVATE_CANARY\"}\n' if ordinal else 'PRIVATE_CANARY\n')) + ")\n")
+                log = StringIO()
+                with patch.dict(os.environ, RUN=scratch), patch.object(shutil, 'copyfile', copy_with_fault), redirect_stderr(log):
+                    with self.assertRaisesRegex(AssertionError, 'REFUSED_OR_UNCERTAIN'):
+                        self.qualify_mixed(True, negative='group-proposal')
+                expected = ('go=present/unknown typescript=absent/unavailable' if ordinal == 0 else
+                            'go=present/exit typescript=present/unknown')
+                self.assertEqual(log.getvalue(), f'mixed-acquire ordinal={ordinal} role={role} prior_retained={ordinal} {expected}\n')
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
@@ -163,7 +227,14 @@ class SingleProfile(unittest.TestCase):
         for ordinal, (role, filename, _) in enumerate(roles):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
             acquire = state['Operations']['acquire']
-            state = invoke(acquire)
+            try:
+                state = invoke(acquire)
+            except AssertionError:
+                prior = (state.get('Acquisition') or {}).get('Retained', 0)
+                prior = prior if type(prior) is int and prior in (0, 1, 2) else 'unknown'
+                print(f'mixed-acquire ordinal={ordinal} role={role} prior_retained={prior}',
+                      *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)
+                raise
             if check_stale:  # dedicated stale-command regression only
                 self.assertNotEqual(invoke(acquire, stale=True), 0)
             self.assertEqual(invoke(state['Operations']['status']), state)
