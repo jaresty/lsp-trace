@@ -145,9 +145,20 @@ func TestHostApplicationCompatibilityLargeNativeArtifact(t *testing.T) {
 	if callSites != 150 {
 		t.Fatal("ASSERT_GENUINE_SOURCE_CALL_SITES", callSites)
 	}
+	if runErr != nil || report.Status != "PAUSED_UNIT_SLICE" || report.Units != 1 || report.Targets != 20 || report.Calls != 4 || report.Reserved.Calls != 4 || !validApplicationDigest(report.InventoryHead) {
+		t.Fatalf("ASSERT_LARGE_NATIVE_FIRST_SLICE %+v: %v", report, runErr)
+	}
+	// The one-unit slice returned after publication, before directory EOF.
+	// Use setup again on the unchanged request; never replay the spent run.
+	first := report
+	report, runErr = controlledApplicationRun(t, tool, path, "LSP_HOST_APPLICATION_LARGE_REFERENCES=1")
+	if report.InventoryHead != first.InventoryHead || report.Units != first.Units || report.Reserved.Calls != first.Reserved.Calls || report.RequestBytes != first.RequestBytes || report.ResponseBytes != first.ResponseBytes || report.ChildLedgerPolicyDebits != first.ChildLedgerPolicyDebits {
+		t.Fatalf("ASSERT_LARGE_NATIVE_NO_REPLAY first=%+v final=%+v", first, report)
+	}
 	if runErr != nil || report.Status != "PROVISIONAL" || report.Targets != 20 || report.Calls != 4 {
 		t.Fatalf("ASSERT_LARGE_NATIVE_SEMANTIC_PREPARATION %+v: %v", report, runErr)
 	}
+	t.Logf("ASSERT_LARGE_NATIVE_SEMANTIC_PREPARATION A-pass %s -> %s units=%d targets=%d sites=%d inventory=%s", first.Status, report.Status, report.Units, report.Targets, callSites, report.InventoryHead)
 	if evidence := os.Getenv("LSP_APPLICATION_COMPATIBILITY_EVIDENCE"); evidence != "" {
 		st, e := os.Stat(evidence)
 		if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !filepath.IsAbs(evidence) || filepath.Clean(evidence) != evidence {
