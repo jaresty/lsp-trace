@@ -21,7 +21,8 @@ func TestRetainedFirstAcquireStageMock(t *testing.T) {
 	defer cancel()
 	dir := t.TempDir()
 	binary, fake, early := filepath.Join(dir, "owner"), filepath.Join(dir, "fake-lsp"), filepath.Join(dir, "early-exit")
-	for _, args := range [][]string{{"build", "-mod=readonly", "-buildvcs=false", "-tags=lsp_trace_retained_stage", "-o", binary, "."}, {"build", "-mod=readonly", "-buildvcs=false", "-o", fake, "../fake-lsp"}} {
+	ordinary := filepath.Join(dir, "ordinary-owner")
+	for _, args := range [][]string{{"build", "-mod=readonly", "-buildvcs=false", "-o", ordinary, "."}, {"build", "-mod=readonly", "-buildvcs=false", "-tags=lsp_trace_retained_stage", "-o", binary, "."}, {"build", "-mod=readonly", "-buildvcs=false", "-o", fake, "../fake-lsp"}} {
 		if err := exec.CommandContext(ctx, "go", args...).Run(); err != nil {
 			t.Fatal("fixture build failed", err)
 		}
@@ -32,10 +33,9 @@ func TestRetainedFirstAcquireStageMock(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := filepath.Join(dir, "exit-at-symbols")
-	// The only successful request this mock answers is initialize. Exit at
-	// documentSymbol inside the query callback, rather than during readiness.
-	if err := os.WriteFile(late, []byte(`#!/usr/bin/python3
-import json, sys
+	// Each file selects one controlled documentSymbol outcome inside the query callback.
+	const symbolResponder = `#!/usr/bin/python3
+import json, sys, os
 r, w = sys.stdin.buffer, sys.stdout.buffer
 while True:
     header = r.readline(256)
@@ -43,13 +43,32 @@ while True:
     n = int(header.split(b':')[1])
     if not 0 < n <= 65536 or r.readline(256) != b'\r\n': sys.exit(2)
     msg = json.loads(r.read(n))
-    if msg.get('method') == 'textDocument/documentSymbol': sys.exit(77)
+    if msg.get('method') == 'textDocument/documentSymbol':
+        mode = os.path.basename(sys.argv[0])
+        if mode == 'exit-at-symbols': sys.exit(77)
+        reply = {'jsonrpc':'2.0','id':msg['id']}
+        if mode == 'wrong-key-then-close':
+            raw = json.dumps({'jsonrpc':'2.0','id':msg['id']+1,'error':{'code':-32603,'message':'private-fixture-canary'}}).encode()
+            w.write(b'Content-Length: %d\r\n\r\n' % len(raw) + raw); w.flush(); sys.exit(77)
+        if mode == 'keyed-symbol-error': reply['error'] = {'code':-32603,'message':'private-fixture-canary'}
+        elif mode == 'empty-symbols': reply['result'] = []
+        elif mode == 'wrong-symbol-shape': reply['result'] = {}
+        else: sys.exit(2)
+        raw = json.dumps(reply).encode()
+        w.write(b'Content-Length: %d\r\n\r\n' % len(raw) + raw); w.flush()
+    if msg.get('method') == 'shutdown':
+        raw = json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':None}).encode()
+        w.write(b'Content-Length: %d\r\n\r\n' % len(raw) + raw); w.flush()
+    if msg.get('method') == 'exit': sys.exit(0)
     if msg.get('method') == 'initialize':
         caps = {'positionEncoding':'utf-16', 'documentSymbolProvider':True}
         raw = json.dumps({'jsonrpc':'2.0', 'id':msg['id'], 'result':{'capabilities':caps}}).encode()
         w.write(b'Content-Length: %d\r\n\r\n' % len(raw) + raw); w.flush()
-`), 0700); err != nil {
-		t.Fatal(err)
+`
+	for _, name := range []string{"exit-at-symbols", "keyed-symbol-error", "empty-symbols", "wrong-symbol-shape", "wrong-key-then-close"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(symbolResponder), 0700); err != nil {
+			t.Fatal("fixture setup failed")
+		}
 	}
 	checked := filepath.Join(dir, "checked-success")
 	if err := os.WriteFile(checked, []byte(`#!/usr/bin/python3
@@ -70,7 +89,14 @@ os.execv(p,[p])
 	}{
 		{"missing-executable", filepath.Join(dir, "missing"), "unobserved", 1},
 		{"exit-during-initialize", early, "execute-before-query-callback/unknown", 1},
-		{"exit-at-symbols", late, "execute-query-callback-entered/consume", 1},
+		{"exit-at-symbols", late, "execute-query-callback-entered/consume/document-symbol-no-selected-response", 1},
+		{"keyed-symbol-error", filepath.Join(dir, "keyed-symbol-error"), "execute-query-callback-entered/consume/document-symbol-selected-error", 1},
+		{"wrong-symbol-shape", filepath.Join(dir, "wrong-symbol-shape"), "execute-query-callback-entered/consume/document-symbol-selected-non-error-call-failed", 1},
+		{"wrong-key-then-close", filepath.Join(dir, "wrong-key-then-close"), "execute-query-callback-entered/consume/document-symbol-no-selected-response", 1},
+		{"empty-symbols", filepath.Join(dir, "empty-symbols"), "batch-result-returned", 0},
+		{"absent-channel", filepath.Join(dir, "keyed-symbol-error"), "unobserved", 1},
+		{"ordinary-error", filepath.Join(dir, "keyed-symbol-error"), "unobserved", 1},
+		{"ordinary-empty", filepath.Join(dir, "empty-symbols"), "unobserved", 0},
 		{"missing-switch", checked, "unobserved", 0},
 		{"mismatched-switch", checked, "unobserved", 0},
 		{"mock-success", checked, "batch-result-returned", 0},
@@ -87,14 +113,21 @@ os.execv(p,[p])
 			o := hostedRetainedFixtureOptions(t, workspace)
 			store := hostedRetainedExpectedStore(o.PublicationRoot, publication.StorageDirectoryName)
 			start := hostedRetainedStartArgv(o.Workspace, o.PublicationRoot, o.Profile, o.InventoryInterpreter, o.InventoryReviewer, o.StorageBytes, o.AcquisitionBytes, o.AcquisitionBatches, o.AcquisitionQueries, o.Sources)
-			initial := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, binary, start), "", store)
-			argv := requireHostedRetainedOperation(t, initial.Operations["acquire"], censusOwnerArgv(store, "acquire", initial.RunID, initial.Head))
-			cmd := exec.CommandContext(ctx, binary, argv[1:]...)
-			f := attachHostedRetainedStage(cmd)
-			if f == nil {
-				t.Fatal("stage channel unavailable")
+			owner := binary
+			if strings.HasPrefix(tc.name, "ordinary-") {
+				owner = ordinary
 			}
-			defer f.Close()
+			initial := decodeHostedRetainedOwner(t, runHostedRetainedCLI(t, ctx, owner, start), "", store)
+			argv := requireHostedRetainedOperation(t, initial.Operations["acquire"], censusOwnerArgv(store, "acquire", initial.RunID, initial.Head))
+			cmd := exec.CommandContext(ctx, owner, argv[1:]...)
+			var f *os.File
+			if owner == binary && tc.name != "absent-channel" {
+				f = attachHostedRetainedStage(cmd)
+				if f == nil {
+					t.Fatal("stage channel unavailable")
+				}
+				defer f.Close()
+			}
 			switch tc.name {
 			case "missing-switch":
 				cmd.Env = os.Environ()
@@ -104,6 +137,9 @@ os.execv(p,[p])
 			var refusal hostedRefusalStatus
 			cmd.Stderr = &refusal
 			raw, _ := cmd.Output()
+			if strings.Contains(string(raw), "private-fixture-canary") || strings.Contains(string(refusal.b[:refusal.n]), "private-fixture-canary") {
+				t.Fatal("provider canary crossed public boundary")
+			}
 			if tc.exit != 0 && refusal.label() != "REFUSED_OR_UNCERTAIN" {
 				t.Fatal("public refusal changed")
 			}

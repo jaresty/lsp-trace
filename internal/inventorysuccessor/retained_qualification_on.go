@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+	"lsp-trace/internal/lspwire"
+	"lsp-trace/sessionruntime"
 )
 
 // Bind before provider startup. The inherited number is only a candidate;
@@ -74,7 +76,42 @@ func recordRetainedQualification(boundary byte, err error) {
 	if boundary >= RetainedBatchExecute && boundary <= RetainedBatchAfterQueries {
 		if d, ok := PrivateDiscoveryOperationRefusalV2(err); ok {
 			record[1] = byte(d.Stage)
+			if boundary == RetainedBatchQueries && d.Stage == sessionruntime.PrivateDiscoveryConsume {
+				record[0] = retainedSymbolBoundary(err)
+			}
 		}
 	}
 	_, _ = retainedQualificationSink.Write(record[:])
+}
+
+// Input belongs to this Execute's validated error carrier. Selected is promoted
+// by the manager only after the generation-local pending key accepts the frame.
+// LastFrame alone may be unrelated or late; never classify its payload.
+func retainedSymbolBoundary(err error) byte {
+	// Do not take refusal and facts from different causes in a joined error.
+	carrier, ok := err.(*privateDiscoveryOperationResponseFailureV2)
+	if !ok || carrier == nil || !carrier.known || carrier.diagnostic.Stage != sessionruntime.PrivateDiscoveryConsume {
+		return RetainedBatchQueries
+	}
+	facts := &carrier.responses
+	if !facts.Available || facts.Truncated || facts.Count != 1 || !facts.Valid() {
+		return RetainedBatchQueries
+	}
+	r := &facts.Records[0]
+	if r.Ordinal != 1 || !r.Sent || r.Correlation.Method != sessionruntime.PrivateMethodDocumentSymbol || !r.Classification.Observed || r.Classification.Status != sessionruntime.PrivateClassificationFailure {
+		return RetainedBatchQueries
+	}
+	if r.Selected == (lspwire.ResponseFacts{}) && r.LastDisposition != sessionruntime.PrivateResponseSelected {
+		return RetainedSymbolNoSelection
+	}
+	if r.LastDisposition != sessionruntime.PrivateResponseSelected || r.SelectedRead.Outcome != sessionruntime.PrivateDecodeSucceeded || r.Selected.Association != lspwire.ResponseIDMatched || r.Selected.State != lspwire.ResponseValidJSON {
+		return RetainedBatchQueries
+	}
+	if r.Selected.Error == lspwire.ResponseObject && r.Selected.Result == lspwire.ResponseAbsent {
+		return RetainedSymbolSelectedError
+	}
+	if r.Selected.Error == lspwire.ResponseAbsent && r.Selected.Result != lspwire.ResponseAbsent {
+		return RetainedSymbolSelectedNonError
+	}
+	return RetainedBatchQueries
 }

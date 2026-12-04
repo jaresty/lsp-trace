@@ -81,6 +81,17 @@ func hostedRetainedStage(f *os.File) string {
 	if n != 2 || err != io.EOF {
 		return "unobserved"
 	}
+	if b[1] == byte(sessionruntime.PrivateDiscoveryConsume) {
+		const prefix = "execute-query-callback-entered/consume/document-symbol-"
+		switch b[0] {
+		case is.RetainedSymbolSelectedError:
+			return prefix + "selected-error"
+		case is.RetainedSymbolNoSelection:
+			return prefix + "no-selected-response"
+		case is.RetainedSymbolSelectedNonError:
+			return prefix + "selected-non-error-call-failed"
+		}
+	}
 	var phase string
 	switch b[0] {
 	case is.RetainedBatchExecute:

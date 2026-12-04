@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	is "lsp-trace/internal/inventorysuccessor"
+	"lsp-trace/sessionruntime"
 )
 
 func TestRetainedQualificationClosedProjection(t *testing.T) {
@@ -18,6 +19,8 @@ func TestRetainedQualificationClosedProjection(t *testing.T) {
 		data []byte
 		want string
 	}{
+		{[]byte{is.RetainedBatchQueries, byte(sessionruntime.PrivateDiscoveryConsume)}, "execute-query-callback-entered/consume"},
+		{[]byte{is.RetainedSymbolNoSelection, 0}, "unobserved"},
 		{nil, "unobserved"}, {[]byte{255, 0}, "unobserved"}, {[]byte{is.RetainedBatchExecute, 255}, "unobserved"},
 		{[]byte{is.RetainedBatchComplete, 1}, "unobserved"}, {[]byte{is.RetainedBatchResult, 0, 0}, "unobserved"},
 		{[]byte{is.RetainedBatchInput, 0}, "input-refused"}, {[]byte{is.RetainedBatchComplete, 0}, "discovery-completion-refused"},
