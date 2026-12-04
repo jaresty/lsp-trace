@@ -21,8 +21,11 @@ import (
 )
 
 // Own controlled stdio producer, never gopls or an external application. This
-// supplies native documentSymbol/CALLS responses for twenty exact own bodies.
-func TestHostProductCLIOwnedServer(t *testing.T) {
+// supplies native documentSymbol/CALLS responses for exact own bodies.
+func TestHostProductCLIOwnedServer(t *testing.T) { serveHostProductOwned(t, 20) }
+func TestHostProductCLIOwnedTrio(t *testing.T)   { serveHostProductOwned(t, 3) }
+
+func serveHostProductOwned(t *testing.T, count int) {
 	if os.Getenv("LSP_HOST_PRODUCT_OWNED_SERVER") != "1" {
 		t.Skip("controlled stdio child only")
 	}
@@ -47,7 +50,7 @@ func TestHostProductCLIOwnedServer(t *testing.T) {
 			result = nil
 		case "textDocument/documentSymbol":
 			symbols := []lsp.DocumentSymbol{}
-			for i := 0; i < 20; i++ {
+			for i := 0; i < count; i++ {
 				line := uint32(2 + i)
 				symbols = append(symbols, lsp.DocumentSymbol{Name: fmt.Sprintf("Owned%02d", i), Kind: 12, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 17}}, SelectionRange: lsp.Range{Start: lsp.Position{Line: line, Character: 5}, End: lsp.Position{Line: line, Character: 12}}})
 			}
@@ -67,6 +70,11 @@ func TestHostProductCLIOwnedServer(t *testing.T) {
 }
 func hostProductCLIRequestFixture(t *testing.T) (hostProductRequestV3, string, string) {
 	t.Helper()
+	return hostProductRequestFixtureN(t, 20, "TestHostProductCLIOwnedServer")
+}
+
+func hostProductRequestFixtureN(t *testing.T, count int, serverTest string) (hostProductRequestV3, string, string) {
+	t.Helper()
 	base, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
@@ -77,7 +85,7 @@ func hostProductCLIRequestFixture(t *testing.T) (hostProductRequestV3, string, s
 	os.Mkdir(pub, 0700)
 	var body strings.Builder
 	body.WriteString("package owned\n\n")
-	for i := 0; i < 20; i++ {
+	for i := 0; i < count; i++ {
 		fmt.Fprintf(&body, "func Owned%02d() {}\n", i)
 	}
 	if os.WriteFile(filepath.Join(source, "owned.go"), []byte(body.String()), 0600) != nil {
@@ -96,8 +104,8 @@ func hostProductCLIRequestFixture(t *testing.T) (hostProductRequestV3, string, s
 	policy.MaxNominationFiles = 1
 	policy.Discovery.MaxFiles = 1
 	grant := pilot.PageCostPrivateV3{LogicalBytes: 1 << 40, ReadHashBytes: 1 << 40, WriteBytes: 1 << 34, Work: 1 << 32}
-	c := product.Config{Profile: product.Profile, Application: pilot.Digest([]byte("actual-controlled-cli-twenty")), Store: filepath.Join(base, "application"), Requested: 20, Exchange: grant, Preparation: old.Preparation, Seeds: []uint64{3, 7}, MaxCalls: 40, MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 10, MaxTotalBytes: 8 << 20, AllowanceRevision: 1}
-	r := hostProductRequestV3{Schema: "private-existing-host-request.v3.1", Configuration: c, CensusArguments: []string{"--workspace", source, "--server", exe, "--server-arg", "-test.run=^TestHostProductCLIOwnedServer$", "--publication-root", pub, "--source", ".", "--include", "*.go", "--batch-targets", "1", "--max-nodes", "128", "--down-depth", "1", "--up-depth", "1", "--timeout", "30s", "--request-timeout", "5s", "--machine", "--private-enumeration-projection"}, Policy: policy, RevisionAssertion: strings.Repeat("a", 40), AuxiliaryRoot: filepath.Join(base, "auxiliary"), ServerSHA256: pilot.Digest(server), ApplicationAllowance: grant, BootstrapAllowance: grant, PayloadBytes: 64 << 10, ComputationUnitBytes: 1 << 20, OperationTimeoutMS: 240000, ExchangeTimeoutMS: 10000, FileDenominator: 1}
+	c := product.Config{Profile: product.Profile, Application: pilot.Digest([]byte("actual-controlled-cli-twenty")), Store: filepath.Join(base, "application"), Requested: count, Exchange: grant, Preparation: old.Preparation, Seeds: []uint64{3, 7}, MaxCalls: 40, MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 10, MaxTotalBytes: 8 << 20, AllowanceRevision: 1}
+	r := hostProductRequestV3{Schema: "private-existing-host-request.v3.1", Configuration: c, CensusArguments: []string{"--workspace", source, "--server", exe, "--server-arg", "-test.run=^" + serverTest + "$", "--publication-root", pub, "--source", ".", "--include", "*.go", "--batch-targets", "1", "--max-nodes", "128", "--down-depth", "1", "--up-depth", "1", "--timeout", "30s", "--request-timeout", "5s", "--machine", "--private-enumeration-projection"}, Policy: policy, RevisionAssertion: strings.Repeat("a", 40), AuxiliaryRoot: filepath.Join(base, "auxiliary"), ServerSHA256: pilot.Digest(server), ApplicationAllowance: grant, BootstrapAllowance: grant, PayloadBytes: 64 << 10, ComputationUnitBytes: 1 << 20, OperationTimeoutMS: 240000, ExchangeTimeoutMS: 10000, FileDenominator: 1}
 	f, e := hostProductPreviewV3(context.Background(), r)
 	if e != nil {
 		t.Fatal("preview", e)

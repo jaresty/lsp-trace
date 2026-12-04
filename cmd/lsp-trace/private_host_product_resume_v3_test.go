@@ -171,7 +171,9 @@ func forkHostProductResults(t *testing.T, store string) {
 }
 
 func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
-	r, path, base := hostProductCLIRequestFixture(t)
+	// At the call limit, the first candidate is complete and the second is
+	// prepared. A third singleton batch makes resume read beyond that cursor.
+	r, path, base := hostProductRequestFixtureN(t, 3, "TestHostProductCLIOwnedTrio")
 	r.Configuration.MaxCalls = 2
 	r.Configuration.ApprovalSHA256 = product.ConfigDigest(r.Configuration)
 	r.RuntimeGrantSHA256 = hostProductRequestDigestV3(r)
@@ -182,7 +184,7 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 		t.Fatalf("build %s %v", raw, e)
 	}
 	first, e := runHostProductFixtureCommand(t, tool, "retained-core", path, r)
-	if e == nil || first.Status != "PAUSED_BUDGET" || first.Completed != 1 || first.Pending != 19 || first.Spend.Calls != 2 {
+	if e == nil || first.Status != "PAUSED_BUDGET" || first.Completed != 1 || first.Pending != 2 || first.NextBatch != 2 || first.Spend.Calls != 2 {
 		t.Fatalf("ASSERT_ACTUAL_CLI_PAUSE: %+v %v", first, e)
 	}
 	machinePath := filepath.Join(r.Configuration.Store, first.MachinePaths[0])
@@ -199,7 +201,7 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 	r.Configuration.StartBatch = first.NextBatch
 	r.Configuration.AllowanceRevision++
 	r.Configuration.PreviousConfigSHA256 = product.ConfigDigest(old)
-	r.Configuration.MaxCalls = 40
+	r.Configuration.MaxCalls = 6
 	r.Configuration.ApprovalSHA256 = product.ConfigDigest(r.Configuration)
 	r.RuntimeGrantSHA256 = hostProductRequestDigestV3(r)
 	if !t.Run("stale_cursor", func(t *testing.T) {
@@ -226,7 +228,7 @@ func TestHostProductRetainedCoreBudgetPauseCLIResume(t *testing.T) {
 	raw, _ = json.Marshal(r)
 	os.WriteFile(path2, raw, 0600)
 	final, e := runHostProductFixtureCommand(t, tool, "resume", path2, r)
-	if e != nil || final.Completed != 20 || final.Pending != 0 || final.Spend.Calls != 40 || final.Spend.PolicyReservation.LogicalBytes < first.Spend.PolicyReservation.LogicalBytes || final.ReportRevision <= first.ReportRevision {
+	if e != nil || final.Status != "PROVISIONAL" || final.Completed != 3 || final.NextBatch != 3 || final.Pending != 0 || final.Spend.Calls != 6 || final.Spend.PolicyReservation.LogicalBytes < first.Spend.PolicyReservation.LogicalBytes || final.ReportRevision <= first.ReportRevision {
 		t.Fatalf("ASSERT_ACTUAL_CLI_RESTART_NO_REFUND: %+v %v", final, e)
 	}
 	after, e := os.ReadFile(machinePath)
