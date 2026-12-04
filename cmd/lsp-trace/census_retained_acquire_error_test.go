@@ -126,10 +126,9 @@ func TestRetainedAcquireStageErrorPure(t *testing.T) {
 }
 
 // This is structural caller coverage, not a provider/acquisition execution.
-// Match each actual failure return to its immediately preceding operation and
-// error variable. Removing only those wrappers must recover the exact formatted
-// pre-diagnostic function: unchanged branches, call order/count, nil completion,
-// deadline, Linux routing, legacy returns, and reservation/owner operations.
+// Match each upstream failure return to the operation and error variable.
+// Preserve the historical comparison outside the explicitly identified changes;
+// the finish tests exercise the delegated completion and preparation paths.
 func TestRetainedAcquireStageWiringPure(t *testing.T) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "census_owned_inventory.go", nil, 0)
@@ -207,7 +206,6 @@ func TestRetainedAcquireStageWiringPure(t *testing.T) {
 		{"censusAcquireOpen", binding{"is.OpenInventoryFundedDiscoveryV1", "e", "e != nil"}},
 		{"censusAcquireExecuteRetained", binding{"is.AcquireRetainedInventoryBatchV1", "err", "err != nil"}},
 		{"censusAcquireStatusAfterRetained", binding{"s.JobStatus", "err", "err != nil"}},
-		{"censusAcquireCompleteRetained", binding{"s.CompleteRetainedAcquisition", "err", ""}},
 	}
 	for _, tc := range want {
 		t.Run(tc.stage, func(t *testing.T) {
@@ -223,9 +221,9 @@ func TestRetainedAcquireStageWiringPure(t *testing.T) {
 		}
 		return true
 	})
-	t.Run("exact-eight", func(t *testing.T) {
-		if wrappers != 8 || len(observed) != 8 {
-			t.Error("P5 exact eight wrappers")
+	t.Run("upstream-wrappers", func(t *testing.T) {
+		if wrappers != len(want) || len(observed) != len(want) {
+			t.Error("unexpected upstream acquisition wrapper")
 		}
 	})
 	ast.Inspect(fn, func(n ast.Node) bool {
@@ -238,7 +236,19 @@ func TestRetainedAcquireStageWiringPure(t *testing.T) {
 	})
 	t.Run("unchanged-effects", func(t *testing.T) {
 		// SHA256(format.Node(original caller)) at ab8e4831fe4bec21bddc58ab8a193e052a5b6ae1.
-		if fmt.Sprintf("%x", sha256.Sum256([]byte(text(fn)))) != "1a3ba711ee311e3f6f4ebcbce33b14fc9f2e7c305a2de4191d73bdb34d111707" {
+		// The exact delegation is exercised separately, including failures after
+		// completion. Keep the original fingerprint for everything around it.
+		const delegate = "return censusFinishRetained(ctx, finish, run, st.Head, result, result.HasMixedPreparerInput, result.HasRetainedPreparerInput)"
+		caller := strings.Replace(text(fn), delegate, "_, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)\n\t\treturn err", 1)
+		// Explicit provider routes acquired a language of their own after the pin.
+		// Require the current guard; project just that known change for comparison.
+		const routeGuard = `if batch.Provider == nil && m.LanguageID != "go" {`
+		if !strings.Contains(caller, routeGuard) || !strings.Contains(text(fn), delegate) {
+			t.Fatal("missing provider language guard or retained finish delegation")
+		}
+		caller = strings.Replace(caller, "construct censusInventoryConstruction, finish censusRetainedFinisher)", "construct censusInventoryConstruction)", 1)
+		caller = strings.Replace(caller, routeGuard, `if m.LanguageID != "go" {`, 1)
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(caller))) != "1a3ba711ee311e3f6f4ebcbce33b14fc9f2e7c305a2de4191d73bdb34d111707" {
 			t.Error("P6 acquisition effects or exits changed")
 		}
 	})

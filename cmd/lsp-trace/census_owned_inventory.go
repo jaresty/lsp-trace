@@ -470,7 +470,7 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 		}
 		return 0
 	case "acquire":
-		e = censusAcquireInventoryBatch(ctx, s, run, args[2], construct)
+		e = censusAcquireInventoryBatch(ctx, s, run, args[2], construct, s)
 	case "seal":
 		var task ai.DurableTask
 		task, e = s.Seal(ctx, run, args[2])
@@ -495,7 +495,37 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	}
 	return 0
 }
-func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, expected string, construct censusInventoryConstruction) error {
+// Only post-acquisition operations are available here: completion cannot retry or reserve.
+type censusRetainedFinisher interface {
+	CompleteRetainedAcquisition(context.Context, string, string, is.InventoryRetainedResultV1) (ai.InventoryJobStatus, error)
+	StageMixedPreparerInput(context.Context, string, string, is.InventoryRetainedResultV1) (publication.StoredObject, error)
+	StageRetainedPreparerInput(context.Context, string, string, is.InventoryRetainedResultV1) (publication.StoredObject, error)
+	JobStatus(context.Context, string) (ai.InventoryJobStatus, error)
+	Seal(context.Context, string, string) (ai.DurableTask, error)
+}
+
+func censusFinishRetained(ctx context.Context, s censusRetainedFinisher, run, head string, result is.InventoryRetainedResultV1, mixed, ordinary func() bool) error {
+	st, err := s.CompleteRetainedAcquisition(ctx, run, head, result)
+	if err != nil {
+		return censusRetainedAcquireFailure(censusAcquireCompleteRetained, err)
+	}
+	switch {
+	case mixed():
+		_, err = s.StageMixedPreparerInput(ctx, run, st.Head, result)
+		if err == nil && st.Acquisition.Retained == 2 {
+			var ready ai.InventoryJobStatus
+			ready, err = s.JobStatus(ctx, run)
+			if err == nil {
+				_, err = s.Seal(ctx, run, ready.Head)
+			}
+		}
+	case ordinary():
+		_, err = s.StageRetainedPreparerInput(ctx, run, st.Head, result)
+	}
+	return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
+}
+
+func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, expected string, construct censusInventoryConstruction, finish censusRetainedFinisher) error {
 	batch, e := s.NativeDiscoveryBatchV1(ctx, run, expected)
 	if e != nil {
 		return censusRetainedAcquireFailure(censusAcquireNativeBatch, e)
@@ -542,23 +572,7 @@ func censusAcquireInventoryBatch(ctx context.Context, s ai.DurableStore, run, ex
 		if err != nil {
 			return censusRetainedAcquireFailure(censusAcquireStatusAfterRetained, err)
 		}
-		st, err = s.CompleteRetainedAcquisition(ctx, run, st.Head, result)
-		if err == nil && result.HasMixedPreparerInput() {
-			_, err = s.StageMixedPreparerInput(ctx, run, st.Head, result)
-			if err == nil && st.Acquisition.Retained == 2 {
-				var ready ai.InventoryJobStatus
-				ready, err = s.JobStatus(ctx, run)
-				if err == nil {
-					_, err = s.Seal(ctx, run, ready.Head)
-				}
-			}
-			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
-		}
-		if err == nil && result.HasRetainedPreparerInput() {
-			_, err = s.StageRetainedPreparerInput(ctx, run, st.Head, result)
-			return censusRetainedAcquireFailure(censusAcquirePrepareRetained, err)
-		}
-		return censusRetainedAcquireFailure(censusAcquireCompleteRetained, err)
+		return censusFinishRetained(ctx, finish, run, st.Head, result, result.HasMixedPreparerInput, result.HasRetainedPreparerInput)
 	}
 	var queryURI string
 	e = discovery.Execute(ctx, c, func(ctx context.Context, r *sessionruntime.PrivateDiscoverySession) error {
