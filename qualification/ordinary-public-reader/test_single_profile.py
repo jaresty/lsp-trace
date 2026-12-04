@@ -77,6 +77,22 @@ class SingleProfile(unittest.TestCase):
     def test_mixed_describe(self):
         self.qualify_mixed(True)
 
+    def test_mixed_duplicate_submit(self):
+        self.qualify_mixed(True, negative='duplicate')
+
+    def test_mixed_stale_submit(self):
+        self.qualify_mixed(True, negative='stale')
+
+    def test_mixed_foreign_submit(self):
+        foreign = self.qualify_mixed(True, negative='donor')
+        self.qualify_mixed(True, negative='foreign', foreign=foreign)
+
+    def test_mixed_wrong_member_submit(self):
+        self.qualify_mixed(True, negative='wrong-member')
+
+    def test_mixed_terminal_replay(self):
+        self.qualify_mixed(True, negative='terminal')
+
     def test_mixed_first_admission(self):
         self.qualify_mixed(True, first_only=True)
 
@@ -85,9 +101,9 @@ class SingleProfile(unittest.TestCase):
             with self.subTest(shape=shape):
                 self.qualify_mixed(True, first_only=True, shape=shape)
 
-    def qualify_mixed(self, require_task, first_only=False, shape='reference', acquisition_only=False, check_stale=False):
+    def qualify_mixed(self, require_task, first_only=False, shape='reference', acquisition_only=False, check_stale=False, negative=None, foreign=None):
         root = pathlib.Path(os.environ['RUN']).resolve()
-        case = root / ('mixed-first-'+shape if first_only else 'mixed-after-admission' if acquisition_only else 'mixed-describe' if require_task else 'mixed-stale' if check_stale else 'mixed-positive'); case.mkdir()
+        case = root / ('mixed-'+negative if negative else 'mixed-first-'+shape if first_only else 'mixed-after-admission' if acquisition_only else 'mixed-describe' if require_task else 'mixed-stale' if check_stale else 'mixed-positive'); case.mkdir()
         ws = case / 'workspace'; ws.mkdir()
         pub = case / 'publication'; pub.mkdir(mode=0o700)
         home = case / 'home'; home.mkdir(mode=0o700)
@@ -110,7 +126,7 @@ class SingleProfile(unittest.TestCase):
             p = subprocess.run(argv, executable=root/'reader', cwd=ws if ws.exists() else case, timeout=45,
                                capture_output=True, input=answer, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
             if stale:
-                self.assertNotEqual(p.returncode, 0); return
+                return p.returncode
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
         state = invoke(['lsp-trace','census',str(ws),'--publication-root',str(pub),
                         '--acquisition-batches','2','--acquisition-bytes','2147483648'])
@@ -123,7 +139,7 @@ class SingleProfile(unittest.TestCase):
             acquire = state['Operations']['acquire']
             state = invoke(acquire)
             if check_stale:  # dedicated stale-command regression only
-                invoke(acquire, stale=True)
+                self.assertNotEqual(invoke(acquire, stale=True), 0)
             self.assertEqual(invoke(state['Operations']['status'])['Head'], state['Head'])
             self.assertEqual(state['RunID'], run)
             self.assertEqual(state['Acquisition']['Retained'], ordinal+1)
@@ -202,6 +218,19 @@ class SingleProfile(unittest.TestCase):
         self.assertIn('read', task['Contract']['Operations'])
         # The caller follows public argv only. The oracle independently qualifies
         # the delivered bytes; nothing it reads supplies a command or judgment.
+        if negative == 'donor':
+            return run
+        def snapshot():
+            status = invoke(reopened['Operations']['status'])
+            judgments = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+                         for p in store.glob('inventory-caller-judgment-*.json')}
+            return {k:status[k] for k in ('Head','Phase','Status','TaskID','Used','Packets','Operations')}, judgments
+        def rejected(argv, payload):
+            before = snapshot()
+            rc = invoke(argv, stale=True, answer=payload)
+            after = snapshot()
+            print(negative, 'exit', rc, 'before', before, 'after', after, flush=True)
+            self.assertEqual((rc != 0, after), (True, before), negative+' must reject without effects')
         receipt_refs = []
         for i, (language, filename, body) in enumerate(roles):
             tid = task['TaskID']; ops = task['Contract']['Operations']
@@ -226,7 +255,19 @@ class SingleProfile(unittest.TestCase):
             adapter = dict(status='COMPLETE',text=json.dumps(semantic,separators=(',',':')),tokens=0,
                 load_ms=0,run_ms=0,cancelled=False,decode_status=0,grammar='',context_tokens=0)
             raw = (json.dumps(adapter,separators=(',',':'))+'\n').encode()
+            if i == 0:
+                prior, prior_raw = ops['submit'].copy(), raw
+                if negative == 'foreign':
+                    self.assertNotEqual(run, foreign)
+                    cross = prior.copy(); cross[cross.index(run)] = foreign
+                    rejected(cross, raw)
+            elif negative == 'stale':
+                rejected(prior, raw)
+            elif negative == 'wrong-member':
+                rejected(ops['submit'], prior_raw)
             task = invoke(ops['submit'], answer=raw)
+            if (i == 0 and negative == 'duplicate') or (i == 1 and negative == 'terminal'):
+                rejected(ops['submit'], raw)
             self.assertNotEqual(task['TaskID'], tid)
             self.assertEqual(task['RunID'],run)
             # A fresh process reopens the saved judgment with exact evidence links.
