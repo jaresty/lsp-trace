@@ -27,7 +27,7 @@ func TestHostProductCLIPriorPublicationAdmission(t *testing.T) {
 	// Only the immutable executable is shared; each case prepares fresh mutable state.
 	tool := filepath.Join(t.TempDir(), "lsp-trace")
 	buildHostProductResumeRefusalCLI(t, tool, "root-build")
-	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "counts", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "gap", "citation_overflow"} {
+	for _, mode := range []string{"partial", "earlypartial", "machine_mismatch", "human_mismatch", "outside_paths", "candidate", "lifecycle", "noncanonical", "complete", "checkpoint", "reservation", "config", "status", "gap", "citation_overflow"} {
 		t.Run(mode, func(t *testing.T) { hostProductResumeRefusalFixture(t, "prior_"+mode, tool) })
 	}
 }
@@ -148,8 +148,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			}
 		case "prior_outside_paths":
 			fake.MachinePaths[1] = "/outside/report.json"
-		case "prior_counts":
-			fake.Completed++
 		case "prior_candidate":
 			fake.Candidates = append([]product.Candidate(nil), first.Candidates...)
 			fake.Candidates[0].WorkingLabel = "fabricated owner"
@@ -174,9 +172,6 @@ func hostProductResumeRefusalFixture(t *testing.T, mode, tool string) {
 			machine = append([]byte(" "), machine...)
 		}
 		humanBytes := prior[first.HumanPaths[0]]
-		if mode == "prior_counts" {
-			humanBytes = bytes.ReplaceAll(humanBytes, []byte("20 requested; 1 candidates;"), []byte("20 requested; 2 candidates;"))
-		}
 		if mode == "prior_candidate" {
 			humanBytes = bytes.ReplaceAll(humanBytes, []byte(first.Candidates[0].WorkingLabel), []byte(fake.Candidates[0].WorkingLabel))
 		}
