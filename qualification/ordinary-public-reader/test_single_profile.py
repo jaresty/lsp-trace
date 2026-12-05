@@ -185,22 +185,36 @@ def second_mixed_fields(prior, post, attempted):
 
 
 def outcome_sink(tmp):
-    # Never steal an occupied fd 3. The tagged child validates and duplicates it CLOEXEC.
+    # The parent retains the original fd; only the child maps it to slot 3.
     import tempfile
     f = None
     try:
         f = tempfile.TemporaryFile(dir=tmp)
-        if f.fileno() == 3:
-            header = os.urandom(32)
-            os.pwrite(3, header, 0)
-            st = os.fstat(3)
-            proof = hashlib.sha256(header + st.st_dev.to_bytes(8, 'big') + st.st_ino.to_bytes(8, 'big')).hexdigest()
-            return f, 'outcomes:' + proof
+        header = os.urandom(32)
+        os.pwrite(f.fileno(), header, 0)
+        st = os.fstat(f.fileno())
+        proof = hashlib.sha256(header + st.st_dev.to_bytes(8, 'big') + st.st_ino.to_bytes(8, 'big')).hexdigest()
+        return f, 'outcomes:' + proof
     except OSError:
         pass
     if f is not None:
         f.close()
     return None, ''
+
+
+def outcome_handoff(sink):
+    if sink is None:
+        return {}
+    fd = sink.fileno()
+    if fd == 3:
+        return {'pass_fds': (3,)}
+    # Single-threaded fixture. In the fork only, replace fd 3 and remove the
+    # source alias before exec. pass_fds preserves the remapped slot through
+    # subprocess's close_fds sweep. The tagged reader validates and consumes it.
+    def map_in_child():
+        os.dup2(fd, 3, inheritable=True)
+        os.close(fd)
+    return {'pass_fds': (3, fd), 'preexec_fn': map_in_child}
 
 
 def second_operation(record, prior, post, attempted, uri):
@@ -287,6 +301,28 @@ class SingleProfile(unittest.TestCase):
 
     def test_mixed_describe(self):
         self.qualify_mixed(True)
+
+    def test_outcome_handoff_occupied_slot(self):
+        import tempfile
+        with tempfile.TemporaryFile() as holder:
+            # If the launcher already owns 3, leave it untouched; otherwise
+            # holder occupies it for the test. The sink must use another fd.
+            before = os.fstat(3)
+            sink, _ = outcome_sink(None)
+            self.assertIsNotNone(sink)
+            with sink:
+                self.assertNotEqual(sink.fileno(), 3)
+                probe = ('import os,sys\n'
+                         'try: os.fstat(int(sys.argv[1]))\n'
+                         'except OSError: pass\n'
+                         'else: sys.exit(1)\n'
+                         'os.pwrite(3,b"FS",32)')
+                subprocess.run([sys.executable, '-IBc', probe, str(sink.fileno())],
+                               check=True, **outcome_handoff(sink))
+                self.assertEqual(os.pread(sink.fileno(), 3, 32), b'FS')
+                after = os.fstat(3)
+                self.assertEqual((before.st_dev, before.st_ino, before.st_size),
+                                 (after.st_dev, after.st_ino, after.st_size))
 
     def test_second_operation_projection(self):
         run, head, digest = '0'*64, 'sha256:'+'1'*64, 'sha256:'+'2'*64
@@ -427,7 +463,7 @@ class SingleProfile(unittest.TestCase):
                 log.write(json.dumps(argv)+'\n')
             reader = legacy_start if legacy_start and argv[2] == str(ws) else root/'reader'
             p = subprocess.run(argv, executable=reader, cwd=ws if ws.exists() else case, timeout=45,
-                               capture_output=True, input=answer, pass_fds=(3,) if sink else (),
+                               capture_output=True, input=answer, **outcome_handoff(sink),
                                env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent',
                                     **({'LSP_TRACE_QUALIFICATION_STAGE_BINDING':proof} if sink else {})})
             if stale:
@@ -457,7 +493,7 @@ class SingleProfile(unittest.TestCase):
                     operation = ''
                     if observe:
                         try:
-                            record = os.pread(3, 3, 32) if sink else b''
+                            record = os.pread(sink.fileno(), 3, 32) if sink else b''
                         except OSError:
                             record = b''
                         operation = ' second_acquire_operation=' + second_operation(record, state, post, acquire, (ws/filename).as_uri())
