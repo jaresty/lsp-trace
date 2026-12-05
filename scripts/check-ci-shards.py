@@ -401,17 +401,21 @@ def main():
     parser.add_argument("--inventory")
     parser.add_argument("--context", help="independently captured expected execution context JSON")
     args = parser.parse_args()
+    selecting = args.platform is not None or args.shard is not None
+    if selecting and not (args.platform and args.shard):
+        parser.error('selection requires both a platform and a nonempty shard ID')
+    diagnostics = sys.stderr if selecting else sys.stdout
     policy_errors = validate_batch_policy()
     if policy_errors:
         for error in policy_errors:
-            print('FAIL ' + error)
+            print('FAIL ' + error, file=diagnostics)
         return 1
     manifest = json.loads(Path(args.manifest).read_text())
     packages = json.loads(Path(args.packages_file).read_text()) if args.packages_file else {o: current_packages(o) for o in EXPECTED_COUNTS}
     errors = validate(manifest, packages)
     if errors:
         for error in errors:
-            print(f"FAIL {error}")
+            print(f"FAIL {error}", file=diagnostics)
         return 1
     if args.invocation_plan:
         if not (args.platform and args.shard and args.inventory and args.context):
@@ -425,10 +429,13 @@ def main():
         if not errors:
             print('PASS exhaustive invocation plan')
         return bool(errors)
-    if args.platform and args.shard:
+    if selecting:
         shard = next((s for s in manifest["platforms"][args.platform]["shards"] if s["id"] == args.shard), None)
         if shard is None:
-            print(f"FAIL unknown shard {args.shard}")
+            print(f"FAIL unknown shard {args.shard}", file=sys.stderr)
+            return 1
+        if not shard["packages"]:
+            print(f"FAIL empty shard {args.shard}", file=sys.stderr)
             return 1
         print(" ".join(shard["packages"]))
     else:

@@ -334,8 +334,7 @@ def validate_shard_envelope(job, platform, errors):
             expected = SHARD_CONDITION if label == 'Run shard once and summarize' else 'success()'
             common_ok = common_ok and condition_matches(step, expected)
         if label == 'Validate manifest and resolve packages':
-            manifest_script = ('python3 scripts/check-ci-shards.py\n'
-                               'packages=$(python3 scripts/check-ci-shards.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" | tail -1)\n'
+            manifest_script = ('packages=$(python3 scripts/check-ci-shards.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}")\n'
                                'test -n "$packages"\n'
                                'echo "packages=$packages" >> "$GITHUB_OUTPUT"')
             common_ok = common_ok and step.get('run', '').strip() == manifest_script and 'uses' not in step

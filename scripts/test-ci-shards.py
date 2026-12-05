@@ -43,20 +43,22 @@ class CIShardsTest(unittest.TestCase):
             )
             return json.loads(output.read_text())
 
-    def check(self, manifest, expected=True, packages=PACKAGES):
+    def check(self, manifest, expected=True, packages=PACKAGES, selector=()):
         with tempfile.TemporaryDirectory() as td:
             manifest_file = Path(td) / "manifest.json"
             package_file = Path(td) / "packages.json"
             manifest_file.write_text(json.dumps(manifest))
             package_file.write_text(json.dumps(packages))
             result = subprocess.run(
-                ["python3", str(CHECK), "--manifest", str(manifest_file), "--packages-file", str(package_file)],
+                ["python3", str(CHECK), "--manifest", str(manifest_file), "--packages-file", str(package_file), *selector],
                 cwd=ROOT,
                 text=True,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
+                stderr=subprocess.PIPE if selector else subprocess.STDOUT,
             )
-            self.assertEqual(result.returncode == 0, expected, result.stdout)
+            self.assertEqual(result.returncode == 0, expected, result.stderr or result.stdout)
+            if selector and not expected:
+                self.assertEqual(result.stdout, "")
             return result.stdout
 
     def recompute_shard_weights(self, manifest):
@@ -76,6 +78,14 @@ class CIShardsTest(unittest.TestCase):
         self.assertEqual(len(first["platforms"]["darwin"]["shards"]), 4)
         reserved = next(shard for shard in first["platforms"]["linux"]["shards"] if shard["id"] == "linux-5")
         self.assertEqual(reserved["packages"], ["lsp-trace/sessionruntime"])
+
+    def test_invalid_selectors_do_not_publish_packages(self):
+        manifest = self.generate()
+        for selector in [("--platform", "linux"), ("--shard", "linux-1"),
+                         ("--platform", "linux", "--shard", ""),
+                         ("--platform", "linux", "--shard", "missing")]:
+            with self.subTest(selector=selector):
+                self.check(manifest, expected=False, selector=selector)
 
     def test_exclusive_package_mutations(self):
         base = self.generate()
