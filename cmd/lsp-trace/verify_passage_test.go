@@ -204,8 +204,8 @@ func TestVerifyPassageSubprocessEmitsParseableJSON(t *testing.T) {
 
 func TestVerifyPassageUsageAndSchemaSurface(t *testing.T) {
 	const assertion = "ASSERT_VERIFY_PASSAGE_HELP_AND_SCHEMA_SURFACE"
-	if !strings.Contains(usageText, "lsp-trace verify passage") {
-		t.Fatalf("%s: missing global help", assertion)
+	if !strings.Contains(advancedUsage, "lsp-trace verify passage") {
+		t.Fatalf("%s: missing advanced help", assertion)
 	}
 	stdout, stderr, code := captureRun(t, []string{"schema", "get", "--family", passageFamily, "--version", "v1"})
 	t.Logf("ASSERTION: %s; code=%d stderr=%q", assertion, code, stderr)

@@ -131,7 +131,7 @@ func TestExperimentalHandoffRetainGroupingAcceptedAPI(t *testing.T) {
 
 func TestExperimentalHandoffRetainGroupingUsageCompatibility(t *testing.T) {
 	command := "experimental-handoff retain-grouping --publication-root ROOT --candidate-selector sha256:HEX --submission PATH|-"
-	if strings.Count(experimentalHandoffUsage, command) != 1 || strings.Count(usageText, "lsp-trace "+command) != 1 {
+	if strings.Count(experimentalHandoffUsage, command) != 1 || strings.Count(advancedUsage, "lsp-trace "+command) != 1 {
 		t.Fatalf("usage missing or duplicated %q", command)
 	}
 }

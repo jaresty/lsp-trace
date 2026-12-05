@@ -390,7 +390,7 @@ func TestExperimentalHandoffResultUsageDispatchAndReplay(t *testing.T) {
 		"experimental-handoff retain-result --publication-root ROOT --prepared-selector sha256:HEX --submission PATH|-",
 		"experimental-handoff admit-result --publication-root ROOT --result-selector sha256:HEX",
 	} {
-		if strings.Count(experimentalHandoffUsage, command) != 1 || strings.Count(usageText, "lsp-trace "+command) != 1 {
+		if strings.Count(experimentalHandoffUsage, command) != 1 || strings.Count(advancedUsage, "lsp-trace "+command) != 1 {
 			t.Fatalf("usage missing or duplicated %q", command)
 		}
 	}

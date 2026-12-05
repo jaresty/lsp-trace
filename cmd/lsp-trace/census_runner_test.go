@@ -94,7 +94,7 @@ func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
 	}
 	// Top-level usage intentionally advertises the ordinary entry; census --help
 	// owns the detailed ordinary, follow-up and explicit legacy grammars.
-	if got := strings.TrimSpace(usageText[strings.Index(usageText, "lsp-trace census "):strings.Index(usageText, "\n  lsp-trace slice")]); got != censusInvocationUsage {
+	if got := strings.TrimSpace(strings.SplitN(usageText, "\n", 3)[1]); got != censusInvocationUsage {
 		t.Fatalf("ASSERT_CENSUS_TOP_LEVEL_ENTRY got=%q want=%q", got, censusInvocationUsage)
 	}
 }

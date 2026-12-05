@@ -524,7 +524,7 @@ func TestExperimentalHandoffLegacyUnchanged(t *testing.T) {
 	_, _, _ = runSuccessfulExperimentalHandoff(t, successfulExperimentalHandoffDependencies(store, &calls))
 	afterOut, afterErr, afterCode := captureRun(t, []string{"version"})
 	commandUsage := strings.TrimPrefix(strings.Split(experimentalHandoffUsage, "\n")[0], "usage: ")
-	if strings.Count(usageText, commandUsage) != 1 || beforeCode != afterCode || beforeOut != afterOut || beforeErr != afterErr {
+	if strings.Count(advancedUsage, commandUsage) != 1 || beforeCode != afterCode || beforeOut != afterOut || beforeErr != afterErr {
 		t.Fatalf("%s: ordinary command bytes changed", assertExperimentalHandoffLegacyUnchanged)
 	}
 }

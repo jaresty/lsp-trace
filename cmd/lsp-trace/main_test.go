@@ -251,7 +251,7 @@ func TestUsageKeepsLegacyVisibleAndAdvertisesEmbeddedSkill(t *testing.T) {
 	if !strings.Contains(usageText, "lsp-trace incoming ") || !strings.Contains(usageText, "lsp-trace slice ") {
 		t.Fatalf("ASSERT_USAGE_KEEPS_LEGACY_VISIBLE_UNTIL_PARITY: %q", usageText)
 	}
-	if !strings.Contains(usageText, "lsp-trace trace") || !strings.Contains(usageText, "lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds)") || !strings.Contains(usageText, "lsp-trace skill get") {
+	if !strings.Contains(usageText, "lsp-trace trace") || !strings.Contains(usageText, "lsp-trace inspect GRAPH --all-seeds --json") || !strings.Contains(advancedUsage, "lsp-trace skill get") {
 		t.Fatalf("ASSERT_USAGE_ADVERTISES_PRIMARY_COMMANDS: %q", usageText)
 	}
 	for _, want := range []string{
@@ -259,7 +259,7 @@ func TestUsageKeepsLegacyVisibleAndAdvertisesEmbeddedSkill(t *testing.T) {
 		"output destination is a caller-provided publication location",
 		"artifact selector is a product-generated reference to an immutable artifact",
 	} {
-		if !strings.Contains(usageText, want) {
+		if !strings.Contains(advancedUsage, want) {
 			t.Fatalf("ASSERT_USAGE_SELECTOR_TERMINOLOGY: missing=%q usage=%q", want, usageText)
 		}
 	}

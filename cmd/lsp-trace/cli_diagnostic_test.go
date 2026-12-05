@@ -43,7 +43,10 @@ func TestPrimaryHelpKeepsLegacyAcquisitionCommandsVisible(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("ASSERT_PRIMARY_HELP_STREAMS: code=%d stderr=%q", code, stderr)
 	}
-	for _, visible := range []string{"lsp-trace slice ", "lsp-trace incoming ", "lsp-trace trace "} {
+	if !strings.HasPrefix(stdout, "usage:\n  lsp-trace census [FOLDER]") {
+		t.Fatalf("folder census must be the first task: %q", stdout)
+	}
+	for _, visible := range []string{"lsp-trace slice ", "lsp-trace incoming ", "lsp-trace trace ", "lsp-trace context ", "lsp-trace inspect ", "lsp-trace render ", "lsp-trace filter ", "lsp-trace advanced ", "lsp-trace legacy "} {
 		if !strings.Contains(stdout, visible) {
 			t.Fatalf("ASSERT_PRIMARY_HELP_LEGACY_VISIBLE: missing=%q help=%q", visible, stdout)
 		}
@@ -51,8 +54,18 @@ func TestPrimaryHelpKeepsLegacyAcquisitionCommandsVisible(t *testing.T) {
 }
 
 func TestHelpLanePointersDescribeReplacementStatus(t *testing.T) {
+	root, _, _ := captureRun(t, []string{"--help"})
+	advanced, stderr, code := captureRun(t, []string{"advanced"})
+	if code != 0 || stderr != "" {
+		t.Fatalf("advanced: code=%d stderr=%q", code, stderr)
+	}
+	for _, command := range []string{"context-churn-symbols", "experimental-handoff", "bounded-retained-ranking-v2", "verify passage", "program-c leiden"} {
+		if strings.Contains(root, command) || !strings.Contains(advanced, "lsp-trace "+command+" ") {
+			t.Errorf("specialist syntax for %q belongs in advanced help", command)
+		}
+	}
 	legacy, legacyErr, legacyCode := captureRun(t, []string{"legacy"})
-	if legacyCode != 0 || legacyErr != "" || !strings.Contains(legacy, "census AVAILABLE") || !strings.Contains(legacy, "context FUTURE/PROPOSED") || !strings.Contains(legacy, "removal UNSCHEDULED") {
+	if legacyCode != 0 || legacyErr != "" || !strings.Contains(legacy, "census AVAILABLE") || !strings.Contains(legacy, "context AVAILABLE") || !strings.Contains(legacy, "removal UNSCHEDULED") {
 		t.Fatalf("ASSERT_REPLACEMENT_STATUS: code=%d stdout=%q stderr=%q", legacyCode, legacy, legacyErr)
 	}
 }

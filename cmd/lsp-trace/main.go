@@ -109,13 +109,30 @@ func writeStructuredIncompleteStatus(w io.Writer, published bool) {
 }
 
 const usageText = `usage:
-  lsp-trace --version
-  lsp-trace info
+  ` + censusInvocationUsage + `
+    Start a job in FOLDER (default: current directory) on macOS or supported Linux/amd64.
+    Use a supported project (e.g. a root Go module with gopls) and private storage
+    outside it. Follow the returned Operations;
+    review is required before a private provisional inventory is available.
+
+Trace callers or inspect live context at one position (requires a language server):
+  lsp-trace trace --workspace . --server gopls --at main.go:12:8 --format tree
+  lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
+
+Read a retained graph, render it, or compare two seed labels:
+  lsp-trace inspect GRAPH --all-seeds --json > inspection.json
+  lsp-trace render GRAPH --format tree
+  lsp-trace filter inspection.json --compare-seeds LEFT --compare-seeds RIGHT
+
+More commands:
+  lsp-trace advanced  # specialist syntax, schemas and skill export
+  lsp-trace legacy    # lsp-trace slice and lsp-trace incoming remain callable
+  lsp-trace info      # binary capabilities; use --version for the version`
+
+const advancedUsage = `advanced operations (invoke directly, without "advanced"):
   lsp-trace program-c compose PATH|-
   lsp-trace program-c leiden --seed N --pagerank-top-k N --hub-top-k N [--format text|json] [--output SELECTOR] [--emit-community-register PATH] PATH|-
   lsp-trace aggregate-communities --graph PATH --partition PATH [--partition PATH...] [--output PATH]
-  lsp-trace trace --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--file PATH --symbol NAME | --at PATH:LINE:COLUMN...) [--format json|tree]
-  lsp-trace context --machine --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--file PATH --symbol NAME | --at PATH:LINE:COLUMN) [--analysis neighborhood | --analysis impact --direction incoming|outgoing --analysis-depth N]
   lsp-trace context-delta --before FILE --after FILE --machine
   lsp-trace context-churn --input FILE --workspace PATH --from REVISION --to REVISION --machine
   lsp-trace context-churn-symbols --input FILE --workspace PATH --from REVISION --to REVISION --server ABSOLUTE_PATH [--server-arg VALUE...] --language-id ID --machine
@@ -124,14 +141,6 @@ const usageText = `usage:
   lsp-trace experimental-handoff admit-result --publication-root ROOT --result-selector sha256:HEX
   lsp-trace experimental-handoff prepare-candidates --publication-root ROOT --admission-selector sha256:HEX
   lsp-trace experimental-handoff retain-grouping --publication-root ROOT --candidate-selector sha256:HEX --submission PATH|-
-  ` + censusInvocationUsage + `
-  lsp-trace slice --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--from-file PATH... | --at PATH:LINE:COLUMN... | --seed-file PATH)
-  lsp-trace incoming --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--at PATH:LINE:COLUMN... | --seed-file PATH)
-  lsp-trace advanced  # specialist and administrative operations
-  lsp-trace legacy    # compatibility commands and migration guidance
-  lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds) [--json]
-  lsp-trace render SELECTOR_OR_ARTIFACT [--format summary|tree|mermaid] [--detail compact|full]
-  lsp-trace filter INSPECTION --compare-seeds LABEL --compare-seeds LABEL [--json]
   lsp-trace export-retained-calls [--version v1|v2|v3] [--output SELECTOR] PATH|-
   lsp-trace bounded-retained-metrics [--output SELECTOR] PATH|-
   lsp-trace bounded-retained-analysis --operation PROJECT|PATH|COMPONENTS [--start ID --end ID | --mode WEAK|STRONG] [--max-work N] [--output SELECTOR] PATH|-
@@ -150,6 +159,8 @@ const usageText = `usage:
   lsp-trace validate-private-request-diagnostics PRIVATE_PATH [PUBLIC_V3_PATH]
   lsp-trace skill get
   lsp-trace skill get (lsp-trace|lsp-trace-feature-inventory) DESTINATION
+  lsp-trace bounded-retained-ranking --algorithm PAGERANK|PPR [--seed ID=WEIGHT] [--output SELECTOR] PATH|-
+  lsp-trace program-c instability --seeds N,N --algorithm-version VERSION --parameters-sha256 DIGEST --resource-policy-sha256 DIGEST PATH|-
 
 terminology:
   target selector identifies a symbol or position
@@ -345,11 +356,17 @@ func runCore(args []string) int {
 
 func runCorePrepared(args []string, validation *legacyInvocation) int {
 	if len(args) == 1 && args[0] == "advanced" {
-		fmt.Fprintln(os.Stdout, "advanced operations: program-c, aggregate-communities, render, filter, export-retained-calls, bounded-retained-analysis, bounded-retained-metrics, bounded-retained-ranking, custody, execute, provider, schema, validate")
+		fmt.Fprintln(os.Stdout, advancedUsage)
 		return 0
 	}
 	if len(args) == 1 && args[0] == "legacy" {
-		fmt.Fprintln(os.Stdout, "legacy compatibility operations: slice, incoming (callable; removal UNSCHEDULED)\nreplacement status: trace AVAILABLE for exact targets; census AVAILABLE for file census; context FUTURE/PROPOSED\nsee docs/cli-migration-diagnostics.md")
+		fmt.Fprintln(os.Stdout, `legacy compatibility operations (callable; removal UNSCHEDULED):
+  lsp-trace slice --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--from-file PATH... | --at PATH:LINE:COLUMN... | --seed-file PATH)
+  lsp-trace incoming --workspace PATH (--server COMMAND | --profile NAME [--config PATH]) (--at PATH:LINE:COLUMN... | --seed-file PATH)
+
+trace AVAILABLE for exact targets; census AVAILABLE for file census;
+context AVAILABLE for bounded live analysis. These do not replace every legacy invocation.
+See docs/cli-migration-diagnostics.md.`)
 		return 0
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {

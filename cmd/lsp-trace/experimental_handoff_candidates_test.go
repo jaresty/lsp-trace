@@ -77,7 +77,7 @@ func TestExperimentalHandoffPrepareCandidatesUsageAndHelpExact(t *testing.T) {
 			}
 		})
 	}
-	if strings.Count(experimentalHandoffUsage, experimentalHandoffPrepareCandidatesUsage[len("usage: lsp-trace "):]) != 1 || strings.Count(usageText, experimentalHandoffPrepareCandidatesUsage[len("usage: "):]) != 1 {
+	if strings.Count(experimentalHandoffUsage, experimentalHandoffPrepareCandidatesUsage[len("usage: lsp-trace "):]) != 1 || strings.Count(advancedUsage, experimentalHandoffPrepareCandidatesUsage[len("usage: "):]) != 1 {
 		t.Fatalf("usage not represented exactly once")
 	}
 }

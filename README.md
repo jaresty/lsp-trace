@@ -1,6 +1,39 @@
 # lsp-trace
 
-A language-neutral CLI for recursively tracing incoming LSP Call Hierarchy relations.
+## Start a folder census
+
+```sh
+lsp-trace census .       # omit FOLDER to use the current directory
+```
+
+On macOS or supported Linux/amd64, this starts a private job and enumerates the selected files. Use a supported project
+(for example, an unambiguous root Go module with gopls available for acquisition).
+For configured language servers, launch settings come from trusted user profiles,
+not workspace commands. The default store is per-user; an explicit
+`--publication-root` must be an existing, caller-owned, private (0700) directory
+outside the workspace.
+
+Read the returned status and run only the next argv offered in `Operations`.
+The first response is **not a finished inventory**. When the job offers semantic
+tasks, the interpreter and a distinct reviewer must supply their judgments.
+A published result is private and provisional, not an accepted feature list or
+proof of complete source coverage. Unsupported scope is not an empty inventory.
+
+## Other common tasks
+
+```sh
+# Trace callers or request transient context at a one-based source position.
+lsp-trace trace --workspace . --server gopls --at main.go:12:8 --format tree
+lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
+
+# Read a retained graph; replace LEFT and RIGHT with its seed labels.
+lsp-trace inspect graph.json --all-seeds --json > inspection.json
+lsp-trace render graph.json --format tree
+lsp-trace filter inspection.json --compare-seeds LEFT --compare-seeds RIGHT
+```
+
+Run `lsp-trace advanced` for specialist syntax and `lsp-trace legacy` for
+compatibility guidance. Both are help listings, not command prefixes.
 
 ## Offline bounded retained analysis
 
