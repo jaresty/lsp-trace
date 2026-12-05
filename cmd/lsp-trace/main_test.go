@@ -119,15 +119,34 @@ func TestTopLevelUsageAdvertisesFilterAndSchemaFamilies(t *testing.T) {
 	if code != 1 || stdout != "" {
 		t.Fatalf("ASSERT_TOP_LEVEL_FAMILY_USAGE: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
+	requireCommand := func(help, want string) {
+		t.Helper()
+		for _, line := range strings.Split(help, "\n") {
+			command, _, _ := strings.Cut(line, "#")
+			if strings.TrimSpace(command) == want {
+				return
+			}
+		}
+		t.Errorf("missing command %q in %q", want, help)
+	}
+	requireCommand(stderr, "lsp-trace filter inspection.json --compare-seeds LEFT --compare-seeds RIGHT")
+	requireCommand(stderr, "lsp-trace advanced")
+
+	stdout, stderr, code = captureRun(t, []string{"filter", "--help"})
+	if code != 0 || stderr != "" || strings.TrimSpace(stdout) != "usage: lsp-trace filter INSPECTION --compare-seeds LABEL --compare-seeds LABEL [--json]" {
+		t.Fatalf("filter help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = captureRun(t, []string{"advanced"})
+	if code != 0 || stderr != "" {
+		t.Fatalf("advanced: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
 	for _, want := range []string{
-		"lsp-trace filter INSPECTION --compare-seeds LABEL --compare-seeds LABEL [--json]",
 		"lsp-trace schema get --family graph|inspect|filter|passage-verification|vcs-symbol-churn-sidecar --version VERSION",
 		"lsp-trace validate --family graph|inspect|filter|passage-verification|vcs-symbol-churn-sidecar --version VERSION PATH|-",
 		"lsp-trace execute --request-id ID --input PATH|-",
 	} {
-		if !strings.Contains(stderr, want) {
-			t.Fatalf("ASSERT_TOP_LEVEL_FAMILY_USAGE: missing %q in %q", want, stderr)
-		}
+		requireCommand(stdout, want)
 	}
 }
 
