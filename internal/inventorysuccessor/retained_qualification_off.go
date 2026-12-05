@@ -6,3 +6,4 @@ const retainedQualificationEnabled = false
 
 // Inlined away in ordinary binaries. No descriptor or environment access.
 func recordRetainedQualification(byte, error) {}
+func recordRetainedOutcomes(error, error)     {}

@@ -259,6 +259,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		return err
 	})
 	completion := o.Complete(ctx)
+	recordRetainedOutcomes(e, completion)
 	if e != nil {
 		return bad(e)
 	}

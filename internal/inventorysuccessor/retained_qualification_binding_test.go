@@ -10,6 +10,35 @@ import (
 	"testing"
 )
 
+func TestRetainedQualificationOutcomes(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "outcomes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	oldSink, oldMode := retainedQualificationSink, outcomeOnly
+	defer func() { retainedQualificationSink, outcomeOnly = oldSink, oldMode }()
+	retainedQualificationSink, outcomeOnly = f, true
+	for _, tc := range []struct {
+		execute, complete error
+		want              string
+	}{
+		{nil, nil, "SS"}, {os.ErrInvalid, nil, "FS"}, {nil, os.ErrInvalid, "SF"}, {os.ErrInvalid, os.ErrInvalid, "FF"},
+	} {
+		pos, err := f.Seek(0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordRetainedOutcomes(tc.execute, tc.complete)
+		recordRetainedQualification(RetainedBatchResult, nil)
+		var b [3]byte
+		n, _ := f.ReadAt(b[:], pos)
+		if string(b[:n]) != tc.want {
+			t.Fatalf("outcome %s: got %q", tc.want, b[:n])
+		}
+	}
+}
+
 func TestRetainedQualificationRecipient(t *testing.T) {
 	header := bytes.Repeat([]byte{42}, RetainedQualificationBindingBytes)
 	token := hex.EncodeToString(header)

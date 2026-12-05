@@ -12,7 +12,11 @@ test "$(stat -f %Lp "$RUN/home")" = 700; test "$(stat -f %Lp "$telemetry/mode")"
 go_bin=$(command -v go)
 g(){ env -i HOME="$RUN/home" TMPDIR="$RUN/tmp" PATH="$(dirname "$go_bin"):/usr/bin:/bin" GOMODCACHE="$GOMODCACHE" GOCACHE="${GOCACHE:-$RUN/cache}" GOENV=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOWORK=off GOFLAGS='-mod=readonly -buildvcs=false' "$go_bin" "$@"; }
 test "$(g env GOVERSION)" = go1.27.4; test "$(g env GOTELEMETRY)" = off; test "$(g env GOOS)" = darwin
-g build -o "$RUN/reader" ./cmd/lsp-trace
+if [ "${1-}" = --reviewed-v3 ]; then
+  g build -tags=lsp_trace_retained_stage -o "$RUN/reader" ./cmd/lsp-trace
+else
+  g build -o "$RUN/reader" ./cmd/lsp-trace
+fi
 case "${1-}" in
   --reviewed-v3) set -- SingleProfile.test_mixed_reviewed_v3 ;;
   '') set -- ;;

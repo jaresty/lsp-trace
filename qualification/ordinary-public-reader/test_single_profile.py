@@ -184,6 +184,45 @@ def second_mixed_fields(prior, post, attempted):
     return f' second_boundary={boundary} caller_debit={debit}'
 
 
+def outcome_sink(tmp):
+    # Never steal an occupied fd 3. The tagged child validates and duplicates it CLOEXEC.
+    import tempfile
+    f = None
+    try:
+        f = tempfile.TemporaryFile(dir=tmp)
+        if f.fileno() == 3:
+            header = os.urandom(32)
+            os.pwrite(3, header, 0)
+            st = os.fstat(3)
+            proof = hashlib.sha256(header + st.st_dev.to_bytes(8, 'big') + st.st_ino.to_bytes(8, 'big')).hexdigest()
+            return f, 'outcomes:' + proof
+    except OSError:
+        pass
+    if f is not None:
+        f.close()
+    return None, ''
+
+
+def second_operation(record, prior, post, attempted, uri):
+    try:
+        run, head, store = (prior[k] for k in ('RunID', 'Head', 'Store'))
+        a, b = prior['Acquisition'], post['Acquisition']
+        slot = b['Slot']
+        if not (prior['Schema'] == post['Schema'] == 'lsp-trace.census-owner.v1'
+                and re.fullmatch('[0-9a-f]{64}', run) and post['RunID'] == run and post['Store'] == store
+                and re.fullmatch('sha256:[0-9a-f]{64}', head) and post['Head'] != head
+                and re.fullmatch('sha256:[0-9a-f]{64}', post['Head']) and store
+                and prior['Operations']['acquire'] == attempted == ['lsp-trace','census','durable','acquire',run,head,'--store',store]
+                and type(a['Retained']) is int and type(b['Retained']) is int and a['Retained'] == b['Retained'] == 1
+                and a['Done'] is False and b['Done'] is False and 'Slot' not in a
+                and slot['ParentHead'] == head and slot['URI'] == uri and slot['Disposition'] in ('CLAIMED','UNCERTAIN_SPENT')
+                and re.fullmatch('sha256:[0-9a-f]{64}', a['Denominator']) and a['Denominator'] == b['Denominator'] == slot['Denominator']):
+            return 'unknown'
+        return {b'FF':'execute_failed', b'FS':'execute_failed', b'SF':'complete_failed', b'SS':'later_retention_failed'}.get(record, 'unknown')
+    except (TypeError, KeyError):
+        return 'unknown'
+
+
 def verify_mixed_wire(expected, transcripts):
     # Expected roles originate in the trusted test configuration, not CLI outputs.
     actual = {role: [row for row in rows if 'document' in row]
@@ -248,6 +287,20 @@ class SingleProfile(unittest.TestCase):
 
     def test_mixed_describe(self):
         self.qualify_mixed(True)
+
+    def test_second_operation_projection(self):
+        run, head, digest = '0'*64, 'sha256:'+'1'*64, 'sha256:'+'2'*64
+        argv = ['lsp-trace','census','durable','acquire',run,head,'--store','/fixture']
+        prior = dict(Schema='lsp-trace.census-owner.v1', RunID=run, Store='/fixture', Head=head,
+                     Operations={'acquire':argv}, Acquisition=dict(Retained=1, Done=False, Denominator=digest))
+        slot = dict(ParentHead=head, URI='file:///b.sample', Disposition='UNCERTAIN_SPENT', Denominator=digest)
+        post = dict(prior, Head=digest, Acquisition=dict(prior['Acquisition'], Slot=slot))
+        for record, label in [(b'FS','execute_failed'), (b'FF','execute_failed'), (b'SF','complete_failed'),
+                              (b'SS','later_retention_failed'), (b'','unknown'), (b'SS!','unknown')]:
+            self.assertEqual(second_operation(record, prior, post, argv, slot['URI']), label)
+        for wrong in [{}, dict(post, RunID='3'*64), dict(post, Acquisition=prior['Acquisition'])]:
+            self.assertEqual(second_operation(b'SS', prior, wrong, argv, slot['URI']), 'unknown')
+        self.assertEqual(second_operation(b'SS', prior, post, argv, 'file:///a.go'), 'unknown')
 
     def test_mixed_reviewed_v3(self):
         self.qualify_mixed(True, negative='group-proposal')
@@ -369,12 +422,14 @@ class SingleProfile(unittest.TestCase):
             if role == 'go' and shape != 'reference': args.append(shape)
             with cfg.open('a') as f:
                 f.write(f'[profiles.{role}-fixture]\ncommand="/usr/bin/python3"\nargs={json.dumps(args)}\nlanguage_ids=["{role}"]\n')
-        def invoke(argv, stale=False, answer=None):
+        def invoke(argv, stale=False, answer=None, sink=None, proof=''):
             with (case/'invocations.jsonl').open('a') as log:
                 log.write(json.dumps(argv)+'\n')
             reader = legacy_start if legacy_start and argv[2] == str(ws) else root/'reader'
             p = subprocess.run(argv, executable=reader, cwd=ws if ws.exists() else case, timeout=45,
-                               capture_output=True, input=answer, env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                               capture_output=True, input=answer, pass_fds=(3,) if sink else (),
+                               env={'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent',
+                                    **({'LSP_TRACE_QUALIFICATION_STAGE_BINDING':proof} if sink else {})})
             if stale:
                 return p.returncode
             self.assertEqual(p.returncode, 0, p.stderr[:2048]); return json.loads(p.stdout)
@@ -387,19 +442,35 @@ class SingleProfile(unittest.TestCase):
         for ordinal, (role, filename, _) in enumerate(roles):
             self.assertIn('acquire', state['Operations'], state.get('Capability'))
             acquire = state['Operations']['acquire']
+            observe = (self._testMethodName == 'test_mixed_reviewed_v3' and ordinal == 1 and role == 'typescript')
+            sink, proof = (outcome_sink(root/'tmp') if observe and acquire == ['lsp-trace','census','durable','acquire',run,state['Head'],'--store',state['Store']] else (None, ''))
             try:
-                state = invoke(acquire)
+                state = invoke(acquire, sink=sink, proof=proof)
+            except (OSError, subprocess.SubprocessError):
+                if observe:
+                    print('mixed-acquire ordinal=1 role=typescript second_acquire_operation=unknown', file=sys.stderr)
+                raise
             except AssertionError:
                 try:
                     post = mixed_post_status(state, root/'reader', ws,
                                              {'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                    operation = ''
+                    if observe:
+                        try:
+                            record = os.pread(3, 3, 32) if sink else b''
+                        except OSError:
+                            record = b''
+                        operation = ' second_acquire_operation=' + second_operation(record, state, post, acquire, (ws/filename).as_uri())
                     boundary = (second_mixed_fields(state, post, acquire)
                                 if ordinal == 1 and role == 'typescript' else '')
-                    print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post) + boundary,
+                    print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post) + boundary + operation,
                           *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)
                 except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
                     pass  # An unavailable diagnostic must not replace the original refusal.
                 raise
+            finally:
+                if sink:
+                    sink.close()
             if check_stale:  # dedicated stale-command regression only
                 self.assertNotEqual(invoke(acquire, stale=True), 0)
             self.assertEqual(invoke(state['Operations']['status']), state)

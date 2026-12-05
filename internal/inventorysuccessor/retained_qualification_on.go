@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 	"lsp-trace/internal/lspwire"
@@ -14,9 +15,12 @@ import (
 
 // Bind before provider startup. The inherited number is only a candidate;
 // retain an independently owned CLOEXEC duplicate, never the number itself.
+var outcomeOnly bool
+
 var retainedQualificationSink = func() *os.File {
 	token := os.Getenv(RetainedQualificationBinding)
 	_ = os.Unsetenv(RetainedQualificationBinding)
+	token, outcomeOnly = strings.CutPrefix(token, "outcomes:")
 	if len(os.Args) != 8 || os.Args[1] != "census" || os.Args[2] != "durable" || os.Args[3] != "acquire" || os.Args[6] != "--store" {
 		return nil
 	}
@@ -68,8 +72,22 @@ func bindRetainedRecipient(candidate int, token string) *os.File {
 	return f
 }
 
+func recordRetainedOutcomes(execute, complete error) {
+	if retainedQualificationSink == nil || !outcomeOnly {
+		return
+	}
+	record := [2]byte{'S', 'S'}
+	if execute != nil {
+		record[0] = 'F'
+	}
+	if complete != nil {
+		record[1] = 'F'
+	}
+	_, _ = retainedQualificationSink.Write(record[:])
+}
+
 func recordRetainedQualification(boundary byte, err error) {
-	if retainedQualificationSink == nil {
+	if retainedQualificationSink == nil || outcomeOnly {
 		return
 	}
 	var record = [2]byte{boundary, 0}
