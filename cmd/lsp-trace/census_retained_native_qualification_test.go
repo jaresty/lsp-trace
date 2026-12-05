@@ -229,18 +229,23 @@ func hostedRetainedGoBinding(t *testing.T, workspace, provider, build string) (s
 	if err != nil || info.Path != "cmd/go" || info.GoVersion != runtime.Version() {
 		t.Fatal("Go build tool version mismatch")
 	}
-	dir, err := os.MkdirTemp(t.TempDir(), "go-only-")
+	root, err := os.MkdirTemp(t.TempDir(), "retained-go-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err = filepath.EvalSymlinks(dir)
-	if err != nil || strings.ContainsRune(dir, os.PathListSeparator) {
-		t.Fatal("invalid Go-only directory")
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil || strings.ContainsRune(root, os.PathListSeparator) {
+		t.Fatal("invalid Go fixture root")
 	}
-	if err := os.Symlink(tool, filepath.Join(dir, "go")); err != nil {
+	for _, name := range []string{"bin", "cache", "tmp"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(tool, filepath.Join(root, "bin", "go")); err != nil {
 		t.Fatal(err)
 	}
-	return tool, base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{workspace, provider, dir, tool}, "\x00")))
+	return tool, base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{workspace, provider, root, tool}, "\x00")))
 }
 
 // Return only a caller-supplied constant, never an unknown envelope value.

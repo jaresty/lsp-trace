@@ -17,8 +17,8 @@ import (
 	"lsp-trace/sessionruntime"
 )
 
-// Inspect the actual construction; never call its starter. The only child is
-// a bounded system-shell probe running `go version` with the final environment.
+// Exercise Go lookup and package loading with the constructed environment,
+// never starting the provider or extending the construction deadline.
 func TestRetainedGoOnlyFinalSpec(t *testing.T) {
 	workspace := t.TempDir()
 	provider, err := os.Executable()
@@ -48,7 +48,9 @@ func TestRetainedGoOnlyFinalSpec(t *testing.T) {
 		t.Fatal("provider launch identity changed")
 	}
 	dir := strings.TrimSuffix(strings.TrimPrefix(spec.Env[0], "PATH="), ":/usr/bin:/bin")
-	if !slices.Equal(spec.Env, []string{"PATH=" + dir + ":/usr/bin:/bin", "GOENV=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOTELEMETRY=off"}) {
+	root := filepath.Dir(dir)
+	cache, tmp := filepath.Join(root, "cache"), filepath.Join(root, "tmp")
+	if !slices.Equal(spec.Env, []string{"PATH=" + dir + ":/usr/bin:/bin", "GOENV=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOTELEMETRY=off", "GOCACHE=" + cache, "GOTMPDIR=" + tmp, "TMPDIR=" + tmp}) {
 		t.Fatal("unexpected final environment")
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -67,12 +69,71 @@ func TestRetainedGoOnlyFinalSpec(t *testing.T) {
 	if err != nil || string(out) != "local\noff\noff\n*:off\noff\n" {
 		t.Fatalf("effective Go policy: %q %v", out, err)
 	}
+	for name, body := range map[string]string{"go.mod": "module retained.test\n\ngo 1.26\n", "sample.go": "package sample\nconst Value = 1\n"} {
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func(env []string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, filepath.Join(dir, "go"), "list", "-deps", "-compiled", "-export", "-f", "{{.ImportPath}}|{{.Export}}", "./...")
+		cmd.Env, cmd.Dir = env, spec.Dir
+		return cmd.CombinedOutput()
+	}
+	withoutCache := slices.DeleteFunc(slices.Clone(spec.Env), func(k string) bool { return strings.HasPrefix(k, "GOCACHE=") })
+	if out, err := load(withoutCache); err == nil || !strings.Contains(string(out), "build cache is required") {
+		t.Fatalf("missing-cache control: %q %v", out, err)
+	}
+	checkLoad := func() {
+		t.Helper()
+		c, err := censusProductionInventoryConstruction(batch, deadline, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := load(c.Start.Process.Env)
+		if err != nil {
+			t.Fatalf("package load: %s %v", out, err)
+		}
+		pkg, export, ok := strings.Cut(strings.TrimSpace(string(out)), "|")
+		if !ok || pkg != "retained.test" || !strings.HasPrefix(export, cache+string(os.PathSeparator)) {
+			t.Fatalf("unexpected package/export: %q", out)
+		}
+		st, err := os.Stat(export)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			t.Fatal("missing compiled export", err)
+		}
+		t.Logf("package=%s export_bytes=%d in_private_cache=true", pkg, st.Size())
+	}
+	checkLoad()
 	refuse := func() {
 		t.Helper()
 		if _, err := censusProductionInventoryConstruction(batch, deadline, nil); err == nil {
 			t.Fatal("accepted invalid fixture")
 		}
 	}
+	for _, path := range []string{cache, tmp} {
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		refuse()
+		if err := os.Symlink(path+".saved", path); err != nil {
+			t.Fatal(err)
+		}
+		refuse()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".saved", path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0500); err != nil {
+			t.Fatal(err)
+		}
+		refuse()
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkLoad()
 	retainedGoBinding = ""
 	refuse()
 	retainedGoBinding = binding
@@ -97,4 +158,11 @@ func TestRetainedGoOnlyFinalSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse()
+	if err := os.Remove(filepath.Join(dir, "go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tool, filepath.Join(dir, "go")); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad()
 }
