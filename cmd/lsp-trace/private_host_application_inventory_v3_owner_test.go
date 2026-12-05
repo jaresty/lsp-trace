@@ -82,8 +82,8 @@ func TestApplicationInventoryV3OwnerOrdinaryRoute(t *testing.T) {
 	if ready == 0 || routePos <= ready || run <= routePos || !override {
 		t.Fatal("ASSERT_OWNER_FOREGROUND_READY_ROUTE_RUN")
 	}
-	b, e := os.ReadFile(filepath.Join(dir, "private_host_application.go"))
-	if e != nil || !strings.Contains(string(b), "runApplicationInventoryControllerV3(args, rawApplication, stdin, stdout, stderr, inventoryInputs, startup)") {
+	b, e := os.ReadFile(filepath.Join(dir, "census_folder_controller.go"))
+	if e != nil || !strings.Contains(string(b), "runApplicationInventoryControllerContextV3(runCtx,") {
 		t.Fatal("ASSERT_OWNER_ORDINARY_DISPATCH_CONNECTED")
 	}
 	t.Log("ASSERT_OWNER_ORDINARY_CLI_PRODUCTION_ROUTE A-pass; ASSERT_OWNER_MISSING_DECLARATION_REFUSED A-pass; ASSERT_OWNER_FOREGROUND_READY_ROUTE_RUN A-pass; ASSERT_OWNER_EMBEDDING_MAP_PRESERVED A-pass")

@@ -69,25 +69,6 @@ func bindingRemove(root *os.Root, name string) error {
 	}
 	return root.Remove(name)
 }
-func bindingRootAcquired(path string) {
-	if bindingMoveRoot {
-		bindingMoveRoot = false
-		if e := os.Rename(path, path+"-moved"); e != nil {
-			panic(e)
-		}
-		if bindingReplaceRoot {
-			if e := os.MkdirAll(filepath.Join(path, "a"), 0700); e != nil {
-				panic(e)
-			}
-			if e := os.WriteFile(filepath.Join(path, "a/x.go"), []byte("package owned\n"), 0600); e != nil {
-				panic(e)
-			}
-		}
-	}
-}
-
-// Overlay observations intercept actual production operations, not alternate readers
-// or publishers. Each subtest reaches its named semantic assertion on baseline.
 func TestHostApplicationBindingRepair(t *testing.T) {
 	if os.Getenv("LSP_BINDING_OVERLAY") == "1" {
 		bindingRepairAssertions(t)
@@ -95,7 +76,7 @@ func TestHostApplicationBindingRepair(t *testing.T) {
 	}
 	replacements := map[string]string{}
 	d := t.TempDir()
-	for _, name := range []string{"private_host_application_host.go", "private_host_application_literal.go"} {
+	for _, name := range []string{"private_host_application_host.go"} {
 		raw, e := os.ReadFile(name)
 		if e != nil {
 			t.Fatal(e)
@@ -111,12 +92,7 @@ func TestHostApplicationBindingRepair(t *testing.T) {
 			s = strings.Replace(s, "n, e := f.Write(raw)", "bindingBeforeWrite()\n\tn, e := f.Write(raw)", 1)
 			s = strings.Replace(s, "if e = applicationPublishNoReplace(dir, stage, name);", "bindingBeforeRename(dir, stage, name)\n\tif e = applicationPublishNoReplace(dir, stage, name);", 1)
 			s = strings.Replace(s, "st, e := guard.Stat()", "bindingCrash(\"commit\")\n\tst, e := guard.Stat()", 1)
-		} else {
-			needle := "check := func(p, identity string) error {"
-			if strings.Count(s, needle) != 1 {
-				t.Fatal("root-acquired seam")
-			}
-			s = strings.Replace(s, needle, "bindingRootAcquired(r.Configuration.SourceRoot)\n\t\t"+needle, 1)
+
 		}
 		original, _ := filepath.Abs(name)
 		replacement := filepath.Join(d, name)
@@ -142,26 +118,15 @@ func TestHostApplicationBindingRepair(t *testing.T) {
 func bindingFixture(t *testing.T) (hostApplicationRequest, string, string, []byte, []byte) {
 	t.Helper()
 	r, p, _ := hostApplicationCLIFixture(t)
-	var out, diag bytes.Buffer
-	if runPrivateHostApplication([]string{"setup", p}, strings.NewReader(""), &out, &diag) != 0 {
-		t.Fatal(diag.String())
-	}
-	var setup struct{ RunID string }
-	if json.Unmarshal(out.Bytes(), &setup) != nil || setup.RunID == "" {
-		t.Fatal("setup")
-	}
+	id := finalizeFixtureSetup(t, r)
 	terminal, _ := json.Marshal(applicationTerminal{Schema: "private-host-application-terminal.v1", Status: "CONTROLLED_BINDING_é"})
 	var returns [2]product.CohortRoleReturn
 	for n, role := range []string{"interpreter", "reviewer"} {
-		out.Reset()
-		diag.Reset()
-		if runPrivateHostApplication([]string{"register", p, setup.RunID, role, role, r.Configuration.RolePromptSHA256[n]}, strings.NewReader(""), &out, &diag) != 0 {
-			t.Fatal(diag.String())
-		}
+		finalizeFixtureRole(t, r, id, role, role, r.Configuration.RolePromptSHA256[n])
 		returns[n] = product.CohortRoleReturn{Role: role, LaunchID: role, TerminalSHA256: pilot.Digest(terminal), Status: "RETURNED", ReturnSHA256: pilot.Digest([]byte("controlled return")), Kind: "SCRIPTED_CONTRACT"}
 	}
 	raw, _ := json.Marshal(returns)
-	return r, p, setup.RunID, terminal, raw
+	return r, p, id, terminal, raw
 }
 func TestHostApplicationBindingLocatorName(t *testing.T) {
 	r, p, id, terminal, returns := bindingFixture(t)
@@ -183,60 +148,16 @@ func TestHostApplicationBindingUnmarked(t *testing.T) {
 	if e := os.WriteFile(applicationTerminalPath(r.Configuration.Store, id), terminal, 0600); e != nil {
 		t.Fatal(e)
 	}
-	var out, diag bytes.Buffer
-	code := runPrivateHostApplication([]string{"wait", p, id, "interpreter", "0", "1"}, strings.NewReader(""), &out, &diag)
+
 	fc, fo, fd := bindingFinalize(p, id, returns)
-	if strings.Contains(out.String(), `"Event":"TERMINAL"`) || fc == 0 {
-		t.Fatalf("ASSERT_BINDING_UNKNOWN_UNADMITTED A-fail wait=%d %s %s finalize=%d %s %s", code, out.String(), diag.String(), fc, fo, fd)
+	if fc == 0 {
+		t.Fatalf("ASSERT_BINDING_UNKNOWN_UNADMITTED A-fail finalize=%d %s %s", fc, fo, fd)
 	}
 	t.Log("ASSERT_BINDING_UNKNOWN_UNADMITTED A-pass")
 }
-func TestHostApplicationBindingRootAlias(t *testing.T) {
-	r, p, _ := hostApplicationCLIFixture(t)
-	old := r.Configuration.SourceRoot
-	alias := filepath.Join(filepath.Dir(old), strings.ToUpper(filepath.Base(old)))
-	if alias == old {
-		alias = filepath.Join(filepath.Dir(old), strings.ToLower(filepath.Base(old)))
-	}
-	a, e := os.Stat(old)
-	if e != nil {
-		t.Fatal(e)
-	}
-	b, e := os.Stat(alias)
-	if e != nil || alias == old || !os.SameFile(a, b) {
-		t.Skip("owned filesystem has no case alias")
-	}
-	f := filepath.Join(old, "a/x.go")
-	if e = os.MkdirAll(filepath.Dir(f), 0700); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.WriteFile(f, []byte("package owned\n"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	r.Configuration.SourceRoot = alias
-	for n, arg := range r.Template.CensusArguments {
-		if arg == old {
-			r.Template.CensusArguments[n] = alias
-		}
-		if arg == "--include" {
-			r.Template.CensusArguments[n+1] = "a/x.go"
-		}
-	}
-	writeApplicationFixture(t, r, p)
-	var out, diag bytes.Buffer
-	code := runPrivateHostApplication([]string{"discover", p}, strings.NewReader(""), &out, &diag)
-	var report applicationTerminal
-	if json.Unmarshal(out.Bytes(), &report) != nil {
-		t.Fatalf("not public discovery report %s %s", out.String(), diag.String())
-	}
-	if code == 0 || report.Status == "DISCOVERY_COMPLETE" || report.Denominator != "UNKNOWN" {
-		t.Fatalf("ASSERT_BINDING_ROOT_ALIAS_REFUSED A-fail %d %+v", code, report)
-	}
-	t.Log("ASSERT_BINDING_ROOT_ALIAS_REFUSED A-pass")
-}
 func bindingFinalize(p, id string, returns []byte) (int, string, string) {
 	var out, diag bytes.Buffer
-	code := runPrivateHostApplication([]string{"finalize", p, id}, bytes.NewReader(returns), &out, &diag)
+	code := applicationFinalizeDispatch([]string{"finalize", p, id}, bytes.NewReader(returns), applicationFullWriter{&out}, &diag)
 	return code, out.String(), diag.String()
 }
 func TestHostApplicationBindingReadChild(t *testing.T) {
@@ -245,11 +166,10 @@ func TestHostApplicationBindingReadChild(t *testing.T) {
 		t.Skip("controlled child only")
 	}
 	id := os.Getenv("LSP_BINDING_TICKET")
-	var out, diag bytes.Buffer
-	code := runPrivateHostApplication([]string{"wait", p, id, "reviewer", "0", "1"}, strings.NewReader(""), &out, &diag)
+
 	fc, fo, fd := bindingFinalize(p, id, []byte(os.Getenv("LSP_BINDING_RETURNS")))
-	if strings.Contains(out.String(), `"Event":"TERMINAL"`) || fc == 0 {
-		t.Fatalf("ASSERT_BINDING_RESTART_UNADMITTED A-fail wait=%d %s %s finalize=%d %s %s", code, out.String(), diag.String(), fc, fo, fd)
+	if fc == 0 {
+		t.Fatalf("ASSERT_BINDING_RESTART_UNADMITTED A-fail finalize=%d %s %s", fc, fo, fd)
 	}
 	t.Log("ASSERT_BINDING_RESTART_UNADMITTED A-pass")
 }
@@ -357,76 +277,14 @@ func bindingRepairAssertions(t *testing.T) {
 					return
 				}
 			}
-			var out, diag bytes.Buffer
-			code := runPrivateHostApplication([]string{"wait", p, id, "interpreter", "0", "1"}, strings.NewReader(""), &out, &diag)
+
 			fc, fo, fd := bindingFinalize(p, id, returns)
-			if strings.Contains(out.String(), `"Event":"TERMINAL"`) || fc == 0 {
-				t.Errorf("ASSERT_BINDING_FAILED_UNADMITTED_FOREIGN_PRESERVED A-fail wait=%d %s %s finalize=%d %s %s", code, out.String(), diag.String(), fc, fo, fd)
+			if fc == 0 {
+				t.Errorf("ASSERT_BINDING_FAILED_UNADMITTED_FOREIGN_PRESERVED A-fail finalize=%d %s %s", fc, fo, fd)
 			} else {
 				t.Log("ASSERT_BINDING_FAILED_UNADMITTED_FOREIGN_PRESERVED A-pass")
 			}
 			bindingFreshRead(t, p, id, returns)
 		})
 	}
-	for _, replacement := range []bool{false, true} {
-		t.Run("MED3-root-moved-replacement-"+map[bool]string{false: "absent", true: "different"}[replacement], func(t *testing.T) {
-			bindingReplaceRoot = replacement
-			defer func() { bindingReplaceRoot = false }()
-			r, p, _ := hostApplicationCLIFixture(t)
-			f := filepath.Join(r.Configuration.SourceRoot, "a/x.go")
-			if e := os.MkdirAll(filepath.Dir(f), 0700); e != nil {
-				t.Fatal(e)
-			}
-			if e := os.WriteFile(f, []byte("package owned\n"), 0600); e != nil {
-				t.Fatal(e)
-			}
-			for n, arg := range r.Template.CensusArguments {
-				if arg == "--include" {
-					r.Template.CensusArguments[n+1] = "a/x.go"
-				}
-			}
-			writeApplicationFixture(t, r, p)
-			bindingMoveRoot = true
-			var out, diag bytes.Buffer
-			code := runPrivateHostApplication([]string{"discover", p}, strings.NewReader(""), &out, &diag)
-			var report applicationTerminal
-			if json.Unmarshal(out.Bytes(), &report) != nil {
-				t.Fatalf("not a discovery report %s %s", out.String(), diag.String())
-			}
-			if code == 0 || report.Status == "DISCOVERY_COMPLETE" || report.Denominator != "UNKNOWN" {
-				t.Errorf("ASSERT_BINDING_APPROVED_ROOT_REQUIRED A-fail code=%d status=%s selected=%d denominator=%s", code, report.Status, report.Selected, report.Denominator)
-			} else {
-				t.Log("ASSERT_BINDING_APPROVED_ROOT_REQUIRED A-pass")
-			}
-		})
-	}
-	t.Run("MED3-completed-restart", func(t *testing.T) {
-		r, p, _ := hostApplicationCLIFixture(t)
-		f := filepath.Join(r.Configuration.SourceRoot, "a/x.go")
-		if e := os.MkdirAll(filepath.Dir(f), 0700); e != nil {
-			t.Fatal(e)
-		}
-		if e := os.WriteFile(f, []byte("package owned\n"), 0600); e != nil {
-			t.Fatal(e)
-		}
-		for n, arg := range r.Template.CensusArguments {
-			if arg == "--include" {
-				r.Template.CensusArguments[n+1] = "a/x.go"
-			}
-		}
-		r, _ = readinessDiscover(t, r, p)
-		if e := os.Rename(r.Configuration.SourceRoot, r.Configuration.SourceRoot+"-moved"); e != nil {
-			t.Fatal(e)
-		}
-		var out, diag bytes.Buffer
-		code := runPrivateHostApplication([]string{"discover", p}, strings.NewReader(""), &out, &diag)
-		var report applicationTerminal
-		if json.Unmarshal(out.Bytes(), &report) != nil {
-			t.Fatalf("restart not a public discovery report %s %s", out.String(), diag.String())
-		}
-		if code == 0 || report.Status == "DISCOVERY_COMPLETE" || report.Denominator != "UNKNOWN" {
-			t.Fatalf("ASSERT_BINDING_APPROVED_ROOT_RESTART A-fail %d %+v", code, report)
-		}
-		t.Log("ASSERT_BINDING_APPROVED_ROOT_RESTART A-pass")
-	})
 }

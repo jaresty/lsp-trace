@@ -9,10 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	cc "lsp-trace/internal/censuscontinuation"
@@ -95,49 +92,6 @@ func decodePrivateSourceHostConfig(raw []byte) (privateSourceHostConfig, error) 
 		}
 	}
 	return c, nil
-}
-func runPrivateSourceHostApplication(args []string, stdout, stderr io.Writer) int {
-	fail := func(class string) int { fmt.Fprintln(stderr, "private source application:", class); return 1 }
-	if len(args) != 2 || args[0] != "source-describe" {
-		return fail("INVALID_INVOCATION")
-	}
-	raw, e := readHostProductRequestRawV3(args[1])
-	if e != nil {
-		return fail("CONFIG_REFUSED")
-	}
-	c, e := decodePrivateSourceHostConfig(raw)
-	if e != nil {
-		return fail("CONFIG_REFUSED")
-	}
-	if c.Mode == "PREVIEW" {
-		if json.NewEncoder(stdout).Encode(struct{ Schema, Disposition, Funding, FIT string }{"SOURCE_NATIVE_V1", "PREVIEW_NO_EXECUTION", "EXISTING_READY_JOB_REQUIRED_UNKNOWN", "UNKNOWN"}) != nil {
-			return fail("OUTPUT_REFUSED")
-		}
-		return 0
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return executePrivateSourceHostConfig(ctx, c, stdout, stderr)
-}
-
-// Both the legacy explicit invocation and connected parent-start path enter the
-// SAME production owner/Manager/Run/cleanup implementation. No executor hook.
-func executePrivateSourceHostConfig(ctx context.Context, c privateSourceHostConfig, stdout, stderr io.Writer) int {
-	fail := func(class string) int { fmt.Fprintln(stderr, "private source application:", class); return 1 }
-	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
-	defer cancel()
-	// Admission comes before Manager/starter construction, provider, mailbox and
-	// output-root access. Refusal does not distinguish unissued from non-READY.
-	root, e := publication.OpenRoot(c.AccountingRoot)
-	if e != nil {
-		return fail("OWNER_ADMISSION_REFUSED")
-	}
-	owner, e := inv.OpenPrivateManagedInputOwnerV2(ctx, root, c.CanonicalJob, c.ExpectedHead, c.Verification)
-	if e != nil {
-		_ = root.Close()
-		return fail("OWNER_ADMISSION_REFUSED")
-	}
-	return executePrivateSourceHostOwned(ctx, c, stdout, stderr, root, owner)
 }
 
 // Takes ownership of the already admitted SOURCE accounting connection. The

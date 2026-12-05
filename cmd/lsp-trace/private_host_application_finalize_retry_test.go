@@ -20,50 +20,140 @@ import (
 	product "lsp-trace/internal/privatehostproductv3"
 )
 
+func hostApplicationCLIFixture(t *testing.T) (hostApplicationRequest, string, string) {
+	t.Helper()
+	source, _, base := hostProductCLIRequestFixture(t)
+	workspace := filepath.Join(base, "source")
+	if e := os.Remove(filepath.Join(workspace, "owned.go")); e != nil {
+		t.Fatal(e)
+	}
+	for n, count := range []int{7, 7, 6} {
+		var b strings.Builder
+		b.WriteString("package owned\n\n")
+		for i := 0; i < count; i++ {
+			fmt.Fprintf(&b, "func Owned%02d() {}\n", i)
+		}
+		if e := os.WriteFile(filepath.Join(workspace, fmt.Sprintf("unit%d.go", n)), []byte(b.String()), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	source.Configuration.Requested = 0
+	source.Configuration.ApprovalSHA256 = ""
+	source.Configuration.ScopeSHA256 = ""
+	source.Configuration.ProducerConfigSHA256 = ""
+	source.RuntimeGrantSHA256 = ""
+	allowance := pilot.PageCostPrivateV3{LogicalBytes: 32 << 30, ReadHashBytes: 32 << 30, WriteBytes: 4 << 30, Work: 4 << 30}
+	// Explicit finite synthetic unit policy: the 1 MiB inherited compute
+	// maximum amplified every retained operation. 32 KiB refused explicitly;
+	// these controlled units use 256 KiB; oversized units still refuse.
+	source.ComputationUnitBytes = 256 << 10
+	source.PayloadBytes = 16 << 10
+	source.Configuration.Exchange = allowance
+	source.ApplicationAllowance = allowance
+	source.BootstrapAllowance = pilot.PageCostPrivateV3{LogicalBytes: 256 << 20, ReadHashBytes: 256 << 20, WriteBytes: 16 << 20, Work: 64 << 20}
+	d := pilot.Digest([]byte("controlled application selection: native Census *.go, one nominated file per unit"))
+	templateRaw, _ := json.Marshal(source)
+	cfg := product.ApplicationConfig{Schema: "private-host-application-config.v1", Profile: product.ApplicationProfile, Store: filepath.Join(base, "parent"), SourceRoot: workspace, RevisionAssertion: source.RevisionAssertion, SelectionRuleSHA256: d, UnitPolicySHA256: pilot.Digest(templateRaw), ProducerConfigSHA256: pilot.Digest(templateRaw), ProducerExecutableSHA256: source.ServerSHA256, StorageIdentitySHA256: pilot.Digest([]byte(base)), RolePromptSHA256: [2]string{pilot.Digest([]byte(product.CohortRolePrompt("interpreter"))), pilot.Digest([]byte(product.CohortRolePrompt("reviewer")))}, Grant: product.ApplicationGrant{Revision: 1, ExpiresUnixNano: time.Now().Add(10 * time.Minute).UnixNano(), BootstrapAttempts: 32, BootstrapEach: product.ApplicationBounds{ReadHashBytes: 4 * product.ApplicationRecordLimit, WriteBytes: product.ApplicationRecordLimit, Records: 8, ParserBytes: 3 * product.ApplicationRecordLimit, Work: 32, ActiveNS: 1000000}, Ceiling: product.ApplicationBounds{LogicalBytes: 128 << 30, ReadHashBytes: 128 << 30, WriteBytes: 32 << 30, Records: 1 << 20, ParserBytes: 4 << 30, ProviderRequests: 10000, ProviderMessages: 100000, Work: 32 << 30, ActiveNS: uint64(240 * time.Second), Calls: 16, RequestBytes: 1 << 20, ResponseBytes: 64 << 10, WireBytes: 8 << 20, OutputBytes: 4 << 20}}}
+	cfg.ApprovalSHA256 = product.ApplicationConfigDigest(cfg)
+	request := hostApplicationRequest{Schema: "private-host-application-request.v1", Configuration: cfg, Template: source, MaxUnitsPerRun: 8, UnitResponseBytes: 8192, UnitTimeoutMS: 60000}
+	policySHA := hostApplicationUnitPolicyDigest(request)
+	request.Configuration.UnitPolicySHA256 = policySHA
+	request.Configuration.ProducerConfigSHA256 = policySHA
+	request.Configuration.ApprovalSHA256 = product.ApplicationConfigDigest(request.Configuration)
+	request.ApprovalSHA256 = hostApplicationDigest(request)
+	raw, _ := json.Marshal(request)
+	path := filepath.Join(base, "application.json")
+	if e := os.WriteFile(path, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	return request, path, base
+}
+func writeApplicationFixture(t *testing.T, r hostApplicationRequest, path string) hostApplicationRequest {
+	t.Helper()
+	policySHA := hostApplicationUnitPolicyDigest(r)
+	r.Configuration.UnitPolicySHA256 = policySHA
+	r.Configuration.ProducerConfigSHA256 = policySHA
+	r.Configuration.ApprovalSHA256 = product.ApplicationConfigDigest(r.Configuration)
+	r.ApprovalSHA256 = hostApplicationDigest(r)
+	raw, _ := json.Marshal(r)
+	if e := os.WriteFile(path, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	return r
+}
+
+// Seed an admitted historical store for compatibility tests. No retired command is invoked.
+func finalizeFixtureSetup(t *testing.T, r hostApplicationRequest) string {
+	t.Helper()
+	a, err := product.CreateApplication(r.Configuration, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	p, err := applicationUnitEnvelope(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := applicationTicket(a, r.Configuration.Store, r.MaxUnitsPerRun, p.MaxCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+func finalizeFixtureRole(t *testing.T, r hostApplicationRequest, ticket, role, id, prompt string) {
+	t.Helper()
+	raw, err := json.Marshal(product.Ready{Protocol: product.CohortProtocol, Role: role, LaunchID: id, PromptSHA256: prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = applicationWriteOnce(applicationRoleReadyPath(r.Configuration.Store, ticket, role), raw); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCompatibilityFinalizerPeer(t *testing.T) {
+	if os.Getenv("LSP_TEST_COMPAT_FINALIZER_PEER") != "1" {
+		t.Skip("test subprocess only")
+	}
+	os.Exit(applicationFinalizeDispatch(os.Args[len(os.Args)-3:], os.Stdin, applicationFullWriter{os.Stdout}, os.Stderr))
+}
+func finalizePeer(path, id string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCompatibilityFinalizerPeer$", "--", "finalize", path, id)
+	cmd.Env = append(os.Environ(), "LSP_TEST_COMPAT_FINALIZER_PEER=1")
+	return cmd
+}
 func finalizeRepairFixture(t *testing.T, changes ...func(*hostApplicationRequest)) (hostApplicationRequest, string, string, []byte) {
 	t.Helper()
 	r, path, _ := hostApplicationCLIFixture(t)
 	for _, change := range changes {
 		change(&r)
-		writeApplicationFixture(t, r, path)
+		r = writeApplicationFixture(t, r, path)
 	}
-	var out, errout bytes.Buffer
-	if runPrivateHostApplication([]string{"setup", path}, strings.NewReader(""), &out, &errout) != 0 {
-		t.Fatal(errout.String())
-	}
-	var setup struct{ RunID string }
-	if json.Unmarshal(out.Bytes(), &setup) != nil {
-		t.Fatal("setup")
-	}
+	id := finalizeFixtureSetup(t, r)
 	terminal, _ := json.Marshal(applicationTerminal{Schema: "private-host-application-terminal.v1", Status: "CONTROLLED_FIXTURE"})
-	if e := applicationWriteOnce(applicationTerminalPath(r.Configuration.Store, setup.RunID), terminal); e != nil {
+	if e := applicationWriteOnce(applicationTerminalPath(r.Configuration.Store, id), terminal); e != nil {
 		t.Fatal(e)
 	}
 	var returns [2]product.CohortRoleReturn
 	for i, role := range []string{"interpreter", "reviewer"} {
-		out.Reset()
-		errout.Reset()
-		if runPrivateHostApplication([]string{"register", path, setup.RunID, role, role, r.Configuration.RolePromptSHA256[i]}, strings.NewReader(""), &out, &errout) != 0 {
-			t.Fatal(errout.String())
-		}
+		finalizeFixtureRole(t, r, id, role, role, r.Configuration.RolePromptSHA256[i])
 		returns[i] = product.CohortRoleReturn{Role: role, LaunchID: role, TerminalSHA256: pilot.Digest(terminal), Status: "RETURNED", ReturnSHA256: pilot.Digest([]byte("owned-return")), Kind: "SCRIPTED_CONTRACT"}
 	}
 	returns[0].Role = "wrong-role"
 	raw, _ := json.Marshal(returns)
-	return r, path, setup.RunID, raw
+	return r, path, id, raw
 }
 
 func TestHostApplicationFinalizeRetryRepair(t *testing.T) {
 	_, path, id, raw := finalizeRepairFixture(t)
 	for n := 0; n < 16; n++ {
 		var out, errout bytes.Buffer
-		runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+		applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 		if !bytes.Contains(out.Bytes(), []byte("PUBLISHED")) {
 			t.Fatalf("attempt %d: %s %s", n, out.String(), errout.String())
 		}
 	}
 	var out, errout bytes.Buffer
-	runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+	applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 	if out.Len() != 0 || !strings.Contains(errout.String(), "FINALIZE_ATTEMPTS_EXHAUSTED") {
 		t.Fatalf("ASSERT_FINITE_FINALIZE A-fail: output=%s error=%s", out.String(), errout.String())
 	}
@@ -119,7 +209,7 @@ func TestHostApplicationFinalizeDurabilityRepair(t *testing.T) {
 		finalizeFixtureFault = stage
 		for n := 0; n < 2; n++ {
 			var out, errout bytes.Buffer
-			runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+			applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			if !bytes.Contains(out.Bytes(), []byte("PUBLICATION_FAILED")) {
 				t.Fatalf("ASSERT_DURABLE_EQUAL_RECORD A-fail: stage=%s retry=%d output=%s error=%s", stage, n, out.String(), errout.String())
 			}
@@ -127,7 +217,7 @@ func TestHostApplicationFinalizeDurabilityRepair(t *testing.T) {
 		finalizeFixtureFault = ""
 		var out, errout bytes.Buffer
 		before := finalizeFixtureSyncs
-		runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+		applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 		if stage != "write" && (!bytes.Contains(out.Bytes(), []byte("PUBLISHED")) || finalizeFixtureSyncs < before+2) {
 			t.Fatalf("ASSERT_DURABLE_EQUAL_RECORD A-fail: no completed resync %s", out.String())
 		}
@@ -194,9 +284,8 @@ func TestHostApplicationFinalizeDurabilityRepair(t *testing.T) {
 }
 func TestHostApplicationFinalizeFreshProcesses(t *testing.T) {
 	r, path, id, raw := finalizeRepairFixture(t)
-	tool := buildApplicationTool(t, t.TempDir())
 	run := func(id string, raw []byte) (string, string) {
-		cmd := exec.Command(tool, "private-host-application", "finalize", path, id)
+		cmd := finalizePeer(path, id)
 		cmd.Stdin = bytes.NewReader(raw)
 		var out, errout bytes.Buffer
 		cmd.Stdout = &out
@@ -259,7 +348,6 @@ func TestHostApplicationFinalizeFreshProcesses(t *testing.T) {
 
 func TestHostApplicationFinalizeCompetitionAndTornClaims(t *testing.T) {
 	r, path, id, raw := finalizeRepairFixture(t)
-	tool := buildApplicationTool(t, t.TempDir())
 	for n := 0; n < 4; n++ {
 		if e := os.WriteFile(filepath.Join(r.Configuration.Store, fmt.Sprintf("host-finalize-attempt-%02d.json", n)), nil, 0600); e != nil {
 			t.Fatal(e)
@@ -272,7 +360,7 @@ func TestHostApplicationFinalizeCompetitionAndTornClaims(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cmd := exec.Command(tool, "private-host-application", "finalize", path, id)
+			cmd := finalizePeer(path, id)
 			cmd.Stdin = bytes.NewReader(raw)
 			b, _ := cmd.CombinedOutput()
 			mu.Lock()
@@ -311,7 +399,7 @@ func TestHostApplicationFinalizeExpiredAndForeign(t *testing.T) {
 		})
 		time.Sleep(time.Until(time.Unix(0, r.Configuration.Grant.ExpiresUnixNano)) + time.Millisecond)
 		var out, errout bytes.Buffer
-		runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+		applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 		if out.Len() != 0 || !strings.Contains(errout.String(), "FINALIZE_APPLICATION_EXPIRED_CHARGED") {
 			t.Fatalf("expiry %s %s", out.String(), errout.String())
 		}
@@ -324,7 +412,7 @@ func TestHostApplicationFinalizeExpiredAndForeign(t *testing.T) {
 		r.Configuration.RevisionAssertion = "foreign"
 		writeApplicationFixture(t, r, path)
 		var out, errout bytes.Buffer
-		runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+		applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 		if out.Len() != 0 || !strings.Contains(errout.String(), "FINALIZE_CONFIG_REFUSED_CHARGED") {
 			t.Fatalf("foreign %s %s", out.String(), errout.String())
 		}
@@ -340,7 +428,7 @@ func TestHostApplicationFinalizePinnedPublication(t *testing.T) {
 			r, path, id, raw := finalizeRepairFixture(t)
 			name := filepath.Join(r.Configuration.Store, "host-refusal-"+id[7:]+"-0-ROLE_ORDER.json")
 			var out, errout bytes.Buffer
-			runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+			applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			good, e := os.ReadFile(name)
 			if e != nil {
 				t.Fatal(e)
@@ -364,7 +452,7 @@ func TestHostApplicationFinalizePinnedPublication(t *testing.T) {
 			}
 			out.Reset()
 			errout.Reset()
-			runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+			applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			if !bytes.Contains(out.Bytes(), []byte("PUBLICATION_FAILED")) {
 				t.Fatalf("unsafe resync accepted %s %s", out.String(), errout.String())
 			}
@@ -387,7 +475,7 @@ func TestHostApplicationFinalizeAttemptBeforeOperands(t *testing.T) {
 	os.Rename(filepath.Join(r.Configuration.Store, "header.json"), filepath.Join(r.Configuration.Store, "owned-hidden-header.json"))
 	var out, errout bytes.Buffer
 	input := &finalizeForbiddenReader{}
-	runPrivateHostApplication([]string{"finalize", path, id}, input, &out, &errout)
+	applicationFinalizeDispatch([]string{"finalize", path, id}, input, applicationFullWriter{&out}, &errout)
 	if input.reads != 0 || out.Len() != 0 || !strings.Contains(errout.String(), "FINALIZE_ATTEMPTS_EXHAUSTED") {
 		t.Fatalf("heavy work after exhaustion reads=%d out=%s err=%s", input.reads, out.String(), errout.String())
 	}
@@ -408,7 +496,7 @@ func TestHostApplicationFinalizePrepaidPipeDeadline(t *testing.T) {
 	defer writer.Close()
 	var out, errout bytes.Buffer
 	start := time.Now()
-	runPrivateHostApplication([]string{"finalize", path, id}, reader, &out, &errout)
+	applicationFinalizeDispatch([]string{"finalize", path, id}, reader, applicationFullWriter{&out}, &errout)
 	if out.Len() != 0 || !strings.Contains(errout.String(), "INVALID_HOST_OBSERVATIONS") || time.Since(start) > time.Second {
 		t.Fatalf("unbounded pipe wait: %s %s", out.String(), errout.String())
 	}

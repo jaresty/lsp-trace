@@ -1195,6 +1195,17 @@ func TestSchemaGetAndValidateCommands(t *testing.T) {
 	})
 }
 
+func TestWithdrawnApplicationIsUnknown(t *testing.T) {
+	out, diagnostic, code := captureRun(t, []string{"not-a-command"})
+	if code == 0 || diagnostic == "" {
+		t.Fatal("missing unknown-command control")
+	}
+	actual, errout, status := captureRun(t, []string{"private-host-application"})
+	if status != code || actual != out || errout != diagnostic {
+		t.Fatal("withdrawn route differs from unknown-command control")
+	}
+}
+
 func captureRun(t *testing.T, args []string) (string, string, int) {
 	t.Helper()
 	oldOut, oldErr := os.Stdout, os.Stderr

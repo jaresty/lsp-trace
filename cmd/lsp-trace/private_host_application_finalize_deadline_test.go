@@ -73,7 +73,7 @@ func TestHostApplicationFinalizeUnexpiredExactBytes(t *testing.T) {
 	}
 	want := fmt.Sprintf("{\"Schema\":\"private-application-host-observation.v1\",\"Status\":\"SCRIPTED_CONTRACT_RETURNS_NOT_AGENTS\",\"ApplicationSHA256\":%q,\"RunID\":%q,\"TerminalSHA256\":%q,\"InventoryHead\":\"\",\"Returns\":%s,\"Authority\":0,\"Accepted\":false,\"SourceCompleteness\":\"UNKNOWN\"}\n", r.Configuration.ApprovalSHA256, id, ret[0].TerminalSHA256, raw)
 	var out, errout bytes.Buffer
-	if code := runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout); code != 0 || out.String() != want {
+	if code := applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout); code != 0 || out.String() != want {
 		t.Fatalf("success bytes changed: %s %s", out.String(), errout.String())
 	}
 }
@@ -106,7 +106,7 @@ func TestHostApplicationFinalizeDeadlineRepair(t *testing.T) {
 			}()
 			var out, errout bytes.Buffer
 			start := time.Now()
-			code := runPrivateHostApplication([]string{"finalize", path, id}, reader, &out, &errout)
+			code := applicationFinalizeDispatch([]string{"finalize", path, id}, reader, applicationFullWriter{&out}, &errout)
 			sent := <-delivered
 			if !sent.After(expires) || sent.Sub(start) >= 125*time.Millisecond {
 				t.Fatalf("fixture delivery outside expiry/slice: %s", sent.Sub(start))
@@ -121,7 +121,7 @@ func TestHostApplicationFinalizeDeadlineRepair(t *testing.T) {
 			}
 			out.Reset()
 			errout.Reset()
-			runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+			applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			if out.Len() != 0 || !strings.Contains(errout.String(), "FINALIZE_APPLICATION_EXPIRED_CHARGED") {
 				t.Fatalf("retry renewed application expiry: %s %s", out.String(), errout.String())
 			}
@@ -140,7 +140,7 @@ func TestHostApplicationFinalizeDeadlineRepair(t *testing.T) {
 			raw = bytes.Replace(raw, []byte("wrong-role"), []byte("interpreter"), 1)
 		}
 		var out, errout bytes.Buffer
-		code := runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+		code := applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 		if !deadlineFixtureExpired {
 			t.Fatal("fixture did not inject slow owned IO")
 		}
@@ -153,7 +153,7 @@ func TestHostApplicationFinalizeDeadlineRepair(t *testing.T) {
 			deadlineFixturePhases = nil
 			out.Reset()
 			errout.Reset()
-			code = runPrivateHostApplication([]string{"finalize", path, id}, bytes.NewReader(raw), &out, &errout)
+			code = applicationFinalizeDispatch([]string{"finalize", path, id}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			if strings.HasPrefix(stage, "publication-good") {
 				if code != 0 || !bytes.Contains(out.Bytes(), []byte("private-application-host-observation.v1")) {
 					t.Fatalf("unexpired resync failed: %s %s", out.String(), errout.String())

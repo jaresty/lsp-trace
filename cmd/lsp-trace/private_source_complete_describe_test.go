@@ -78,7 +78,7 @@ func TestPrivateSourceCompleteDescribeFileRefused(t *testing.T) {
 				}
 			}
 			var out, diag bytes.Buffer
-			if runPrivateHostApplication([]string{"source-complete-describe", p}, nil, &out, &diag) == 0 || out.Len() != 0 || !strings.Contains(diag.String(), "CONFIG_REFUSED") {
+			if runPrivateSourceCompleteDescribe([]string{"source-complete-describe", p}, applicationFullWriter{&out}, &diag) == 0 || out.Len() != 0 || !strings.Contains(diag.String(), "CONFIG_REFUSED") {
 				t.Fatal("ASSERT_COMPLETE_CLI_FILE_ZERO", fault, diag.String())
 			}
 		})

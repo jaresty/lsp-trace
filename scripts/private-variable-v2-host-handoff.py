@@ -510,8 +510,7 @@ def connected_wait(control, capability_path, capability_pin):
     # One actual HOST tool invocation acknowledges the live driver, then stays
     # waiting for SOURCE. No parent resume, marker heuristic, model API or body IO.
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        '.pi', 'skills', 'private-host-streaming-application', 'scripts', 'activation-bridge.py')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'connected_source_handler.py')
     spec = importlib.util.spec_from_file_location('source_activation_bridge', path)
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)

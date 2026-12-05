@@ -37,7 +37,7 @@ func TestCensusReviewModeControllerFinalizeV3(t *testing.T) {
 	s, terminal := reviewModeControllerV3(t, cat.ReviewModeSameThreadV3, "same-thread-terminal-fixture", "ASSERT_REVIEW_CONTROLLER_FINALIZE")
 	var out bytes.Buffer
 	var diagnostic observationQualification
-	n := runPrivateHostApplication([]string{"finalize", s.path, s.runID}, bytes.NewReader(inventoryTestReturns(s, terminal)), &out, &diagnostic)
+	n := applicationFinalizeDispatch([]string{"finalize", s.path, s.runID}, bytes.NewReader(inventoryTestReturns(s, terminal)), applicationFullWriter{&out}, &diagnostic)
 	if n != 0 || !bytes.Contains(out.Bytes(), []byte("SCRIPTED_CONTRACT_RETURNS_NOT_AGENTS")) {
 		t.Fatal("ASSERT_REVIEW_CONTROLLER_FINALIZE", n, out.String(), diagnostic.String(), "observation_publication_boundary", diagnostic.stages)
 	}

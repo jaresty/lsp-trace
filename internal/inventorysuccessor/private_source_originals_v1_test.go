@@ -37,7 +37,6 @@ import (
 	"lsp-trace/internal/publication"
 	rg "lsp-trace/internal/referencegrouping"
 	"lsp-trace/internal/retainedprojection"
-	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceprojection"
 	tp "lsp-trace/internal/targetpacket"
@@ -872,47 +871,7 @@ func sourceOriginalTargetChecks(t *testing.T, prepared inv.PreparedSourceRV1, q 
 // TestSuppliedOp connects actual controlled owner, R SELF acquisition, paid
 // preparation, source Resume, file-role exchange and Go-owned native publication.
 func TestSuppliedOp(t *testing.T) {
-	home, e := os.UserHomeDir()
-	if e != nil {
-		t.Fatal(e)
-	}
-	dir, e := os.MkdirTemp(home, ".source-op-cli-")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer os.RemoveAll(dir)
-	binary := filepath.Join(dir, "lsp-trace")
-	_, file, _, _ := runtime.Caller(0)
-	build := exec.Command("go", "build", "-o", binary, "./cmd/lsp-trace")
-	build.Dir = filepath.Join(filepath.Dir(file), "..", "..")
-	raw, e := build.CombinedOutput()
-	if e != nil {
-		t.Fatalf("CLI build is not RED: %v %s", e, raw)
-	}
 	t.Run("api", func(t *testing.T) { testSuppliedOp(t, "") })
-	t.Run("cli", func(t *testing.T) { testSuppliedOp(t, binary) })
-}
-
-type sourceOpCLIConfig struct {
-	Schema, Mode, Pin                                                     string
-	AccountingRoot                                                        string
-	CanonicalJob                                                          []byte
-	ExpectedHead                                                          string
-	Verification                                                          inv.PrivateManagedInputVerificationV2
-	Profile                                                               runtimeprofile.Selector
-	LanguageID, Provider                                                  string
-	ProcessPath                                                           string
-	ProcessArgs                                                           []string
-	Workspace, Revision, Privacy, URI, OccurrenceID                       string
-	Line, Character                                                       uint32
-	CaptureAttempt, PreparationAttempt, RoleAttempt, RunID, SeedNamespace string
-	Seed                                                                  uint64
-	Deadline                                                              time.Time
-	Contract                                                              cc.ContractInput
-	SourceLimits                                                          tp.PrivateSourceLimits
-	Host                                                                  host.SourceHostConfig
-	ResponseLimits                                                        describeworker.SuppliedResponseLimits
-	OutputRoots                                                           [2]string
 }
 
 // Finite source-level supplement for physical close-fault paths which are not
@@ -1162,8 +1121,6 @@ func TestSourceOperatorOriginalQueryTarget(t *testing.T) {
 
 func TestSourceOperatorLocalUnfunded(t *testing.T) { testSuppliedOp(t, "local-invalid") }
 
-func TestConnectedProviderStartSourceV2(t *testing.T) { testSuppliedOp(t, "connected-provider-start") }
-
 type timingHeadObservation struct {
 	Head, Disposition string
 	Debit             [14]uint64
@@ -1172,10 +1129,13 @@ type timingHeadObservation struct {
 
 var controlledTimingClock func(context.Context, func(string) time.Time) context.Context
 
-func testSuppliedOp(t *testing.T, binary string) {
+// Exercise CONTROL-to-SOURCE custody at the API boundary, without an OS activation parent.
+func TestConnectedProviderStartSourceV2(t *testing.T) { testSuppliedOp(t, "admitted-source") }
+
+func testSuppliedOp(t *testing.T, scenario string) {
 	timingCase := ""
-	if strings.HasPrefix(binary, "host-timing-") {
-		timingCase, binary = strings.TrimPrefix(binary, "host-timing-"), ""
+	if strings.HasPrefix(scenario, "host-timing-") {
+		timingCase = strings.TrimPrefix(scenario, "host-timing-")
 	}
 	var timingProfile inv.PrivateSourceTimingV2
 	var timingFrame inv.PrivateSourceTimingFrameV2
@@ -1184,26 +1144,13 @@ func testSuppliedOp(t *testing.T, binary string) {
 	var timingFence atomic.Pointer[time.Time]
 	var tailFence atomic.Pointer[time.Time]
 	var beforeHOST atomic.Pointer[timingHeadObservation]
-	connectedStart := binary == "connected-provider-start"
-	if connectedStart {
-		binary = ""
-	}
-	localInvalid := binary == "local-invalid"
-	if localInvalid {
-		binary = ""
-	}
-	originalTarget := binary == "original-target"
-	if originalTarget {
-		binary = ""
-	}
+	localInvalid := scenario == "local-invalid"
+	originalTarget := scenario == "original-target"
 	phaseMode := ""
-	if strings.HasPrefix(binary, "host-phase-") {
-		phaseMode, binary = binary, ""
+	if strings.HasPrefix(scenario, "host-phase-") {
+		phaseMode = scenario
 	}
-	large := binary == "native-aggregate-refusal"
-	if large {
-		binary = ""
-	}
+	large := scenario == "native-aggregate-refusal"
 	var owner *inv.PrivateManagedInputOwnerV2
 	var root *publication.Root
 	m, start, uri := mixedStartFixtureV2(t)
@@ -1271,9 +1218,9 @@ func testSuppliedOp(t *testing.T, binary string) {
 		capture.Start.Deadline = timingFrame.CaptureDeadline
 		parentDeadline = timingFrame.TotalDeadline
 	}
-	if connectedStart {
+	if scenario == "admitted-source" {
 		parentDeadline = time.Now().Add(30 * time.Second)
-	} // setup bound only; SOURCE stays15s below
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), parentDeadline)
 	defer cancel()
 	if timingCase != "" {
@@ -1311,28 +1258,7 @@ func testSuppliedOp(t *testing.T, binary string) {
 	publisherCancel := sync.OnceFunc(publisherStop)
 	defer publisherCancel()
 	done := make(chan error, 1)
-	connectedEntry := make(chan struct{})
 	go func() {
-		if connectedStart {
-			select {
-			case <-publisherCtx.Done():
-				done <- publisherCtx.Err()
-				return
-			case <-connectedEntry:
-			}
-			capPath := filepath.Join(dir, "startup-capability.json")
-			capRaw, re := os.ReadFile(capPath)
-			if re != nil {
-				done <- re
-				return
-			}
-			pin := fmt.Sprintf("sha256:%x", sha256.Sum256(capRaw))
-			cmd := exec.CommandContext(publisherCtx, "python3", helper, "connected-wait", "--control", filepath.Join(dir, "control"), "--capability", capPath, "--capability-sha256", pin)
-			if raw, re := cmd.CombinedOutput(); re != nil {
-				done <- fmt.Errorf("ASSERT_AUTOMATED_CONNECTED_HANDLER: %w %s", re, raw)
-				return
-			}
-		}
 		for {
 			if _, e := os.Stat(filepath.Join(mailbox, "request-000001.json")); e == nil {
 				break
@@ -1388,7 +1314,7 @@ func testSuppliedOp(t *testing.T, binary string) {
 		done <- nil
 	}()
 	q := so.Request{Owner: owner, Capture: capture, CaptureAttempt: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("op-capture"))), PreparationAttempt: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("op-prepare"))), RoleAttempt: "source-op-role", RunID: "source-op-run", SeedNamespace: "source-original-schedule", Seed: 7, Contract: sourceStageContract(t), SourceLimits: tp.PrivateSourceLimits{MaxDocumentBytes: 1 << 20, MaxTotalBytes: 8 << 20, MaxWork: 10000, MaxObjects: 1000}, Host: cfg, ResponseLimits: describeworker.SuppliedResponseLimits{MaxAdapterBytes: 4 << 10, MaxSemanticBytes: 1 << 10}, OutputRoots: outputs}
-	if connectedStart || timingCase != "" {
+	if timingCase != "" || scenario == "admitted-source" {
 		q.SourceLimits = tp.PrivateSourceLimits{MaxDocumentBytes: 16 << 10, MaxTotalBytes: 64 << 10, MaxWork: 4096, MaxObjects: 16}
 		q.ResponseLimits = describeworker.SuppliedResponseLimits{MaxAdapterBytes: 8192, MaxSemanticBytes: 4096}
 		q.Host.Mailbox.TimeoutMS = 5000
@@ -1487,166 +1413,47 @@ func testSuppliedOp(t *testing.T, binary string) {
 		t.Log("ASSERT_HOST_TIMING_ORIGINAL_SCOPE PASS", timingCase, "actual head", d, "windows", w)
 		return
 	}
-	var out so.Outcome
-	var runErr error
-	if binary == "" {
-		if connectedStart {
-			if e = os.Mkdir(filepath.Join(dir, "control"), 0700); e != nil {
-				t.Fatal(e)
-			}
-			pending, providerPath, controlOwner := inv.ControlledProviderLaunchForTest(t, dir, owner)
-			// The test peer carries only the live startup packet; genuine CONTROL
-			// custody and the actual Local=nil SOURCE owner remain in this Go
-			// invocation. No parent test writes START or resumes the HOST handler.
-			digest := func(raw []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) }
-			d := digest([]byte("controlled-start-config"))
-			launchDeadline := parentDeadline.UTC().Format(time.RFC3339Nano)
-			ready, _ := json.Marshal(map[string]any{"Schema": "private-connected-source-ready.v2", "Invocation": cfg.Mailbox.Invocation, "ConfigPin": d, "SourceTemplatePin": d, "ControlReceipt": "fixed-provider-control/v2 /Users/schwa/.local/bin/gopls v0.23.0 " + digest([]byte("controlled transport head")), "LaunchDeadline": launchDeadline})
-			ready = append(ready, '\n')
-			if e = pending.PublishStartReadyV2(ready); e != nil {
-				t.Fatal(e)
-			}
-			config, _ := json.Marshal(map[string]any{"Schema": "private-source-start.v2", "Invocation": cfg.Mailbox.Invocation, "Base": dir, "Pin": d, "LaunchDeadline": launchDeadline, "ProducerSession": "controlled-producer", "ReviewerSession": "controlled-reviewer", "Source": map[string]any{"Host": cfg}, "Ready": string(ready)})
-			configPath := filepath.Join(dir, "startup-config.json")
-			if e = os.WriteFile(configPath, config, 0600); e != nil {
-				t.Fatal(e)
-			}
-			cap, _ := json.Marshal(map[string]any{"Schema": "private-source-start-capability.v1", "ConfigSHA256": digest(config), "ConfigPin": d, "Invocation": cfg.Mailbox.Invocation, "ProducerSession": "controlled-producer", "ReviewerSession": "controlled-reviewer", "RoleID": cfg.Mailbox.InterpreterRole, "Mailbox": mailbox, "Control": filepath.Join(dir, "control"), "SourceTotalMS": 15000, "Nonce": strings.Repeat("a", 64), "LaunchDeadline": launchDeadline, "ApproveParentStart": true})
-			capPath := filepath.Join(dir, "startup-capability.json")
-			if e = os.WriteFile(capPath, cap, 0600); e != nil {
-				t.Fatal(e)
-			}
-			peer := filepath.Join(dir, "controlled-startup-peer")
-			peerRaw := []byte(`#!/usr/bin/env python3
-import json,os,sys,time
-c=json.load(open(sys.argv[3]));w=int(sys.argv[5]);os.write(w,c['Ready'].encode());os.close(w)
-end=time.monotonic()+30
-while not os.path.exists(c['Base']+'/operator-finished.json') and time.monotonic()<end:time.sleep(.001)
-assert os.path.exists(c['Base']+'/operator-finished.json')
-`)
-			if e = os.WriteFile(peer, peerRaw, 0700); e != nil {
-				t.Fatal(e)
-			}
-			bridge := filepath.Join(filepath.Dir(helper), "..", ".pi", "skills", "private-host-streaming-application", "scripts", "activation-bridge.py")
-			command := exec.CommandContext(ctx, "python3", bridge, "source", peer, configPath, digest(config), capPath, digest(cap))
-			var bridgeOut, bridgeErr bytes.Buffer
-			command.Stdout, command.Stderr = &bridgeOut, &bridgeErr
-			if e = command.Start(); e != nil {
-				t.Fatal(e)
-			}
-			finished := false
-			finishBridge := func() {
-				if finished {
-					return
-				}
-				finished = true
-				_ = os.WriteFile(filepath.Join(dir, "operator-finished.json"), []byte("{}"), 0600)
-				if re := command.Wait(); re != nil {
-					t.Errorf("ASSERT_AUTOMATED_CONNECTED_OWNER: %v %s %s", re, bridgeOut.Bytes(), bridgeErr.Bytes())
-				}
-			}
-			defer finishBridge()
-			// Wait only for the transport endpoint before the ONE role launch;
-			// this is test orchestration, not parent readiness/START coordination.
-			for i := 0; i < 10000; i++ {
-				if _, re := os.Stat(filepath.Join(dir, "control", "source-ack.fifo")); re == nil {
-					break
-				}
-				if ctx.Err() != nil {
-					t.Fatal(ctx.Err())
-				}
-				time.Sleep(time.Millisecond)
-			}
-			close(connectedEntry)
-			var got []byte
-			var re error
-			for i := 0; i < 10000; i++ {
-				got, re = pending.ReadStartMetadataV2("control/start.json")
-				if re == nil {
-					break
-				}
-				if !errors.Is(re, os.ErrNotExist) {
-					t.Fatal("ASSERT_CONNECTED_SIGNAL", re)
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				case <-time.After(time.Millisecond):
-				}
-			}
-			if re != nil {
-				t.Fatal("ASSERT_CONNECTED_SIGNAL", re)
-			}
-			var actualStart struct {
-				Operation, Invocation                                   string
-				ProducerWaiterActive                                    bool
-				DriverReadySHA256, ParentReadySHA256, SourceTemplatePin string
-			}
-			parent, re := os.ReadFile(filepath.Join(dir, "control", "parent-ready.json"))
-			if re != nil || json.Unmarshal(got, &actualStart) != nil || actualStart.Operation != "START_CONFIRM" || actualStart.Invocation != cfg.Mailbox.Invocation || !actualStart.ProducerWaiterActive || actualStart.DriverReadySHA256 != digest(ready) || actualStart.ParentReadySHA256 != digest(parent) || actualStart.SourceTemplatePin != d {
-				t.Fatal("ASSERT_AUTOMATED_CONNECTED_TYPED_JOIN", re)
-			}
-			t.Log("ASSERT_AUTOMATED_CONNECTED_TYPED_JOIN PASS; one handler invocation, no manual parent START")
-			firstStart := time.Now() // fixed before consume; no re-invocation clock
-			if e = pending.ConsumeStartV2(got); e != nil {
-				t.Fatal(e)
-			}
-			expiry, re := pending.SourceAuthorizationExpiryV2(ctx, owner)
-			if re != nil {
-				t.Fatal(re)
-			}
-			deadline := firstStart.Add(15 * time.Second)
-			if expiry.Before(deadline) {
-				deadline = expiry
-			}
-			if !deadline.After(firstStart) || q.Local != nil {
-				t.Fatal("ASSERT_CONNECTED_ORIGINAL_EXPIRY")
-			}
-			q.Capture.Start.Deadline = deadline
-			sourceCtx, sourceCancel := context.WithDeadline(ctx, deadline)
-			defer sourceCancel()
-			ctx = sourceCtx
-			t.Log("ASSERT_CONNECTED_ORIGINAL_CLOCK PASS; chosen once min(start+15s, original expiry)")
-			if e = pending.FinishProviderLaunchV2(ctx, providerPath); e != nil {
-				t.Fatal("ASSERT_CONNECTED_PAID_FRESHNESS", e)
-			}
-			if e = pending.ConsumeStartV2(got); e == nil {
-				t.Fatal("ASSERT_CONNECTED_NO_SECOND_START")
-			}
-			disp, _ := inv.ControlledRPrepDebitForTest(t, controlOwner)
-			if disp != "OBSERVED" {
-				t.Fatal("ASSERT_CONNECTED_CONTROL_OBSERVED", disp)
-			}
-			t.Log("ASSERT_CONNECTED_CONTROL_SIGNAL_FRESHNESS PASS; tiny provider never executed; next actual SELF and canned mailbox")
+	if scenario == "admitted-source" {
+		if err := os.Mkdir(filepath.Join(dir, "control"), 0700); err != nil {
+			t.Fatal(err)
 		}
-		out, runErr = so.Run(ctx, q)
-	} else {
-		job, head := inv.ControlledRPrepCLIJobForTest(t, owner)
-		d := "sha256:" + strings.Repeat("1", 64)
-		cfg := sourceOpCLIConfig{Schema: "private-source-host-application.v1", Mode: "EXECUTE", AccountingRoot: root.Path(), CanonicalJob: job, ExpectedHead: head, Verification: inv.PrivateManagedInputVerificationV2{Records: 4096, Bytes: 64 << 20, Work: 16384}, Profile: runtimeprofile.Selector{TrustDomain: "test", Workspace: start.Profile.Workspace().String(), Profile: "go", EnvironmentReference: "local"}, LanguageID: "go", Provider: "lsp", ProcessPath: start.Process.Path, ProcessArgs: start.Process.Args, Workspace: start.Profile.Workspace().String(), Revision: capture.Revision, Privacy: capture.Privacy, URI: uri, OccurrenceID: capture.OccurrenceID, Line: capture.Line, Character: capture.Character, CaptureAttempt: q.CaptureAttempt, PreparationAttempt: q.PreparationAttempt, RoleAttempt: q.RoleAttempt, RunID: q.RunID, SeedNamespace: q.SeedNamespace, Seed: q.Seed, Deadline: start.Deadline, Contract: cc.ContractInput{ContinuationID: d, ProfileID: d, WorkerPinID: d, ProgramCSeed: 9, CaptureLimits: q.Contract.CaptureLimits(), PacketSourcePolicy: q.Contract.PacketSourcePolicy(), PacketResolveLimits: q.Contract.PacketResolveLimits(), PacketMaxResponseBytes: q.Contract.PacketMaxResponseBytes(), DescribeDeadlineMS: q.Contract.DescribeDeadlineMS(), RetryPolicy: cc.RetryPolicy{MaxAttemptsPerRequest: 1}}, SourceLimits: q.SourceLimits, Host: q.Host, ResponseLimits: q.ResponseLimits, OutputRoots: outputs}
-		raw, _ := json.Marshal(cfg)
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &fields)
-		raw, _ = json.Marshal(fields)
-		cfg.Pin = fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
-		raw, _ = json.Marshal(cfg)
-		config := filepath.Join(dir, "config.json")
-		if e = os.WriteFile(config, raw, 0600); e != nil {
-			publisherCancel()
-			<-done
-			t.Fatal(e)
+		pending, providerPath, control := inv.ControlledProviderLaunchForTest(t, dir, owner)
+		// The API consumes an already supplied confirmation. This is not evidence
+		// of an external producer ACK or an independent host launch.
+		ready, start := []byte("fixture-ready\n"), []byte(`{"Operation":"START_CONFIRM"}`)
+		if err := pending.PublishStartReadyV2(ready); err != nil {
+			t.Fatal(err)
 		}
-		command := exec.CommandContext(ctx, binary, "private-host-application", "source-describe", config)
-		var stdout, stderr bytes.Buffer
-		command.Stdout = &stdout
-		command.Stderr = &stderr
-		runErr = command.Run()
-		if runErr != nil {
-			runErr = fmt.Errorf("%w stderr=%s stdout=%s", runErr, stderr.Bytes(), stdout.Bytes())
-		} else {
-			runErr = json.Unmarshal(stdout.Bytes(), &out)
+		firstStart := time.Now()
+		if err := pending.ConsumeStartV2(start); err != nil {
+			t.Fatal(err)
+		}
+		expiry, err := pending.SourceAuthorizationExpiryV2(ctx, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := firstStart.Add(15 * time.Second)
+		if expiry.Before(deadline) {
+			deadline = expiry
+		}
+		if !deadline.After(firstStart) || q.Local != nil {
+			t.Fatal("ASSERT_CONNECTED_ORIGINAL_EXPIRY")
+		}
+		q.Capture.Start.Deadline = deadline
+		sourceCtx, sourceCancel := context.WithDeadline(ctx, deadline)
+		defer sourceCancel()
+		ctx = sourceCtx
+		if err := pending.FinishProviderLaunchV2(ctx, providerPath); err != nil {
+			t.Fatal("ASSERT_CONNECTED_PAID_FRESHNESS", err)
+		}
+		if pending.ConsumeStartV2(start) == nil {
+			t.Fatal("ASSERT_CONNECTED_NO_SECOND_START")
+		}
+		if disp, _ := inv.ControlledRPrepDebitForTest(t, control); disp != "OBSERVED" {
+			t.Fatal("ASSERT_CONNECTED_CONTROL_OBSERVED", disp)
 		}
 	}
+	out, runErr := so.Run(ctx, q)
 	publisherErr, publisherJoined := finishSuppliedPublisher(publisherParent, runErr, publisherCancel, func(parent context.Context) (error, bool) {
 		return awaitSuppliedPublisher(parent, done)
 	})

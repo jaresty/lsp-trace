@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	inv "lsp-trace/internal/inventorysuccessor"
 	product "lsp-trace/internal/privatehostproductv3"
@@ -276,8 +277,85 @@ func TestCensusInventoryPrivateBridgeActualControllerRefusalPublication(t *testi
 	if e != nil || again.Selector != after.Selector {
 		t.Fatal("ASSERT_CONNECTED_REPLAY_NO_CURSOR_EFFECT", e)
 	}
+	cfg.Action, cfg.RunID = "finalize", ticket.RunID
+	cfg.ControllerArgs = []string{"finalize", path, ticket.RunID}
+	t.Run("foreign-controller-ticket-before-charge", func(t *testing.T) {
+		foreign := cfg
+		foreign.ControllerArgs = []string{"finalize", path, censusInventoryDigest([]byte("foreign ticket"))}
+		var output, diagnostic bytes.Buffer
+		if code := runCensusInventoryBridgeLifecycle(foreign, &output, &diagnostic); code == 0 || output.Len() != 0 {
+			t.Fatal("foreign controller ticket accepted")
+		}
+		claims, err := filepath.Glob(filepath.Join(q.Configuration.Store, "host-finalize-attempt-*.json"))
+		if err != nil || len(claims) != 0 {
+			t.Fatalf("foreign ticket charged before validation: %v %v", claims, err)
+		}
+	})
+	session := inventoryTestSession{path: path, q: legacy, runID: ticket.RunID}
+	returns := inventoryTestReturns(session, terminal)
+	var accepted []byte
+	for attempt, tc := range []struct {
+		name  string
+		input []byte
+		short bool
+		want  int
+	}{
+		{"refused", []byte(`{}`), false, 1}, {"accepted", returns, false, 0}, {"short", returns, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.CreateTemp(t.TempDir(), "stdin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err = f.Write(tc.input); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			prior := os.Stdin
+			os.Stdin = f
+			defer func() { os.Stdin = prior }()
+			var buf, diag bytes.Buffer
+			var dst io.Writer = &buf
+			if tc.short {
+				dst = bridgeShortDelivery{&buf}
+			}
+			code := runCensusInventoryBridgeLifecycle(cfg, dst, &diag)
+			t.Logf("exit=%d delivered=%d diagnostic=%q", code, buf.Len(), diag.String())
+			if code != tc.want {
+				t.Fatalf("exit %d, want %d", code, tc.want)
+			}
+			claims, err := filepath.Glob(filepath.Join(q.Configuration.Store, "host-finalize-attempt-*.json"))
+			if err != nil || len(claims) != attempt+1 {
+				t.Fatalf("wrong finalize charge: %v %v", claims, err)
+			}
+			switch tc.name {
+			case "refused":
+				if buf.Len() != 0 || diag.String() != "private application inventory HOST V3: INVALID_HOST_OBSERVATIONS_CHARGED\n" {
+					t.Fatal("wrong refusal or delivery")
+				}
+			case "accepted":
+				var report struct{ Status, RunID, InventoryHead string }
+				if diag.Len() != 0 || json.Unmarshal(buf.Bytes(), &report) != nil || report.Status != "SCRIPTED_CONTRACT_RETURNS_NOT_AGENTS" || report.RunID != ticket.RunID || report.InventoryHead != terminal.InventoryHead {
+					t.Fatal("wrong finalize report", buf.String())
+				}
+				accepted = bytes.Clone(buf.Bytes())
+			case "short":
+				if diag.Len() != 0 || len(accepted) == 0 || !bytes.Equal(buf.Bytes(), accepted[:len(accepted)-1]) {
+					t.Fatal("short delivery differs from the accepted prefix")
+				}
+			}
+		})
+	}
 	t.Log("ASSERT_CONNECTED_ACTUAL_CONTROLLER_REFUSAL_PUBLICATION PASS (no native qualification)")
 }
+
+type bridgeShortDelivery struct{ *bytes.Buffer }
+
+func (w bridgeShortDelivery) Write(p []byte) (int, error) { return w.Buffer.Write(p[:len(p)-1]) }
+
 func TestCensusInventoryPrivateBridgeModesAndDefaultOff(t *testing.T) {
 	for mode := 0; mode < 7; mode++ {
 		owner := product.InventoryNativeOwnerV3{}

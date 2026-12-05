@@ -410,7 +410,7 @@ func runCensusInventoryBridgeLifecycle(c censusInventoryBridgeConfig, out, errou
 			return fail()
 		}
 		// Invoke the existing F1/F2 wrapper, not an alternate finalization ledger.
-		return runPrivateHostApplication(c.ControllerArgs, os.Stdin, out, errout)
+		return applicationFinalizeDispatch(c.ControllerArgs, os.Stdin, applicationFullWriter{out}, errout)
 	}
 	args := []string{c.Action, "connected", c.RunID}
 	if c.Action == "register" || c.Action == "wait" || c.Action == "respond" {

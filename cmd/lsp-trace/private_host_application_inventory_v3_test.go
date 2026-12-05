@@ -91,7 +91,16 @@ func inventoryTestWrite(t *testing.T, path string, v any) {
 }
 func inventoryTestEntry(args []string, input []byte) (int, []byte, string) {
 	var out, err bytes.Buffer
-	n := runPrivateHostApplication(args, bytes.NewReader(input), &out, &err)
+	var n int
+	if args[0] == "finalize" {
+		n = applicationFinalizeDispatch(args, bytes.NewReader(input), applicationFullWriter{&out}, &err)
+	} else {
+		raw, e := readHostProductRequestRawV3(args[1])
+		if e != nil {
+			return 1, nil, e.Error()
+		}
+		n = runApplicationInventoryControllerV3(args, raw, bytes.NewReader(input), &out, &err, nil, nil)
+	}
 	return n, out.Bytes(), err.String()
 }
 

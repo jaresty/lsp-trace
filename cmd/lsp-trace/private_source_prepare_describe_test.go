@@ -229,7 +229,7 @@ func TestPrivateSourcePrepareDescribeConfig(t *testing.T) {
 }
 func TestPrivateSourcePrepareDescribeDispatchRefused(t *testing.T) {
 	var out, diag bytes.Buffer
-	if runPrivateHostApplication([]string{"source-prepare-describe"}, nil, &out, &diag) == 0 || out.Len() != 0 || !strings.Contains(diag.String(), "CONFIG_REFUSED") {
+	if runPrivateSourcePrepareDescribeTraced([]string{"source-prepare-describe"}, applicationFullWriter{&out}, &diag) == 0 || out.Len() != 0 || !strings.Contains(diag.String(), "CONFIG_REFUSED") {
 		t.Fatal("ASSERT_PREPARE_DISPATCH", diag.String())
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/format"
 	"go/parser"
 	"go/token"
 	"io"
@@ -82,7 +81,7 @@ func readyCLIInvoke(t *testing.T, args []string, request, decision []byte, out i
 		defer syscall.Close(fd)
 	}
 	var stderr bytes.Buffer
-	code := runPrivateHostApplication(invocation, bytes.NewReader(request), out, &stderr)
+	code := runPrivateReadyProvisioning(invocation, bytes.NewReader(request), out, &stderr)
 	return code, stderr.String()
 }
 func TestReadyProvisioningRecordBoundPredecode(t *testing.T) {
@@ -361,45 +360,7 @@ func TestReadyProvisioningStaticBindings(t *testing.T) {
 	if closePos == 0 || writePos <= closePos {
 		t.Fatal("ASSERT_READY_OWNED_CLOSE_BINDING")
 	}
-	render := func(n ast.Node) string {
-		var b bytes.Buffer
-		if err := format.Node(&b, token.NewFileSet(), n); err != nil {
-			t.Fatal(err)
-		}
-		return b.String()
-	}
-	returns := func(body *ast.BlockStmt, target string, args []string) bool {
-		if body == nil || len(body.List) != 1 {
-			return false
-		}
-		r, ok := body.List[0].(*ast.ReturnStmt)
-		if !ok || len(r.Results) != 1 {
-			return false
-		}
-		c, ok := r.Results[0].(*ast.CallExpr)
-		if !ok || render(c.Fun) != target || len(c.Args) != len(args) || c.Ellipsis.IsValid() {
-			return false
-		}
-		for i, arg := range c.Args {
-			if render(arg) != args[i] {
-				return false
-			}
-		}
-		return true
-	}
-	wrapper := parse("private_host_application.go", "runPrivateHostApplication")
-	if !returns(wrapper.Body, "runPrivateHostApplicationWithInventoryInputsV3", []string{"args", "stdin", "stdout", "stderr", "nil"}) {
-		t.Fatal("ASSERT_READY_WRAPPER_FORWARDING")
-	}
-	dispatch := parse("private_host_application.go", "runPrivateHostApplicationWithInventoryInputsV3")
-	if dispatch.Body == nil || len(dispatch.Body.List) == 0 {
-		t.Fatal("ASSERT_READY_EARLY_DISPATCH_BINDING")
-	}
-	early, ok := dispatch.Body.List[0].(*ast.IfStmt)
-	if !ok || early.Init != nil || early.Else != nil || render(early.Cond) != `len(args) > 0 && args[0] == "initialize-ready"` || !returns(early.Body, "runPrivateReadyProvisioning", []string{"args", "stdin", "stdout", "stderr"}) {
-		t.Fatal("ASSERT_READY_EARLY_DISPATCH_BINDING")
-	}
-	t.Log("ASSERT_READY_OWNED_CLOSE_BINDING PASS; ASSERT_READY_EARLY_DISPATCH_BINDING PASS; AST source witnesses only")
+
 }
 
 func TestReadyProvisioningFinalOriginalExpiry(t *testing.T) {
@@ -440,7 +401,7 @@ func TestReadyProvisioningFinalOriginalExpiry(t *testing.T) {
 func TestReadyProvisioningInvalidDecisionDescriptor(t *testing.T) {
 	q, _, _, _ := readyCLIFixture(t)
 	var out, stderr bytes.Buffer
-	if code := runPrivateHostApplication([]string{"initialize-ready", "--decision-fd", "2147483647"}, bytes.NewReader(readyCLIEncode(t, q)), &out, &stderr); code == 0 || out.Len() != 0 {
+	if code := runPrivateReadyProvisioning([]string{"initialize-ready", "--decision-fd", "2147483647"}, bytes.NewReader(readyCLIEncode(t, q)), &out, &stderr); code == 0 || out.Len() != 0 {
 		t.Fatal("ASSERT_READY_MISSING_DESCRIPTOR")
 	}
 	files, e := os.ReadDir(q.AccountingRoot)

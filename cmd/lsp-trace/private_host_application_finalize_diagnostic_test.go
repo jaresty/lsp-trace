@@ -34,24 +34,16 @@ func TestHostApplicationCompatibilityFinalizeDiagnostics(t *testing.T) {
 		t.Run(tc.reason, func(t *testing.T) {
 			r, path, _ := hostApplicationCLIFixture(t)
 			var out, errout bytes.Buffer
-			if runPrivateHostApplication([]string{"setup", path}, strings.NewReader(""), &out, &errout) != 0 {
-				t.Fatal(errout.String())
-			}
-			var setup struct{ RunID string }
-			if json.Unmarshal(out.Bytes(), &setup) != nil {
-				t.Fatal("setup")
-			}
+			runID := finalizeFixtureSetup(t, r)
 			for i, role := range []string{"interpreter", "reviewer"} {
 				id := role
 				if tc.reason == "DUPLICATE_READY_ID" {
 					id = "interpreter"
 				}
-				if runPrivateHostApplication([]string{"register", path, setup.RunID, role, id, r.Configuration.RolePromptSHA256[i]}, strings.NewReader(""), &out, &errout) != 0 {
-					t.Fatal(errout.String())
-				}
+				finalizeFixtureRole(t, r, runID, role, id, r.Configuration.RolePromptSHA256[i])
 			}
 			terminal, _ := json.Marshal(applicationTerminal{Schema: "private-host-application-terminal.v1", Status: "CONTROLLED_DIAGNOSTIC_FIXTURE"})
-			if e := applicationWriteOnce(applicationTerminalPath(r.Configuration.Store, setup.RunID), terminal); e != nil {
+			if e := applicationWriteOnce(applicationTerminalPath(r.Configuration.Store, runID), terminal); e != nil {
 				t.Fatal(e)
 			}
 			returns := [2]product.CohortRoleReturn{}
@@ -64,14 +56,14 @@ func TestHostApplicationCompatibilityFinalizeDiagnostics(t *testing.T) {
 			tc.mutate(&returns[0])
 			expectedReason := strings.TrimSuffix(tc.reason, "_PUBLICATION_FAILED")
 			if tc.reason == "ROLE_ORDER_PUBLICATION_FAILED" {
-				if e := os.Mkdir(filepath.Join(r.Configuration.Store, fmt.Sprintf("host-refusal-%s-0-ROLE_ORDER.json", setup.RunID[7:])), 0700); e != nil {
+				if e := os.Mkdir(filepath.Join(r.Configuration.Store, fmt.Sprintf("host-refusal-%s-0-ROLE_ORDER.json", runID[7:])), 0700); e != nil {
 					t.Fatal(e)
 				}
 			}
 			raw, _ := json.Marshal(returns)
 			out.Reset()
 			errout.Reset()
-			code := runPrivateHostApplication([]string{"finalize", path, setup.RunID}, bytes.NewReader(raw), &out, &errout)
+			code := applicationFinalizeDispatch([]string{"finalize", path, runID}, bytes.NewReader(raw), applicationFullWriter{&out}, &errout)
 			var diagnostic struct{ Schema, Class, Reason, Path, DiagnosticStatus string }
 			if tc.reason == "ROLE_ORDER_PUBLICATION_FAILED" {
 				if code == 0 || json.Unmarshal(out.Bytes(), &diagnostic) != nil || diagnostic.Class != "HOST_RETURN_REFUSED" || diagnostic.DiagnosticStatus != "PUBLICATION_FAILED" || diagnostic.Path != "" {
@@ -112,7 +104,7 @@ func TestHostApplicationCompatibilityFinalizeDiagnostics(t *testing.T) {
 				expected[n] = pilot.Digest([]byte(expected[n]))
 				actual[n] = pilot.Digest([]byte(actual[n]))
 			}
-			if json.Unmarshal(b, &record) != nil || record.Schema != "private-application-finalize-diagnostic.v1" || record.Class != "HOST_RETURN_REFUSED" || record.Reason != expectedReason || record.RunID != setup.RunID || record.RoleIndex != index || record.Expected != expected || record.Actual != actual || record.ActualSequence != ret.Sequence || record.MaximumSequence != 16 || record.ReturnDigestValid != validApplicationDigest(ret.ReturnSHA256) || record.RoleMatches != (ret.Role == role) || record.ReadyIdentityMatches != (ret.LaunchID == readyID) || record.DuplicateReadyID != (tc.reason == "DUPLICATE_READY_ID") || record.TerminalMatches != (ret.TerminalSHA256 == pilot.Digest(terminal)) || record.StatusMatches != (ret.Status == "RETURNED") || record.SequenceWithinBound != (ret.Sequence <= 16) || record.KindValid != (ret.Kind == "HOST_OBSERVED" || ret.Kind == "SCRIPTED_CONTRACT") || record.Qualification != "OBSERVABLE_HASH_IDENTITY_NOT_AUTHENTICATION_CAUSE_UNKNOWN" {
+			if json.Unmarshal(b, &record) != nil || record.Schema != "private-application-finalize-diagnostic.v1" || record.Class != "HOST_RETURN_REFUSED" || record.Reason != expectedReason || record.RunID != runID || record.RoleIndex != index || record.Expected != expected || record.Actual != actual || record.ActualSequence != ret.Sequence || record.MaximumSequence != 16 || record.ReturnDigestValid != validApplicationDigest(ret.ReturnSHA256) || record.RoleMatches != (ret.Role == role) || record.ReadyIdentityMatches != (ret.LaunchID == readyID) || record.DuplicateReadyID != (tc.reason == "DUPLICATE_READY_ID") || record.TerminalMatches != (ret.TerminalSHA256 == pilot.Digest(terminal)) || record.StatusMatches != (ret.Status == "RETURNED") || record.SequenceWithinBound != (ret.Sequence <= 16) || record.KindValid != (ret.Kind == "HOST_OBSERVED" || ret.Kind == "SCRIPTED_CONTRACT") || record.Qualification != "OBSERVABLE_HASH_IDENTITY_NOT_AUTHENTICATION_CAUSE_UNKNOWN" {
 				t.Fatalf("ASSERT_FULL_DIAGNOSTIC_OPERANDS_%s invalid typed record", tc.reason)
 			}
 			st, e := os.Stat(filepath.Join(r.Configuration.Store, diagnostic.Path))

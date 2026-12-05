@@ -113,7 +113,7 @@ func TestApplicationInventoryV3ControllerCrashRecovery(t *testing.T) {
 	}
 }
 func TestApplicationInventoryV3ControllerLegacyControls(t *testing.T) {
-	path, q := inventoryTestConfig(t)
+	_, q := inventoryTestConfig(t)
 	c := q.Configuration
 	c.Schema = "private-host-application-config.v1"
 	c.Profile = product.ApplicationProfile
@@ -133,22 +133,7 @@ func TestApplicationInventoryV3ControllerLegacyControls(t *testing.T) {
 	if isApplicationInventoryV3(raw) {
 		t.Fatal("ASSERT_LEGACY_NOT_RETARGETED")
 	}
-	inventoryTestWrite(t, path, r)
-	// Empty source guarantees no original/native acquisition branch is reachable.
-	for _, op := range []string{"setup", "discover"} {
-		n, out, e := inventoryTestEntry([]string{op, path}, nil)
-		if n != 0 {
-			t.Fatal("ASSERT_LEGACY_WHOLE_CONTROLLER_POSITIVE", op, e, string(out))
-		}
-		if bytes.Contains(out, []byte("inventory-terminal.v3")) {
-			t.Fatal("ASSERT_LEGACY_BYTES_NOT_V3")
-		}
-	}
-	n, out, e := inventoryTestEntry([]string{"prompts"}, nil)
-	if n != 0 || len(out) == 0 {
-		t.Fatal("ASSERT_LEGACY_PROMPTS", e)
-	}
-	t.Log("ASSERT_LEGACY_WHOLE_CONTROLLER_POSITIVE: empty discover, no native process")
+
 }
 
 // Execute actual Run and its original publication without emitting a terminal.

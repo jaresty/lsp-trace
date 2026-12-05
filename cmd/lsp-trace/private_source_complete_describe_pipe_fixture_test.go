@@ -304,7 +304,7 @@ func TestPrivateSourceCompleteDescribeRoute(t *testing.T) {
 		t.Fatal(e)
 	}
 	var out, diag bytes.Buffer
-	if runPrivateHostApplication([]string{"source-complete-describe", path}, nil, &out, &diag) != 0 {
+	if runPrivateSourceCompleteDescribe([]string{"source-complete-describe", path}, applicationFullWriter{&out}, &diag) != 0 {
 		t.Fatal("ASSERT_COMPLETE_CLI_ROUTE", diag.String())
 	}
 	var r inv.CompletedDescribeV1
@@ -329,7 +329,7 @@ func TestPrivateSourceCompleteDescribeRoute(t *testing.T) {
 	// Same already-spent admission and fresh admission both refuse, zero output.
 	out.Reset()
 	diag.Reset()
-	if runPrivateHostApplication([]string{"source-complete-describe", path}, nil, &out, &diag) == 0 || out.Len() != 0 {
+	if runPrivateSourceCompleteDescribe([]string{"source-complete-describe", path}, applicationFullWriter{&out}, &diag) == 0 || out.Len() != 0 {
 		t.Fatal("same admission replay")
 	}
 	t.Log("ASSERT_COMPLETE_CLI_ROUTE: PASS; ASSERT_COMPLETE_CLI_EXACT_OBJECT: PASS")

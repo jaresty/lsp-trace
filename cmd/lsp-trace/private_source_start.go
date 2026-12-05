@@ -11,9 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -168,31 +166,14 @@ func bindPrivateSourceStart(c privateSourceHostConfig, start, expiry time.Time) 
 	}
 	return decodePrivateSourceHostConfig(b)
 }
-func runPrivateSourceStart(args []string, stdout, stderr io.Writer) int {
+
+// startConnectedSource owns the admitted roots and original deadline; it has no CLI or child transport.
+func startConnectedSource(ctx context.Context, raw []byte, stdout, stderr io.Writer) int {
 	fail := func(class string) int { fmt.Fprintln(stderr, "private connected source:", class); return 1 }
-	var startup *applicationStartupNotifier
-	if len(args) == 4 && args[0] == "start-source" && args[2] == "--startup-notify-fd" {
-		var e error
-		startup, e = openApplicationStartupNotifier(args[3])
-		if e != nil {
-			return fail("STARTUP_NOTIFY_REFUSED")
-		}
-		defer startup.close()
-		args = args[:2]
-	}
-	if len(args) != 2 || args[0] != "start-source" {
-		return fail("INVALID_INVOCATION")
-	}
-	raw, e := readHostProductRequestRawV3(args[1])
-	if e != nil {
-		return fail("CONFIG_REFUSED")
-	}
 	c, e := decodePrivateStartConfig(raw)
 	if e != nil {
 		return fail("CONFIG_REFUSED")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	root, e := publication.OpenRoot(c.ControlRoot)
 	if e != nil {
 		return fail("CONTROL_ROOT_REFUSED")
@@ -233,9 +214,6 @@ func runPrivateSourceStart(args []string, stdout, stderr io.Writer) int {
 	readyRaw = append(readyRaw, '\n')
 	if e = pending.PublishStartReadyV2(readyRaw); e != nil {
 		return fail("READY_PUBLICATION_RETAINED")
-	}
-	if e = notifyPrivateSourceReady(ctx, startup, readyRaw); e != nil {
-		return fail("READY_TRANSPORT_RETAINED")
 	}
 	var startRaw []byte
 	// The bounded paid wait is NOT a SOURCE window. Parent must separately bind
