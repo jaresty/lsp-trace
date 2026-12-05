@@ -1526,7 +1526,8 @@ func testSuppliedOp(t *testing.T, scenario string) {
 	}
 	if phaseMode != "" && runErr != nil {
 		if !errors.Is(runErr, so.ErrNativeAggregate) && !strings.Contains(runErr.Error(), "host-phase=") {
-			t.Fatal("ASSERT_HOST_PHASE_FIXTURE_BOUNDED_FAILURE", phaseMode, runErr)
+			diagnostic := out.FailureDiagnosticV1()
+			t.Fatal("ASSERT_HOST_PHASE_FIXTURE_BOUNDED_FAILURE", phaseMode, runErr, "stage:", diagnostic.Stage, "class:", diagnostic.Class)
 		}
 		if out.NativeID != "" || out.Published != [2]bool{} || out.Readback != [2]bool{} || m.Census().Workers != 0 {
 			t.Fatal("ASSERT_HOST_PHASE_FIXTURE_NO_OUTPUT", phaseMode, out, m.Census())
