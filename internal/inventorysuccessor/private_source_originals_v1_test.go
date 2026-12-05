@@ -1639,7 +1639,9 @@ func sourceStageFixture(t *testing.T, mode string, uncertain bool) (inv.PrivateM
 		return input, cc.PrivateAllModeHandoff{}, cc.ContinuationContract{}, sc.PrivateAllModeSourcesRequest{}
 	}
 	if e != nil {
-		t.Fatal("ASSERT_SOURCE_ACTUAL_PRODUCER", e)
+		codes := inv.ProjectPrivatePrepareFailureV1(e)
+		t.Fatal("ASSERT_SOURCE_ACTUAL_PRODUCER", e, codes.Stage, codes.Reason,
+			codes.Cleanup[0], codes.Cleanup[1], codes.Cleanup[2], codes.Cleanup[3], codes.Cleanup[4], codes.Cleanup[5])
 	}
 	if m.Census().Workers != 0 {
 		t.Fatal("ASSERT_SOURCE_PRODUCER_JOINED")
