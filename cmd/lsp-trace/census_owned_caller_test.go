@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -155,7 +156,39 @@ func (c *publicCLI) input(task publicTaskReply) []byte {
 // New public invocations no longer enter the fixed-17 seal protocol. Its
 // publication and refusal controls live at the applicationinventory owner.
 func TestOrdinaryReviewedInventoryV3(t *testing.T) {
-	run := filepath.Join(t.TempDir(), "run")
+	// Only this controlled fixture needs bounded path amplification. Never
+	// redirect TMPDIR, shorten caller paths, or reuse an existing workspace.
+	const parent = "/private/tmp"
+	canonical, err := filepath.EvalSymlinks(parent)
+	if err != nil || canonical != parent {
+		t.Fatalf("reviewed fixture parent not canonical: %v", err)
+	}
+	info, err := os.Lstat(parent)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSticky == 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+		t.Fatal("reviewed fixture requires root-owned sticky Darwin temp directory")
+	}
+	root, err := os.MkdirTemp(parent, "rv3-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	info, err = os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		t.Fatal("invalid private reviewed fixture directory")
+	}
+	run := filepath.Join(root, "run")
+	// Opt-in diagnostic, never a second launch in the ordinary workflow.
+	// Preserve the original t.TempDir layout to exercise actual path costs.
+	// A generic refusal is deliberately a failure, not a passing budget test.
+	probe := os.Getenv("LSP_TRACE_REVIEWED_V3_LONG_ROOT_PROBE") == "1"
+	if probe {
+		run = filepath.Join(t.TempDir(), "run")
+		t.Logf("long-root probe: RUN path bytes=%d; budget cause requires independent evidence", len(run))
+	}
 	// Obtain setup-go's offline module cache before the runner isolates HOME.
 	cache, err := exec.Command("go", "env", "-json", "GOMODCACHE", "GOCACHE").Output()
 	if err != nil {
@@ -168,6 +201,9 @@ func TestOrdinaryReviewedInventoryV3(t *testing.T) {
 	cmd := exec.Command("/bin/sh", "../../qualification/ordinary-public-reader/single-profile.sh", "--reviewed-v3")
 	cmd.Env = append(os.Environ(), "RUN="+run, "GOMODCACHE="+paths.GOMODCACHE, "GOCACHE="+paths.GOCACHE)
 	output, err := cmd.CombinedOutput()
+	if probe && err == nil {
+		t.Fatal("long-root probe: expected refusal did not occur")
+	}
 	if err != nil || !reviewedFixturePassed(output) {
 		t.Fatalf("reviewed inventory fixture: %v\n%s", err, output)
 	}
