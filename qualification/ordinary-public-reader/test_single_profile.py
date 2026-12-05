@@ -173,6 +173,17 @@ def second_mixed_boundary(prior, post, attempted):
     return unknown
 
 
+def second_mixed_fields(prior, post, attempted):
+    boundary = second_mixed_boundary(prior, post, attempted)
+    debit = 'unavailable'
+    if boundary == 'claim-committed':
+        # The CLI omits zero CallerBytes. Absence is not an observed zero.
+        value = post['RetainedInput'].get('CallerBytes')
+        if type(value) is int and 0 <= value < 1 << 64:
+            debit = 'charged' if value else 'zero'
+    return f' second_boundary={boundary} caller_debit={debit}'
+
+
 def verify_mixed_wire(expected, transcripts):
     # Expected roles originate in the trusted test configuration, not CLI outputs.
     actual = {role: [row for row in rows if 'document' in row]
@@ -292,7 +303,7 @@ class SingleProfile(unittest.TestCase):
                 self.assertEqual(log.getvalue(), f'mixed-acquire ordinal={ordinal} role={role} {prior} '
                                  f'prior_admissions={ordinal} post_retained={ordinal} post_slot=present '
                                  f'post_done=false post_admissions={ordinal} packet_delta=1 '
-                                 f'child_disposition=unavailable' + (' second_boundary=unknown' if ordinal else '') + f' {expected}\n')
+                                 f'child_disposition=unavailable' + (' second_boundary=unknown caller_debit=unavailable' if ordinal else '') + f' {expected}\n')
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
@@ -382,7 +393,7 @@ class SingleProfile(unittest.TestCase):
                 try:
                     post = mixed_post_status(state, root/'reader', ws,
                                              {'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
-                    boundary = (f' second_boundary={second_mixed_boundary(state, post, acquire)}'
+                    boundary = (second_mixed_fields(state, post, acquire)
                                 if ordinal == 1 and role == 'typescript' else '')
                     print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post) + boundary,
                           *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)

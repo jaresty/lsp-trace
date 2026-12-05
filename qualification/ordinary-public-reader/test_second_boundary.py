@@ -35,13 +35,19 @@ class SecondBoundary(unittest.TestCase):
             self.assertEqual((info.st_uid, info.st_mode & 0o777), (os.getuid(), 0o700))
         self.assertEqual(subprocess.check_output(['go', 'env', 'GOVERSION', 'GOTELEMETRY'], cwd=root).splitlines(),
                          [b'go1.27.4', b'off'])
-        cases = [(source, prep_claim, stop+prep_claim, 'retained-committed', 1),
+        before = '\t\tg.CallerBytes = policy.CallerBytes + policy.ReaderBytes\n'
+        after = '\t\tdeadline := time.Unix(0, g.Deadline)\n'
+        refuse = '\t\tif mixed && g.Batch == 1 { return ErrDurableInventory }\n'
+        cases = [(source, before, refuse+before, 'claim-committed', 1),
+                 (source, after, refuse+after, 'claim-committed', 1),
+                 (source, prep_claim, stop+prep_claim, 'retained-committed', 1),
                  (source, anchor, stop+anchor, 'claim-committed', 1),
                  (source, anchor, anchor+stop, 'admission-committed', 2),
                  (seal, '\tlast := h.Input\n', seal_stop+'\tlast := h.Input\n', 'seal-claimed', 2),
                  (seal, final_seal, final_seal+seal_stop, 'seal-committed', 2)]
         for path, old, new, boundary, count in cases:
-            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as scratch:
+            expected_debit = 'charged' if old in (after, anchor) and boundary == 'claim-committed' else 'unavailable'
+            with self.subTest(boundary=boundary, debit=expected_debit), tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as scratch:
                 work = Path(scratch)
                 (work/'tmp').mkdir(mode=0o700)
                 replacement = work/'replacement.go'
@@ -56,6 +62,12 @@ class SecondBoundary(unittest.TestCase):
                     for unrelated in ({}, dict(post, RunID='foreign'), dict(post, Store='foreign')):
                         self.assertEqual(real_boundary(prior, unrelated, attempted), 'unknown')
                     self.assertEqual(real_boundary(prior, post, attempted[:-1]), 'unknown')
+                    if old == before:
+                        self.assertNotIn('CallerBytes', post['RetainedInput'])
+                    elif old == after:
+                        value = post['RetainedInput']['CallerBytes']
+                        self.assertIs(type(value), int)
+                        self.assertGreater(value, 0)
                     return real_boundary(prior, post, attempted)
                 real_boundary = fixture.second_mixed_boundary
                 with patch.dict(os.environ, RUN=scratch), contextlib.redirect_stderr(log), \
@@ -68,7 +80,8 @@ class SecondBoundary(unittest.TestCase):
                 self.assertTrue(lines[0].startswith('mixed-acquire ordinal=1 role=typescript '))
                 self.assertIn(f'post_admissions={count}', lines[0].split())
                 self.assertIn('second_boundary='+boundary, lines[0].split())
-                if boundary == 'claim-committed':
+                self.assertIn('caller_debit='+expected_debit, lines[0].split())
+                if boundary == 'claim-committed' and old == anchor:
                     # Fresh run, no command replay. A closed diagnostic sink cannot
                     # displace the exact refusal already raised by this child.
                     again = work/'separate'; again.mkdir(mode=0o700)

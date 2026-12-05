@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from test_single_profile import second_mixed_boundary
+from test_single_profile import second_mixed_boundary, second_mixed_fields
 
 
 class BoundaryTable(unittest.TestCase):
@@ -43,6 +43,18 @@ class BoundaryTable(unittest.TestCase):
                 post['Operations']['task'] = cli+['task',run,post['TaskID'],'--store',store]
             with self.subTest(label=label):
                 self.assertEqual(second_mixed_boundary(prior, post, acquire), label)
+            for value, expected in [(missing, 'unavailable'), (0, 'zero'), (1, 'charged'),
+                                    ((1<<64)-1, 'charged'), (1<<64, 'unavailable'),
+                                    (-1, 'unavailable'), (True, 'unavailable'), (False, 'unavailable'),
+                                    (1.0, 'unavailable'), ('1', 'unavailable'), (None, 'unavailable')]:
+                q = copy.deepcopy(post)
+                q['CallerBytes'] = 1  # Unrelated top-level value is not a claim debit.
+                if value is not missing and 'RetainedInput' in q:
+                    q['RetainedInput']['CallerBytes'] = value
+                debit = expected if label == 'claim-committed' else 'unavailable'
+                with self.subTest(label=label, debit=value):
+                    self.assertEqual(second_mixed_fields(prior,q,acquire),
+                                     f' second_boundary={label} caller_debit={debit}')
             # Each row changes exactly one field of a previously accepted witness.
             for side in ('prior','post'):
                 changes = [('Schema',None), ('RunID','b'*64), ('Store','/other'),
@@ -74,7 +86,10 @@ class BoundaryTable(unittest.TestCase):
                     if value is missing: del obj[keys[-1]]
                     else: obj[keys[-1]]=value
                     with self.subTest(label=label, side=side, field=path, value=value):
-                        self.assertEqual(second_mixed_boundary(p,q,acquire),'unknown')
+                        if isinstance(q.get('RetainedInput'), dict):
+                            q['RetainedInput']['CallerBytes'] = 1
+                        self.assertEqual(second_mixed_fields(p,q,acquire),
+                                         ' second_boundary=unknown caller_debit=unavailable')
             self.assertEqual(second_mixed_boundary(prior,post,status),'unknown')
             # Keep both command copies consistent with the bad predecessor. A
             # command mismatch alone must not be what rejects a malformed head.
