@@ -53,6 +53,21 @@ func TestPrimaryHelpKeepsLegacyAcquisitionCommandsVisible(t *testing.T) {
 	}
 }
 
+func TestRootHelpBoundsFolderCensusByPlatform(t *testing.T) {
+	stdout, _, _ := captureRun(t, []string{"--help"})
+	intro, _, _ := strings.Cut(stdout, "\n\n")
+	text := strings.Join(strings.Fields(intro), " ")
+	for _, claim := range []string{
+		"Linux/amd64: enumeration and bounded Go/gopls acquisition only; no review or inventory publication.",
+		"macOS (Darwin): if the job offers review and publication, completing them produces a private provisional inventory.",
+		"Run only the next argv advertised in Operations.",
+	} {
+		if !strings.Contains(text, claim) {
+			t.Errorf("census introduction missing %q", claim)
+		}
+	}
+}
+
 func TestHelpLanePointersDescribeReplacementStatus(t *testing.T) {
 	root, _, _ := captureRun(t, []string{"--help"})
 	advanced, stderr, code := captureRun(t, []string{"advanced"})

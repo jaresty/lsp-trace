@@ -110,10 +110,12 @@ func writeStructuredIncompleteStatus(w io.Writer, published bool) {
 
 const usageText = `usage:
   ` + censusInvocationUsage + `
-    Start a job in FOLDER (default: current directory) on macOS or supported Linux/amd64.
-    Use a supported project (e.g. a root Go module with gopls) and private storage
-    outside it. Follow the returned Operations;
-    review is required before a private provisional inventory is available.
+    Start a job in FOLDER (default: current directory) with private storage outside it.
+    Supported Linux/amd64: enumeration and bounded Go/gopls acquisition only;
+    no review or inventory publication.
+    macOS (Darwin): if the job offers review and publication, completing them
+    produces a private provisional inventory.
+    Run only the next argv advertised in Operations.
 
 Trace callers or inspect live context at one position (requires a language server):
   lsp-trace trace --workspace . --server gopls --at main.go:12:8 --format tree

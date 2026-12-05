@@ -6,7 +6,7 @@
 lsp-trace census .       # omit FOLDER to use the current directory
 ```
 
-On macOS or supported Linux/amd64, this starts a private job and enumerates the selected files. Use a supported project
+This starts a private job and enumerates the selected files. Use a supported project
 (for example, an unambiguous root Go module with gopls available for acquisition).
 For configured language servers, launch settings come from trusted user profiles,
 not workspace commands. The default store is per-user; an explicit
@@ -14,10 +14,16 @@ not workspace commands. The default store is per-user; an explicit
 outside the workspace.
 
 Read the returned status and run only the next argv offered in `Operations`.
-The first response is **not a finished inventory**. When the job offers semantic
-tasks, the interpreter and a distinct reviewer must supply their judgments.
-A published result is private and provisional, not an accepted feature list or
-proof of complete source coverage. Unsupported scope is not an empty inventory.
+The first response is **not a finished inventory**. What can follow depends on the platform:
+
+- **Supported Linux/amd64:** enumeration and bounded Go/gopls acquisition only.
+  Jobs do not offer review or publish an inventory.
+- **macOS (Darwin):** only jobs that offer review and publication can produce a
+  private provisional inventory. The interpreter and a distinct reviewer must
+  supply their judgments. Publication does not establish feature acceptance or
+  complete source coverage.
+
+Unsupported scope is not an empty inventory.
 
 ## Other common tasks
 
