@@ -8,6 +8,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	is "lsp-trace/internal/inventorysuccessor"
@@ -44,13 +46,8 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module retained.test\n\ngo 1.26\n"), 0600); e != nil {
 		t.Fatal("module fixture creation failed")
 	}
-	if runtime.GOOS == "darwin" && os.Getenv("LSP_TRACE_RETAINED_GOPLS") == "" {
-		// Resolve only in this opt-in native fixture, never in the pure tests.
-		path, err := exec.LookPath("gopls")
-		if err != nil || !filepath.IsAbs(path) {
-			t.Fatal("absolute hosted gopls prerequisite")
-		}
-		t.Setenv("LSP_TRACE_RETAINED_GOPLS", path)
+	if runtime.GOOS == "darwin" && !filepath.IsAbs(os.Getenv("LSP_TRACE_RETAINED_GOPLS")) {
+		t.Fatal("absolute hosted pinned gopls prerequisite required")
 	}
 	options := hostedRetainedFixtureOptions(t, workspace)
 	assertHostedRetainedFixtureRoot(t, options.PublicationRoot, workspace)
@@ -71,7 +68,10 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		// Only the first acquire child gets an active diagnostic descriptor.
 		t.Setenv(is.RetainedQualificationBinding, "")
-		build = append(build, "-tags=lsp_trace_retained_stage")
+		t.Setenv("GOTOOLCHAIN", "local")
+		var binding string
+		goBinary, binding = hostedRetainedGoBinding(t, workspace, os.Getenv("LSP_TRACE_RETAINED_GOPLS"), goBinary)
+		build = append(build, "-tags=lsp_trace_retained_stage,lsp_trace_retained_go_fixture", "-ldflags=-X main.retainedGoBinding="+binding)
 	}
 	runHostedRetainedCLI(t, ctx, goBinary, append(build, "-o", binary, "."))
 	start := hostedRetainedStartArgv(options.Workspace, options.PublicationRoot, options.Profile, options.InventoryInterpreter, options.InventoryReviewer, options.StorageBytes, options.AcquisitionBytes, options.AcquisitionBatches, options.AcquisitionQueries, options.Sources)
@@ -205,6 +205,42 @@ func TestHostedRetainedOrdinaryOriginalsAcrossFiles(t *testing.T) {
 	if len(memberURIs) != 2 || counts["SYMBOLS"] != 2 || ref != (publication.StoredObject{}) || counts["D"] != 4 || counts["R"] != 4 || counts["INCOMING"] != 4 || counts["OUTGOING"] != 4 {
 		t.Fatal("plural full-family/fourth-query retention missing")
 	}
+}
+
+// Trust the installed hosted toolchain and the test owner's private tree for
+// the duration of this run, not an arbitrary executable found on PATH.
+func hostedRetainedGoBinding(t *testing.T, workspace, provider, build string) (string, string) {
+	t.Helper()
+	tool, err := filepath.EvalSymlinks(build)
+	if err != nil || !filepath.IsAbs(tool) {
+		t.Fatal("invalid Go build tool")
+	}
+	rootTool, err := filepath.EvalSymlinks(filepath.Join(runtime.GOROOT(), "bin", "go"))
+	if err != nil || rootTool != tool {
+		t.Fatal("Go build tool differs from installed toolchain")
+	}
+	// setup-go takes its exact version from this module. A test and build
+	// tool that agree with each other but not with that pin are insufficient.
+	mod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil || !strings.Contains(string(mod), "\ngo "+strings.TrimPrefix(runtime.Version(), "go")+"\n") {
+		t.Fatal("test toolchain differs from hosted go.mod pin")
+	}
+	info, err := buildinfo.ReadFile(tool)
+	if err != nil || info.Path != "cmd/go" || info.GoVersion != runtime.Version() {
+		t.Fatal("Go build tool version mismatch")
+	}
+	dir, err := os.MkdirTemp(t.TempDir(), "go-only-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil || strings.ContainsRune(dir, os.PathListSeparator) {
+		t.Fatal("invalid Go-only directory")
+	}
+	if err := os.Symlink(tool, filepath.Join(dir, "go")); err != nil {
+		t.Fatal(err)
+	}
+	return tool, base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{workspace, provider, dir, tool}, "\x00")))
 }
 
 // Return only a caller-supplied constant, never an unknown envelope value.

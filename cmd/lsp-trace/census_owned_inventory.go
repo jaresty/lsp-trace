@@ -700,8 +700,11 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	starter := productionCensusRunnerDependencies().newStarter
 	if runtime.GOOS == "linux" {
 		starter = censusOrdinaryLinuxStarterV1
-	} else if batch.Provider == nil {
-		env = os.Environ()
+	} else {
+		env, e = configuredCensusEnvironment(batch, env)
+		if e != nil {
+			return sessionruntime.PrivateDiscoveryConstruction{}, e
+		}
 	}
 	return sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, CaptureCallDirections: directions, Members: batch.Members, Limits: is.NewInventoryNativeProfileV1().Limits, Deadline: deadline, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: language, Process: managedprocess.Spec{Path: command, Args: profile.Args, Dir: batch.Workspace, Env: env}, Deadline: deadline}, NewStarter: starter}, nil
 }
