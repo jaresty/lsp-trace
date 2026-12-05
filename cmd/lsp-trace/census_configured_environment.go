@@ -1,4 +1,4 @@
-//go:build !darwin || !lsp_trace_retained_go_fixture
+//go:build linux || (darwin && !lsp_trace_retained_go_fixture)
 
 package main
 
