@@ -5,6 +5,7 @@ import shutil
 import os
 import pathlib
 import resource
+import re
 import signal
 import stat
 import subprocess
@@ -99,37 +100,73 @@ def second_mixed_boundary(prior, post, attempted):
     # Only called for the failed second command in a fresh, single-writer fixture.
     # A reopened head can witness commits, never an in-memory eligibility decision.
     unknown = 'unknown'
+
+    def hex_id(value):
+        return type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+    def digest(value):
+        return type(value) is str and value.startswith('sha256:') and hex_id(value[7:])
+
+    def reference(obj, empty=False):
+        if type(obj) is not dict or obj.keys() != {'ID', 'Bytes'} or type(obj['Bytes']) is not int:
+            return False
+        if empty:
+            return obj['ID'] == '' and obj['Bytes'] == 0
+        return hex_id(obj['ID']) and 0 < obj['Bytes'] <= 8 << 20
+
     try:
         run, store, head = (prior[k] for k in ('RunID', 'Store', 'Head'))
-        if not all(isinstance(v, str) and v for v in (run, store, head)):
+        if not hex_id(run) or type(store) is not str or not store or not digest(head) or not digest(post['Head']):
             return unknown
-        if (attempted != ['lsp-trace', 'census', 'durable', 'acquire', run, head, '--store', store]
-                or attempted != prior['Operations']['acquire'] or post['RunID'] != run
-                or post['Store'] != store or post['Schema'] != 'lsp-trace.census-owner.v1'
-                or not post['Head'] or post['Head'] == head):
+        cli = ['lsp-trace', 'census', 'durable']
+        status_cmd = cli + ['status', run, '--store', store]
+        if (prior['Schema'] != 'lsp-trace.census-owner.v1' or post['Schema'] != prior['Schema']
+                or post['Head'] == head or post['RunID'] != run or post['Store'] != store
+                or attempted != cli + ['acquire', run, head, '--store', store]
+                or prior['Operations'] != {'acquire': attempted, 'status': status_cmd}
+                or (prior['Phase'], prior['Status'], prior['Capability'], prior['TaskID']) !=
+                   ('RetainedAcquisition', 'PARTIAL', 'RETAINED_PREFIX_CHECK_REQUIRED', '')
+                or 'RetainedInput' in prior):
             return unknown
         a, b = prior['Acquisition'], post['Acquisition']
         if (type(prior['Admissions']) is not int or prior['Admissions'] != 1
                 or type(a['Retained']) is not int or a['Retained'] != 1 or a['Done'] is not False
                 or type(b['Retained']) is not int or b['Retained'] != 2 or b['Done'] is not True
-                or 'Slot' in a or 'Slot' in b or not a['Denominator'] or a['Denominator'] != b['Denominator']
-                or a['Prefix'] == b['Prefix'] or type(post['Admissions']) is not int):
+                or any('Slot' in x or 'Inspection' in x or x['Unknown'] is not False
+                       or type(x['Batches']) is not int or x['Batches'] != x['Retained']
+                       or not reference(x['Prefix']) for x in (a, b))
+                or not digest(a['Denominator']) or a['Denominator'] != b['Denominator']
+                or a['Prefix']['ID'] == b['Prefix']['ID'] or type(post['Admissions']) is not int):
             return unknown
         phase, status, n = post['Phase'], post['Status'], post['Admissions']
+        cap, task = post['Capability'], post['TaskID']
+        ops = {'status': status_cmd}
+        if (phase, status) == ('Describe', 'PENDING'):
+            if not hex_id(task):
+                return unknown
+            ops['task'] = cli + ['task', run, task, '--store', store]
+        elif task != '':
+            return unknown
+        if post['Operations'] != ops:
+            return unknown
+        unavailable = 'RETAINED_ACQUISITION_CONTINUATION_UNAVAILABLE'
+        spent = 'SPENT_OR_IN_PROGRESS_NO_REPLAY'
         if 'RetainedInput' not in post:
-            return 'retained-committed' if (n, phase, status) == (1, 'RetainedAcquisition', 'PARTIAL') else unknown
+            return ('retained-committed' if (n, phase, status, cap) ==
+                    (1, 'RetainedAcquisition', 'PARTIAL', unavailable) else unknown)
         claim = post['RetainedInput']
         if (claim['RunID'] != run or claim['Mixed'] is not True or type(claim['Batch']) is not int
-                or claim['Batch'] != 1 or claim['Prefix'] != b['Prefix'] or claim['Denominator'] != b['Denominator']):
+                or claim['Batch'] != 1 or not reference(claim['Prefix']) or claim['Prefix'] != b['Prefix']
+                or claim['Denominator'] != b['Denominator'] or not reference(claim['Output'], empty=n == 1)):
             return unknown
-        if n == 1 and (phase, status) == ('RetainedPreparation', 'PARTIAL_UNCERTAIN'):
+        if n == 1 and (phase, status, cap) == ('RetainedPreparation', 'PARTIAL_UNCERTAIN', spent):
             return 'claim-committed'
         if n == 2:
-            if phase == 'RetainedPreparation' and status == 'INPUT_ADMITTED':
+            if (phase, status, cap) == ('RetainedPreparation', 'INPUT_ADMITTED', unavailable):
                 return 'admission-committed'
-            if phase == 'Sealing' and status == 'PARTIAL_UNCERTAIN':
+            if (phase, status, cap) == ('Sealing', 'PARTIAL_UNCERTAIN', spent):
                 return 'seal-claimed'
-            if phase == 'Describe' and post.get('Capability') == 'ORDINARY_CALLER_DESCRIBE':
+            if (phase, status, cap) == ('Describe', 'PENDING', 'ORDINARY_CALLER_DESCRIBE'):
                 return 'seal-committed'
     except (KeyError, TypeError):
         pass
