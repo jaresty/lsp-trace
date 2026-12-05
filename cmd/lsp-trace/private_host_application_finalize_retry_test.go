@@ -353,15 +353,29 @@ func TestHostApplicationFinalizeCompetitionAndTornClaims(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	inputPath := filepath.Join(t.TempDir(), "observations.json")
+	if err := os.WriteFile(inputPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Separate opens give every peer its own offset without an os/exec stdin pipe.
+	var inputs [24]*os.File
+	for i := range inputs {
+		input, err := os.Open(inputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		inputs[i] = input
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	exhausted, published, refused := 0, 0, 0
-	for n := 0; n < 24; n++ {
+	for _, input := range inputs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			cmd := finalizePeer(path, id)
-			cmd.Stdin = bytes.NewReader(raw)
+			cmd.Stdin = input
 			b, _ := cmd.CombinedOutput()
 			mu.Lock()
 			defer mu.Unlock()
