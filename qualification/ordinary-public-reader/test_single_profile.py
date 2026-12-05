@@ -95,6 +95,47 @@ def mixed_status_fields(prior, post):
     return ' '.join([*fields, f'packet_delta={delta}', 'child_disposition=unavailable'])
 
 
+def second_mixed_boundary(prior, post, attempted):
+    # Only called for the failed second command in a fresh, single-writer fixture.
+    # A reopened head can witness commits, never an in-memory eligibility decision.
+    unknown = 'unknown'
+    try:
+        run, store, head = (prior[k] for k in ('RunID', 'Store', 'Head'))
+        if not all(isinstance(v, str) and v for v in (run, store, head)):
+            return unknown
+        if (attempted != ['lsp-trace', 'census', 'durable', 'acquire', run, head, '--store', store]
+                or attempted != prior['Operations']['acquire'] or post['RunID'] != run
+                or post['Store'] != store or post['Schema'] != 'lsp-trace.census-owner.v1'
+                or not post['Head'] or post['Head'] == head):
+            return unknown
+        a, b = prior['Acquisition'], post['Acquisition']
+        if (type(prior['Admissions']) is not int or prior['Admissions'] != 1
+                or type(a['Retained']) is not int or a['Retained'] != 1 or a['Done'] is not False
+                or type(b['Retained']) is not int or b['Retained'] != 2 or b['Done'] is not True
+                or 'Slot' in a or 'Slot' in b or not a['Denominator'] or a['Denominator'] != b['Denominator']
+                or a['Prefix'] == b['Prefix'] or type(post['Admissions']) is not int):
+            return unknown
+        phase, status, n = post['Phase'], post['Status'], post['Admissions']
+        if 'RetainedInput' not in post:
+            return 'retained-committed' if (n, phase, status) == (1, 'RetainedAcquisition', 'PARTIAL') else unknown
+        claim = post['RetainedInput']
+        if (claim['RunID'] != run or claim['Mixed'] is not True or type(claim['Batch']) is not int
+                or claim['Batch'] != 1 or claim['Prefix'] != b['Prefix'] or claim['Denominator'] != b['Denominator']):
+            return unknown
+        if n == 1 and (phase, status) == ('RetainedPreparation', 'PARTIAL_UNCERTAIN'):
+            return 'claim-committed'
+        if n == 2:
+            if phase == 'RetainedPreparation' and status == 'INPUT_ADMITTED':
+                return 'admission-committed'
+            if phase == 'Sealing' and status == 'PARTIAL_UNCERTAIN':
+                return 'seal-claimed'
+            if phase == 'Describe' and post.get('Capability') == 'ORDINARY_CALLER_DESCRIBE':
+                return 'seal-committed'
+    except (KeyError, TypeError):
+        pass
+    return unknown
+
+
 def verify_mixed_wire(expected, transcripts):
     # Expected roles originate in the trusted test configuration, not CLI outputs.
     actual = {role: [row for row in rows if 'document' in row]
@@ -214,7 +255,7 @@ class SingleProfile(unittest.TestCase):
                 self.assertEqual(log.getvalue(), f'mixed-acquire ordinal={ordinal} role={role} {prior} '
                                  f'prior_admissions={ordinal} post_retained={ordinal} post_slot=present '
                                  f'post_done=false post_admissions={ordinal} packet_delta=1 '
-                                 f'child_disposition=unavailable {expected}\n')
+                                 f'child_disposition=unavailable' + (' second_boundary=unknown' if ordinal else '') + f' {expected}\n')
 
     @unittest.skipUnless(os.environ.get('QUALIFY_GROUP_PROPOSAL') == '1', 'opt-in grouping qualification')
     def test_mixed_group_proposal(self):
@@ -301,13 +342,15 @@ class SingleProfile(unittest.TestCase):
             try:
                 state = invoke(acquire)
             except AssertionError:
-                post = mixed_post_status(state, root/'reader', ws,
-                                         {'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
                 try:
-                    print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post),
+                    post = mixed_post_status(state, root/'reader', ws,
+                                             {'HOME':str(home), 'TMPDIR':str(root/'tmp'), 'PATH':'/nonexistent'})
+                    boundary = (f' second_boundary={second_mixed_boundary(state, post, acquire)}'
+                                if ordinal == 1 and role == 'typescript' else '')
+                    print(f'mixed-acquire ordinal={ordinal} role={role}', mixed_status_fields(state, post) + boundary,
                           *(mixed_role_evidence(case, r) for r in ('go', 'typescript')), file=sys.stderr)
-                except OSError:
-                    pass  # Even an unavailable diagnostic stream cannot replace the refusal.
+                except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
+                    pass  # An unavailable diagnostic must not replace the original refusal.
                 raise
             if check_stale:  # dedicated stale-command regression only
                 self.assertNotEqual(invoke(acquire, stale=True), 0)
