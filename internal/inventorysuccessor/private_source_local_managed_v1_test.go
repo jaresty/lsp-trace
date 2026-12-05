@@ -18,11 +18,18 @@ import (
 
 func managedFixtureV1(t *testing.T) (PrivateSourceLocalConfigV1, PrivateSourceLocalManagedRequestV1, *int) {
 	t.Helper()
-	cwd, e := os.Getwd()
+	home, e := os.UserHomeDir()
 	if e != nil {
 		t.Fatal(e)
 	}
-	base, e := os.MkdirTemp(cwd, ".managed-control-")
+	home, e = filepath.EvalSymlinks(home)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !acquisitionFixtureOutsideCheckoutV1(acquisitionFixtureRepositoryRootV1(t), home) {
+		t.Fatal("managed fixture HOME must be outside the checkout")
+	}
+	base, e := os.MkdirTemp(home, ".managed-control-")
 	if e != nil {
 		t.Fatal(e)
 	}
