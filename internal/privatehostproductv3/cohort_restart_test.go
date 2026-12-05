@@ -10,8 +10,7 @@ import (
 	"testing"
 )
 
-// None_Model: own-store admission fixtures. The actual physical mailbox / CLI
-// restart counterexample is exercised by TestHostCohortPinRepairImmediateFailure.
+// None_Model: own-store admission fixtures.
 func TestCohortRestartDurableAdmission(t *testing.T) {
 	for _, kind := range []string{"intact", "receipt-bytes", "receipt-digest", "receipt-sequence", "response", "claim-config", "claim-grant", "claim-role", "claim-sequence", "claim-digest", "snapshot-high", "snapshot-low", "missing-snapshot", "missing-response", "oversized-receipt", "oversized-response", "oversized-claim", "config", "unsafe-class"} {
 		t.Run(kind, func(t *testing.T) {

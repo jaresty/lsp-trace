@@ -64,6 +64,40 @@ func serveHostProductOwned(t *testing.T, count int) {
 		}
 	}
 }
+func TestHostProductServerPinV3(t *testing.T) {
+	r, _, root := hostProductCLIRequestFixture(t)
+	regular := filepath.Join(root, "regular")
+	link := filepath.Join(root, "link")
+	if err := os.WriteFile(regular, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(regular, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, pinned string
+		accept             bool
+	}{
+		{"matching", regular, "fixture", true},
+		{"mismatch", regular, "different", false},
+		{"matching-symlink", link, "fixture", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i, arg := range r.CensusArguments {
+				if arg == "--server" {
+					r.CensusArguments[i+1] = tc.path
+					break
+				}
+			}
+			r.ServerSHA256 = pilot.Digest([]byte(tc.pinned))
+			err := hostProductServerPinV3(r)
+			if (err == nil) != tc.accept {
+				t.Fatalf("pin acceptance: want %t, got error %v", tc.accept, err)
+			}
+		})
+	}
+}
+
 func hostProductCLIRequestFixture(t *testing.T) (hostProductRequestV3, string, string) {
 	t.Helper()
 	return hostProductRequestFixtureN(t, 20, "TestHostProductCLIOwnedServer")
