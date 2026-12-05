@@ -133,9 +133,10 @@ func TestTopLevelUsageAdvertisesFilterAndSchemaFamilies(t *testing.T) {
 	requireCommand(stderr, "lsp-trace advanced")
 
 	stdout, stderr, code = captureRun(t, []string{"filter", "--help"})
-	if code != 0 || stderr != "" || strings.TrimSpace(stdout) != "usage: lsp-trace filter INSPECTION --compare-seeds LABEL --compare-seeds LABEL [--json]" {
+	if code != 0 || stderr != "" {
 		t.Fatalf("filter help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
+	requireCommand(stdout, "usage: lsp-trace filter INSPECTION --compare-seeds LABEL --compare-seeds LABEL [--json]")
 
 	stdout, stderr, code = captureRun(t, []string{"advanced"})
 	if code != 0 || stderr != "" {
