@@ -38,13 +38,14 @@ type Selection struct {
 	Operation  uint64
 }
 type Range struct {
-	Selections      []Selection `json:",omitempty"`
-	Calls           []Call      `json:",omitempty"`
-	ObservedQueries []Query     `json:",omitempty"`
-	Ordinal         int
-	Completion      string
-	Members         []Member
-	Unavailable     []Gap
+	SelectionPartial bool        `json:",omitempty"`
+	Selections       []Selection `json:",omitempty"`
+	Calls            []Call      `json:",omitempty"`
+	ObservedQueries  []Query     `json:",omitempty"`
+	Ordinal          int
+	Completion       string
+	Members          []Member
+	Unavailable      []Gap
 }
 type Coverage struct {
 	Run, Plan, Denominator       string

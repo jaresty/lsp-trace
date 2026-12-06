@@ -21,7 +21,8 @@ type privateDiscoveryOwnedMethods struct {
 	nativeMu             sync.Mutex
 	nativeTaken          [128]bool
 	groupingTaken        [256]bool
-	selections           map[string]PrivatePartitionSelection
+	selections           map[string][]PrivatePartitionSelection
+	selectionPartial     bool
 	queries              []PrivateDiscoveryGroupingQuery
 	metadata             SessionMetadata
 	sessionID, workspace string
@@ -166,7 +167,7 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 			c.observation = observation
 		}
 	}
-	v := &privateDiscoveryOwnedMethods{selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
+	v := &privateDiscoveryOwnedMethods{selectionPartial: w.ownedMethods.selectionPartial, selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
 	for uri, s := range w.ownedMethods.sources {
 		v.sources[uri] = s
 	}

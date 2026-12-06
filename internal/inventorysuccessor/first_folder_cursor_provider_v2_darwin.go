@@ -109,11 +109,16 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		}
 		var selections []pa.Selection
 		for _, f := range files {
-			if v, ok := owned.PartitionSelection(f.URI); ok {
+			for i := 0; ; i++ {
+				v, ok := owned.PartitionSelectionAt(f.URI, i)
+				if !ok {
+					break
+				}
 				selections = append(selections, pa.Selection{File: f.Path, Name: v.Name, Span: v.Span, Operation: v.RequestID})
 			}
 		}
 		record := struct {
+			SelectionPartial                           bool           `json:",omitempty"`
 			Selections                                 []pa.Selection `json:",omitempty"`
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
@@ -122,7 +127,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			UnavailableDefinitions                     []PartitionDefinitionGap
 			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
+		}{owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
 		if e != nil || len(raw) > 1<<20 {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
