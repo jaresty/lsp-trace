@@ -52,7 +52,7 @@ func retainedLinuxConfigValid(c OwnedInventoryConfig) bool {
 	return retainedAcquisitionConfigValid(c)
 }
 func retainedLinuxHeadValid(h durableInventoryHead) bool {
-	if h.Schema != is.InventoryLinuxHeadVersionV1 {
+	if h.Schema != is.InventoryLinuxHeadVersionV1 || h.Enumeration != nil && h.Enumeration.Policy == operationFundingPolicy && (h.Used > h.Limit || h.Limit > 1<<40 || h.Work != 32*h.Used) {
 		return false
 	}
 	if h.Phase == "Creating" {

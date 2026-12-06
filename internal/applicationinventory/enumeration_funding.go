@@ -8,8 +8,27 @@ import (
 	"lsp-trace/internal/scopejob"
 )
 
-// Reserved for new ordinary jobs. Creation and replay must agree before emission.
-const operationFundingPolicy = "lsp-trace.inventory-enumeration-resource.v3"
+// New ordinary jobs use operation funding; historical configs retain their policy.
+const operationFundingPolicy = scopejob.InventoryOperationFunding
+
+// OrdinaryEnumerationFunding binds the new policy only at ordinary creation.
+// The caller knows whether the scope configuration was explicitly supplied;
+// the effective numeric traversal budget cannot recover that fact after defaulting.
+func OrdinaryEnumerationFunding(c OwnedInventoryConfig, explicitScopeBudget, explicitAcquisitionBytes bool) (OwnedInventoryConfig, error) {
+	if c.Enumeration == nil || c.AcquisitionLimits == nil || c.ResourcePolicy != selectionResourcePolicy || !ownedConfigValid(c) {
+		return OwnedInventoryConfig{}, ErrDurableInventory
+	}
+	c.ResourcePolicy = operationFundingPolicy
+	c.AcquisitionBytesExplicit = explicitAcquisitionBytes
+	if explicitScopeBudget {
+		n := c.Enumeration.Budget.LogicalBytes
+		c.EnumerationLifetime = &n
+	}
+	if !ownedConfigValid(c) {
+		return OwnedInventoryConfig{}, ErrDurableInventory
+	}
+	return c, nil
+}
 
 // enumerationCharge quotes exactly one batch against its cumulative logical-byte
 // ledger. nil means no explicit lifetime byte ceiling, not zero remaining credit.
@@ -19,7 +38,7 @@ func enumerationCharge(policy string, claims int, used uint64, lifetime *uint64)
 	if claims < 0 {
 		return 0, false
 	}
-	limit := uint64(math.MaxUint64)
+	limit := uint64(math.MaxUint64 / 32) // the resulting owner's Work is exactly Used*32
 	switch policy {
 	case enumerationResourcePolicy, selectionResourcePolicy:
 		if claims >= enumerationMaxBatches {

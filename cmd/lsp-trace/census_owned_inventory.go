@@ -359,6 +359,11 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			}
 			config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		}
+		if e == nil {
+			// This ordinary path constructs scopejob.DefaultBudget above. A caller's
+			// acquisition flag is not an explicitly supplied scope-job budget.
+			config, e = ai.OrdinaryEnumerationFunding(config, false, o.AcquisitionBytesExplicit)
+		}
 		if e != nil {
 			return fail(e)
 		}

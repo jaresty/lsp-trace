@@ -59,6 +59,7 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 
 type censusCLIOptions struct {
 	StorageBytes                                                               uint64
+	AcquisitionBytesExplicit                                                   bool
 	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                   uint64
 	OwnedLegacyControls, SemanticFlagsExplicit                                 bool
 	InventoryInterpreter, InventoryReviewer                                    string
@@ -178,6 +179,11 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	if err := fs.Parse(append(flags, append([]string{"--"}, folders...)...)); err != nil {
 		return o, errors.New("invalid census syntax")
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "acquisition-bytes" {
+			o.AcquisitionBytesExplicit = true
+		}
+	})
 	if o.AcquisitionBytes == 0 || o.AcquisitionBytes > 1<<40 || o.AcquisitionBatches > 1<<20 || o.AcquisitionQueries == 0 || o.AcquisitionQueries > 128 {
 		return o, errors.New("invalid finite acquisition allowance")
 	}

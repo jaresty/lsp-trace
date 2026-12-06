@@ -124,12 +124,26 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		}
 		c.MaxAdmissions = 1 /* underlying metadata-only enumeration contract */
 	}
+	if c.ResourcePolicy == operationFundingPolicy {
+		if c.Enumeration.Selection == nil || c.EnumerationLifetime != nil && (*c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes) {
+			return false
+		}
+		// Validate the underlying frozen traversal separately from the funding version.
+		c.ResourcePolicy = enumerationPolicy(*c.Enumeration)
+		c.EnumerationLifetime = nil
+		c.AcquisitionBytesExplicit = false
+	} else if c.EnumerationLifetime != nil || c.AcquisitionBytesExplicit {
+		return false
+	}
 	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil
 	c.BudgetBytes = c.Enumeration.Budget.LogicalBytes
 	return ownedConfigValid(c)
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if h.Enumeration != nil && h.Enumeration.Policy == operationFundingPolicy && (h.Used > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
+		return false
+	}
 	if h.MixedDescribe != nil {
 		return mixedDescribeValid(h)
 	}
@@ -515,7 +529,7 @@ func (s DurableStore) retainedEnumerationMember(ctx context.Context, h durableIn
 	for i := 0; i < h.Enumeration.Batches; i++ {
 		raw, err := publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, enumerationName(h.RunID, i), int64(scopejob.SegmentBytes))
 		var segment inventoryScopeSegment
-		if err != nil || strictInventory(raw, &segment) != nil || segment.Schema != enumerationSegmentSchema(*c.Enumeration) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous {
+		if err != nil || strictInventory(raw, &segment) != nil || segment.Schema != enumerationSegmentSchema(*c.Enumeration, c.ResourcePolicy) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous {
 			return InventoryAcquisitionCursor{}, "", ErrDurableInventory
 		}
 		previous = cat.NativeDigestV3(raw)[7:]

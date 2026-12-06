@@ -42,6 +42,8 @@ type OwnedInventoryConfig struct {
 	BudgetBytes, AdmissionBytes, MaxAdmittedEvidenceBytes uint64
 	OperationWindow, TaskWindow                           time.Duration
 	Enumeration                                           *scopejob.Config               `json:",omitempty"`
+	AcquisitionBytesExplicit                              bool                           `json:",omitempty"`
+	EnumerationLifetime                                   *uint64                        `json:",omitempty"`
 	ResourcePolicy                                        string                         `json:",omitempty"`
 	EnumerationRequireGoRoot                              bool                           `json:",omitempty"`
 	NativeProfile                                         *is.InventoryNativeProfileV1   `json:",omitempty"`
@@ -128,6 +130,12 @@ func validInventoryDeadlines(h durableInventoryHead) bool {
 	return h.RunDeadline > h.Issued && h.RunDeadline-h.Issued <= int64(180*time.Second) && h.Deadline <= h.RunDeadline && h.AcceptanceDeadline <= h.RunDeadline
 }
 func ownedConfigValid(c OwnedInventoryConfig) bool {
+	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
+		return false
+	}
+	if c.EnumerationLifetime != nil && (c.Enumeration == nil || *c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes || c.Schema != ownedConfigVersion && c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
+		return false
+	}
 	if c.Schema == is.InventoryLinuxConfigVersionV1 {
 		return retainedLinuxConfigValid(c)
 	}

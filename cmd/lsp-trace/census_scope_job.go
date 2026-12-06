@@ -78,6 +78,12 @@ func runCensusScopeJob(o censusCLIOptions, out, diagnostic io.Writer) int {
 		_ = root.Close()
 		return fail(e)
 	}
+	if o.ScopeJobBudgetPath != "" {
+		// Record presence at the budget-file boundary, after validating the file.
+		// The candidate still uses its historical bounded owner policy.
+		n := ownedConfig.Enumeration.Budget.LogicalBytes
+		ownedConfig.EnumerationLifetime = &n
+	}
 	ownedConfig.EnumerationRequireGoRoot = o.Profile == ""
 	store := ai.DurableStore{Root: root, Directory: root.Path()}
 	result, e := store.Create(ctx, ownedConfig)

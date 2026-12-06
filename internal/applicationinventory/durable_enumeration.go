@@ -28,11 +28,8 @@ func enumerationPolicy(c scopejob.Config) string {
 	}
 	return enumerationResourcePolicy
 }
-func enumerationSegmentSchema(c scopejob.Config) string {
-	if c.Selection != nil {
-		return "lsp-trace.inventory-scope-segment.v2"
-	}
-	return "lsp-trace.inventory-scope-segment.v1"
+func enumerationSegmentSchema(c scopejob.Config, policy string) string {
+	return scopejob.InventorySegmentSchema(policy, c.Selection != nil)
 }
 
 // Retain the scope policy's undiscounted 24MiB batch quote and 9MiB fixed
@@ -115,7 +112,13 @@ func enumerationHeadValid(h durableInventoryHead) bool {
 	if ownedPhase(h) && h.State != e.Config {
 		return false
 	}
-	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > enumerationMaxBatches || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
+	maxClaims := scopejob.InventoryClaimBound(e.Policy)
+	if e.Policy == operationFundingPolicy {
+		if h.Used > ^uint64(0)/32 || h.Work != h.Used*32 {
+			return false
+		}
+	}
+	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
 		return false
 	}
 	if e.Claims > 0 && h.Used < ownedCreateMinimum+enumerationFixed+uint64(e.Claims)*scopejob.BatchBytes {
@@ -230,15 +233,21 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 	}
 	replay := scopejob.EnumerationReplay{}
 	for {
+		if h.Enumeration.Steps > ec.Budget.Steps || h.Enumeration.PolicyWork > ec.Budget.Work || h.Enumeration.MetadataBytes > ec.Budget.RetainedBytes {
+			return failure(ErrDurableInventory)
+		}
 		n := min(scopejob.BatchSteps, ec.Budget.Steps-h.Enumeration.Steps)
 		work, ok := scopejob.EnumerationWork(ec, n)
-		cost := scopejob.BatchBytes
+		lifetime := h.Limit // the owner's independent total H allowance remains binding
+		if c.EnumerationLifetime != nil {
+			lifetime = min(lifetime, *c.EnumerationLifetime)
+		}
+		nextUsed, funded := enumerationCharge(c.ResourcePolicy, h.Enumeration.Claims, h.Used, &lifetime)
 		packets := uint64(2)
 		if h.Enumeration.Claims == 0 {
-			cost += enumerationFixed
 			packets++ // closure is prepaid, not a fresh grant at finish
 		}
-		if n == 0 || !ok || work > ec.Budget.Work-h.Enumeration.PolicyWork || cost > h.Limit-h.Used || h.Packets+packets > min(uint64(64), ec.Budget.Packets) || h.Enumeration.Claims >= enumerationMaxBatches || scopejob.SegmentBytes > ec.Budget.RetainedBytes-h.Enumeration.MetadataBytes {
+		if n == 0 || !ok || work > ec.Budget.Work-h.Enumeration.PolicyWork || !funded || nextUsed > ^uint64(0)/32 || h.Packets > min(uint64(64), ec.Budget.Packets) || packets > min(uint64(64), ec.Budget.Packets)-h.Packets || scopejob.SegmentBytes > ec.Budget.RetainedBytes-h.Enumeration.MetadataBytes {
 			// Before the first claim there is no paid closure allowance: a clean refusal
 			// has no source effects. Later exhaustion uses the first claim's fixed reserve.
 			if h.Enumeration.Claims == 0 {
@@ -255,7 +264,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 		h.Status = "CLAIMED"
 		h.Deadline = time.Now().Add(c.OperationWindow).UnixNano()
-		h.Used += cost
+		h.Used = nextUsed
 		h.Work = h.Used * 32
 		h.Packets += packets
 		h.Enumeration.Claims++
@@ -307,7 +316,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			cancel()
 			return failure(err)
 		}
-		record := inventoryScopeSegment{Schema: enumerationSegmentSchema(ec), RunID: run, Previous: h.Enumeration.Last, Index: h.Enumeration.Batches, Steps: n, Batch: batch}
+		record := inventoryScopeSegment{Schema: enumerationSegmentSchema(ec, c.ResourcePolicy), RunID: run, Previous: h.Enumeration.Last, Index: h.Enumeration.Batches, Steps: n, Batch: batch}
 		raw, e := json.Marshal(record)
 		if e != nil || uint64(len(raw)) > scopejob.SegmentBytes {
 			cancel()
@@ -408,7 +417,7 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 			return out, x
 		}
 		var segment inventoryScopeSegment
-		if strictInventory(raw, &segment) != nil || steps >= ec.Budget.Steps || segment.Steps != min(scopejob.BatchSteps, ec.Budget.Steps-steps) || segment.Batch.Reason == "EXPIRED" || segment.Schema != enumerationSegmentSchema(ec) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous || done || reason != "" {
+		if strictInventory(raw, &segment) != nil || steps >= ec.Budget.Steps || segment.Steps != min(scopejob.BatchSteps, ec.Budget.Steps-steps) || segment.Batch.Reason == "EXPIRED" || segment.Schema != enumerationSegmentSchema(ec, c.ResourcePolicy) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous || done || reason != "" {
 			return out, ErrDurableInventory
 		}
 		if x = replay.Apply(op, ec, segment.Batch, segment.Steps); x != nil {
@@ -444,7 +453,7 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 		minimum += enumerationFixed + uint64(e.Claims)*scopejob.BatchBytes
 		minimumPackets++
 	}
-	if qerr != nil || h.Used < minimum || h.Packets < minimumPackets || minimumPackets > ec.Budget.Packets {
+	if c.EnumerationLifetime != nil && minimum > *c.EnumerationLifetime || qerr != nil || h.Used < minimum || h.Packets < minimumPackets || minimumPackets > ec.Budget.Packets {
 		return out, ErrDurableInventory
 	}
 	expectedSequence := 0
@@ -476,7 +485,7 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 		}
 	} else {
 		found := 0
-		x = child.VisitNamesBounded(uint64(enumerationMaxBatches+1), func(name string) error {
+		x = child.VisitNamesBounded(uint64(e.Batches+1), func(name string) error {
 			if op.Err() != nil {
 				return op.Err()
 			}
