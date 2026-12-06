@@ -38,6 +38,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 			return e
 		}
 		var rec struct {
+			Selections                                 []pa.Selection
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    int
 			Members                                    []censusacquisition.SourceFile
@@ -50,7 +51,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 			return ErrDiscoveryProvenance
 		}
 		digests = append(digests, hashLabelV2(string(raw)))
-		part := pa.Range{Ordinal: i, Completion: rec.Completion, Calls: rec.Calls, ObservedQueries: rec.ObservedQueries}
+		part := pa.Range{Ordinal: i, Completion: rec.Completion, Selections: rec.Selections, Calls: rec.Calls, ObservedQueries: rec.ObservedQueries}
 		for j, f := range rec.Members {
 			eligible := p.eligible[f.URI]
 			if eligible {

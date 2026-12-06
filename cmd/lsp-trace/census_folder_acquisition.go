@@ -196,6 +196,11 @@ func censusFolderDiscoveryWithGaps(o censusCLIOptions, files []censusacquisition
 			return err
 		}
 		if !discovery.Complete {
+			// A partition with successful enumeration but zero returned symbols has
+			// no relation work. Do not reinterpret it as semantic completeness.
+			if unavailable != nil && discovery.Closure == censusacquisition.DiscoveryClosureSuccessful && discovery.Accounting.SymbolDenominator == 0 && len(discovery.Targets) == 0 && ctx.Err() == nil {
+				return nil
+			}
 			return errors.New("folder discovery incomplete; structural evidence unavailable")
 		}
 		var missing func(string, lsp.Position) (bool, error)

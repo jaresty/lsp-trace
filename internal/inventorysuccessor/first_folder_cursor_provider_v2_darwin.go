@@ -107,7 +107,14 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 				calls = append(calls, pa.Call{Method: "callHierarchy/outgoingCalls", Operation: c.RequestID, CallerFile: caller, CalleeFile: callee, CallerSelection: c.CallerSelection, CalleeSelection: c.CalleeSelection, Callsite: c.Callsite})
 			}
 		}
+		var selections []pa.Selection
+		for _, f := range files {
+			if v, ok := owned.PartitionSelection(f.URI); ok {
+				selections = append(selections, pa.Selection{File: f.Path, Name: v.Name, Span: v.Span, Operation: v.RequestID})
+			}
+		}
 		record := struct {
+			Selections                                 []pa.Selection `json:",omitempty"`
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
@@ -115,7 +122,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			UnavailableDefinitions                     []PartitionDefinitionGap
 			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{"lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
+		}{selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
 		if e != nil || len(raw) > 1<<20 {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())

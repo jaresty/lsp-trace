@@ -30,9 +30,17 @@ type Call struct {
 	Operation                                  uint64
 	CallerSelection, CalleeSelection, Callsite lsp.Range
 }
+
+// Selection identifies a checked UTF-16 documentSymbol selection within this completion.
+type Selection struct {
+	File, Name string
+	Span       lsp.Range
+	Operation  uint64
+}
 type Range struct {
-	Calls           []Call  `json:",omitempty"`
-	ObservedQueries []Query `json:",omitempty"`
+	Selections      []Selection `json:",omitempty"`
+	Calls           []Call      `json:",omitempty"`
+	ObservedQueries []Query     `json:",omitempty"`
 	Ordinal         int
 	Completion      string
 	Members         []Member
