@@ -144,13 +144,24 @@ func (w *privateDiscoveryWindow) bindOwnedContext(metadata SessionMetadata, sess
 
 // Freeze a detached private index after cleanup. Late callback work cannot
 // append to a released result. Copies are covered by each pre-effect quote.
-func (w *privateDiscoveryWindow) takeOwnedMethods() PrivateDiscoveryOwnedMethods {
+func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDiscoveryOwnedMethods {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ownedReleased || w.ownedMethods == nil {
 		return PrivateDiscoveryOwnedMethods{}
 	}
 	w.ownedReleased = true
+	// All supplies for this range are now frozen. Never consult another range.
+	if partitionCalls {
+		for i := range w.ownedMethods.calls {
+			c := &w.ownedMethods.calls[i]
+			observation, ok := w.observeSingletonOutgoing(w.ownedMethods, c.view)
+			if !ok {
+				return PrivateDiscoveryOwnedMethods{}
+			}
+			c.observation = observation
+		}
+	}
 	v := &privateDiscoveryOwnedMethods{queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
 	for uri, s := range w.ownedMethods.sources {
 		v.sources[uri] = s

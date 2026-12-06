@@ -42,6 +42,7 @@ type PrivateDiscoveryConstruction struct {
 	OrdinaryLinuxPolicy managedprocess.OrdinaryLinuxQuoteV1
 	// Bound into the execution fingerprint; retention spends the existing pools.
 	CaptureOwnedMethods   bool
+	CapturePartitionCalls bool // freeze bounded display observations at range completion
 	CaptureCallDirections PrivateCallDirections
 	// This factory is invoked only inside the already reserved operation. It
 	// constructs a process starter, never target/native authority.
@@ -601,7 +602,10 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		joined = joined && (child == nil || child.cleanupJoined())
 		observation = PrivateDiscoveryObservation{CleanupJoined: joined, Failed: err != nil || failed || !joined, SuppliedDocuments: suppliedDocuments}
 		if !observation.Failed {
-			observation.OwnedMethods = w.takeOwnedMethods()
+			observation.OwnedMethods = w.takeOwnedMethods(c.CapturePartitionCalls)
+			w.mu.Lock()
+			observation.Failed = w.failed
+			w.mu.Unlock()
 		}
 		if observation.Failed {
 			fallback := PrivateDiscoveryUnknownStage

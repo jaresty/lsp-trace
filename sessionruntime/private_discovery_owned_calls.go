@@ -19,7 +19,8 @@ const (
 )
 
 type privateDiscoveryOwnedCall struct {
-	view PrivateDirectionalEvidenceViewV2
+	view        PrivateDirectionalEvidenceViewV2
+	observation *PrivateOutgoingObservation
 }
 type privateDiscoveryCallAdmissionKey struct{}
 type privateDiscoveryCallAdmission struct {

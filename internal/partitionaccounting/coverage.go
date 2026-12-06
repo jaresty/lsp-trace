@@ -2,6 +2,8 @@
 // frozen acquisition. These values grant no execution or evidence authority.
 package partitionaccounting
 
+import "lsp-trace/internal/lsp"
+
 type Member struct {
 	File            string
 	EligibleSource  bool
@@ -18,7 +20,18 @@ type Query struct {
 	File, Method, Disposition string
 	Line, Character           uint32
 }
+
+// Call is one observed outgoing reply within this range, not graph admission.
+// Files are relative plan paths. Ranges are half-open UTF-16 positions. Operation
+// is the provider request ID scoped to the enclosing range/completion, not a
+// globally unique relation ID. Omission is not evidence of absence.
+type Call struct {
+	Method, CallerFile, CalleeFile             string
+	Operation                                  uint64
+	CallerSelection, CalleeSelection, Callsite lsp.Range
+}
 type Range struct {
+	Calls           []Call  `json:",omitempty"`
 	ObservedQueries []Query `json:",omitempty"`
 	Ordinal         int
 	Completion      string

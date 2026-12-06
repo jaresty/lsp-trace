@@ -35,6 +35,7 @@ func (c DiscoveryCompletion) PartitionAccounting() *pa.Coverage {
 	v := *c.record.coverage
 	v.Ranges = append([]pa.Range(nil), v.Ranges...)
 	for i := range v.Ranges {
+		v.Ranges[i].Calls = append([]pa.Call(nil), v.Ranges[i].Calls...)
 		v.Ranges[i].ObservedQueries = append([]pa.Query(nil), v.Ranges[i].ObservedQueries...)
 		v.Ranges[i].Members = append([]pa.Member(nil), v.Ranges[i].Members...)
 		v.Ranges[i].Unavailable = append([]pa.Gap(nil), v.Ranges[i].Unavailable...)

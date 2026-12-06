@@ -28,7 +28,7 @@ import (
 
 // A second pair has the same token widths as the historical pair. Each
 // response is dispatched from the incoming URI, not from an expected sequence.
-func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply) *folderInventoryWire {
+func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, variant string) *folderInventoryWire {
 	uri := func(n string) string { return (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() }
 	a, b := io.Pipe()
 	c, d := io.Pipe()
@@ -59,6 +59,24 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply) *fo
 			if !ok {
 				return
 			}
+			if local && variant != "" && strings.HasPrefix(m.Method, "callHierarchy/") {
+				// Change only provider replies. Source, selections, D/R and requests are untouched.
+				var p struct{ Item lsp.CallHierarchyItem }
+				if json.Unmarshal(m.Params, &p) != nil {
+					return
+				}
+				v = []any{}
+				if m.Method == "callHierarchy/outgoingCalls" {
+					switch {
+					case variant == "wrong-target" && p.Item.URI == x:
+						v = []lsp.CallHierarchyOutgoingCall{{To: p.Item, FromRanges: []lsp.Range{folderInventoryCallsite()}}}
+					case variant == "reverse" && p.Item.URI == y:
+						target := folderInventoryItem(x, "Checkout")
+						target.Name = caller
+						v = []lsp.CallHierarchyOutgoingCall{{To: target, FromRanges: []lsp.Range{p.Item.SelectionRange}}}
+					}
+				}
+			}
 			raw, e := json.Marshal(v)
 			if e != nil {
 				return
@@ -76,6 +94,14 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply) *fo
 }
 
 func TestBarePublicStartMixedPartitions(t *testing.T) {
+	runMixedRelationshipFixture(t, "")
+}
+func TestMixedRelationshipResponses(t *testing.T) {
+	for _, v := range []string{"wrong-target", "reverse", "withheld"} {
+		t.Run(v, func(t *testing.T) { runMixedRelationshipFixture(t, v) })
+	}
+}
+func runMixedRelationshipFixture(t *testing.T, variant string) {
 	home := censusF11ProtectedHome(t)
 	t.Setenv("HOME", home)
 	bin := t.TempDir()
@@ -104,7 +130,7 @@ func TestBarePublicStartMixedPartitions(t *testing.T) {
 		if len(wires) >= 2 {
 			t.Fatal("third provider")
 		}
-		w := mixedRangeWire(t, ws, &issued[len(wires)])
+		w := mixedRangeWire(t, ws, &issued[len(wires)], variant)
 		wires = append(wires, w)
 		return terminalStarter{child: w}, nil
 	}
@@ -122,13 +148,8 @@ func TestBarePublicStartMixedPartitions(t *testing.T) {
 	}
 	var out, diag bytes.Buffer
 	code := runCensusWithDependencies([]string{ws}, &out, &diag, deps)
-	for i, w := range wires {
+	for _, w := range wires {
 		<-w.done
-		for _, q := range w.snapshot() {
-			if strings.Contains(q.method, "definition") || strings.Contains(q.method, "references") || strings.Contains(q.method, "Calls") {
-				t.Logf("range=%d id=%s %s %s => %s", i, q.id, q.method, q.params, q.result)
-			}
-		}
 	}
 	if code != 0 || !slices.Equal(sizes, []int{16, 1}) || len(wires) != 2 {
 		t.Fatal(code, sizes, diag.String())
@@ -141,6 +162,9 @@ func TestBarePublicStartMixedPartitions(t *testing.T) {
 			if !strings.HasPrefix(q.method, "callHierarchy/") || q.method == direction {
 				rs = append(rs, q)
 			}
+		}
+		if variant != "" {
+			continue
 		}
 		if e := namedFolderInventoryEvidence(rs, x, y, "LocalRun", "local"); e != nil {
 			t.Fatal(direction, e)
@@ -290,7 +314,7 @@ func TestBarePublicStartMixedPartitions(t *testing.T) {
 	// No producer memory, workspace, store or expected evidence is passed to the reader.
 	cmd := exec.Command(exe, "-test.run=^TestMixedStandaloneCopyReader$")
 	cmd.Dir = filepath.Dir(copyPath)
-	cmd.Env = []string{"MIXED_COPY_READER=1", "PATH="}
+	cmd.Env = []string{"MIXED_COPY_READER=1", "PATH=", "MIXED_CASE=" + variant}
 	raw, e = cmd.Output()
 	if e != nil {
 		t.Fatal("isolated reader", e, string(raw))
@@ -337,6 +361,70 @@ func TestMixedStandaloneCopyReader(t *testing.T) {
 	}
 	if len(readIDs) != 2 {
 		t.Fatal("missing portable item", readIDs)
+	}
+	// Decode the public relation independently of its producer's Go types.
+	var portable struct {
+		PartitionAccounting struct {
+			Ranges []struct {
+				Ordinal int
+				Calls   []struct {
+					Method, CallerFile, CalleeFile             string
+					Operation                                  uint64
+					CallerSelection, CalleeSelection, Callsite lsp.Range
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &portable); err != nil {
+		t.Fatal(err)
+	}
+	span := func(a, b uint32) lsp.Range {
+		return lsp.Range{Start: lsp.Position{Line: 1, Character: a}, End: lsp.Position{Line: 1, Character: b}}
+	}
+	found := false
+	for _, r := range portable.PartitionAccounting.Ranges {
+		for _, c := range r.Calls {
+			if r.Ordinal == 0 && c.Operation != 0 && (c.Method == "callHierarchy/incomingCalls" || c.Method == "callHierarchy/outgoingCalls") && c.CallerFile == "member00.go" && c.CallerSelection == span(5, 13) && c.CalleeFile == "member01.go" && c.CalleeSelection == span(5, 10) && c.Callsite == span(29, 34) {
+				found = true
+			}
+		}
+	}
+	variant := os.Getenv("MIXED_CASE")
+	if variant != "" {
+		if found {
+			t.Fatal("unobserved baseline call survived", variant)
+		}
+		calls := portable.PartitionAccounting.Ranges[0].Calls
+		if variant == "withheld" {
+			if len(calls) != 0 {
+				t.Fatal("withheld calls became observations", calls)
+			}
+		} else {
+			if len(calls) != 1 {
+				t.Fatal("changed response not preserved", variant, calls)
+			}
+			c := calls[0]
+			wantCaller := "member00.go"
+			site := span(29, 34)
+			if variant == "reverse" {
+				wantCaller = "member01.go"
+				site = span(5, 10)
+			}
+			if c.CallerFile != wantCaller || c.CalleeFile != "member00.go" || c.CalleeSelection != span(5, 13) || c.Callsite != site || c.Operation == 0 || c.Method != "callHierarchy/outgoingCalls" {
+				t.Fatal("wrong changed call", variant, c)
+			}
+		}
+	} else if !found {
+		t.Fatal("copied inventory missing attributable LocalRun -> local at member00.go:1:29-34 targeting member01.go:1:5-10")
+	}
+	if len(portable.PartitionAccounting.Ranges[1].Calls) != 0 {
+		t.Fatal("cross-range call was promoted")
+	}
+	if variant == "" {
+		calls := portable.PartitionAccounting.Ranges[0].Calls
+		if len(calls) != 1 || calls[0].Operation != 9 || calls[0].Method != "callHierarchy/outgoingCalls" {
+			t.Fatal("call not bound to fixture outgoing exchange #9", calls)
+		}
 	}
 	last := inv.PartitionAccounting.Ranges[1]
 	if !slices.Equal(last.Unavailable, []pa.Gap{{Method: "textDocument/definition", File: "checkout.go", Line: 1, Character: 29}}) {

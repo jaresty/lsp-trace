@@ -36,6 +36,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		if e != nil {
 			return e
 		}
+		construction.CapturePartitionCalls = true
 		digest, runtime := PrivateDiscoveryConstructionIdentityV2(construction)
 		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: digest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
 		attempt := hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", q.state.Run, q.state.Plan, q.state.Next))
@@ -87,14 +88,34 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			}
 			queries = append(queries, pa.Query{File: file, Method: g.Method, Line: g.Line, Character: g.Character, Disposition: status})
 		}
+		var calls []pa.Call
+		for i := 0; i < owned.NativeCallCount(); i++ {
+			c, ok := owned.OutgoingObservation(i)
+			if !ok {
+				continue
+			}
+			var caller, callee string
+			for _, f := range files {
+				if f.URI == c.CallerURI {
+					caller = f.Path
+				}
+				if f.URI == c.CalleeURI {
+					callee = f.Path
+				}
+			}
+			if caller != "" && callee != "" {
+				calls = append(calls, pa.Call{Method: "callHierarchy/outgoingCalls", Operation: c.RequestID, CallerFile: caller, CalleeFile: callee, CallerSelection: c.CallerSelection, CalleeSelection: c.CalleeSelection, Callsite: c.Callsite})
+			}
+		}
 		record := struct {
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
 			DocumentSymbols                            []string
 			UnavailableDefinitions                     []PartitionDefinitionGap
+			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{"lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, queries}
+		}{"lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
 		if e != nil || len(raw) > 1<<20 {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())

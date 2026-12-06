@@ -190,9 +190,10 @@ func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryCon
 		StartDeadline                          time.Time
 		FrozenReadCaps                         [16]uint32                           `json:",omitzero"`
 		OrdinaryLinuxPolicy                    managedprocess.OrdinaryLinuxQuoteV1  `json:",omitzero"`
+		CapturePartitionCalls                  bool                                 `json:",omitempty"`
 		CaptureOwnedMethods                    bool                                 `json:",omitempty"`
 		CaptureCallDirections                  sessionruntime.PrivateCallDirections `json:",omitempty"`
-	}{c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.FrozenReadCaps, c.OrdinaryLinuxPolicy, c.CaptureOwnedMethods, c.CaptureCallDirections})
+	}{c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.FrozenReadCaps, c.OrdinaryLinuxPolicy, c.CapturePartitionCalls, c.CaptureOwnedMethods, c.CaptureCallDirections})
 	if e != nil || len(r) > 4<<20 {
 		return "", ""
 	}
