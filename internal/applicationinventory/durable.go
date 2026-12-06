@@ -557,6 +557,9 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	h.Used, _ = b.Usage()
 	h.Work = h.Used * 32
 	h.Completion, e = quoteDurableCompletion(v.Prepared, h.State.Bytes, v.ManifestCost, q.ResponseLimits, sealPayloads)
+	if e == nil && h.Schema == discoveryInventoryHeadVersion {
+		e = h.Completion.fundDiscoveryFile()
+	}
 	h.Completion.PreparationUsed = h.Used
 	if e == nil {
 		h.SuccessorReserve, h.SuccessorPackets, e = successorEscrow(h)
@@ -612,6 +615,9 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 		t.TaskIssuedNS = h.TaskIssuedNS
 	}
 	t.Contract = taskContract(t)
+	if h.Completion.PortableDiscovery && status == "PUBLISHED" {
+		t.Contract.ResponseSchema += " The verified result supplies InventoryPath for the private portable inventory.json; copy only that file for offline reading."
+	}
 	if h.independentTaskLeases() && h.Phase == "Describe" {
 		t.Contract.MaxSubmissionBytes = h.Completion.Limits.MaxAdapterBytes
 		t.Contract.MaxSemanticBytes = h.Completion.Limits.MaxSemanticBytes
@@ -826,7 +832,14 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			report.PublicationRunWork = h.Work
 			report.PublicationRunPackets = h.Packets
 			report.CallerBytes = h.Used
-			report, e = publishInventory(ctx, Request{Destination: filepath.Join(s.Directory, "inventory-output-"+run)}, b, report, v.ManifestCost, baseRaw, proposedRaw, finalRaw)
+			var inventory []byte
+			if h.Completion.PortableDiscovery {
+				inventory, e = projectDiscoveryInventory(ctx, b, report, run, proposedRaw, finalRaw)
+				if e != nil {
+					return bad(e)
+				}
+			}
+			report, e = publishInventoryFiles(ctx, Request{Destination: filepath.Join(s.Directory, "inventory-output-"+run)}, b, report, v.ManifestCost, baseRaw, proposedRaw, finalRaw, inventory)
 			if e != nil {
 				return bad(e)
 			}
@@ -839,7 +852,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 				return bad(e)
 			}
 			h.Report, e = publication.StoreObject(s.Root, "inventory-report-", reportRaw)
-			h.OutputBytes = uint64(v.Base.Bytes + v.Proposed.Bytes + v.Corrected.Bytes + h.Report.Bytes)
+			h.OutputBytes = uint64(v.Base.Bytes + v.Proposed.Bytes + v.Corrected.Bytes + h.Report.Bytes + len(inventory))
 			if e != nil {
 				return bad(e)
 			}
@@ -890,7 +903,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	return s.Task(ctx, run, "")
 }
 
-// Result verifies the real publication's four artifacts against its manifest.
+// Result verifies all artifacts against the committed manifest before advertising the local file.
 // It never reruns semantic transitions, including after task/run expiry.
 func (s DurableStore) Result(ctx context.Context, run, task string) (Report, error) {
 	h, old, e := s.head(run)
@@ -919,10 +932,17 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 	defer root.Close()
 	raw, e := publication.ReadVerifiedBoundFileChecked(root, "manifest.json", int64(h.Manifest.Bytes))
 	var m PublicationManifestV3
-	if e != nil || len(raw) != h.Manifest.Bytes || cat.NativeDigestV3(raw) != "sha256:"+h.Manifest.ID || strictInventory(raw, &m) != nil || len(m.Artifacts) != 4 || m.Authority != 0 || m.Accepted || m.Completeness != "UNKNOWN" {
+	artifactCount := 4
+	if h.Completion.PortableDiscovery {
+		artifactCount++
+	}
+	if e != nil || len(raw) != h.Manifest.Bytes || cat.NativeDigestV3(raw) != "sha256:"+h.Manifest.ID || strictInventory(raw, &m) != nil || len(m.Artifacts) != artifactCount || m.Authority != 0 || m.Accepted || m.Completeness != "UNKNOWN" {
 		return Report{}, ErrDurableInventory
 	}
 	expected := map[string]bool{"catalog-base.json": true, "catalog-proposed.json": true, "catalog-corrected.json": true, "report.json": true}
+	if h.Completion.PortableDiscovery {
+		expected["inventory.json"] = true
+	}
 	var report Report
 	remaining := h.OutputBytes
 	for _, a := range m.Artifacts {
@@ -944,13 +964,16 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 			return Report{}, ErrDurableInventory
 		}
 	}
-	if remaining != 0 || !report.Published || report.Authority != 0 || report.Accepted || report.Completeness != "UNKNOWN" || ctx.Err() != nil {
+	if len(expected) != 0 || report.InventoryPath != "" || remaining != 0 || !report.Published || report.Authority != 0 || report.Accepted || report.Completeness != "UNKNOWN" || ctx.Err() != nil {
 		return Report{}, ErrDurableInventory
 	}
-	if is.InventoryConnectedHead(h.Schema) {
+	if is.InventoryConnectedHead(h.Schema) || h.Completion.PortableDiscovery {
 		if e := root.Close(); e != nil {
 			return Report{}, e
 		}
+	}
+	if h.Completion.PortableDiscovery {
+		report.InventoryPath = filepath.Join(s.Directory, "inventory-output-"+run, "inventory.json")
 	}
 	return report, nil
 }

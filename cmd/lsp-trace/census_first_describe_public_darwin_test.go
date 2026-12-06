@@ -18,6 +18,7 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/managedprocess"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/sessionruntime"
 )
@@ -74,7 +75,8 @@ func TestFirstDescribeProcess(t *testing.T) {
 func TestFirstDescribePublic(t *testing.T) {
 	for _, mode := range []string{"historical", "candidate"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("HOME", censusF11ProtectedHome(t))
+			privateHome := censusF11ProtectedHome(t)
+			t.Setenv("HOME", privateHome)
 			t.Setenv("PATH", t.TempDir())
 			t.Setenv(censusCallerFDEnv, "")
 			t.Setenv(censusDurableCallerEnv, "")
@@ -93,14 +95,18 @@ func TestFirstDescribePublic(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
+			calls := 0
+			var stdin []byte
 			invoke := func(role string, args ...string) []byte {
 				t.Helper()
+				calls++
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				profile := fmt.Sprintf("(version 1)(allow default)(deny network*)(deny process-exec (require-not (literal %q)))", exe)
 				cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile, exe, "-test.run=^TestFirstDescribeProcess$", "--"}, args...)...)
 				cmd.Env = append(os.Environ(), "CENSUS_FIRST_DESCRIBE_CHILD="+role)
 				var diag bytes.Buffer
+				cmd.Stdin = bytes.NewReader(stdin)
 				cmd.Stderr = &diag
 				raw, e := cmd.Output()
 				if e != nil {
@@ -146,6 +152,59 @@ func TestFirstDescribePublic(t *testing.T) {
 				t.Fatalf("fresh read: bytes=%d total=%d unit=%+v accounting=%+v", len(page.Data), page.Total, evidence.Unit, evidence.Accounting)
 			}
 			t.Logf("first.public.pending: Describe/PENDING/interpreter; fresh current_task and read: %d bytes", page.Total)
+			if mode != "candidate" {
+				return
+			}
+			for _, phase := range []string{"Describe", "Describe", "GroupDecision", "Reviewer"} {
+				if task.Phase != phase || task.Status != "PENDING" {
+					t.Fatal("unexpected task", task.Phase, task.Status)
+				}
+				answer := []byte(task.Contract.Example)
+				if phase != "Describe" {
+					var catalog cat.NativeCatalogWireV3
+					if err := cat.DecodeNativeV3(page.Data, &catalog); err != nil || len(catalog.Evidence) != 2 {
+						t.Fatal("catalog", err)
+					}
+					decision := cat.NativeDecisionV3{Predecessor: catalog.Revision, Actor: task.Actor, Reason: "controlled caller decision", Affected: []string{}, Groups: []cat.NativeGroupV3{{ID: "checkout", Label: "proposal label", Reason: "one described member", Members: []string{catalog.Evidence[0].ID}}}}
+					if phase == "Reviewer" {
+						decision.Affected = []string{"checkout"}
+						decision.Groups[0].Label = "reviewed label"
+					}
+					answer, _ = json.Marshal(decision)
+				}
+				stdin = answer
+				raw = invoke("consumer", task.Contract.Operations["submit"][1:]...)
+				stdin = nil
+				task = ai.DurableTask{}
+				if err := json.Unmarshal(raw, &task); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(invoke("consumer", task.Contract.Operations["read"][1:]...), &page); err != nil || page.Total != len(page.Data) {
+					t.Fatal("incomplete page", err)
+				}
+			}
+			if task.Phase != "Published" || task.Status != "PUBLISHED" {
+				t.Fatal(task.Phase, task.Status)
+			}
+			var result struct{ InventoryPath string }
+			if err := json.Unmarshal(invoke("consumer", task.Contract.Operations["result"][1:]...), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.InventoryPath == "" {
+				t.Fatal("ordinary PUBLISHED result did not deliver a private inventory.json file")
+			}
+			if calls != 12 {
+				t.Fatalf("got %d invocations; want one start and eleven advertised followups", calls)
+			}
+			var corrected cat.NativeCatalogWireV3
+			if err := cat.DecodeNativeV3(page.Data, &corrected); err != nil {
+				t.Fatal(err)
+			}
+			predecessor, revision, member := checkStandaloneDelivery(t, result.InventoryPath, workspace, privateHome)
+			if revision != corrected.Revision || predecessor != corrected.Predecessor || len(corrected.Groups) != 1 || len(corrected.Groups[0].Members) != 1 || member != corrected.Groups[0].Members[0] {
+				t.Fatal("standalone review lineage differed from public reviewed catalog")
+			}
+			t.Log("one start + eleven advertised followups; inventory.json alone retained the corrected label and its evidence after fixture workspace and store removal")
 		})
 	}
 }

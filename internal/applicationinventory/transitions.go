@@ -161,6 +161,10 @@ func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Repo
 	return out, finalRaw, nil
 }
 func publishInventory(ctx context.Context, q Request, budget *sc.CallerBudgetV3, out Report, n uint64, baseRaw, proposedRaw, finalRaw []byte) (Report, error) {
+	return publishInventoryFiles(ctx, q, budget, out, n, baseRaw, proposedRaw, finalRaw, nil)
+}
+
+func publishInventoryFiles(ctx context.Context, q Request, budget *sc.CallerBudgetV3, out Report, n uint64, baseRaw, proposedRaw, finalRaw, inventory []byte) (Report, error) {
 	stage := func(name string, ok bool) { recordInventoryStage(&out, name, ok) }
 	// Reserve reporting, all publication bytes, write and readback before effects.
 	if budget.Reserve(ctx, n+uint64(len(finalRaw))*2+32768) != nil {
@@ -177,7 +181,11 @@ func publishInventory(ctx context.Context, q Request, budget *sc.CallerBudgetV3,
 		out.Stages["publication"] = Stage{Requested: 1, Failed: 1}
 		return out, e
 	}
-	_, e = PublishV3(ctx, q.Destination, []ArtifactV3{{"catalog-base.json", baseRaw}, {"catalog-proposed.json", proposedRaw}, {"catalog-corrected.json", finalRaw}, {"report.json", report}}, budget)
+	files := []ArtifactV3{{"catalog-base.json", baseRaw}, {"catalog-proposed.json", proposedRaw}, {"catalog-corrected.json", finalRaw}, {"report.json", report}}
+	if inventory != nil {
+		files = append(files, ArtifactV3{"inventory.json", inventory})
+	}
+	_, e = PublishV3(ctx, q.Destination, files, budget)
 	if e != nil {
 		out.Published = false
 		out.Stages["publication"] = Stage{Requested: 1, Failed: 1}

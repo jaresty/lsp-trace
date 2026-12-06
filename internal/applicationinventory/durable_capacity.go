@@ -8,8 +8,8 @@ import (
 	"lsp-trace/internal/publication"
 )
 
-// The durable publisher emits exactly four fixed-name artifacts. Its closed
-// manifest (including maximal counters, lengths and all four digests) fits2048;
+// The durable publisher emits four historical artifacts and, on opted-in
+// discovery runs, inventory.json. Both closed manifests fit 2048 bytes;
 // this is not a limit on semantic replies or arbitrary PublishV3 callers.
 const durableManifestUpper = 2048
 
@@ -17,10 +17,11 @@ const durableManifestUpper = 2048
 // inner reservations spend that slice, never the outer ledger a second time.
 // Cursor movement and Used/Work/Packets movement occur in the same head CAS.
 type durableCompletionPlan struct {
-	Version         string
-	Stages          []uint64
-	StateUpper      uint64
-	PreparationUsed uint64
+	PortableDiscovery bool `json:",omitempty"`
+	Version           string
+	Stages            []uint64
+	StateUpper        uint64
+	PreparationUsed   uint64
 	// Staged admission inputs: only unspent future bounds may tighten.
 	Inputs                   []int
 	Payloads                 []uint64
@@ -29,6 +30,25 @@ type durableCompletionPlan struct {
 	Limits                   dw.SuppliedResponseLimits
 	InitialStateBytes        int
 	BaseUpper, ProposedUpper int
+}
+
+// Add only to a freshly constructed quote. submitPlan preserves already-spent
+// stages after bounding the remaining tail with the accepted adapter lengths.
+func (p *durableCompletionPlan) fundDiscoveryFile() error {
+	n := len(p.Stages)
+	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || p.PortableDiscovery {
+		return ErrDurableInventory
+	}
+	review, ok := capacitySum(p.Stages[n-2], discoveryProjectionCost(p.ProposedUpper, p.ProposedUpper), 4*localInventoryBytes)
+	if !ok {
+		return ErrDurableInventory
+	}
+	result, ok := capacitySum(p.Stages[n-1], 8*localInventoryBytes)
+	if !ok {
+		return ErrDurableInventory
+	}
+	p.Stages[n-2], p.Stages[n-1], p.PortableDiscovery = review, result, true
+	return nil
 }
 
 func capacitySum(xs ...uint64) (uint64, bool) {
@@ -205,6 +225,9 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if h.Completion.PortableDiscovery && h.Schema != discoveryInventoryHeadVersion {
+		return false
+	}
 	if (h.RetainedInput != nil || h.MixedAdmission != nil || h.MixedDescribe != nil) && h.Schema != retainedAcquisitionHeadVersion {
 		return false
 	}

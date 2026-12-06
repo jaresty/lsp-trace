@@ -79,6 +79,11 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	if e != nil || len(next.Stages) != len(p.Stages) {
 		return p, 0, 0, ErrDurableInventory
 	}
+	if p.PortableDiscovery {
+		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryFile() != nil {
+			return p, 0, 0, ErrDurableInventory
+		}
+	}
 	h.referenceCompletion(&next)
 	next.PreparationUsed = p.PreparationUsed
 	// Spent stages are never requoted/refunded. The current semantic stage keeps
