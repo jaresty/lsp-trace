@@ -311,6 +311,9 @@ func folderInventoryCallsite() lsp.Range {
 }
 
 func folderInventoryResponse(m lspwire.Message, checkout, price string) (any, bool) {
+	return namedFolderInventoryResponse(m, checkout, price, "Checkout", "price")
+}
+func namedFolderInventoryResponse(m lspwire.Message, checkout, price, callerName, calleeName string) (any, bool) {
 	var p struct {
 		TextDocument struct {
 			URI string `json:"uri"`
@@ -322,6 +325,7 @@ func folderInventoryResponse(m lspwire.Message, checkout, price string) (any, bo
 		return nil, false
 	}
 	caller, callee := folderInventoryItem(checkout, "Checkout"), folderInventoryItem(price, "price")
+	caller.Name, callee.Name = callerName, calleeName
 	callsite := folderInventoryCallsite()
 	switch m.Method {
 	case "initialize":
@@ -372,6 +376,13 @@ func folderInventoryResponse(m lspwire.Message, checkout, price string) (any, bo
 // This observation compares exact cross-file locations, not method names or
 // successful JSON alone. An empty/wrong endpoint is not positive evidence.
 func folderInventoryEvidence(replies []folderInventoryReply, checkout, price string) error {
+	return namedFolderInventoryEvidence(replies, checkout, price, "Checkout", "price")
+}
+
+func namedFolderInventoryEvidence(replies []folderInventoryReply, checkout, price, callerName, calleeName string) error {
+	caller, callee := folderInventoryItem(checkout, "Checkout"), folderInventoryItem(price, "price")
+	caller.Name = callerName
+	callee.Name = calleeName
 	definition, reference, call := false, false, false
 	for _, reply := range replies {
 		var request struct {
@@ -408,9 +419,9 @@ func folderInventoryEvidence(replies []folderInventoryReply, checkout, price str
 				continue
 			}
 			for _, c := range calls {
-				endpoint := folderInventorySameEndpoint(request.Item, folderInventoryItem(checkout, "Checkout")) && folderInventorySameEndpoint(c.To, folderInventoryItem(price, "price"))
+				endpoint := folderInventorySameEndpoint(request.Item, caller) && folderInventorySameEndpoint(c.To, callee)
 				if reply.method == "callHierarchy/incomingCalls" {
-					endpoint = folderInventorySameEndpoint(request.Item, folderInventoryItem(price, "price")) && folderInventorySameEndpoint(c.From, folderInventoryItem(checkout, "Checkout"))
+					endpoint = folderInventorySameEndpoint(request.Item, callee) && folderInventorySameEndpoint(c.From, caller)
 				}
 				if endpoint && len(c.Ranges) == 1 && c.Ranges[0] == folderInventoryCallsite() {
 					call = true
@@ -419,7 +430,7 @@ func folderInventoryEvidence(replies []folderInventoryReply, checkout, price str
 		}
 	}
 	if !definition || !reference || !call {
-		return fmt.Errorf("definition=%t reference=%t call=%t (require exact Checkout->price cross-file evidence)", definition, reference, call)
+		return fmt.Errorf("definition=%t reference=%t call=%t (require exact %s->%s cross-file evidence)", definition, reference, call, callerName, calleeName)
 	}
 	return nil
 }

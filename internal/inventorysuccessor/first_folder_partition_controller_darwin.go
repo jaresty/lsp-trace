@@ -43,12 +43,13 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 			Members                                    []censusacquisition.SourceFile
 			DocumentSymbols                            []string
 			UnavailableDefinitions                     []PartitionDefinitionGap
+			ObservedQueries                            []pa.Query
 		}
 		if hashLabelV2(string(raw)) != op.state.partitionReceipt || json.Unmarshal(raw, &rec) != nil || len(rec.DocumentSymbols) != len(rec.Members) || rec.Schema != "lsp-trace.partition-observation.v2" || rec.Run != p.run || rec.Ordinal != i || rec.Plan != p.plan.Identity || rec.Denominator != p.den || rec.Completion != op.CompletionEvidence().record.identity || !slices.Equal(rec.Members, p.plan.Partitions[i].Members) {
 			return ErrDiscoveryProvenance
 		}
 		digests = append(digests, hashLabelV2(string(raw)))
-		part := pa.Range{Ordinal: i, Completion: rec.Completion}
+		part := pa.Range{Ordinal: i, Completion: rec.Completion, ObservedQueries: rec.ObservedQueries}
 		for j, f := range rec.Members {
 			eligible := p.eligible[f.URI]
 			if eligible {

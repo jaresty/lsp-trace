@@ -11,11 +11,19 @@ type Gap struct {
 	Method, File    string
 	Line, Character uint32
 }
+
+// Query is a range-scoped successful provider exchange, not a transferred
+// target or semantic admission. File and position identify the request only.
+type Query struct {
+	File, Method, Disposition string
+	Line, Character           uint32
+}
 type Range struct {
-	Ordinal     int
-	Completion  string
-	Members     []Member
-	Unavailable []Gap
+	ObservedQueries []Query `json:",omitempty"`
+	Ordinal         int
+	Completion      string
+	Members         []Member
+	Unavailable     []Gap
 }
 type Coverage struct {
 	Run, Plan, Denominator       string

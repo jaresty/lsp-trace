@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"lsp-trace/internal/censusacquisition"
+	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
 	"slices"
@@ -58,13 +59,42 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		for _, f := range files {
 			symbols = append(symbols, op.OwnedMethods().DocumentSymbolDisposition(f.URI))
 		}
+		// Freeze only descriptors of successful retained D/R exchanges. Never
+		// consult a different range to fill a missing request or infer a target.
+		var queries []pa.Query
+		owned := op.OwnedMethods()
+		for i := 0; i < owned.GroupingQueryCount(); i++ {
+			g, ok := owned.GroupingQuery(i)
+			if !ok {
+				return errors.Join(ErrDiscoveryProvenance, root.Close())
+			}
+			if g.Method != "textDocument/definition" && g.Method != "textDocument/references" {
+				continue
+			}
+			file := ""
+			for _, f := range files {
+				if f.URI == g.URI {
+					file = f.Path
+					break
+				}
+			}
+			if file == "" {
+				return errors.Join(ErrDiscoveryProvenance, root.Close())
+			}
+			status := "OBSERVED_NONEMPTY"
+			if g.ObservedEmpty {
+				status = "OBSERVED_EMPTY"
+			}
+			queries = append(queries, pa.Query{File: file, Method: g.Method, Line: g.Line, Character: g.Character, Disposition: status})
+		}
 		record := struct {
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
 			DocumentSymbols                            []string
 			UnavailableDefinitions                     []PartitionDefinitionGap
-		}{"lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing}
+			ObservedQueries                            []pa.Query `json:",omitempty"`
+		}{"lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, queries}
 		raw, e := json.Marshal(record)
 		if e != nil || len(raw) > 1<<20 {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
