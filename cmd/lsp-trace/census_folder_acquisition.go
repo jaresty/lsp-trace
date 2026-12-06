@@ -110,18 +110,13 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	if err != nil {
 		return fail(censusStageAcquisition, errors.Join(err, root.Close()))
 	}
+	return executeFirstFolder(ctx, o, files, op, root, construction, stdout, controller, fail)
+}
+func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusacquisition.SourceFile, op inventorysuccessor.PrivateDiscoveryOperationV2, root *publication.Root, construction sessionruntime.PrivateDiscoveryConstruction, stdout io.Writer, controller folderControllerSink, fail func(censusFailureStage, error) int) int {
+	deadline := construction.Deadline
 	// Execute cannot invoke NewStarter until Reserve and independent readback
 	// have succeeded. Its concrete runtime retains custody through cleanup.
-	err = op.Execute(ctx, construction, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
-		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: s, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
-		if err != nil {
-			return err
-		}
-		if !discovery.Complete {
-			return errors.New("folder discovery incomplete; structural evidence unavailable")
-		}
-		return acquireCensusFolderRelations(ctx, s, discovery, o.MaxNodes, true, true)
-	})
+	err := op.Execute(ctx, construction, censusFolderDiscovery(o, files))
 	// Complete records FAILED/INDETERMINATE without refund when execution fails;
 	// successful readback is required before considering acquisition closed.
 	completion := op.Complete(ctx)
@@ -187,6 +182,21 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 		return fail(censusStageAssembly, err)
 	}
 	return 0
+}
+
+// censusFolderDiscovery is the provider callback, not authorization to open a
+// session. Its full static view can include plan members with no language ID.
+func censusFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+	return func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
+		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: s, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
+		if err != nil {
+			return err
+		}
+		if !discovery.Complete {
+			return errors.New("folder discovery incomplete; structural evidence unavailable")
+		}
+		return acquireCensusFolderRelations(ctx, s, discovery, o.MaxNodes, true, true)
+	}
 }
 
 func acquireCensusFolderRelations(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery, maxTargets int, outgoingEnabled, incomingEnabled bool) error {

@@ -107,6 +107,14 @@ func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, ac
 	if e != nil || readback.Identity != completed.Identity || readback.Disposition != "OBSERVED" || readback.Charged != charge {
 		return errors.Join(ErrPrivateDiscoveryOperationV2, e)
 	}
+	// Retain only the existing verified controller readback for attribution;
+	// it neither authorizes another stage nor changes this reservation.
+	s.mu.Lock()
+	if s.firstFolderOwner != nil {
+		s.controllerCompletion = readback.Identity
+		s.controllerCharge = readback.Charged.vector()
+	}
+	s.mu.Unlock()
 	return nil
 }
 

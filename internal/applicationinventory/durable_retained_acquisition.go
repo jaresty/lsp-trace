@@ -49,6 +49,7 @@ type OrdinaryLanguageRoute struct {
 }
 
 type InventoryAcquisitionLimits struct {
+	FirstFolder            bool                    `json:",omitempty"` // Fresh omitted-control Darwin, default Go route only.
 	DefaultUnit            string                  `json:",omitempty"`
 	AttributedInventory    bool                    `json:",omitempty"`
 	PortableInventory      bool                    `json:",omitempty"`
@@ -105,6 +106,9 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
 		return false
 	}
+	if l := c.AcquisitionLimits; l.FirstFolder && (l.DefaultUnit != is.InventoryFirstUnitV1 || l.Provider != nil || len(l.LanguageRoutes) != 0 || !c.EnumerationRequireGoRoot || c.LinuxPolicy != nil) {
+		return false
+	}
 	if l := c.AcquisitionLimits; l.DefaultUnit != "" {
 		h, v, ok := is.InventoryRetainedBatchQuoteV1(1)
 		if !ok || l.DefaultUnit != is.InventoryFirstUnitV1 || c.ResourcePolicy != splitFundingPolicy || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair || c.LinuxPolicy != nil {
@@ -149,6 +153,12 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || h.Enumeration.Policy == splitFundingPolicy) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
+		return false
+	}
+	if h.Phase == "FirstFolderDiscovery" {
+		return firstFolderHeadValid(h)
+	}
+	if h.FirstFolderLink != nil {
 		return false
 	}
 	if h.MixedDescribe != nil {

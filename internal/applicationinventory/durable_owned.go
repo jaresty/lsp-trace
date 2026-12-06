@@ -53,6 +53,7 @@ type OwnedInventoryConfig struct {
 }
 
 type InventoryJobStatus struct {
+	FirstFolderLink                               *FirstFolderLink          `json:",omitempty"`
 	RetainedInput                                 *is.RetainedPreparerClaim `json:",omitempty"`
 	Linux                                         *is.InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Head, Phase, Status, JobExpiry string
@@ -344,6 +345,10 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 		status = t.Status
 	}
 	result = InventoryJobStatus{Schema: "lsp-trace.inventory-job-status.v1", RunID: run, Head: cat.NativeDigestV3(raw), Phase: h.Phase, Status: status, JobExpiry: "NONE", Used: h.Used, Limit: h.Limit, Packets: h.Packets, Admissions: count, TaskID: task}
+	if h.Phase == "FirstFolderDiscovery" {
+		result.Native = h.Native
+		result.FirstFolderLink = h.FirstFolderLink
+	}
 	if h.Enumeration != nil {
 		result.Schema = "lsp-trace.inventory-job-status.v2"
 		var enumeration InventoryEnumerationStatus

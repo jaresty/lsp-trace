@@ -95,7 +95,9 @@ func (e *censusRetainedAcquireError) Error() string {
 func (e *censusRetainedAcquireError) Unwrap() error { return e.cause }
 
 type censusOwnerView struct {
-	RetainedInput                                                *is.RetainedPreparerClaim `json:",omitempty"`
+	FirstFolderLink                                              *ai.FirstFolderLink        `json:",omitempty"`
+	FirstFolderClaim                                             *is.InventoryNativeClaimV1 `json:",omitempty"`
+	RetainedInput                                                *is.RetainedPreparerClaim  `json:",omitempty"`
 	StoragePolicy                                                string
 	Storage                                                      *publication.StorageStatus `json:",omitempty"`
 	Schema, Store, RunID, Head, TaskID, Phase, Status, JobExpiry string
@@ -128,6 +130,16 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	}
 	if e != nil {
 		return censusOwnerView{}, e
+	}
+	if st.Phase == "FirstFolderDiscovery" {
+		v.FirstFolderClaim = st.Native
+		v.FirstFolderLink = st.FirstFolderLink
+		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
+		if st.FirstFolderLink != nil {
+			v.Capability = "FIRST_DESCRIBE_LINKED"
+		}
+		v.Qualification = "Discovery reservation belongs to this owner. Controller accounting is separate. This status neither starts discovery nor grants a semantic operation."
+		return v, nil
 	}
 	if st.Schema == "lsp-trace.inventory-retained-status.v1" || st.Schema == "lsp-trace.inventory-retained-linux-status.v1" {
 		v.Capability = "RETAINED_ACQUISITION_CONTINUATION_UNAVAILABLE"
@@ -384,6 +396,9 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 		}
 	}
 	config.EnumerationRequireGoRoot = selectedName == "" && o.Server == ""
+	if l := config.AcquisitionLimits; l != nil && l.DefaultUnit == is.InventoryFirstUnitV1 && !o.SemanticFlagsExplicit && config.EnumerationRequireGoRoot && len(l.LanguageRoutes) == 0 && l.Provider == nil {
+		l.FirstFolder = true
+	}
 	dir, _, e := preflightCensusQuotaStore(workspace, o.PublicationRoot)
 	if e != nil {
 		return fail(e)
@@ -414,6 +429,11 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	}
 	v, e := censusOwnerStatus(s, ctx, st.RunID)
 	if e == nil && config.AcquisitionLimits != nil && config.AcquisitionLimits.DefaultUnit == is.InventoryFirstUnitV1 && v.Capability == "RETAINED_ACQUISITION_READY" {
+		if config.AcquisitionLimits.FirstFolder {
+			if selected, code := firstFolderStart(ctx, o, s, st, construct, out, diagnostic); selected {
+				return code
+			}
+		}
 		// Start alone drives this one step. Never execute a projected argv or loop
 		// on status: preview, exact-head reservation and permit consumption revalidate.
 		if e = censusAcquireInventoryBatch(ctx, s, st.RunID, v.Head, construct, s); e != nil {
@@ -720,7 +740,7 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
 	}
 	var directions sessionruntime.PrivateCallDirections
-	if batch.Retained {
+	if batch.Retained || batch.FirstFolder {
 		directions = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
 	}
 	// Only the historical, unconfigured Darwin Go route inherits the caller.

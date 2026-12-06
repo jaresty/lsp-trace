@@ -48,6 +48,9 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	if json.Unmarshal(fields["Schema"], &version) != nil {
 		return ErrDurableInventory
 	}
+	if _, present := fields["FirstFolderLink"]; present && version != retainedAcquisitionHeadVersion {
+		return ErrDurableInventory
+	}
 	if _, present := fields["DiscoveryCompletion"]; present != (version == discoveryInventoryHeadVersion) {
 		return ErrDurableInventory
 	}

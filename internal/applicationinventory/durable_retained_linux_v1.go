@@ -43,7 +43,7 @@ func WithRetainedLinuxPolicy(base OwnedInventoryConfig, policy is.InventoryLinux
 	return base, nil
 }
 func retainedLinuxConfigValid(c OwnedInventoryConfig) bool {
-	if c.Schema != is.InventoryLinuxConfigVersionV1 || c.LinuxPolicy == nil || !c.LinuxPolicy.Valid() || c.AcquisitionLimits == nil {
+	if c.Schema != is.InventoryLinuxConfigVersionV1 || c.LinuxPolicy == nil || !c.LinuxPolicy.Valid() || c.AcquisitionLimits == nil || c.AcquisitionLimits.FirstFolder {
 		return false
 	}
 	v, ok := is.InventoryLinuxPreparationVectorV1(c.LinuxPolicy.PreparationH)

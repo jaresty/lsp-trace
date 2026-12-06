@@ -78,6 +78,9 @@ type privateDiscoveryOperationV2 struct {
 	used, finished, executed bool
 	completed                bool
 	completion               *completionRecord
+	firstFolderOwner         *inventoryNativePermitV1
+	controllerCompletion     string
+	controllerCharge         [14]uint64
 	controllerClaimed        bool
 	nativeClaimed            [128]bool
 	selectedClaimed          [256]bool

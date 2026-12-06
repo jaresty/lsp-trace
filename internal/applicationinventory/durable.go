@@ -41,6 +41,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	FirstFolderLink                                      *FirstFolderLink               `json:",omitempty"`
 	DiscoveryCompletion                                  string                         `json:",omitempty"`
 	MixedDescribe                                        *mixedDescribeCursor           `json:",omitempty"`
 	MixedAdmission                                       *is.MixedAdmissionCursor       `json:",omitempty"`
@@ -70,7 +71,17 @@ type durableInventoryHead struct {
 	Checkpoint                                           *is.InventoryCheckpointV1    `json:",omitempty"`
 	Closure                                              *connectedClosureV1          `json:",omitempty"`
 }
+type FirstFolderLink struct {
+	RunID, TaskID, Producer string
+	ControllerHead          string
+	ControllerCharge        [14]uint64
+}
+type issuedFolder struct {
+	link  FirstFolderLink
+	proof is.DiscoveryCompletion
+}
 type DurableTask struct {
+	issuedFolder                                                                            *issuedFolder
 	Inventory                                                                               *LocalInventory                `json:",omitempty"`
 	InventoryPath                                                                           string                         `json:",omitempty"`
 	Summary                                                                                 string                         `json:",omitempty"`
@@ -432,7 +443,11 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 	if e != nil {
 		return DurableTask{}, e
 	}
-	return s.startInventory(ctx, q, policy, runDeadline, id)
+	task, err := s.startInventory(ctx, q, policy, runDeadline, id)
+	if err == nil {
+		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
+	}
+	return task, err
 }
 func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string) (DurableTask, error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }

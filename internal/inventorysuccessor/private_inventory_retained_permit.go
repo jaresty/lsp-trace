@@ -46,6 +46,7 @@ type retainedProgressV1 struct {
 const InventoryFirstUnitV1 = "lsp-trace.ordinary-first-retained-unit.v1"
 
 type retainedConfigV1 struct {
+	EnumerationRequireGoRoot      bool    `json:",omitempty"`
 	EnumerationLifetime           *uint64 `json:",omitempty"`
 	AcquisitionBytesExplicit      bool    `json:",omitempty"`
 	MaxAdmissions                 int
@@ -54,6 +55,9 @@ type retainedConfigV1 struct {
 	BudgetBytes                   uint64
 	Enumeration                   *scopejob.Config
 	AcquisitionLimits             *struct {
+		FirstFolder                           bool            `json:",omitempty"`
+		LanguageRoutes                        json.RawMessage `json:",omitempty"`
+		Provider                              json.RawMessage `json:",omitempty"`
 		DefaultUnit                           string          `json:",omitempty"`
 		OrdinaryInput                         json.RawMessage `json:",omitempty"`
 		SelectMixedPair                       bool            `json:",omitempty"`
@@ -116,12 +120,65 @@ func VerifyRetainedEnumerationMemberV1(ctx context.Context, root *publication.Ro
 	return 0, 0, sessionruntime.PrivateDiscoveryMember{}, false, nil
 }
 func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, run string, rawHead []byte) ([]retainedEnumeratedMemberV1, error) {
+	return replayRetainedMembersV1(ctx, root, run, rawHead, nil)
+}
+
+// FrozenFolderFileV1 retains the original segment ordinal, including regular
+// NOT_SOURCE records that belong to historical discovery but not source counts.
+type FrozenFolderFileV1 struct {
+	Segment, Record           int
+	Path, URI, Language, Role string
+}
+
+type folderReplayEnvelope struct {
+	files         []FrozenFolderFileV1
+	budget        *folderControlBudget
+	segmentDigest string
+	counts        scopejob.Counts
+}
+
+// FrozenFolderProjectionV1 describes metadata, never a permit. In particular,
+// neither the supplied head bytes nor this return value establish a current CAS.
+// Callers must obtain the head from their verified store; an issuer must repeat
+// the check against the predecessor from its consumed commit proof.
+type FrozenFolderProjectionV1 struct {
+	Files       []FrozenFolderFileV1
+	Denominator string
+	Counts      scopejob.Counts
+	Members     []sessionruntime.PrivateDiscoveryMember
+}
+
+func VerifyFrozenFolderProjectionV1(ctx context.Context, root *publication.Root, run string, rawHead []byte) (FrozenFolderProjectionV1, error) {
+	budget := newFolderControlBudget()
+	envelope := folderReplayEnvelope{budget: &budget}
+	members, err := replayRetainedMembersV1(ctx, root, run, rawHead, &envelope)
+	if err != nil {
+		return FrozenFolderProjectionV1{}, err
+	}
+	p := FrozenFolderProjectionV1{Files: envelope.files, Denominator: "sha256:" + envelope.segmentDigest, Counts: envelope.counts}
+	for _, m := range members {
+		p.Members = append(p.Members, m.Value)
+	}
+	return p, nil
+}
+
+func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run string, rawHead []byte, envelope *folderReplayEnvelope) ([]retainedEnumeratedMemberV1, error) {
 	bad := func() ([]retainedEnumeratedMemberV1, error) { return nil, ErrPrivateDiscoveryOperationV2 }
+	if envelope != nil && (envelope.budget == nil || len(rawHead) > 16384 || !takeControl(&envelope.budget.head, 32, uint64(len(rawHead)))) {
+		return bad()
+	}
 	h, fields, e := inventoryParentDecodeV1(rawHead)
 	if e != nil || (h.Schema != InventoryRetainedHeadVersionV1 && h.Schema != InventoryLinuxHeadVersionV1) || h.RunID != run {
 		return bad()
 	}
-	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, 65536)
+	configLimit := 65536
+	if envelope != nil {
+		configLimit = 32768
+		if h.Schema != InventoryRetainedHeadVersionV1 || h.State.Bytes < 1 || h.State.Bytes > configLimit || !takeControl(&envelope.budget.config, 8, uint64(h.State.Bytes)) {
+			return bad()
+		}
+	}
+	raw, e := retainedReadContextV1(ctx, root, "inventory-owned-config-", h.State, configLimit)
 	var c retainedConfigV1
 	var en retainedEnumerationV1
 	if e != nil || retainedDecodeContextV1(ctx, raw, &c, false) != nil || !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || c.Enumeration == nil || c.Scope != c.Enumeration.Workspace || c.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || !en.Closed || en.Config != h.State || en.Claims != en.Batches || en.Batches < 1 || en.Batches > scopejob.InventoryClaimBound(c.ResourcePolicy) || en.Reason != "" {
@@ -135,13 +192,20 @@ func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, r
 	if schema == "" || en.Policy != c.ResourcePolicy || !retainedEnumerationFundingValid(c, en, len(raw)) || h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32 {
 		return bad()
 	}
+	segmentLimit := scopejob.SegmentBytes
+	if envelope != nil {
+		if en.MetadataBytes == 0 || en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1 || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
+			return bad()
+		}
+		segmentLimit = en.MetadataBytes
+	}
 	var replay scopejob.EnumerationReplay
 	var steps, work, total uint64
 	previous := ""
 	var members []retainedEnumeratedMemberV1
 	seen := map[string]bool{}
 	for i := 0; i < en.Batches; i++ {
-		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, fmt.Sprintf("inventory-scope-%s/segment-%08d.json", run, i), int64(scopejob.SegmentBytes))
+		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, fmt.Sprintf("inventory-scope-%s/segment-%08d.json", run, i), int64(segmentLimit))
 		var seg struct {
 			Schema, RunID, Previous string
 			Index                   int
@@ -160,6 +224,21 @@ func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, r
 		total += uint64(len(b))
 		previous = cat.NativeDigestV3(b)[7:]
 		for j, r := range seg.Batch.Records {
+			if envelope != nil && r.Kind != "DIRECTORY" {
+				if r.Kind != "REGULAR_FILE" || (r.Role != "SUPPORTED_UNACQUIRED" && r.Role != "NOT_SOURCE") || !filepath.IsLocal(r.Path) || r.UnknownDescendants || !r.MetadataObserved {
+					return bad()
+				}
+				path := filepath.Join(c.Scope, r.Path)
+				uri := (&url.URL{Scheme: "file", Path: path}).String()
+				lang := r.LanguageID
+				if c.Enumeration.Selection == nil && r.Role == "SUPPORTED_UNACQUIRED" {
+					lang = c.Enumeration.Language
+				}
+				if !takeControl(&envelope.budget.descriptor, 1, uint64(64+len(path)+len(uri)+len(r.Role)+len(lang))) {
+					return bad()
+				}
+				envelope.files = append(envelope.files, FrozenFolderFileV1{i, j, r.Path, uri, lang, r.Role})
+			}
 			if r.Role != "SUPPORTED_UNACQUIRED" {
 				continue
 			}
@@ -175,12 +254,22 @@ func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, r
 			if seen[member.URI] {
 				return bad()
 			}
+			if envelope != nil && len(members) >= 16 {
+				return bad()
+			}
 			seen[member.URI] = true
 			members = append(members, retainedEnumeratedMemberV1{i, j, member})
 		}
 	}
 	if previous != en.Last || steps != en.Steps || work != en.PolicyWork || total != en.MetadataBytes {
 		return bad()
+	}
+	if envelope != nil {
+		if len(members) == 0 || replay.Counts().Selected != uint64(len(members)) {
+			return bad()
+		}
+		envelope.segmentDigest = previous
+		envelope.counts = replay.Counts()
 	}
 	return members, nil
 }

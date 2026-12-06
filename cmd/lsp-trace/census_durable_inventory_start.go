@@ -26,6 +26,9 @@ func defaultCensusDeclaration() (censusCallerHello, error) {
 	return censusCallerHello{Protocol: censusCallerProtocol, Interpreter: "main", Reviewer: "main", Pins: dw.HostPinsV2{ModelSHA256: pin, WorkerSHA256: pin, GrammarSHA256: pin}}, nil
 }
 func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion) (err error) {
+	return startCensusDurableInventoryObserved(ctx, o, inputs, targets, leads, out, expected, completion, nil)
+}
+func startCensusDurableInventoryObserved(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion, issued *ai.DurableTask) error {
 	hello, e := defaultCensusDeclaration()
 	if e != nil {
 		return e
@@ -48,6 +51,9 @@ func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs
 	e = errors.Join(e, root.Close())
 	if e != nil {
 		return e
+	}
+	if issued != nil {
+		*issued = task
 	}
 	return json.NewEncoder(out).Encode(censusTaskStoreContext(task, o.durablePublicRoot))
 }
