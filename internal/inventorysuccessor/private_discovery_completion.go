@@ -1,0 +1,66 @@
+package inventorysuccessor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"lsp-trace/internal/publication"
+	"sync/atomic"
+)
+
+// DiscoveryCompletion is evidence only: no session, owner or execution methods.
+// The private record is allocated only after exact OBSERVED readback in Complete.
+type DiscoveryCompletion struct{ record *completionRecord }
+type completionRecord struct{ identity string }
+
+func (op PrivateDiscoveryOperationV2) CompletionEvidence() DiscoveryCompletion {
+	if op.state == nil {
+		return DiscoveryCompletion{}
+	}
+	op.state.mu.Lock()
+	defer op.state.mu.Unlock()
+	return DiscoveryCompletion{op.state.completion}
+}
+
+// DiscoveryProducer is scoped to the already admitted controller callback. Its
+// expectation comes from that controller's acquisition, not the proposed proof.
+type DiscoveryProducer struct{ slot *producerSlot }
+type producerSlot struct {
+	expected *completionRecord
+	spent    atomic.Bool
+}
+
+var ErrDiscoveryProvenance = errors.New("discovery completion does not match the admitted producer")
+
+var (
+	ErrDiscoveryMismatch = fmt.Errorf("%w: proof mismatch", ErrDiscoveryProvenance)
+	ErrDiscoverySpent    = fmt.Errorf("%w: slot spent", ErrDiscoveryProvenance)
+)
+
+func (p DiscoveryProducer) TakeCompletion(c DiscoveryCompletion) (string, error) {
+	if p.slot == nil {
+		return "", ErrDiscoveryProvenance
+	}
+	if !p.slot.spent.CompareAndSwap(false, true) {
+		return "", ErrDiscoverySpent
+	}
+	if p.slot.expected == nil || c.record != p.slot.expected {
+		return "", ErrDiscoveryMismatch
+	}
+	return c.record.identity, nil
+}
+
+func WithBoundFolderControllerV1(ctx context.Context, root *publication.Root, op PrivateDiscoveryOperationV2, child [14]uint64, consume func([14]uint64, string, DiscoveryProducer) error) error {
+	if consume == nil {
+		return ErrDiscoveryProvenance
+	}
+	return WithLocalFolderControllerV1(ctx, root, op, child, func(admitted [14]uint64, executable string) error {
+		expected := op.CompletionEvidence().record
+		if expected == nil {
+			return ErrDiscoveryProvenance
+		}
+		slot := &producerSlot{expected: expected}
+		defer slot.spent.Store(true)
+		return consume(admitted, executable, DiscoveryProducer{slot})
+	})
+}

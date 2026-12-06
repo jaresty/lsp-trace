@@ -14,6 +14,7 @@ import (
 // representation. It confers no permission to migrate, retry or reacquire.
 var ErrUnsupportedStoredVersion = errors.New("unsupported stored inventory version")
 
+const discoveryInventoryHeadVersion = "lsp-trace.durable-inventory-discovery-head.v1"
 const durableHeadVersion = "lsp-trace.durable-inventory-head.v2"
 const durableQuoteVersion = "lsp-trace.inventory-completion-quote.v2"
 
@@ -45,6 +46,9 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	}
 	var version string
 	if json.Unmarshal(fields["Schema"], &version) != nil {
+		return ErrDurableInventory
+	}
+	if _, present := fields["DiscoveryCompletion"]; present != (version == discoveryInventoryHeadVersion) {
 		return ErrDurableInventory
 	}
 	if _, present := fields["RetainedInput"]; present && version != retainedAcquisitionHeadVersion {
@@ -105,9 +109,12 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 		}
 		*out = h
 		return nil
-	case durableHeadVersion:
+	case durableHeadVersion, discoveryInventoryHeadVersion:
 		var h durableInventoryHead
 		if strictInventory(raw, &h) != nil || h.Creation != nil || h.Enumeration != nil {
+			return ErrDurableInventory
+		}
+		if version == discoveryInventoryHeadVersion && (len(h.DiscoveryCompletion) != 71 || h.DiscoveryCompletion[:7] != "sha256:" || !validDurableID(h.DiscoveryCompletion[7:])) {
 			return ErrDurableInventory
 		}
 		switch h.Completion.Version {

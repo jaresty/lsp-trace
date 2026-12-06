@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 	ai "lsp-trace/internal/applicationinventory"
 	dw "lsp-trace/internal/describeworker"
+	is "lsp-trace/internal/inventorysuccessor"
 	product "lsp-trace/internal/privatehostproductv3"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 )
@@ -188,9 +189,9 @@ func censusFolderInventoryRequest(o censusCLIOptions, deadline time.Time, hello 
 
 // The controller is the sole M/P/S preparer. This function returns only after its
 // goroutine and caller service loop have joined, so opaque roots cannot escape.
-func runCensusFolderController(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, grant product.ApplicationGrant, producer string) error {
+func runCensusFolderController(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, grant product.ApplicationGrant, producer string, expected is.DiscoveryProducer, completion is.DiscoveryCompletion) error {
 	if o.DurableInventory {
-		return startCensusDurableInventory(ctx, o, inputs, targets, leads, out)
+		return startCensusDurableInventory(ctx, o, inputs, targets, leads, out, expected, completion)
 	}
 	if o.DurableDescribe {
 		return startCensusDurableDescribe(ctx, o, inputs, targets, leads, out)

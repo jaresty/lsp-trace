@@ -28,6 +28,12 @@ import (
 // here; larger scopes refuse before runtime construction rather than resetting
 // cumulative balances per partition. No result is promoted to an inventory.
 func runCensusFolderAcquisition(o censusCLIOptions, cfg censusCoreConfig, stderr io.Writer, output ...io.Writer) int {
+	return runCensusFolderAcquisitionTo(o, cfg, stderr, runCensusFolderController, output...)
+}
+
+type folderControllerSink func(context.Context, censusCLIOptions, product.InventoryNativeInputsV3, []product.InventoryTargetV3, []ai.Lead, io.Writer, product.ApplicationGrant, string, inventorysuccessor.DiscoveryProducer, inventorysuccessor.DiscoveryCompletion) error
+
+func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stderr io.Writer, controller folderControllerSink, output ...io.Writer) int {
 	stdout := io.Discard
 	if len(output) == 1 {
 		stdout = output[0]
@@ -164,11 +170,12 @@ func runCensusFolderAcquisition(o censusCLIOptions, cfg censusCoreConfig, stderr
 		}
 		b := grant.Ceiling
 		bounds := [14]uint64{b.LogicalBytes, b.ReadHashBytes, b.WriteBytes, b.Records, b.ParserBytes, b.ProviderRequests, b.ProviderMessages, b.Work, b.ActiveNS, b.Calls, b.RequestBytes, b.ResponseBytes, b.WireBytes, b.OutputBytes}
-		err = inventorysuccessor.WithLocalFolderControllerV1(ctx, root, op, bounds, func(admitted [14]uint64, producer string) error {
+		completion := op.CompletionEvidence()
+		err = inventorysuccessor.WithBoundFolderControllerV1(ctx, root, op, bounds, func(admitted [14]uint64, producer string, expected inventorysuccessor.DiscoveryProducer) error {
 			if admitted != bounds {
 				return product.ErrInvalid
 			}
-			return runCensusFolderController(ctx, o, inputs, targets, leads, &terminal, grant, producer)
+			return controller(ctx, o, inputs, targets, leads, &terminal, grant, producer, expected, completion)
 		})
 		return errors.Join(err, root.Close())
 	}); err != nil {

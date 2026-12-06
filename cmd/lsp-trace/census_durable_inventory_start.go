@@ -9,6 +9,7 @@ import (
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	dw "lsp-trace/internal/describeworker"
+	is "lsp-trace/internal/inventorysuccessor"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	product "lsp-trace/internal/privatehostproductv3"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
@@ -24,7 +25,7 @@ func defaultCensusDeclaration() (censusCallerHello, error) {
 	pin := cat.NativeDigestV3([]byte("UNSPECIFIED_CALLER_DECLARATION_NO_EXECUTION_AUTHENTICATION"))
 	return censusCallerHello{Protocol: censusCallerProtocol, Interpreter: "main", Reviewer: "main", Pins: dw.HostPinsV2{ModelSHA256: pin, WorkerSHA256: pin, GrammarSHA256: pin}}, nil
 }
-func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer) (err error) {
+func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion) (err error) {
 	hello, e := defaultCensusDeclaration()
 	if e != nil {
 		return e
@@ -43,7 +44,7 @@ func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs
 		revision = targets[0].Revision
 	}
 	q := ai.Request{Manifest: ai.Manifest{Scope: o.Workspace, Provenance: "bounded normal-folder paid acquisition; original D/R and both CALLS retained", Leads: leads, UntouchedGaps: []string{"bounded acquisition; unselected source and whole-application completeness unknown"}}, Preparer: inputs.Preparer(o.Workspace, revision, targets...), Interpreter: hello.Interpreter, ReviewerIdentity: hello.Reviewer, Pins: hello.Pins, MaxNativeAttempts: len(leads), NativeRetainedUpper: 8 << 20, BudgetBytes: 64 << 20, HostWindow: min(o.RequestTimeout, 30*time.Second), ReviewMode: mode}
-	task, e := (ai.DurableStore{Root: root, Directory: dir}).Start(ctx, q, policy, o.durableDeadline)
+	task, e := (ai.DurableStore{Root: root, Directory: dir}).StartFromDiscovery(ctx, q, policy, o.durableDeadline, expected, completion)
 	e = errors.Join(e, root.Close())
 	if e != nil {
 		return e

@@ -41,6 +41,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	DiscoveryCompletion                                  string                         `json:",omitempty"`
 	MixedDescribe                                        *mixedDescribeCursor           `json:",omitempty"`
 	MixedAdmission                                       *is.MixedAdmissionCursor       `json:",omitempty"`
 	OrdinaryReader                                       *ordinaryReader                `json:",omitempty"`
@@ -154,7 +155,7 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 		}
 		return h, raw, nil
 	}
-	if (h.Schema != durableHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || h.Sequence > 102 || !h.State.Valid() || !h.Input.Valid() || h.Limit == 0 || h.Limit > h.runLimit() || h.Used > h.Limit || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || h.Packets > 64 || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
+	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || h.Sequence > 102 || !h.State.Valid() || !h.Input.Valid() || h.Limit == 0 || h.Limit > h.runLimit() || h.Used > h.Limit || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || h.Packets > 64 || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
 		return h, nil, ErrDurableInventory
 	}
 	if h.Status != "READY" && h.Status != "CLAIMED" {
@@ -420,6 +421,20 @@ func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventorySta
 // Start prepares every admitted original before returning. It never calls the
 // one-item Issue loop, and creates exactly one persistent accounting ledger.
 func (s DurableStore) Start(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time) (DurableTask, error) {
+	return s.startInventory(ctx, q, policy, runDeadline, "")
+}
+
+// StartFromDiscovery authenticates provenance before any inventory write. The
+// discovery identity is covered by inventoryAcceptance, not the inventory CAS
+// predecessor: the first head still requires absence.
+func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, producer is.DiscoveryProducer, proof is.DiscoveryCompletion) (DurableTask, error) {
+	id, e := producer.TakeCompletion(proof)
+	if e != nil {
+		return DurableTask{}, e
+	}
+	return s.startInventory(ctx, q, policy, runDeadline, id)
+}
+func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string) (DurableTask, error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
 		return bad(ErrDurableInventory)
@@ -497,6 +512,10 @@ func (s DurableStore) Start(ctx context.Context, q Request, policy sc.DurableDes
 	}
 	window = min(window, 30*time.Second, 120*time.Second/time.Duration(len(v.Prepared)+2))
 	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: time.Now().UTC().UnixNano(), RunDeadline: runDeadline.UnixNano(), Window: int64(window), Phase: "Describe"}
+	if completion != "" {
+		h.Schema = discoveryInventoryHeadVersion
+		h.DiscoveryCompletion = completion
+	}
 	if v.Cursor == len(v.Prepared) {
 		h.Phase = "GroupDecision"
 		v.Base, e = s.base(ctx, &v, b)

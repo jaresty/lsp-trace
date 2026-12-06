@@ -77,6 +77,7 @@ type privateDiscoveryOperationV2 struct {
 	attempt, head            string
 	used, finished, executed bool
 	completed                bool
+	completion               *completionRecord
 	controllerClaimed        bool
 	nativeClaimed            [128]bool
 	selectedClaimed          [256]bool
@@ -524,6 +525,7 @@ func (op PrivateDiscoveryOperationV2) Complete(ctx context.Context) error {
 		o.uncertain = true
 		return ErrPrivateDiscoveryOperationV2
 	}
+	s.completion = &completionRecord{identity: readback.Identity}
 	s.completed = true
 	return nil
 }
