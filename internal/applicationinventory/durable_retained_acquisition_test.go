@@ -71,6 +71,33 @@ func TestRetainedAcquisitionCursorAndOriginalBindings(t *testing.T) {
 	}
 }
 
+func TestFirstRetainedUnitFunding(t *testing.T) {
+	h, v, ok := is.InventoryRetainedBatchQuoteV1(1)
+	if !ok {
+		t.Fatal("quote")
+	}
+	for i := -2; i < len(v); i++ {
+		l := InventoryAcquisitionLimits{MaxOperations: 1, MaxQueriesPerOperation: 1, Vector: v}
+		head := durableInventoryHead{Limit: h}
+		if i == -1 {
+			head.Limit--
+		} else if i >= 0 {
+			l.Vector[i]--
+		}
+		_, charged, err := retainedBatchFunding(head, OwnedInventoryConfig{AcquisitionLimits: &l})
+		if i == -2 {
+			if err != nil || charged != v {
+				t.Fatal("exact fit", err)
+			}
+			continue
+		}
+		var short *InventoryBudgetShortfall
+		if !errors.As(err, &short) || short.Budget.Shortfall != 1 {
+			t.Fatalf("coordinate %d: %v", i, err)
+		}
+	}
+}
+
 func TestRetainedAcquisitionReservationCustodyAndBudget(t *testing.T) {
 	ctx := context.Background()
 	s := ownedTestStore(t)

@@ -99,6 +99,9 @@ func assertCensusOwnerStartAllowance(t *testing.T, workspace, parent string, mem
 	deps.runNativeCatalog = func(censusCLIOptions, censusCoreConfig, io.Writer, io.Writer) int { native++; return 1 }
 	var out, diag bytes.Buffer
 	args := []string{workspace, "--publication-root", parent, "--machine"}
+	if !funded {
+		args = append(args, "--acquisition-queries=16")
+	} // Historical explicit-control path never drives acquisition.
 	if funded {
 		// Explicit fixture allowance, not a new production default: 1 GiB H
 		// covers metadata plus the 16-query first-operation reservation; one

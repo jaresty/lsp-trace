@@ -58,36 +58,36 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
-	StorageBytes                                                               uint64
-	AcquisitionBytesExplicit                                                   bool
-	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                   uint64
-	OwnedLegacyControls, SemanticFlagsExplicit                                 bool
-	InventoryInterpreter, InventoryReviewer                                    string
-	SemanticWindow                                                             time.Duration
-	FolderInvocation                                                           bool // Normal inventory entry; runtime resolution owns all IO.
-	ScopeJobCandidate                                                          bool
-	ScopeJobBudgetPath                                                         string
-	Sources, Includes, Excludes, PrunedDirectories                             []string
-	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot string
-	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath         string
-	PrivateProviderProbePath, PrivateProviderProbeVersion                      string
-	PrivateInventoryConfigPath                                                 string
-	PrivateInventoryQualifiedPrepareConfigPath                                 string
-	PrivateInventoryBridgeConfigPath                                           string
-	PrivateInventoryScopePreview                                               bool `json:",omitempty"`
-	PrivateProviderProbeByteTimeNotifications                                  bool
-	ServerArgs                                                                 []string
-	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                              int
-	Timeout, RequestTimeout                                                    time.Duration
-	TimeoutExplicit                                                            bool // syntax presence, not comparison with the shared default
-	Resume, StopAfter                                                          string
-	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight bool
-	CallerHost                                                                 bool
-	DurableInventory                                                           bool // default normal-folder continuation; legacy routes remain explicit
-	DurableDescribe                                                            bool
-	durableStorePath, durablePublicRoot                                        string
-	durableDeadline                                                            time.Time // invocation wall bound, never renewed by preparation
-	CallerHostAttemptConfigPath, SaveCallerHostSettingsPath                    string
+	StorageBytes                                                                     uint64
+	AcquisitionBytesExplicit, AcquisitionBatchesExplicit, AcquisitionQueriesExplicit bool
+	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                         uint64
+	OwnedLegacyControls, SemanticFlagsExplicit                                       bool
+	InventoryInterpreter, InventoryReviewer                                          string
+	SemanticWindow                                                                   time.Duration
+	FolderInvocation                                                                 bool // Normal inventory entry; runtime resolution owns all IO.
+	ScopeJobCandidate                                                                bool
+	ScopeJobBudgetPath                                                               string
+	Sources, Includes, Excludes, PrunedDirectories                                   []string
+	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot       string
+	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath               string
+	PrivateProviderProbePath, PrivateProviderProbeVersion                            string
+	PrivateInventoryConfigPath                                                       string
+	PrivateInventoryQualifiedPrepareConfigPath                                       string
+	PrivateInventoryBridgeConfigPath                                                 string
+	PrivateInventoryScopePreview                                                     bool `json:",omitempty"`
+	PrivateProviderProbeByteTimeNotifications                                        bool
+	ServerArgs                                                                       []string
+	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                                    int
+	Timeout, RequestTimeout                                                          time.Duration
+	TimeoutExplicit                                                                  bool // syntax presence, not comparison with the shared default
+	Resume, StopAfter                                                                string
+	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight       bool
+	CallerHost                                                                       bool
+	DurableInventory                                                                 bool // default normal-folder continuation; legacy routes remain explicit
+	DurableDescribe                                                                  bool
+	durableStorePath, durablePublicRoot                                              string
+	durableDeadline                                                                  time.Time // invocation wall bound, never renewed by preparation
+	CallerHostAttemptConfigPath, SaveCallerHostSettingsPath                          string
 }
 type censusStringFlags []string
 
@@ -180,8 +180,13 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		return o, errors.New("invalid census syntax")
 	}
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "acquisition-bytes" {
+		switch f.Name {
+		case "acquisition-bytes":
 			o.AcquisitionBytesExplicit = true
+		case "acquisition-batches":
+			o.AcquisitionBatchesExplicit = true
+		case "acquisition-queries":
+			o.AcquisitionQueriesExplicit = true
 		}
 	})
 	if o.AcquisitionBytes == 0 || o.AcquisitionBytes > 1<<40 || o.AcquisitionBatches > 1<<20 || o.AcquisitionQueries == 0 || o.AcquisitionQueries > 128 {

@@ -49,6 +49,7 @@ type OrdinaryLanguageRoute struct {
 }
 
 type InventoryAcquisitionLimits struct {
+	DefaultUnit            string                  `json:",omitempty"`
 	AttributedInventory    bool                    `json:",omitempty"`
 	PortableInventory      bool                    `json:",omitempty"`
 	LocalInventory         bool                    `json:",omitempty"` // frozen only on newly created ordinary paired jobs
@@ -103,6 +104,12 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || c.Enumeration == nil || c.NativeProfile != nil ||
 		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
 		return false
+	}
+	if l := c.AcquisitionLimits; l.DefaultUnit != "" {
+		h, v, ok := is.InventoryRetainedBatchQuoteV1(1)
+		if !ok || l.DefaultUnit != is.InventoryFirstUnitV1 || c.ResourcePolicy != splitFundingPolicy || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair || c.LinuxPolicy != nil {
+			return false
+		}
 	}
 	if c.AcquisitionLimits.AttributedInventory && !c.AcquisitionLimits.PortableInventory {
 		return false

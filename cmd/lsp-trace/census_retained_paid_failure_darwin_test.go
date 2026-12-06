@@ -53,6 +53,11 @@ func (p *refusingCompletion) CompleteRetainedAcquisition(ctx context.Context, ru
 	return ai.InventoryJobStatus{}, p.cause
 }
 func TestRetainedPaidCompletionFailure(t *testing.T) {
+	// This is an explicit continuation fixture, not a test of the user's installed profiles.
+	t.Setenv("HOME", censusF11ProtectedHome(t))
+	t.Setenv(censusCallerFDEnv, "")
+	t.Setenv(censusDurableCallerEnv, "")
+	t.Setenv(censusDurableStoreEnv, "")
 	ctx := context.Background()
 	source, parent := censusF11Source(t, 1)
 	if e := os.WriteFile(filepath.Join(source, "member00.go"), []byte("package owned\n\nfunc A0() {}\n"), 0600); e != nil {
@@ -60,7 +65,14 @@ func TestRetainedPaidCompletionFailure(t *testing.T) {
 	}
 	var out, diag bytes.Buffer
 	args := append([]string{source, "--publication-root", parent}, publicCallerFunding(t)...)
-	if code := runCensusWithDependencies(args, &out, &diag, productionCensusRunnerDependencies()); code != 0 {
+	deps := productionCensusRunnerDependencies()
+	deps.runOwnedInventory = func(o censusCLIOptions, out, diag io.Writer) int {
+		return o.startWithConstruction(out, diag, func(ai.InventoryNativeBatchV1, time.Time, *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
+			t.Fatal("explicit start attempted acquisition before continuation")
+			return sessionruntime.PrivateDiscoveryConstruction{}, nil
+		})
+	}
+	if code := runCensusWithDependencies(args, &out, &diag, deps); code != 0 {
 		t.Fatal(code, diag.String())
 	}
 	var start censusOwnerView

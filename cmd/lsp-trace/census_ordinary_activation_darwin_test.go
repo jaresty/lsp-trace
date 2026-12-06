@@ -32,8 +32,20 @@ func TestOrdinaryAcquisitionAllowancePresence(t *testing.T) {
 	}
 }
 
+func TestExplicitDefaultBatchControls(t *testing.T) {
+	for _, tc := range []struct {
+		flag         string
+		batch, query bool
+	}{{"--acquisition-batches=0", true, false}, {"--acquisition-queries=16", false, true}} {
+		o, err := parseCensusCLIOptions([]string{"census", ".", tc.flag})
+		if err != nil || o.AcquisitionBytesExplicit || o.AcquisitionBatchesExplicit != tc.batch || o.AcquisitionQueriesExplicit != tc.query {
+			t.Fatalf("lost explicit control %s: %v", tc.flag, err)
+		}
+	}
+}
+
 func TestPublicOrdinaryFolderActivation(t *testing.T) {
-	for _, tc := range []string{"bare", "funded"} {
+	for _, tc := range []string{"explicit-query-shortfall", "funded"} {
 		t.Run(tc, func(t *testing.T) { publicOrdinaryActivation(t, tc == "funded") })
 	}
 }
@@ -78,6 +90,9 @@ func publicOrdinaryActivation(t *testing.T, funded bool) {
 		return 1
 	}
 	args := []string{src}
+	if !funded {
+		args = append(args, "--acquisition-queries=16")
+	}
 	if funded {
 		args = append(args, "--publication-root", parent, "--machine", "--acquisition-bytes", "1073741824", "--acquisition-batches", "1", "--acquisition-queries", "16")
 	}

@@ -41,6 +41,10 @@ type retainedProgressV1 struct {
 	Inspections                            uint64                              `json:",omitempty"`
 	Inspection                             *InventoryRetainedInspectionClaimV1 `json:",omitempty"`
 }
+
+// InventoryFirstUnitV1 identifies the omitted-control Darwin owner's single funded query.
+const InventoryFirstUnitV1 = "lsp-trace.ordinary-first-retained-unit.v1"
+
 type retainedConfigV1 struct {
 	EnumerationLifetime           *uint64 `json:",omitempty"`
 	AcquisitionBytesExplicit      bool    `json:",omitempty"`
@@ -50,6 +54,7 @@ type retainedConfigV1 struct {
 	BudgetBytes                   uint64
 	Enumeration                   *scopejob.Config
 	AcquisitionLimits             *struct {
+		DefaultUnit                           string          `json:",omitempty"`
 		OrdinaryInput                         json.RawMessage `json:",omitempty"`
 		SelectMixedPair                       bool            `json:",omitempty"`
 		PrepareFirst                          bool            `json:",omitempty"`
@@ -76,6 +81,12 @@ type retainedEnumeratedMemberV1 struct {
 }
 
 func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV1, configBytes int) bool {
+	if l := c.AcquisitionLimits; l != nil && l.DefaultUnit != "" {
+		h, v, ok := InventoryRetainedBatchQuoteV1(1)
+		if !ok || l.DefaultUnit != InventoryFirstUnitV1 || c.Schema != InventoryRetainedConfigVersionV1 || c.ResourcePolicy != scopejob.InventorySplitFunding || c.LinuxPolicy != nil || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair {
+			return false
+		}
+	}
 	if configBytes < 1 || configBytes > 65536 || c.Enumeration == nil || en.Policy != c.ResourcePolicy || en.Claims < 1 || en.Claims > scopejob.InventoryClaimBound(c.ResourcePolicy) {
 		return false
 	}

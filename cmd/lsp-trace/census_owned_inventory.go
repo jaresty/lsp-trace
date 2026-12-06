@@ -201,6 +201,9 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	return v, nil
 }
 func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
+	return o.startWithConstruction(out, diagnostic, censusProductionInventoryConstruction)
+}
+func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, construct censusInventoryConstruction) int {
 	fail := func(e error) int { return writeCensusFailure(diagnostic, censusStageConfig, true, e) }
 	if runtime.GOOS == "linux" && !managedprocess.OrdinaryLinuxSupportedV1() {
 		return fail(errCensusCallerHostUnavailable)
@@ -361,6 +364,17 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 			// This ordinary path constructs scopejob.DefaultBudget above. A caller's
 			// acquisition flag is not an explicitly supplied scope-job budget.
 			config, e = ai.OrdinaryEnumerationFunding(config, false, o.AcquisitionBytesExplicit)
+			if e == nil && runtime.GOOS == "darwin" && !o.AcquisitionBytesExplicit && !o.AcquisitionQueriesExplicit && !o.AcquisitionBatchesExplicit {
+				h, vector, ok := is.InventoryRetainedBatchQuoteV1(1)
+				if !ok || h > config.BudgetBytes {
+					return fail(ai.ErrDurableInventory)
+				}
+				l := config.AcquisitionLimits
+				l.DefaultUnit = is.InventoryFirstUnitV1
+				l.MaxOperations = 1
+				l.MaxQueriesPerOperation = 1
+				l.Vector = vector
+			}
 			if e == nil && runtime.GOOS == "linux" {
 				config, e = ai.WithRetainedLinuxPolicy(config, censusOrdinaryLinuxPolicyV1())
 			}
@@ -399,6 +413,14 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 		return fail(e)
 	}
 	v, e := censusOwnerStatus(s, ctx, st.RunID)
+	if e == nil && config.AcquisitionLimits != nil && config.AcquisitionLimits.DefaultUnit == is.InventoryFirstUnitV1 && v.Capability == "RETAINED_ACQUISITION_READY" {
+		// Start alone drives this one step. Never execute a projected argv or loop
+		// on status: preview, exact-head reservation and permit consumption revalidate.
+		if e = censusAcquireInventoryBatch(ctx, s, st.RunID, v.Head, construct, s); e != nil {
+			return fail(e)
+		}
+		v, e = censusOwnerStatus(s, ctx, st.RunID)
+	}
 	e = errors.Join(e, root.Close())
 	if e != nil {
 		return fail(e)
