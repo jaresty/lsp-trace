@@ -444,7 +444,7 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 		return DurableTask{}, e
 	}
 	task, err := s.startInventory(ctx, q, policy, runDeadline, id)
-	if err == nil {
+	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && task.Phase == "Describe" && task.Status == "PENDING" && task.Role == "interpreter" {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err

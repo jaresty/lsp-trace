@@ -11,6 +11,12 @@ import (
 )
 
 func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer) (bool, int) {
+	return firstFolderWithController(ctx, o, s, st, construct, out, diag, startCensusDurableInventoryObserved)
+}
+
+type firstFolderController func(context.Context, censusCLIOptions, product.InventoryNativeInputsV3, []product.InventoryTargetV3, []ai.Lead, io.Writer, is.DiscoveryProducer, is.DiscoveryCompletion, *ai.DurableTask) error
+
+func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer, start firstFolderController) (bool, int) {
 	if st.Enumeration == nil || st.Enumeration.Counts.Selected == 0 || st.Enumeration.Counts.Selected > 16 || st.Enumeration.UnknownRemainder {
 		return false, 0
 	}
@@ -54,7 +60,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 	var task ai.DurableTask
 	var response bytes.Buffer
 	code := executeFirstFolder(child, o, p.Files(), op, root, c, &response, func(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, _ product.ApplicationGrant, _ string, expected is.DiscoveryProducer, proof is.DiscoveryCompletion) error {
-		return startCensusDurableInventoryObserved(ctx, o, inputs, targets, leads, out, expected, proof, &task)
+		return start(ctx, o, inputs, targets, leads, out, expected, proof, &task)
 	}, fail)
 	if code != 0 {
 		return true, code

@@ -3,9 +3,40 @@
 package applicationinventory
 
 import (
+	"context"
+	"encoding/json"
 	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"time"
 )
+
+// Verify the first acceptance by immutable selector, never by current task.
+func (s DurableStore) verifyFirstFolderLink(ctx context.Context, h durableInventoryHead) bool {
+	l := h.FirstFolderLink
+	if l == nil || !firstFolderHeadValid(h) {
+		return false
+	}
+	h.FirstFolderLink = nil
+	h.Packets--
+	h.Status = "CLAIMED"
+	claimed, e := encodeInventoryHead(h)
+	if e != nil || !is.VerifyFirstFolderHistory(ctx, s.Root, *h.Native, claimed, l.Producer, l.ControllerHead, l.ControllerCharge) {
+		return false
+	}
+	r, e := s.Root.OpenPrivateChild("durable", false)
+	if e != nil {
+		return false
+	}
+	defer r.Close()
+	name := "inventory-accepted-" + l.RunID + "-" + l.TaskID
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, name, 16384)
+	var first durableInventoryHead
+	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || first.Phase != "Describe" || first.Role != "interpreter" || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
+		return false
+	}
+	return publication.VerifyTimedCompletion(r, name, raw, time.Unix(0, first.AcceptanceDeadline)) == nil && ctx.Err() == nil
+}
 
 // Reconstruct the exact pristine enumeration head, including its accounting.
 func firstFolderHeadValid(h durableInventoryHead) bool {

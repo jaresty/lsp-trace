@@ -82,6 +82,9 @@ func (s DurableStore) LinkFirstFolder(ctx context.Context, permit is.FirstFolder
 	h.FirstFolderLink = &link
 	h.Status = "LINKED"
 	h.Packets++
+	if !s.verifyFirstFolderLink(ctx, h) {
+		return ErrDurableInventory
+	}
 	_, e = s.change(ctx, b, h)
 	return e
 }
