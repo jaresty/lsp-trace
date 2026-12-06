@@ -345,6 +345,12 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 		status = t.Status
 	}
 	result = InventoryJobStatus{Schema: "lsp-trace.inventory-job-status.v1", RunID: run, Head: cat.NativeDigestV3(raw), Phase: h.Phase, Status: status, JobExpiry: "NONE", Used: h.Used, Limit: h.Limit, Packets: h.Packets, Admissions: count, TaskID: task}
+	if h.Phase == "FirstFolderPartitionsV2" && h.FirstFolderLink != nil {
+		if !s.verifyPartitionTask(ctx, h) {
+			return InventoryJobStatus{}, ErrDurableInventory
+		}
+		result.FirstFolderLink = h.FirstFolderLink
+	}
 	if h.Phase == "FirstFolderDiscovery" {
 		result.Native = h.Native
 		if h.FirstFolderLink != nil && !s.verifyFirstFolderLink(ctx, h) {

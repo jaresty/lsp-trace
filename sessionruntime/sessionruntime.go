@@ -535,7 +535,9 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 		if d.manager != m || !req.PreparedNoFollow || !req.CaptureSupply || refresh {
 			return DocumentResult{Failure: DocumentSupplyUnavailable}
 		}
-		sourceBound = min(sourceBound, d.sourceLimit())
+		quoted := d.sourceLimitFor(req.URI)
+		tracePartitionSourceQuote(req.URI, quoted, d.limits.SourceBytes)
+		sourceBound = min(sourceBound, quoted)
 		if sourceBound <= 0 {
 			return DocumentResult{Failure: DocumentSupplyUnavailable}
 		}

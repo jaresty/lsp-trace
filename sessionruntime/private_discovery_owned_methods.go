@@ -85,6 +85,26 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Contex
 	return nil
 }
 
+// DocumentSymbolDisposition reports only a retained successful ordered exchange
+// for this exact supplied URI in this generation, never a semantic judgment.
+func (o PrivateDiscoveryOwnedMethods) DocumentSymbolDisposition(uri string) string {
+	if !o.Available() {
+		return "UNAVAILABLE"
+	}
+	for i, p := range o.state.pairs {
+		if p.Method == "textDocument/documentSymbol" && p.Source != nil && p.Source.URI == uri && p.Key.ID != 0 && p.SessionID == o.state.sessionID && p.Generation == o.state.generation && p.Key.Generation == p.Generation {
+			q, ok := o.GroupingQuery(i)
+			if !ok || q.URI != uri || q.Method != p.Method {
+				return "UNAVAILABLE"
+			}
+			if q.ObservedEmpty {
+				return "OBSERVED_EMPTY"
+			}
+			return "OBSERVED_NONEMPTY"
+		}
+	}
+	return "UNAVAILABLE"
+}
 func (o PrivateDiscoveryOwnedMethods) Available() bool {
 	return o.state != nil && time.Now().Before(o.state.deadline) && len(o.state.pairs) > 0
 }

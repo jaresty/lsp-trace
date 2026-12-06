@@ -62,6 +62,9 @@ func prepareCensusFolderRetained(ctx context.Context, o censusCLIOptions, acquis
 // Constructing these opaque inputs does not execute M/P/S. The callback owns the
 // sole preparation schedule and must finish using the inputs before returning.
 func withCensusFolderRetained(ctx context.Context, o censusCLIOptions, acquisition inv.PrivateDiscoveryOperationV2, natives []inv.PrivateRetainedNativeCallsV1, consume func(product.InventoryNativeInputsV3, []product.InventoryTargetV3, []ai.Lead) error) (err error) {
+	return withCensusPartitionRetained(ctx, o, acquisition, natives, nil, consume)
+}
+func withCensusPartitionRetained(ctx context.Context, o censusCLIOptions, acquisition inv.PrivateDiscoveryOperationV2, natives []inv.PrivateRetainedNativeCallsV1, unavailable func(int, string), consume func(product.InventoryNativeInputsV3, []product.InventoryTargetV3, []ai.Lead) error) (err error) {
 	if consume == nil {
 		return errors.New("retained input consumer unavailable")
 	}
@@ -90,6 +93,10 @@ func withCensusFolderRetained(ctx context.Context, o censusCLIOptions, acquisiti
 			}
 		}
 		// Ambiguity is unavailable, never a first-match choice or manufactured C.
+		if matching == 0 && unavailable != nil {
+			unavailable(index, query.URI)
+			continue
+		}
 		if matching != 1 {
 			return errors.New("retained native query association unavailable")
 		}
@@ -120,7 +127,7 @@ func withCensusFolderRetained(ctx context.Context, o censusCLIOptions, acquisiti
 		targets = append(targets, product.InventoryNativeTargetV3(input))
 		leads = append(leads, lead)
 	}
-	if len(leads) == 0 {
+	if len(leads) == 0 && unavailable == nil {
 		return errors.New("retained selected inputs unavailable; empty is not completeness")
 	}
 	return consume(inputs, targets, leads)

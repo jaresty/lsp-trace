@@ -9,6 +9,44 @@ import (
 	"time"
 )
 
+// FirstFolderPartitionOwnerV2 consumes the ordinary READY owner before any
+// independent range can be claimed. Older configurations are not upgraded.
+func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expected string) (p is.FolderPartitionsV2, proof publication.BoundFileCommit, err error) {
+	h, b, e := s.headContext(ctx, run)
+	if e != nil || cat.NativeDigestV3(b) != expected {
+		return p, proof, ErrDurableInventory
+	}
+	cfg, e := s.ownedConfig(h)
+	if e != nil {
+		return p, proof, e
+	}
+	if cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PartitionCursorV2 {
+		return p, proof, nil
+	}
+	p, e = is.PreviewFolderPartitionsV2(ctx, s.Root, run, b)
+	if e != nil || p.Count() < 2 {
+		return p, proof, e
+	}
+	if h.acquisitionRemaining() < is.InventoryNativeControlBytesV1 || h.Packets >= 64 {
+		return p, proof, ErrDurableInventory
+	}
+	h.Phase = "FirstFolderPartitionsV2"
+	h.Status = "CLAIMED"
+	h.TaskID = expected[7:]
+	h.Packets++
+	h.Used += is.InventoryNativeControlBytesV1
+	h.Work = h.Used * 32
+	if !retainedAcquisitionHeadValid(h) {
+		return p, proof, ErrDurableInventory
+	}
+	raw, e := encodeInventoryHead(h)
+	if e != nil {
+		return p, proof, e
+	}
+	proof, e = publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(run), b, raw)
+	return p, proof, e
+}
+
 func (s DurableStore) FirstFolderPreview(ctx context.Context, run, expected string) (is.FirstFolderPlan, error) {
 	h, b, e := s.headContext(ctx, run)
 	if e != nil || cat.NativeDigestV3(b) != expected || h.Acquisition != nil || h.Enumeration == nil || h.Enumeration.Batches != 1 {

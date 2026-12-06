@@ -1,0 +1,58 @@
+//go:build darwin || linux
+
+package inventorysuccessor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"lsp-trace/internal/publication"
+)
+
+// Verification never reconstructs a live operation. Replay the bounded ordered
+// receipt commitments under this run, not similarly shaped records from another.
+func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run, den, producer, controller string, charge [14]uint64) bool {
+	if !hashV2("sha256:"+run) || !hashV2(den) || !hashV2(producer) || !hashV2(controller) {
+		return false
+	}
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "inventory-folder-cursor-v2-"+run+".json", 8192)
+	var c struct {
+		Schema, Run, Plan, Denominator, Phase string
+		Next, Spent, Limit                    uint64
+		Charged, Ceiling                      [14]uint64
+	}
+	if e != nil || json.Unmarshal(raw, &c) != nil || c.Schema != "lsp-trace.first-folder-partition-cursor.v2" || c.Run != run || c.Phase != "DONE" || c.Denominator != den || c.Next != c.Spent || c.Next != c.Limit || c.Next < 2 || c.Next > 512 /* at most 32 KiB of frozen descriptors, each costing at least 64 bytes */ || c.Charged != c.Ceiling {
+		return false
+	}
+	var ids []string
+	for i := uint64(0); i < c.Next; i++ {
+		child, e := r.OpenPrivateChild(fmt.Sprintf("partition-%s-%06d", run, i), false)
+		if e != nil {
+			return false
+		}
+		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, child, "observation.json", 1<<20)
+		closeErr := child.Close()
+		if e != nil || closeErr != nil {
+			return false
+		}
+		ids = append(ids, hashLabelV2(string(b)))
+	}
+	b, _ := json.Marshal(ids)
+	if producer != hashLabelV2("complete-folder-partitions.v2/"+string(b)) {
+		return false
+	}
+	work, e := r.OpenPrivateChild("first-folder-"+run, false)
+	if e != nil {
+		return false
+	}
+	defer work.Close()
+	ctrl, e := work.OpenPrivateChild("folder-controller", false)
+	if e != nil {
+		return false
+	}
+	defer ctrl.Close()
+	var h resourceHeadV2
+	e = (&kernelV2{root: ctrl}).read(ctx, recordSelectorV2(headsNamespaceV2, controller), &h, &verificationBudgetV2{1, headLimitV2, 1})
+	attempt := hashLabelV2("local-folder-controller.v1/" + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/0", run, c.Plan)))
+	return e == nil && validateResourceHeadV2(h) == nil && h.Identity == controller && h.Attempt == attempt && h.Job.SourceAuthorization == den && h.Event == "OBSERVE" && h.Disposition == "OBSERVED" && h.Charged.vector() == charge
+}

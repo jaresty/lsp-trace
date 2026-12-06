@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	pa "lsp-trace/internal/partitionaccounting"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ type Manifest struct {
 type Stage struct{ Requested, Successful, Failed int }
 type Disposition struct{ LeadID, Status, Reason string }
 type Report struct {
+	PartitionAccounting *pa.Coverage `json:",omitempty"`
 	// Set only on a returned result after verifying the private publication; never part of the stored report.
 	InventoryPath                                                                string `json:",omitempty"`
 	Version, Scope, Provenance, Status, Feature, Consumer, Completeness, Absence string

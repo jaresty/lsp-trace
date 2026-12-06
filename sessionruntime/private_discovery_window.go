@@ -36,6 +36,7 @@ func (l PrivateDiscoveryLimits) Valid() bool {
 }
 
 type PrivateDiscoveryConstruction struct {
+	FrozenReadCaps [16]uint32 // zero preserves the legacy full-size per-read bound
 	// OrdinaryLinuxPolicy is a new, explicit logical policy binding. Zero retains
 	// legacy semantics; nonzero must be matched by a successor committed permit.
 	OrdinaryLinuxPolicy managedprocess.OrdinaryLinuxQuoteV1
@@ -70,6 +71,7 @@ type PrivateDiscoveryObservation struct {
 
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
+	readCaps          map[string]uint32
 	ownedMethods      *privateDiscoveryOwnedMethods
 	ownedReleased     bool
 	ownedCallFailed   bool
@@ -214,7 +216,8 @@ func (w *privateDiscoveryWindow) spend(field *uint64, n uint64) bool {
 	return w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{field, n})
 }
 func (w *privateDiscoveryWindow) work(n uint64) bool { return w.spend(&w.remaining.Work, n) }
-func (w *privateDiscoveryWindow) sourceLimit() int {
+func (w *privateDiscoveryWindow) sourceLimit() int   { return w.sourceLimitFor("") }
+func (w *privateDiscoveryWindow) sourceLimitFor(uri string) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.failed || w.ctx.Err() != nil {
@@ -226,6 +229,9 @@ func (w *privateDiscoveryWindow) sourceLimit() int {
 		return 0
 	}
 	n := w.remaining.SourceBytes - 1
+	if bound := w.readCaps[uri]; bound != 0 {
+		n = min(n, uint64(bound))
+	}
 	if n > MaxDocumentSupplyBytes {
 		n = MaxDocumentSupplyBytes
 	}
@@ -523,6 +529,18 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 	}
 	w := &privateDiscoveryWindow{ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy}
+	for i, cap := range c.FrozenReadCaps {
+		if cap == 0 {
+			continue
+		}
+		if i >= len(c.Members) || cap > MaxDocumentSupplyBytes {
+			return observation, ErrPrivateDiscovery
+		}
+		if w.readCaps == nil {
+			w.readCaps = make(map[string]uint32)
+		}
+		w.readCaps[c.Members[i].URI] = cap
+	}
 	ctx = context.WithValue(ctx, privateDiscoveryContextKey{}, w)
 	w.ctx = ctx
 	var suppliedDocuments PrivateDiscoverySuppliedDocuments

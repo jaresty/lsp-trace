@@ -49,6 +49,7 @@ type OrdinaryLanguageRoute struct {
 }
 
 type InventoryAcquisitionLimits struct {
+	PartitionCursorV2      bool                    `json:",omitempty"`
 	FirstFolder            bool                    `json:",omitempty"` // Fresh omitted-control Darwin, default Go route only.
 	DefaultUnit            string                  `json:",omitempty"`
 	AttributedInventory    bool                    `json:",omitempty"`
@@ -106,6 +107,9 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		c.SelectedProfile != nil || c.ResumeProfile != nil || c.SemanticPolicy != nil {
 		return false
 	}
+	if c.AcquisitionLimits.PartitionCursorV2 && !c.AcquisitionLimits.FirstFolder {
+		return false
+	}
 	if l := c.AcquisitionLimits; l.FirstFolder && (l.DefaultUnit != is.InventoryFirstUnitV1 || l.Provider != nil || len(l.LanguageRoutes) != 0 || !c.EnumerationRequireGoRoot || c.LinuxPolicy != nil) {
 		return false
 	}
@@ -154,6 +158,28 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || h.Enumeration.Policy == splitFundingPolicy) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
+	}
+	if h.Phase == "FirstFolderPartitionsV2" {
+		if l := h.FirstFolderLink; l != nil {
+			if h.Status != "LINKED" || h.Packets < 2 || !validDurableID(l.RunID) || !validDurableID(l.TaskID) || len(l.Producer) != 71 || len(l.ControllerHead) != 71 || l.ControllerCharge[2] == 0 {
+				return false
+			}
+			h.Packets--
+			h.FirstFolderLink = nil
+			h.Status = "CLAIMED"
+		}
+		if h.Status != "CLAIMED" || !validDurableID(h.TaskID) || h.Packets == 0 || h.Used < is.InventoryNativeControlBytesV1 {
+			return false
+		}
+		pred := h.TaskID
+		h.Status = "READY"
+		h.TaskID = ""
+		h.Phase = "ReadyForAcquisition"
+		h.Packets--
+		h.Used -= is.InventoryNativeControlBytesV1
+		h.Work = h.Used * 32
+		b, e := encodeInventoryHead(h)
+		return e == nil && cat.NativeDigestV3(b) == "sha256:"+pred && retainedAcquisitionHeadValid(h)
 	}
 	if h.Phase == "FirstFolderDiscovery" {
 		return firstFolderHeadValid(h)

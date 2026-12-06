@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pa "lsp-trace/internal/partitionaccounting"
 	"regexp"
 
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
@@ -20,6 +21,7 @@ type discoveryGroup struct {
 	Members               []discoveryMember
 }
 type discoveryInventory struct {
+	PartitionAccounting                                             *pa.Coverage `json:",omitempty"`
 	Schema, RunID, Status, Completeness, Feature, Consumer, Absence string
 	Authority                                                       int
 	Accepted                                                        bool
@@ -78,7 +80,7 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 		Schema: "lsp-trace.ordinary-discovery-inventory.v1", RunID: run, Status: c.Status, Completeness: c.Completeness,
 		Feature: c.Feature, Consumer: c.Consumer, Absence: c.Absence, Authority: c.Authority, Accepted: c.Accepted,
 		ReviewMode: c.ReviewMode, ReviewIdentity: c.ReviewIdentity, ProposalRevision: p.Revision, ReviewedRevision: c.Revision,
-		UntouchedGaps: r.UntouchedGaps, Dispositions: r.Dispositions, Groups: []discoveryGroup{}, EvidenceIDs: map[string]string{},
+		PartitionAccounting: r.PartitionAccounting, UntouchedGaps: r.UntouchedGaps, Dispositions: r.Dispositions, Groups: []discoveryGroup{}, EvidenceIDs: map[string]string{},
 	}
 	x := &d.Explanation
 	x.Items = map[string]portableItem{}

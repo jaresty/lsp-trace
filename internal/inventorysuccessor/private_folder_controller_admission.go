@@ -110,7 +110,7 @@ func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, ac
 	// Retain only the existing verified controller readback for attribution;
 	// it neither authorizes another stage nor changes this reservation.
 	s.mu.Lock()
-	if s.firstFolderOwner != nil {
+	if s.firstFolderOwner != nil || s.partitionReceipt != "" {
 		s.controllerCompletion = readback.Identity
 		s.controllerCharge = readback.Charged.vector()
 	}

@@ -187,6 +187,9 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 // censusFolderDiscovery is the provider callback, not authorization to open a
 // session. Its full static view can include plan members with no language ID.
 func censusFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+	return censusFolderDiscoveryWithGaps(o, files, nil)
+}
+func censusFolderDiscoveryWithGaps(o censusCLIOptions, files []censusacquisition.SourceFile, unavailable func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
 		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: s, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
 		if err != nil {
@@ -195,11 +198,27 @@ func censusFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceF
 		if !discovery.Complete {
 			return errors.New("folder discovery incomplete; structural evidence unavailable")
 		}
-		return acquireCensusFolderRelations(ctx, s, discovery, o.MaxNodes, true, true)
+		var missing func(string, lsp.Position) (bool, error)
+		if unavailable != nil {
+			local := make(map[string]bool, len(files))
+			for _, f := range files {
+				local[f.URI] = true
+			}
+			missing = func(uri string, pos lsp.Position) (bool, error) {
+				if local[uri] {
+					return false, nil
+				}
+				return true, unavailable(uri, pos)
+			}
+		}
+		return acquireCensusFolderRelationsWithGaps(ctx, s, discovery, o.MaxNodes, true, true, missing)
 	}
 }
 
 func acquireCensusFolderRelations(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery, maxTargets int, outgoingEnabled, incomingEnabled bool) error {
+	return acquireCensusFolderRelationsWithGaps(ctx, s, d, maxTargets, outgoingEnabled, incomingEnabled, nil)
+}
+func acquireCensusFolderRelationsWithGaps(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery, maxTargets int, outgoingEnabled, incomingEnabled bool, missing func(string, lsp.Position) (bool, error)) error {
 	if maxTargets < 1 || len(d.Targets) > maxTargets {
 		return errNativeCatalogBoundReached
 	}
@@ -218,6 +237,12 @@ func acquireCensusFolderRelations(ctx context.Context, s *sessionruntime.Private
 		}
 		// The runtime independently rejects an unsupplied/out-of-scope URI. A
 		// foreign occurrence is unavailable, never silently an empty relation.
+		if missing != nil {
+			if absent, e := missing(uri, position); absent || e != nil {
+				definitions[key] = true
+				return e
+			}
+		}
 		if _, err := s.Definition(ctx, uri, position); err != nil {
 			return err
 		}

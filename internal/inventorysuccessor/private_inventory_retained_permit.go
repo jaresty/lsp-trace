@@ -55,6 +55,7 @@ type retainedConfigV1 struct {
 	BudgetBytes                   uint64
 	Enumeration                   *scopejob.Config
 	AcquisitionLimits             *struct {
+		PartitionCursorV2                     bool            `json:",omitempty"`
 		FirstFolder                           bool            `json:",omitempty"`
 		LanguageRoutes                        json.RawMessage `json:",omitempty"`
 		Provider                              json.RawMessage `json:",omitempty"`
@@ -126,11 +127,13 @@ func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, r
 // FrozenFolderFileV1 retains the original segment ordinal, including regular
 // NOT_SOURCE records that belong to historical discovery but not source counts.
 type FrozenFolderFileV1 struct {
+	Size                      int64
 	Segment, Record           int
 	Path, URI, Language, Role string
 }
 
 type folderReplayEnvelope struct {
+	partitioned   bool // explicitly versioned v2 preview only; v1 limits unchanged
 	files         []FrozenFolderFileV1
 	budget        *folderControlBudget
 	segmentDigest string
@@ -149,8 +152,11 @@ type FrozenFolderProjectionV1 struct {
 }
 
 func VerifyFrozenFolderProjectionV1(ctx context.Context, root *publication.Root, run string, rawHead []byte) (FrozenFolderProjectionV1, error) {
+	return verifyFolderProjection(ctx, root, run, rawHead, false)
+}
+func verifyFolderProjection(ctx context.Context, root *publication.Root, run string, rawHead []byte, partitioned bool) (FrozenFolderProjectionV1, error) {
 	budget := newFolderControlBudget()
-	envelope := folderReplayEnvelope{budget: &budget}
+	envelope := folderReplayEnvelope{budget: &budget, partitioned: partitioned}
 	members, err := replayRetainedMembersV1(ctx, root, run, rawHead, &envelope)
 	if err != nil {
 		return FrozenFolderProjectionV1{}, err
@@ -194,10 +200,10 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	}
 	segmentLimit := scopejob.SegmentBytes
 	if envelope != nil {
-		if en.MetadataBytes == 0 || en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1 || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
+		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
 			return bad()
 		}
-		segmentLimit = en.MetadataBytes
+		segmentLimit = min(en.MetadataBytes, scopejob.SegmentBytes)
 	}
 	var replay scopejob.EnumerationReplay
 	var steps, work, total uint64
@@ -237,7 +243,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 				if !takeControl(&envelope.budget.descriptor, 1, uint64(64+len(path)+len(uri)+len(r.Role)+len(lang))) {
 					return bad()
 				}
-				envelope.files = append(envelope.files, FrozenFolderFileV1{i, j, r.Path, uri, lang, r.Role})
+				envelope.files = append(envelope.files, FrozenFolderFileV1{r.Size, i, j, r.Path, uri, lang, r.Role})
 			}
 			if r.Role != "SUPPORTED_UNACQUIRED" {
 				continue
@@ -254,7 +260,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 			if seen[member.URI] {
 				return bad()
 			}
-			if envelope != nil && len(members) >= 16 {
+			if envelope != nil && !envelope.partitioned && len(members) >= 16 {
 				return bad()
 			}
 			seen[member.URI] = true

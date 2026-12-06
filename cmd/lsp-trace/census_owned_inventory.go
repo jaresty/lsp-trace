@@ -131,6 +131,15 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	if e != nil {
 		return censusOwnerView{}, e
 	}
+	if st.Phase == "FirstFolderPartitionsV2" {
+		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
+		v.Qualification = "Partition reservation is not authority to replay or evidence of publication."
+		if st.FirstFolderLink != nil {
+			v.FirstFolderLink = st.FirstFolderLink
+			v.Capability = "PARTITION_REVIEW_WORKFLOW_LINKED"
+		}
+		return v, nil
+	}
 	if st.Phase == "FirstFolderDiscovery" {
 		v.FirstFolderClaim = st.Native
 		v.FirstFolderLink = st.FirstFolderLink
@@ -398,6 +407,7 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	config.EnumerationRequireGoRoot = selectedName == "" && o.Server == ""
 	if l := config.AcquisitionLimits; l != nil && l.DefaultUnit == is.InventoryFirstUnitV1 && !o.SemanticFlagsExplicit && config.EnumerationRequireGoRoot && len(l.LanguageRoutes) == 0 && l.Provider == nil {
 		l.FirstFolder = true
+		l.PartitionCursorV2 = true
 	}
 	dir, _, e := preflightCensusQuotaStore(workspace, o.PublicationRoot)
 	if e != nil {

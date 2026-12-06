@@ -70,19 +70,34 @@ func PreviewFirstFolder(ctx context.Context, r *publication.Root, run string, pr
 		}
 		v.files = append(v.files, censusacquisition.SourceFile{Path: file.Path, URI: file.URI, LanguageID: file.Language})
 	}
-	selected, e := censusacquisition.SelectedSourceFiles(cfg.Scope, v.files, censusacquisition.Filters{Includes: cfg.Enumeration.Includes, Excludes: cfg.Enumeration.Excludes})
-	if e != nil {
+	parts, e := firstFolderPartitions(cfg.Scope, v.files, censusacquisition.Filters{Includes: cfg.Enumeration.Includes, Excludes: cfg.Enumeration.Excludes})
+	// The v1 permit below binds exactly one operation. Do not mint it for a
+	// prefix of a larger plan: that would falsely certify a complete folder.
+	if e != nil || len(parts.Partitions) != 1 {
 		return bad()
 	}
-	plan, e := censussourceplan.Build(selected, cfg.Scope, 16)
-	if e != nil || censussourceplan.Validate(plan, 16) != nil || len(plan.Partitions) != 1 {
-		return bad()
-	}
-	v.plan = cat.NativeDigestV3([]byte(plan.Identity))
-	for _, m := range plan.Files {
+	v.plan = cat.NativeDigestV3([]byte(parts.Identity))
+	for _, m := range parts.Partitions[0].Members {
 		v.members = append(v.members, sessionruntime.PrivateDiscoveryMember{Path: m.Path, URI: m.URI, LanguageID: m.LanguageID})
 	}
 	return FirstFolderPlan{v}, nil
+}
+
+// firstFolderPartitions works only on frozen metadata, never on the live tree.
+// All ranges share the same full-plan identity. They convey no provider authority.
+func firstFolderPartitions(workspace string, files []censusacquisition.SourceFile, filters censusacquisition.Filters) (censussourceplan.Plan, error) {
+	selected, e := censusacquisition.SelectedSourceFiles(workspace, files, filters)
+	if e != nil {
+		return censussourceplan.Plan{}, e
+	}
+	plan, e := censussourceplan.Build(selected, workspace, 16)
+	if e != nil {
+		return censussourceplan.Plan{}, e
+	}
+	if e := censussourceplan.Validate(plan, 16); e != nil {
+		return censussourceplan.Plan{}, e
+	}
+	return plan, nil
 }
 func (p FirstFolderPlan) Claim(c sessionruntime.PrivateDiscoveryConstruction) (InventoryNativeClaimV1, error) {
 	if p.p == nil || !c.CaptureOwnedMethods || c.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing || c.Start.Profile.Workspace().String() != p.p.workspace || !reflect.DeepEqual(p.p.members, c.Members) {

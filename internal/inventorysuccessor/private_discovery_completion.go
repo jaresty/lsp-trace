@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
 	"sync/atomic"
 )
@@ -11,7 +12,34 @@ import (
 // DiscoveryCompletion is evidence only: no session, owner or execution methods.
 // The private record is allocated only after exact OBSERVED readback in Complete.
 type DiscoveryCompletion struct{ record *completionRecord }
-type completionRecord struct{ identity string }
+type completionRecord struct {
+	identity       string
+	coverage       *pa.Coverage
+	controllerHead string
+	charge         [14]uint64
+}
+
+// PartitionController returns a readback only after the admitted controller completes.
+func (c DiscoveryCompletion) PartitionController() (string, [14]uint64, bool) {
+	if c.record == nil || c.record.coverage == nil || !hashV2(c.record.controllerHead) {
+		return "", [14]uint64{}, false
+	}
+	return c.record.controllerHead, c.record.charge, true
+}
+
+// PartitionAccounting returns detached metadata, not a new producer or claim.
+func (c DiscoveryCompletion) PartitionAccounting() *pa.Coverage {
+	if c.record == nil || c.record.coverage == nil {
+		return nil
+	}
+	v := *c.record.coverage
+	v.Ranges = append([]pa.Range(nil), v.Ranges...)
+	for i := range v.Ranges {
+		v.Ranges[i].Members = append([]pa.Member(nil), v.Ranges[i].Members...)
+		v.Ranges[i].Unavailable = append([]pa.Gap(nil), v.Ranges[i].Unavailable...)
+	}
+	return &v
+}
 
 func (op PrivateDiscoveryOperationV2) CompletionEvidence() DiscoveryCompletion {
 	if op.state == nil {

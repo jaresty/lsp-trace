@@ -432,7 +432,7 @@ func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventorySta
 // Start prepares every admitted original before returning. It never calls the
 // one-item Issue loop, and creates exactly one persistent accounting ledger.
 func (s DurableStore) Start(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time) (DurableTask, error) {
-	return s.startInventory(ctx, q, policy, runDeadline, "")
+	return s.startInventory(ctx, q, policy, runDeadline, "", is.DiscoveryCompletion{})
 }
 
 // StartFromDiscovery authenticates provenance before any inventory write. The
@@ -443,13 +443,13 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 	if e != nil {
 		return DurableTask{}, e
 	}
-	task, err := s.startInventory(ctx, q, policy, runDeadline, id)
-	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && task.Phase == "Describe" && task.Status == "PENDING" && task.Role == "interpreter" {
+	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof)
+	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || task.Phase == "GroupDecision" && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && task.Role == "interpreter" {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err
 }
-func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string) (DurableTask, error) {
+func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion) (DurableTask, error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
 		return bad(ErrDurableInventory)
@@ -462,6 +462,13 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		return bad(e)
 	}
 	out := initialInventoryReport()
+	out.PartitionAccounting = proof.PartitionAccounting()
+	if out.PartitionAccounting != nil {
+		raw, e := json.Marshal(out.PartitionAccounting)
+		if e != nil || len(raw) > 1<<20 || b.Reserve(ctx, uint64(len(raw))*16+4096) != nil {
+			return bad(ErrDurableInventory)
+		}
+	}
 	out.ReviewMode = q.ReviewMode
 	out, n, e := admitInventoryManifest(ctx, q, b, out)
 	if e != nil {

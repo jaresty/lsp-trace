@@ -3,14 +3,53 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/censusacquisition"
 	is "lsp-trace/internal/inventorysuccessor"
+	"lsp-trace/internal/lsp"
 	product "lsp-trace/internal/privatehostproductv3"
+	"lsp-trace/sessionruntime"
 	"time"
 )
 
 func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer) (bool, int) {
+	// Up to eight members fit the source quote even if all eight require a
+	// maximum-sized directional re-read. Keep that existing single-window path.
+	if st.Enumeration != nil && st.Enumeration.Counts.Regular > 8 && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
+		p, proof, e := s.FirstFolderPartitionOwnerV2(ctx, st.RunID, st.Head)
+		if e != nil {
+			return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
+		}
+		if p.Count() > 1 {
+			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
+			done, e := p.Execute(ctx, proof, func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
+				return construct(ai.InventoryNativeBatchV1{RunID: st.RunID, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
+			}, func(files []censusacquisition.SourceFile, gap func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+				return censusFolderDiscoveryWithGaps(o, files, gap)
+			})
+			if e != nil {
+				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
+				if !known {
+					return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
+				}
+				// Only report validated bounded diagnostics. A partial partition does
+				// not contribute a completion or a published evidence denominator.
+				_ = json.NewEncoder(diag).Encode(struct {
+					Schema, RunID, Status                  string
+					CompletedPartitions, PlannedPartitions int
+					Refusal                                sessionruntime.PrivateDiscoveryRefusal
+				}{"lsp-trace.partition-refusal.v2", st.RunID, "PARTIAL", len(done), p.Count(), refusal})
+				return true, 1
+			}
+			if e := partitionController(ctx, o, s, st.RunID, p, done, out); e != nil {
+				return true, writeCensusFailure(diag, censusStageAssembly, true, e)
+			}
+			return true, 0
+		}
+	}
 	return firstFolderWithController(ctx, o, s, st, construct, out, diag, startCensusDurableInventoryObserved)
 }
 
