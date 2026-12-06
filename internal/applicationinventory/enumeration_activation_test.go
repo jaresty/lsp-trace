@@ -19,7 +19,7 @@ func TestOrdinaryEnumerationActivationControls(t *testing.T) {
 		cap, legacy, spent bool
 		packets            uint64
 		claims             int
-	}{{"legacy-selection", false, true, false, 64, 2}, {"explicit-scope", true, false, false, 64, 2}, {"packet-exhaustion", false, false, false, 6, 2}, {"spent-third", false, false, true, 64, 3}, {"uncapped", false, false, false, 64, 3}} {
+	}{{"legacy-selection", false, true, false, 64, 2}, {"explicit-scope", true, false, false, 64, 2}, {"packet-exhaustion", false, false, false, 6, 2}, {"spent-third", false, false, true, 64, 3}, {"uncapped", false, false, false, 64, 3}, {"stored-v3", false, false, false, 64, 2}, {"tiny-acquisition", false, false, false, 64, 3}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			s := ownedTestStore(t)
@@ -34,7 +34,14 @@ func TestOrdinaryEnumerationActivationControls(t *testing.T) {
 			for i := range l.Vector {
 				l.Vector[i] = 1 << 40
 			}
-			c, err := RetainedAcquisitionConfig(*base.Enumeration, 1<<30, l)
+			allowance := uint64(1 << 30)
+			switch tc.name {
+			case "stored-v3":
+				allowance = 64 << 20
+			case "tiny-acquisition":
+				allowance = 1
+			}
+			c, err := RetainedAcquisitionConfig(*base.Enumeration, allowance, l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,6 +50,9 @@ func TestOrdinaryEnumerationActivationControls(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.name == "stored-v3" {
+				c.ResourcePolicy = operationFundingPolicy
 			}
 			j, err := s.Create(ctx, c)
 			if err != nil {
@@ -69,14 +79,14 @@ func TestOrdinaryEnumerationActivationControls(t *testing.T) {
 				t.Fatalf("ledger: %+v", h)
 			}
 			cfg, err := s.enumerationConfig(ctx, h)
-			if err != nil || (cfg.EnumerationLifetime != nil) != tc.cap || cfg.AcquisitionBytesExplicit != !tc.legacy || cfg.BudgetBytes != 1<<30 {
+			if err != nil || (cfg.EnumerationLifetime != nil) != tc.cap || cfg.AcquisitionBytesExplicit != !tc.legacy || cfg.BudgetBytes != allowance {
 				t.Fatal("intent", cfg, err)
 			}
 			reopened, err := s.JobStatus(ctx, j.RunID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.name != "uncapped" {
+			if tc.name != "uncapped" && tc.name != "tiny-acquisition" {
 				if reopened.Enumeration.Closed || !reopened.Enumeration.UnknownRemainder {
 					t.Fatal("partial claimed closure")
 				}
@@ -91,6 +101,9 @@ func TestOrdinaryEnumerationActivationControls(t *testing.T) {
 					t.Fatal("refusal changed head", err)
 				}
 				return
+			}
+			if tc.name == "tiny-acquisition" && (h.acquisitionUsed() != 0 || reopened.NextOperationBudget == nil || reopened.NextOperationBudget.Remaining != 1 || reopened.NextOperationBudget.Shortfall == 0) {
+				t.Fatal("enumeration consumed acquisition grant", reopened.NextOperationBudget)
 			}
 			if !reopened.Enumeration.Closed {
 				t.Fatal(reopened)

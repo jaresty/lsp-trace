@@ -124,7 +124,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		}
 		c.MaxAdmissions = 1 /* underlying metadata-only enumeration contract */
 	}
-	if c.ResourcePolicy == operationFundingPolicy {
+	if c.ResourcePolicy == operationFundingPolicy || c.ResourcePolicy == splitFundingPolicy {
 		if c.Enumeration.Selection == nil || c.EnumerationLifetime != nil && (*c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes) {
 			return false
 		}
@@ -141,7 +141,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
-	if h.Enumeration != nil && h.Enumeration.Policy == operationFundingPolicy && (h.Used > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
+	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || h.Enumeration.Policy == splitFundingPolicy) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
 	if h.MixedDescribe != nil {
@@ -190,7 +190,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	}
 	if h.Creation != nil || h.Enumeration == nil || !enumerationHeadValid(h) || !validDurableID(h.RunID) ||
 		!h.State.Valid() || h.State.Bytes > ownedConfigMaxBytes || h.Issued <= 0 || h.Limit == 0 ||
-		h.Limit > 1<<40 || h.Used < ownedCreateMinimum || h.Used > h.Limit || h.Work != h.Used*32 ||
+		h.Limit > 1<<40 || h.Used < ownedCreateMinimum || h.acquisitionUsed() > h.Limit || h.Work != h.Used*32 ||
 		h.Packets == 0 || h.Packets > 1<<20 {
 		return false
 	}
@@ -266,7 +266,8 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		} else if a.BatchQueries != 0 {
 			return false
 		}
-		if a.HistoryH > h.Limit || baseUsed > h.Limit-a.HistoryH {
+		chargeBase := scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.State.Bytes, h.Enumeration.Claims, baseUsed)
+		if a.HistoryH > h.Limit || chargeBase > h.Limit-a.HistoryH || a.HistoryH > ^uint64(0)-baseUsed {
 			return false
 		}
 		baseUsed += a.HistoryH
@@ -437,7 +438,7 @@ func prepareRetainedClaim(h durableInventoryHead, c OwnedInventoryConfig, expect
 		return bad()
 	}
 	profile := is.NewInventoryRetentionProfileV1()
-	q, ok := quoteInventoryOperation("retain-original", "H_LOGICAL_BYTES", h.Used, h.Limit, profile.ControlBytes)
+	q, ok := quoteInventoryOperation("retain-original", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, profile.ControlBytes)
 	if !ok {
 		return bad()
 	}

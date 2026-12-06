@@ -106,7 +106,7 @@ func (r InventoryRetainedResultV1) StagePreparerInput(ctx context.Context, proof
 	h, f, e := inventoryParentDecodeV1(after)
 	var g RetainedPreparerClaim
 	cost, v := RetainedPreparerQuote()
-	if e != nil || selector != "inventory-run-"+want.RunID+".json" || json.Unmarshal(f["RetainedInput"], &g) != nil || g != want || h.Phase != "RetainedPreparation" || h.Status != "CLAIMED" || h.Deadline != g.Deadline || h.Used != old.Used+cost || cost > old.Limit-old.Used || h.Packets != old.Packets+1 || h.Work != 32*h.Used || !hashV2("sha256:"+h.TaskID) {
+	if e != nil || selector != "inventory-run-"+want.RunID+".json" || json.Unmarshal(f["RetainedInput"], &g) != nil || g != want || h.Phase != "RetainedPreparation" || h.Status != "CLAIMED" || h.Deadline != g.Deadline || h.Used != old.Used+cost || cost > old.acquisitionRemaining() || h.Packets != old.Packets+1 || h.Work != 32*h.Used || !hashV2("sha256:"+h.TaskID) {
 		return bad()
 	}
 	var a retainedProgressV1

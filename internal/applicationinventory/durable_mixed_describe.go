@@ -57,7 +57,7 @@ func (m *mixedDescribeCursor) id(i int) string {
 	return cat.NativeDigestV3([]byte(fmt.Sprintf("ordinary-caller-describe.v1/%s/%d/%s", m.Parent, i, ref)))[7:]
 }
 func mixedDebit(h *durableInventoryHead, n uint64) bool {
-	if h.Used > h.Limit || n > h.Limit-h.Used || h.Packets >= 1<<20 {
+	if h.acquisitionUsed() > h.Limit || n > h.acquisitionRemaining() || h.Packets >= 1<<20 {
 		return false
 	}
 	h.Used += n
@@ -67,7 +67,7 @@ func mixedDebit(h *durableInventoryHead, n uint64) bool {
 }
 func mixedDescribeValid(h durableInventoryHead) bool {
 	m := h.MixedDescribe
-	if m == nil || h.Schema != retainedAcquisitionHeadVersion || h.MixedAdmission == nil || h.RetainedInput == nil || h.RetainedInput.Batch != 1 || h.Sequence != 2 || !inventoryAcquisitionDigest(m.Parent) || m.Cursor < 0 || m.Cursor > 2 || h.Used > h.Limit || h.Work != 32*h.Used {
+	if m == nil || h.Schema != retainedAcquisitionHeadVersion || h.MixedAdmission == nil || h.RetainedInput == nil || h.RetainedInput.Batch != 1 || h.Sequence != 2 || !inventoryAcquisitionDigest(m.Parent) || m.Cursor < 0 || m.Cursor > 2 || h.acquisitionUsed() > h.Limit || h.Work != 32*h.Used {
 		return false
 	}
 	spent, packets := mixedSealCost, uint64(1)

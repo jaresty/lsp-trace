@@ -85,7 +85,20 @@ func (c InventoryNativeClaimV1) Valid() bool {
 	return (c.Outcome == "OBSERVED" || c.Outcome == "FAILED" || c.Outcome == "INDETERMINATE") && hashV2(c.NativeHead) && countersFromV2(c.NativeCharged).within(countersFromV2(c.Profile.Child))
 }
 
+func (p inventoryParentViewV1) acquisitionUsed() uint64 {
+	return scopejob.InventoryAcquisitionUsed(p.scopePolicy, p.State.Bytes, p.scopeClaims, p.Used)
+}
+func (p inventoryParentViewV1) acquisitionRemaining() uint64 {
+	a := p.acquisitionUsed()
+	if a > p.Limit {
+		return 0
+	}
+	return p.Limit - a
+}
+
 type inventoryParentViewV1 struct {
+	scopePolicy                          string
+	scopeClaims                          int
 	MixedAdmission                       *MixedAdmissionCursor  `json:",omitempty"`
 	Linux                                *InventoryLinuxStateV1 `json:",omitempty"`
 	Schema, RunID, Phase, Status, TaskID string
@@ -128,6 +141,22 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 	}
 	if h.Schema != InventoryLinuxHeadVersionV1 && h.Schema != InventoryRetainedHeadVersionV1 && !InventoryResumableHeadV1(h.Schema) && (h.Checkpoint != nil || h.Native != nil && h.Native.Schema != "lsp-trace.inventory-native-claim.v1" || h.Selected != nil && h.Selected.Schema != "lsp-trace.inventory-selected-claim.v1") {
 		return h, nil, ErrPrivateDiscoveryOperationV2
+	}
+	if (h.Schema == InventoryRetainedHeadVersionV1 || h.Schema == InventoryLinuxHeadVersionV1) && fields["Enumeration"] != nil {
+		var e retainedEnumerationV1
+		if retainedDecodeContextV1(ctx, fields["Enumeration"], &e, true) != nil {
+			return h, nil, ErrPrivateDiscoveryOperationV2
+		}
+		if e.Policy == scopejob.InventorySplitFunding {
+			if e.Config != h.State {
+				return h, nil, ErrPrivateDiscoveryOperationV2
+			}
+			h.scopePolicy = e.Policy
+			h.scopeClaims = e.Claims
+			if h.Limit > 1<<40 || h.acquisitionUsed() > h.Limit || h.Work != 32*h.Used {
+				return h, nil, ErrPrivateDiscoveryOperationV2
+			}
+		}
 	}
 	return h, fields, nil
 }

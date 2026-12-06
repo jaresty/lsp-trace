@@ -57,7 +57,7 @@ func retainedPreparerParent(h durableInventoryHead, parent *[]byte) bool {
 	}
 	a := h.Acquisition
 	cost, v := is.RetainedPreparerQuote()
-	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || g.Batch < 0 || g.Batch > 1 || (g.Batch == 1) != (h.MixedAdmission != nil) || g.Batch == 1 && !g.Mixed || a.Done != (!g.Mixed || g.Batch == 1) || a.Retained != uint64(1+g.Batch) || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.Used > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
+	if g.H != cost || g.Allocation != v || h.Schema != retainedAcquisitionHeadVersion || h.Phase != "RetainedPreparation" || a == nil || g.Batch < 0 || g.Batch > 1 || (g.Batch == 1) != (h.MixedAdmission != nil) || g.Batch == 1 && !g.Mixed || a.Done != (!g.Mixed || g.Batch == 1) || a.Retained != uint64(1+g.Batch) || a.Slot != nil || a.Inspection != nil || h.Native != nil || g.RunID != h.RunID || !inventoryAcquisitionDigest(g.NativeParent) || !inventoryAcquisitionDigest(g.Parent) || g.Prefix != a.Prefix || g.Ordinal >= a.Next.Ordinal || g.Denominator != a.Denominator || g.Deadline <= 0 || h.Used < cost || h.acquisitionUsed() > h.Limit || h.Work != 32*h.Used || h.Packets < 1 {
 		return false
 	}
 	if g.CallerBytes != 0 {
@@ -137,7 +137,7 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 	if !valid {
 		return bad()
 	}
-	q, ok := quoteInventoryOperation("prepare-retained", "H_LOGICAL_BYTES", h.Used, h.Limit, cost)
+	q, ok := quoteInventoryOperation("prepare-retained", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, cost)
 	if !ok {
 		return bad()
 	}
@@ -202,7 +202,7 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 		if policy == nil {
 			return nil
 		} // historical retained-only config
-		q, ok := quoteInventoryOperation("retain-ordinary-input", "H_LOGICAL_BYTES", h.Used, h.Limit, policy.CallerBytes+policy.ReaderBytes)
+		q, ok := quoteInventoryOperation("retain-ordinary-input", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, policy.CallerBytes+policy.ReaderBytes)
 		if !ok {
 			return ErrDurableInventory
 		}
@@ -309,7 +309,7 @@ func (s DurableStore) stagePreparerInput(ctx context.Context, run, expected stri
 			pages++
 			at += n
 		}
-		if forward > h.Limit-h.Used || pages > 1<<20-h.Packets {
+		if forward > h.acquisitionRemaining() || pages > 1<<20-h.Packets {
 			return ErrDurableInventory
 		}
 		reader = &ordinaryReader{ID: id, Input: input}

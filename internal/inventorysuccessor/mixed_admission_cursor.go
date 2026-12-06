@@ -31,7 +31,7 @@ func (m MixedAdmissionCursor) Charges() (uint64, [14]uint64, bool) {
 		return 0, [14]uint64{}, false
 	}
 	d, df, err := inventoryParentDecodeV1(m.Charged)
-	if err != nil || !hashV2("sha256:"+d.TaskID) || d.Deadline != g.Deadline || d.Phase != "RetainedPreparation" || d.Status != "CLAIMED" || p.Packets > 1<<20-2 || d.Packets != p.Packets+2 || d.Used < p.Used || d.Used > p.Limit || d.Work != 32*d.Used || d.Used-p.Used != g.H+g.CallerBytes {
+	if err != nil || !hashV2("sha256:"+d.TaskID) || d.Deadline != g.Deadline || d.Phase != "RetainedPreparation" || d.Status != "CLAIMED" || p.Packets > 1<<20-2 || d.Packets != p.Packets+2 || d.Used < p.Used || d.acquisitionUsed() > p.Limit || d.Work != 32*d.Used || d.Used-p.Used != g.H+g.CallerBytes {
 		return 0, [14]uint64{}, false
 	}
 	var actual RetainedPreparerClaim
@@ -79,7 +79,7 @@ func (m MixedAdmissionCursor) predecessor(ctx context.Context, h inventoryParent
 		return false
 	}
 	g := m.Claim
-	if _, present := pf["MixedAdmission"]; present || p.Schema != InventoryRetainedHeadVersionV1 || p.Phase != "RetainedAcquisition" || p.Status != "PARTIAL" || p.Sequence != 0 || p.RunID != g.RunID || p.Input != (publication.StoredObject{}) || p.OutputBytes != 0 || p.Used > p.Limit || paid > p.Limit-p.Used || p.Packets > 1<<20-2 || a.Batches != 1 || a.Retained != 1 || a.Done || a.Slot != nil || a.Inspection != nil || a.Prefix != g.Prefix || a.Denominator != g.Denominator || g.Ordinal >= a.Next.Ordinal || h.Input != m.Admission || h.OutputBytes != m.EvidenceBytes {
+	if _, present := pf["MixedAdmission"]; present || p.Schema != InventoryRetainedHeadVersionV1 || p.Phase != "RetainedAcquisition" || p.Status != "PARTIAL" || p.Sequence != 0 || p.RunID != g.RunID || p.Input != (publication.StoredObject{}) || p.OutputBytes != 0 || p.acquisitionUsed() > p.Limit || paid > p.acquisitionRemaining() || p.Packets > 1<<20-2 || a.Batches != 1 || a.Retained != 1 || a.Done || a.Slot != nil || a.Inspection != nil || a.Prefix != g.Prefix || a.Denominator != g.Denominator || g.Ordinal >= a.Next.Ordinal || h.Input != m.Admission || h.OutputBytes != m.EvidenceBytes {
 		return false
 	}
 	for k, v := range map[string]any{"MixedAdmission": m, "Used": p.Used + paid, "Work": (p.Used + paid) * 32, "Packets": p.Packets + 2, "Input": m.Admission, "Sequence": 1, "OutputBytes": m.EvidenceBytes} {

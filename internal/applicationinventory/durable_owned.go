@@ -130,7 +130,7 @@ func validInventoryDeadlines(h durableInventoryHead) bool {
 	return h.RunDeadline > h.Issued && h.RunDeadline-h.Issued <= int64(180*time.Second) && h.Deadline <= h.RunDeadline && h.AcceptanceDeadline <= h.RunDeadline
 }
 func ownedConfigValid(c OwnedInventoryConfig) bool {
-	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
+	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy || c.ResourcePolicy == splitFundingPolicy) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
 		return false
 	}
 	if c.EnumerationLifetime != nil && (c.Enumeration == nil || *c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes || c.Schema != ownedConfigVersion && c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {

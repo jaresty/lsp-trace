@@ -44,7 +44,7 @@ func (s DurableStore) readOrdinaryPage(ctx context.Context, h durableInventoryHe
 		return bad()
 	}
 	cost, n, err := durablePageQuote(r.Input.Bytes, offset, limit)
-	if err != nil || cost > h.Limit-h.Used || h.Packets >= 1<<20 {
+	if err != nil || cost > h.acquisitionRemaining() || h.Packets >= 1<<20 {
 		return bad()
 	}
 	h.Used += cost

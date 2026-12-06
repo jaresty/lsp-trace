@@ -66,7 +66,7 @@ func retainedInspectionClaimFieldsV1(ctx context.Context, before, claimed []byte
 		return a, bad
 	}
 	q, v, ok := InventoryRetainedInspectionQuoteForPolicyV3(a.Retained+a.Inspections, a.HistoryBytes, a.HistoryObjects, c.LinuxPolicy)
-	if !ok || p.Limit != c.BudgetBytes || h.Limit != p.Limit || p.Used > h.Limit || q > h.Limit-p.Used || h.Used != p.Used+q || h.Work != h.Used*32 || h.Packets != p.Packets+1 || q > ^uint64(0)-a.HistoryH {
+	if !ok || p.Limit != c.BudgetBytes || h.Limit != p.Limit || p.acquisitionUsed() > h.Limit || q > p.acquisitionRemaining() || h.Used != p.Used+q || h.Work != h.Used*32 || h.Packets != p.Packets+1 || q > ^uint64(0)-a.HistoryH {
 		return a, bad
 	}
 	a.HistoryH += q

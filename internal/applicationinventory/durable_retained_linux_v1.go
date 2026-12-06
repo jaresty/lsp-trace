@@ -24,7 +24,15 @@ import (
 // aggregate debit. Insufficient later capacity stays inspectable and spent.
 func RetainedLinuxAcquisitionConfig(c scopejob.Config, h uint64, limits InventoryAcquisitionLimits, policy is.InventoryLinuxConfigV1) (OwnedInventoryConfig, error) {
 	base, e := RetainedAcquisitionConfig(c, h, limits)
-	if e != nil || !policy.Valid() {
+	if e != nil {
+		return OwnedInventoryConfig{}, e
+	}
+	return WithRetainedLinuxPolicy(base, policy)
+}
+
+// WithRetainedLinuxPolicy validates the already versioned owner before selecting Linux preparation.
+func WithRetainedLinuxPolicy(base OwnedInventoryConfig, policy is.InventoryLinuxConfigV1) (OwnedInventoryConfig, error) {
+	if !retainedAcquisitionConfigValid(base) || !policy.Valid() {
 		return OwnedInventoryConfig{}, ErrDurableInventory
 	}
 	base.Schema = is.InventoryLinuxConfigVersionV1
@@ -39,7 +47,7 @@ func retainedLinuxConfigValid(c OwnedInventoryConfig) bool {
 		return false
 	}
 	v, ok := is.InventoryLinuxPreparationVectorV1(c.LinuxPolicy.PreparationH)
-	if !ok || c.LinuxPolicy.PreparationH > c.BudgetBytes {
+	if !ok || c.ResourcePolicy != splitFundingPolicy && c.LinuxPolicy.PreparationH > c.BudgetBytes {
 		return false
 	}
 	for i, n := range v {
@@ -52,7 +60,7 @@ func retainedLinuxConfigValid(c OwnedInventoryConfig) bool {
 	return retainedAcquisitionConfigValid(c)
 }
 func retainedLinuxHeadValid(h durableInventoryHead) bool {
-	if h.Schema != is.InventoryLinuxHeadVersionV1 || h.Enumeration != nil && h.Enumeration.Policy == operationFundingPolicy && (h.Used > h.Limit || h.Limit > 1<<40 || h.Work != 32*h.Used) {
+	if h.Schema != is.InventoryLinuxHeadVersionV1 || h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || h.Enumeration.Policy == splitFundingPolicy) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != 32*h.Used) {
 		return false
 	}
 	if h.Phase == "Creating" {
@@ -170,7 +178,7 @@ func retainedLinuxPreparationFunding(h durableInventoryHead, c OwnedInventoryCon
 	if !ok {
 		return InventoryOperationBudget{}, zero, ErrDurableInventory
 	}
-	b, ok := quoteInventoryOperation("prepare-linux", "H_LOGICAL_BYTES", h.Used, h.Limit, c.LinuxPolicy.PreparationH)
+	b, ok := quoteInventoryOperation("prepare-linux", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, c.LinuxPolicy.PreparationH)
 	if !ok {
 		return b, v, ErrDurableInventory
 	}
@@ -329,7 +337,7 @@ func retainedLinuxNativeFunding(h durableInventoryHead, c OwnedInventoryConfig) 
 	if !ok {
 		return base, allocation, v, ErrDurableInventory
 	}
-	budget, ok := quoteInventoryOperation("acquire-linux", "H_LOGICAL_BYTES", h.Used, h.Limit, base.Required, q.H)
+	budget, ok := quoteInventoryOperation("acquire-linux", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, base.Required, q.H)
 	if !ok {
 		return budget, allocation, v, ErrDurableInventory
 	}

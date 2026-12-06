@@ -212,7 +212,7 @@ func retainedInspectionFunding(h durableInventoryHead, c OwnedInventoryConfig) (
 	if !ok || q > ^uint64(0)-a.HistoryH {
 		return InventoryOperationBudget{}, v, ErrDurableInventory
 	}
-	b, ok := quoteInventoryOperation("inspect-retained", "H_LOGICAL_BYTES", h.Used, h.Limit, q)
+	b, ok := quoteInventoryOperation("inspect-retained", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, q)
 	if !ok {
 		return b, v, ErrDurableInventory
 	}

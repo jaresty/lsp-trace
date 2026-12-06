@@ -80,10 +80,10 @@ func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV
 		return false
 	}
 	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
-	if base > c.BudgetBytes || 2+2*uint64(en.Claims) > min(uint64(64), c.Enumeration.Budget.Packets) {
+	if c.ResourcePolicy != scopejob.InventorySplitFunding && base > c.BudgetBytes || 2+2*uint64(en.Claims) > min(uint64(64), c.Enumeration.Budget.Packets) {
 		return false
 	}
-	if c.ResourcePolicy != scopejob.InventoryOperationFunding {
+	if c.ResourcePolicy != scopejob.InventoryOperationFunding && c.ResourcePolicy != scopejob.InventorySplitFunding {
 		return !c.AcquisitionBytesExplicit && c.EnumerationLifetime == nil && base <= 64<<20
 	}
 	return c.Enumeration.Selection != nil && (c.EnumerationLifetime == nil || *c.EnumerationLifetime == c.Enumeration.Budget.LogicalBytes && base <= *c.EnumerationLifetime)
@@ -121,7 +121,7 @@ func retainedEnumerationMembersV1(ctx context.Context, root *publication.Root, r
 		return bad()
 	}
 	schema := scopejob.InventorySegmentSchema(c.ResourcePolicy, c.Enumeration.Selection != nil)
-	if schema == "" || en.Policy != c.ResourcePolicy || !retainedEnumerationFundingValid(c, en, len(raw)) || h.Used > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32 {
+	if schema == "" || en.Policy != c.ResourcePolicy || !retainedEnumerationFundingValid(c, en, len(raw)) || h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32 {
 		return bad()
 	}
 	var replay scopejob.EnumerationReplay
@@ -238,7 +238,7 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 		}
 		allocation[i] += n
 	}
-	if !ok || old.Used > h.Limit || q > h.Limit-old.Used || h.Used != old.Used+q || h.Work != h.Used*32 || h.Packets != old.Packets+1 {
+	if !ok || old.acquisitionUsed() > h.Limit || q > old.acquisitionRemaining() || h.Used != old.Used+q || h.Work != h.Used*32 || h.Packets != old.Packets+1 {
 		return bad()
 	}
 	for i, v := range allocation {
@@ -307,7 +307,7 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 // validation. Relative history charges cannot establish the creation/enumeration
 // baseline. No IO, authority creation, new currency, or additional allowance.
 func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1, en retainedEnumerationV1, c retainedConfigV1, configBytes int) bool {
-	if c.ResourcePolicy == scopejob.InventoryOperationFunding && (p.Used > p.Limit || p.Limit > 1<<40 || p.Work != 32*p.Used) {
+	if (c.ResourcePolicy == scopejob.InventoryOperationFunding || c.ResourcePolicy == scopejob.InventorySplitFunding) && (p.acquisitionUsed() > p.Limit || p.Limit > 1<<40 || p.Work != 32*p.Used) {
 		return false
 	}
 	if p.Schema == InventoryLinuxHeadVersionV1 {
@@ -332,7 +332,7 @@ func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1
 		p.Linux = nil
 		c = linuxLegacyConfigV1(c)
 	}
-	if c.AcquisitionLimits == nil || c.Schema != InventoryRetainedConfigVersionV1 || c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || p.Limit != c.BudgetBytes || p.Used > p.Limit || p.Work != p.Used*32 || p.Packets == 0 || p.Packets > 1<<20 || !p.State.Valid() || configBytes != p.State.Bytes || configBytes > 65536 || en.Config != p.State || !en.Closed || en.Claims < 1 || en.Claims > scopejob.InventoryClaimBound(c.ResourcePolicy) || en.Batches != en.Claims || en.Reason != "" {
+	if c.AcquisitionLimits == nil || c.Schema != InventoryRetainedConfigVersionV1 || c.BudgetBytes == 0 || c.BudgetBytes > 1<<40 || p.Limit != c.BudgetBytes || p.acquisitionUsed() > p.Limit || p.Work != p.Used*32 || p.Packets == 0 || p.Packets > 1<<20 || !p.State.Valid() || configBytes != p.State.Bytes || configBytes > 65536 || en.Config != p.State || !en.Closed || en.Claims < 1 || en.Claims > scopejob.InventoryClaimBound(c.ResourcePolicy) || en.Batches != en.Claims || en.Reason != "" {
 		return false
 	}
 	limits := c.AcquisitionLimits
@@ -344,11 +344,18 @@ func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1
 		return false
 	}
 	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
-	if !retainedEnumerationFundingValid(c, en, configBytes) || a.HistoryH > p.Limit || base > p.Limit-a.HistoryH {
+	chargeBase := base
+	if c.ResourcePolicy == scopejob.InventorySplitFunding {
+		if p.scopePolicy != en.Policy || p.scopeClaims != en.Claims {
+			return false
+		}
+		chargeBase = 0
+	}
+	if !retainedEnumerationFundingValid(c, en, configBytes) || a.HistoryH > p.Limit || chargeBase > p.Limit-a.HistoryH {
 		return false
 	}
 	base += a.HistoryH
-	if a.Batches > (p.Limit-base)/q || p.Used != base+a.Batches*q {
+	if a.Batches > (p.Limit-chargeBase-a.HistoryH)/q || p.Used != base+a.Batches*q {
 		return false
 	}
 	packets := uint64(2) + 2*uint64(en.Claims)

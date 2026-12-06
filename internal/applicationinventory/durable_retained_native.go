@@ -36,7 +36,7 @@ func retainedBatchFunding(h durableInventoryHead, c OwnedInventoryConfig) (Inven
 			v[i] += n
 		}
 	}
-	budget, ok := quoteInventoryOperation("acquire-retain", "H_LOGICAL_BYTES", h.Used, h.Limit, q)
+	budget, ok := quoteInventoryOperation("acquire-retain", "H_LOGICAL_BYTES", h.acquisitionUsed(), h.Limit, q)
 	if !ok {
 		return budget, v, ErrDurableInventory
 	}

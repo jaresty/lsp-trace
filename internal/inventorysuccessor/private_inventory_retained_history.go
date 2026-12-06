@@ -209,7 +209,7 @@ func retainedHistoricalClaimV1(ctx context.Context, before, claimed []byte, c re
 		return bad
 	}
 	q += hq
-	if p.Used > c.BudgetBytes || q > c.BudgetBytes-p.Used || h.Used != p.Used+q || h.Work != h.Used*32 || h.Packets != p.Packets+1 || h.Limit != c.BudgetBytes {
+	if p.acquisitionUsed() > c.BudgetBytes || q > p.acquisitionRemaining() || h.Used != p.Used+q || h.Work != h.Used*32 || h.Packets != p.Packets+1 || h.Limit != c.BudgetBytes {
 		return bad
 	}
 	a.HistoryH += hq

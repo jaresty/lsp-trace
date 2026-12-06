@@ -70,7 +70,7 @@ func linuxLegacyConfigV1(c retainedConfigV1) retainedConfigV1 {
 	return c
 }
 func linuxAggregateFitsV1(h inventoryParentViewV1, a retainedProgressV1, c retainedConfigV1) bool {
-	if !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || !originalRetentionStateMatchesV3(h.Linux, c.LinuxPolicy) || c.AcquisitionLimits == nil || h.Used > h.Limit || h.Limit != c.BudgetBytes {
+	if !inventoryRetainedConfigMatchesHeadV1(h.Schema, c) || !originalRetentionStateMatchesV3(h.Linux, c.LinuxPolicy) || c.AcquisitionLimits == nil || h.acquisitionUsed() > h.Limit || h.Limit != c.BudgetBytes {
 		return false
 	}
 	_, _, extra, ok := InventoryLinuxTotalsV1(h.Linux)
@@ -127,7 +127,7 @@ func linuxPreparationClaimV1(before, claimed []byte, c retainedConfigV1) bool {
 		return false
 	}
 	r := h.Linux.Preparation
-	if !linuxPreparationShapeV1(*r, c, h.State.ID) || r.ParentHead != cat.NativeDigestV3(before) || r.Stage != "CLAIMED" || r.Source != (publication.StoredObject{}) || r.MemberDigest != "" || r.RuntimeFingerprint != "" || r.Quote != (managedprocess.OrdinaryLinuxQuoteV1{}) || h.Status != "CLAIMED" || h.TaskID != r.Nonce || h.Deadline != r.Deadline || r.H > h.Limit-p.Used || h.Used != p.Used+r.H || h.Work != 32*h.Used || h.Packets != p.Packets+1 {
+	if !linuxPreparationShapeV1(*r, c, h.State.ID) || r.ParentHead != cat.NativeDigestV3(before) || r.Stage != "CLAIMED" || r.Source != (publication.StoredObject{}) || r.MemberDigest != "" || r.RuntimeFingerprint != "" || r.Quote != (managedprocess.OrdinaryLinuxQuoteV1{}) || h.Status != "CLAIMED" || h.TaskID != r.Nonce || h.Deadline != r.Deadline || r.H > p.acquisitionRemaining() || h.Used != p.Used+r.H || h.Work != 32*h.Used || h.Packets != p.Packets+1 {
 		return false
 	}
 	want := InventoryLinuxStateV1{}

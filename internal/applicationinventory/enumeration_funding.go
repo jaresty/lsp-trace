@@ -10,6 +10,21 @@ import (
 
 // New ordinary jobs use operation funding; historical configs retain their policy.
 const operationFundingPolicy = scopejob.InventoryOperationFunding
+const splitFundingPolicy = scopejob.InventorySplitFunding
+
+func (h durableInventoryHead) acquisitionUsed() uint64 {
+	if h.Enumeration == nil {
+		return h.Used
+	}
+	return scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
+}
+func (h durableInventoryHead) acquisitionRemaining() uint64 {
+	a := h.acquisitionUsed()
+	if a > h.Limit {
+		return 0
+	}
+	return h.Limit - a
+}
 
 // OrdinaryEnumerationFunding binds the new policy only at ordinary creation.
 // The caller knows whether the scope configuration was explicitly supplied;
@@ -18,7 +33,7 @@ func OrdinaryEnumerationFunding(c OwnedInventoryConfig, explicitScopeBudget, exp
 	if c.Enumeration == nil || c.AcquisitionLimits == nil || c.ResourcePolicy != selectionResourcePolicy || !ownedConfigValid(c) {
 		return OwnedInventoryConfig{}, ErrDurableInventory
 	}
-	c.ResourcePolicy = operationFundingPolicy
+	c.ResourcePolicy = splitFundingPolicy
 	c.AcquisitionBytesExplicit = explicitAcquisitionBytes
 	if explicitScopeBudget {
 		n := c.Enumeration.Budget.LogicalBytes
@@ -45,7 +60,7 @@ func enumerationCharge(policy string, claims int, used uint64, lifetime *uint64)
 			return 0, false
 		}
 		limit = durableRunLimit
-	case operationFundingPolicy:
+	case operationFundingPolicy, splitFundingPolicy:
 		// Default funding is per operation; cumulative spend is never reset.
 	default:
 		return 0, false

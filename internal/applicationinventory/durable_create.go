@@ -86,6 +86,16 @@ func inventoryHeadLimit(h durableInventoryHead) int {
 func ownedConfigReference(raw []byte) publication.StoredObject {
 	return publication.StoredObject{ID: cat.NativeDigestV3(raw)[7:], Bytes: len(raw)}
 }
+func creationFunded(c OwnedInventoryConfig, quote uint64) bool {
+	limit := c.BudgetBytes
+	if c.ResourcePolicy == splitFundingPolicy {
+		limit = ^uint64(0) / 32
+		if c.EnumerationLifetime != nil {
+			limit = *c.EnumerationLifetime
+		}
+	}
+	return quote <= limit && ownedCreationReserve(c) <= limit-quote
+}
 func ownedCreationValid(h durableInventoryHead) bool {
 	if (h.Schema != is.InventoryLinuxHeadVersionV1 && h.Schema != retainedAcquisitionHeadVersion && h.Schema != ownedHeadVersion && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || (h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.NativeProfile != nil) || (h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.SelectedProfile != nil) || h.Phase != "Creating" || h.Status != "CLAIMED" || h.Creation == nil || h.Creation.Model != ownedCreateModel || !validDurableID(h.RunID) || !ownedConfigValid(h.Creation.Config) || h.Issued <= 0 || h.Deadline <= h.Issued || h.Deadline-h.Issued > int64(h.Creation.Config.OperationWindow) {
 		return false
@@ -95,7 +105,7 @@ func ownedCreationValid(h durableInventoryHead) bool {
 		return false
 	}
 	quote, e := ownedCreationQuote(len(raw))
-	if e != nil || quote != h.Used || h.Limit != h.Creation.Config.BudgetBytes || quote > h.Limit || ownedCreationReserve(h.Creation.Config) > h.Limit-quote || h.State != ownedConfigReference(raw) {
+	if e != nil || quote != h.Used || h.Limit != h.Creation.Config.BudgetBytes || !creationFunded(h.Creation.Config, quote) || h.State != ownedConfigReference(raw) {
 		return false
 	}
 	expected := durableInventoryHead{Schema: h.Schema, RunID: h.RunID, TaskID: h.RunID, Phase: "Creating", Status: "CLAIMED", State: h.State, Issued: h.Issued, Deadline: h.Deadline, Used: quote, Work: quote * 32, Packets: 1, Limit: h.Limit, Creation: h.Creation}
@@ -130,7 +140,7 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 		return InventoryJobStatus{}, e
 	}
 	quote, e := ownedCreationQuote(len(raw))
-	if e != nil || quote > c.BudgetBytes || ownedCreationReserve(c) > c.BudgetBytes-quote {
+	if e != nil || !creationFunded(c, quote) {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
 	// The self-contained wire config must preserve the validated values exactly;

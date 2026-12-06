@@ -332,9 +332,7 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 				limits.Vector[i] += n
 			}
 		}
-		if runtime.GOOS == "linux" {
-			config, e = ai.RetainedLinuxAcquisitionConfig(enumeration, logical, limits, censusOrdinaryLinuxPolicyV1())
-		} else {
+		if runtime.GOOS != "linux" {
 			// Capacity only: charge this optional stage only after the actual single
 			// member and its sole nonempty D/R+C pair are known. Default native
 			// bounds and existing stored configs remain unchanged.
@@ -357,12 +355,15 @@ func runCensusOwnerStart(o censusCLIOptions, out, diagnostic io.Writer) int {
 					limits.Vector[i] += n
 				}
 			}
-			config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		}
+		config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		if e == nil {
 			// This ordinary path constructs scopejob.DefaultBudget above. A caller's
 			// acquisition flag is not an explicitly supplied scope-job budget.
 			config, e = ai.OrdinaryEnumerationFunding(config, false, o.AcquisitionBytesExplicit)
+			if e == nil && runtime.GOOS == "linux" {
+				config, e = ai.WithRetainedLinuxPolicy(config, censusOrdinaryLinuxPolicyV1())
+			}
 		}
 		if e != nil {
 			return fail(e)

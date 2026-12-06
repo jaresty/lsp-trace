@@ -113,12 +113,12 @@ func enumerationHeadValid(h durableInventoryHead) bool {
 		return false
 	}
 	maxClaims := scopejob.InventoryClaimBound(e.Policy)
-	if e.Policy == operationFundingPolicy {
+	if e.Policy == operationFundingPolicy || e.Policy == splitFundingPolicy {
 		if h.Used > ^uint64(0)/32 || h.Work != h.Used*32 {
 			return false
 		}
 	}
-	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
+	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy && e.Policy != splitFundingPolicy) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
 		return false
 	}
 	if e.Claims > 0 && h.Used < ownedCreateMinimum+enumerationFixed+uint64(e.Claims)*scopejob.BatchBytes {
@@ -238,7 +238,10 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 		n := min(scopejob.BatchSteps, ec.Budget.Steps-h.Enumeration.Steps)
 		work, ok := scopejob.EnumerationWork(ec, n)
-		lifetime := h.Limit // the owner's independent total H allowance remains binding
+		lifetime := h.Limit
+		if c.ResourcePolicy == splitFundingPolicy {
+			lifetime = ^uint64(0) / 32
+		}
 		if c.EnumerationLifetime != nil {
 			lifetime = min(lifetime, *c.EnumerationLifetime)
 		}

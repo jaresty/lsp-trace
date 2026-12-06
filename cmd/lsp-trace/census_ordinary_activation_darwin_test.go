@@ -7,15 +7,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	ai "lsp-trace/internal/applicationinventory"
-	"lsp-trace/internal/publication"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/scopejob"
+	"lsp-trace/sessionruntime"
 )
 
 func TestOrdinaryAcquisitionAllowancePresence(t *testing.T) {
@@ -31,6 +33,11 @@ func TestOrdinaryAcquisitionAllowancePresence(t *testing.T) {
 }
 
 func TestPublicOrdinaryFolderActivation(t *testing.T) {
+	for _, tc := range []string{"bare", "funded"} {
+		t.Run(tc, func(t *testing.T) { publicOrdinaryActivation(t, tc == "funded") })
+	}
+}
+func publicOrdinaryActivation(t *testing.T, funded bool) {
 	t.Setenv("HOME", censusF11ProtectedHome(t))
 	t.Setenv(censusCallerFDEnv, "")
 	t.Setenv(censusDurableCallerEnv, "")
@@ -61,7 +68,20 @@ func TestPublicOrdinaryFolderActivation(t *testing.T) {
 	var out, diag bytes.Buffer
 	deps := productionCensusRunnerDependencies()
 	deps.lookPath = func(string) (string, error) { t.Fatal("provider lookup"); return "", nil }
-	if code := runCensusWithDependencies([]string{src, "--publication-root", parent, "--machine", "--acquisition-bytes", "1073741824", "--acquisition-batches", "1", "--acquisition-queries", "16"}, &out, &diag, deps); code != 0 {
+	deps.newStarter = func() (sessionruntime.Starter, error) { t.Fatal("provider starter"); return nil, nil }
+	deps.newManager = func(sessionruntime.Config) (*sessionruntime.Manager, error) {
+		t.Fatal("provider manager")
+		return nil, nil
+	}
+	deps.runNativeCatalog = func(censusCLIOptions, censusCoreConfig, io.Writer, io.Writer) int {
+		t.Fatal("native dispatch")
+		return 1
+	}
+	args := []string{src}
+	if funded {
+		args = append(args, "--publication-root", parent, "--machine", "--acquisition-bytes", "1073741824", "--acquisition-batches", "1", "--acquisition-queries", "16")
+	}
+	if code := runCensusWithDependencies(args, &out, &diag, deps); code != 0 {
 		t.Fatalf("start=%d %s", code, &diag)
 	}
 	var v censusOwnerView
@@ -73,12 +93,21 @@ func TestPublicOrdinaryFolderActivation(t *testing.T) {
 		t.Fatalf("ordinary.closure: %+v", v)
 	}
 	offer := []string{"lsp-trace", "census", "durable", "acquire", v.RunID, v.Head, "--store", v.Store}
-	if !reflect.DeepEqual(v.Operations["acquire"], offer) {
+	if !funded {
+		b := v.NextOperationBudget
+		_, shown := v.Operations["acquire"]
+		if shown || v.Capability != "PAUSED_BUDGET_SHORTFALL" || b == nil || b.Operation != "acquire-retain" || b.Currency != "H_LOGICAL_BYTES" || b.Required != 481853440 || b.Remaining != 67108864 || b.Shortfall != 414744576 {
+			t.Fatalf("bare.shortfall: budget=%+v ops=%v", b, v.Operations)
+		}
+	} else if !reflect.DeepEqual(v.Operations["acquire"], offer) {
 		t.Fatalf("ordinary.offer: %v", v.Operations)
 	}
 	files, e := filepath.Glob(filepath.Join(v.Store, "inventory-scope-"+v.RunID, "segment-*.json"))
 	if e != nil {
 		t.Fatal(e)
+	}
+	if len(files) != 3 {
+		t.Fatalf("ordinary.segments: %d", len(files))
 	}
 	got := map[string]int{}
 	for _, f := range files {
@@ -109,7 +138,11 @@ func TestPublicOrdinaryFolderActivation(t *testing.T) {
 		t.Fatal("stale retained preview accepted")
 	}
 	batch, err := store.NativeDiscoveryBatchV1(context.Background(), v.RunID, v.Head)
-	if err != nil || batch.RunID != v.RunID || batch.Head != v.Head || !batch.Retained || len(batch.Members) != 1 || batch.Ordinal != 0 || batch.Counts.Selected != 300 {
+	if !funded {
+		if err == nil {
+			t.Fatal("bare shortfall admitted")
+		}
+	} else if err != nil || batch.RunID != v.RunID || batch.Head != v.Head || !batch.Retained || len(batch.Members) != 1 || batch.Ordinal != 0 || batch.Counts.Selected != 300 {
 		t.Fatalf("ordinary.retained-preview: %+v err=%v", batch, err)
 	}
 	out.Reset()
@@ -122,5 +155,5 @@ func TestPublicOrdinaryFolderActivation(t *testing.T) {
 	if !reflect.DeepEqual(reopened, v) {
 		t.Fatal("ordinary.status changed")
 	}
-	t.Logf("ordinary closure: segments=%d names=%d offered=%v admissions=%d used=%d", len(files), len(got), offer, v.Admissions, v.Used)
+	t.Logf("ordinary closure: segments=%d names=%d offered=%v admissions=%d used=%d", len(files), len(got), v.Operations["acquire"], v.Admissions, v.Used)
 }

@@ -127,7 +127,7 @@ func assertCensusOwnerStartAllowance(t *testing.T, workspace, parent string, mem
 		t.Fatalf("ASSERT_OWNER_START_METADATA_NOT_COMPLETION: %s", out.Bytes())
 	}
 	budget := v.NextOperationBudget
-	if budget == nil || budget.Operation != "acquire-retain" || budget.Required == 0 || budget.Remaining != v.Limit-v.Used {
+	if budget == nil || budget.Operation != "acquire-retain" || budget.Required == 0 || budget.Remaining != v.Limit {
 		t.Fatalf("ASSERT_OWNER_START_RETAINED_BUDGET: %+v", v)
 	}
 	if funded {

@@ -67,7 +67,7 @@ func InspectAdmittedOriginals(ctx context.Context, proof publication.BoundFileCo
 	}
 	q, v, ok := InventoryRetainedInspectionQuoteV1(1, a.HistoryBytes, a.HistoryObjects)
 	prep, allocation := RetainedPreparerQuote()
-	if !ok || q == 0 || g.H != prep || g.Allocation != allocation || !g.Output.Valid() || p.Used > h.Limit || q > h.Limit-p.Used || h.Used != p.Used+q || h.Work != 32*h.Used || p.Packets >= 1<<20 || h.Packets != p.Packets+1 {
+	if !ok || q == 0 || g.H != prep || g.Allocation != allocation || !g.Output.Valid() || p.acquisitionUsed() > h.Limit || q > p.acquisitionRemaining() || h.Used != p.Used+q || h.Work != 32*h.Used || p.Packets >= 1<<20 || h.Packets != p.Packets+1 {
 		return zero, bad
 	}
 	// Reconcile absolute scalar spending against the authenticated parent as
