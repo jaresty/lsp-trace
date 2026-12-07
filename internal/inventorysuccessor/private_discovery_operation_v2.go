@@ -71,6 +71,7 @@ type PrivateDiscoveryBindingV2 struct {
 }
 type PrivateDiscoveryOperationV2 struct{ state *privateDiscoveryOperationV2 }
 type privateDiscoveryOperationV2 struct {
+	firstPending             *localPendingJournal
 	mu                       sync.Mutex
 	owner                    *PrivateDiscoveryOwnerV2
 	binding                  PrivateDiscoveryBindingV2
@@ -370,6 +371,15 @@ func (op PrivateDiscoveryOperationV2) Execute(ctx context.Context, c sessionrunt
 	// Diagnostic elapsed time belongs to the original funded reservation, not
 	// Execute, per-request, serialization, or a renewed deadline.
 	c.DiagnosticAnchor = s.diagnosticAnchor
+	if s.firstPending != nil {
+		if err := s.firstPending.checkPending(ctx); err != nil {
+			s.mu.Lock()
+			s.executed = true
+			s.executionErr = err
+			s.mu.Unlock()
+			return err
+		}
+	}
 	observation, e := sessionruntime.RunPrivateDiscovery(ctx, c, consume)
 	s.mu.Lock()
 	s.executed = true
@@ -517,6 +527,20 @@ func (op PrivateDiscoveryOperationV2) Complete(ctx context.Context) error {
 	defer o.mu.Unlock()
 	if o.uncertain || o.head != s.head {
 		return ErrPrivateDiscoveryOperationV2
+	}
+	if s.firstPending != nil {
+		identity, e := s.firstPending.complete(ctx, disposition)
+		if e != nil {
+			o.uncertain = true
+			return e
+		}
+		o.head = identity
+		if disposition != "OBSERVED" {
+			return ErrPrivateDiscoveryOperationV2
+		}
+		s.completion = &completionRecord{identity: identity}
+		s.completed = true
+		return nil
 	}
 	h, e := o.k.observe(ctx, o.job, s.head, s.attempt, disposition, time.Now().UnixNano(), o.limits)
 	if e != nil {
