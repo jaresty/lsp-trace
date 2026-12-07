@@ -106,6 +106,16 @@ func runCensus(args []string, stdout, stderr io.Writer) int {
 var errPrivateInventoryPlatform = errors.New("PRIVATE_INVENTORY_UNSUPPORTED_PLATFORM: private inventory execution and scope preview require Darwin")
 
 func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps censusRunnerDependencies) int {
+	// These subcommands bypass the creation FlagSet. Reject the retired option
+	// before dispatch, including before opening a store or consuming stdin.
+	if len(args) > 0 && (args[0] == "durable" || args[0] == "job-status") {
+		for _, arg := range args[1:] {
+			name, _, _ := strings.Cut(arg, "=")
+			if name == "-acquisition-byte-limit" || name == "--acquisition-byte-limit" {
+				return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("unknown census flag"))
+			}
+		}
+	}
 	if len(args) > 0 && args[0] == "job-status" {
 		return runCensusScopeJobStatus(args[1:], stdout, stderr)
 	}

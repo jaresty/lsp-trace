@@ -235,8 +235,17 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
 
-	lifetime := os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_LIFETIME") == "1"
-	if lifetime {
+	creator := exe
+	old := os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR")
+	legacy := os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") != ""
+	lifetime := os.Getenv("CENSUS_513") != "" && (old != "" || legacy)
+	if lifetime && legacy {
+		if old != "" {
+			t.Fatal("ambiguous creator")
+		}
+		creator = os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR")
+	} else if lifetime {
+		creator = old
 		args = append(args, "--acquisition-byte-limit", "67108864")
 	}
 	if mode == "process-capped" {
@@ -264,7 +273,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			args = append(args, "--completion-byte-limit", "106000000")
 		}
 	}
-	cmd := exec.CommandContext(ctx, exe, append(args, ws)...)
+	cmd := exec.CommandContext(ctx, creator, append(args, ws)...)
 	variant := "scoped"
 	if mode != "process" {
 		variant = ""
@@ -636,7 +645,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						t.Fatal(err)
 					}
 					var policy struct{ AcquisitionLifetime *uint64 }
-					if json.Unmarshal(original, &policy) != nil || policy.AcquisitionLifetime == nil || lifetime && *policy.AcquisitionLifetime != 64<<20 || !lifetime && *policy.AcquisitionLifetime != 0 {
+					if json.Unmarshal(original, &policy) != nil || legacy != (policy.AcquisitionLifetime == nil) || !legacy && lifetime && *policy.AcquisitionLifetime != 64<<20 || !lifetime && *policy.AcquisitionLifetime != 0 {
 						t.Fatal("wrong creation policy", policy)
 					}
 					corrupt := bytes.Clone(original)

@@ -32,15 +32,57 @@ func TestOrdinaryAcquisitionAllowancePresence(t *testing.T) {
 	}
 }
 
-func TestOrdinaryAcquisitionLifetimeSyntax(t *testing.T) {
-	for _, tc := range []struct {
-		flags []string
-		ok    bool
-	}{{[]string{"--acquisition-byte-limit=67108864"}, true}, {[]string{"--acquisition-byte-limit=0"}, false}, {[]string{"--acquisition-byte-limit=18446744073709551615"}, false}, {[]string{"--acquisition-byte-limit=1", "--acquisition-byte-limit=2"}, false}, {[]string{"--acquisition-bytes=67108864", "--acquisition-byte-limit=67108864"}, false}} {
-		o, e := parseCensusCLIOptions(append([]string{"census", "."}, tc.flags...))
-		if (e == nil) != tc.ok || e == nil && (o.AcquisitionBytesExplicit || o.AcquisitionLifetimeLimit != 64<<20) {
-			t.Fatal(tc, o.AcquisitionLifetimeLimit, e)
-		}
+func TestRemovedAcquisitionLifetimeRefusedBeforeDispatch(t *testing.T) {
+	root := t.TempDir()
+	deps := productionCensusRunnerDependencies()
+	owned, ops, peers := 0, 0, 0
+	deps.runOwnedInventory = func(censusCLIOptions, io.Writer, io.Writer) int { owned++; return 0 }
+	deps.runOwnedOperation = func([]string, io.Reader, io.Writer, io.Writer) int { ops++; return 0 }
+	deps.newStarter = func() (sessionruntime.Starter, error) { peers++; return nil, fmt.Errorf("unexpected peer") }
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	decl, err := defaultCensusDeclaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := []string{".", "--publication-root", root}
+	for _, route := range []struct {
+		name       string
+		args       []string
+		fd, caller string
+	}{
+		{"ordinary", folder, "", ""},
+		{"explicit-workspace", []string{"--workspace", root, "--server", "no-peer", "--publication-root", root}, "", ""},
+		{"connected", folder, fmt.Sprint(r.Fd()), ""},
+		{"declared-caller", folder, "", string(raw)},
+		{"durable", []string{"durable", "status", "run", "--store", root}, "", ""},
+		{"job-status", []string{"job-status"}, "", ""},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			t.Setenv(censusCallerFDEnv, route.fd)
+			t.Setenv(censusDurableCallerEnv, route.caller)
+			for _, flags := range [][]string{{"-acquisition-byte-limit", "67108864"}, {"--acquisition-byte-limit", "1"}, {"-acquisition-byte-limit=2"}, {"--acquisition-byte-limit=1"}, {"--acquisition-byte-limit=1", "-acquisition-byte-limit", "2"}} {
+				var out, diag bytes.Buffer
+				args := append(append([]string{}, route.args...), flags...)
+				code := runCensusWithDependencies(args, &out, &diag, deps)
+				var d struct{ Stage string }
+				if code == 0 || out.Len() != 0 || json.Unmarshal(diag.Bytes(), &d) != nil || d.Stage != string(censusStageSyntax) {
+					t.Fatal(args, code, out.String(), diag.String())
+				}
+			}
+		})
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 || owned != 0 || ops != 0 || peers != 0 {
+		t.Fatal("pre-dispatch side effect", entries, owned, ops, peers, err)
 	}
 }
 

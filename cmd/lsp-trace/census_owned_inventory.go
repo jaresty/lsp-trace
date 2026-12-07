@@ -434,13 +434,10 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
 		config, e = ai.BindFolderEnumerationFunding(config, enumeration.Budget)
-		config.AcquisitionLifetime = &o.AcquisitionLifetimeLimit
+		config.AcquisitionLifetime = new(uint64) // zero: per-operation funding; nil is reserved for historical jobs
 		if e != nil {
 			return fail(e)
 		}
-	}
-	if o.AcquisitionLifetimeLimit != 0 && config.AcquisitionLifetime == nil {
-		return fail(errors.New("acquisition-byte-limit requires ordinary first-folder funding"))
 	}
 	if (o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0) && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
 		return fail(errors.New("completion limit requires the first-folder completion route"))
@@ -484,9 +481,6 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 			if selected, code := firstFolderStart(ctx, o, s, st, construct, out, diagnostic); selected {
 				return code
 			}
-		}
-		if o.AcquisitionLifetimeLimit != 0 {
-			return fail(errors.New("acquisition-byte-limit cannot authorize an alternate acquisition route"))
 		}
 		if o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0 {
 			return fail(errors.New("completion limit requires the first-folder completion route"))
