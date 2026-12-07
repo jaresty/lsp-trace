@@ -182,6 +182,11 @@ func TestMixedRelationshipResponses(t *testing.T) {
 		t.Run(v, func(t *testing.T) { runMixedRelationshipFixture(t, v) })
 	}
 }
+func TestPinnedRangeCapture35(t *testing.T) {
+	t.Setenv("PINNED_PREP_PATH", "range-capture")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
+
 func runMixedRelationshipFixture(t *testing.T, variant string) {
 	home := censusF11ProtectedHome(t)
 	if variant == "process-prep35" {
@@ -228,13 +233,20 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			if (variant == "process-aggregate" || variant == "process-prep35") && i == 0 {
 				body = "package checkout\nfunc f0000() int { return f0001() }\n"
 			}
+			if os.Getenv("PINNED_PREP_PATH") == "range-capture" && selectedNumberedSource(variant, i) {
+				body += "// " + strings.Repeat("retained source comment ", 12) + "\n"
+			}
 			files[fmt.Sprintf("s%03d.go", i)] = body
 		}
 	}
 	if variant == "process-prep35" {
 		raw, _ := json.Marshal(files)
 		digest := fmt.Sprintf("%x", sha256.Sum256(raw))
-		if digest != "d962a6bde28033615383f56d76827dab70aedd634c7e0d37be4c7be992e371e0" {
+		want := "d962a6bde28033615383f56d76827dab70aedd634c7e0d37be4c7be992e371e0"
+		if os.Getenv("PINNED_PREP_PATH") == "range-capture" {
+			want = "c32de2d57b649389b063d354a1fff267d2593d10100c8f731006a3d49145115f"
+		}
+		if digest != want {
 			t.Fatal("pinned input changed", digest)
 		}
 		t.Log("frozen file map SHA256", digest)

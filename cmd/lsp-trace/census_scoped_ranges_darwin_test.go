@@ -165,7 +165,10 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				}
 				t.Log(e)
 				return
-			case "spent":
+			case "spent", "handoff":
+				if ctl == "handoff" && (prior.Sequence != 36 || !strings.Contains(e.Error(), `"action":"OBSERVE_CURRENT_TASK"`)) {
+					t.Fatal("handoff diagnostic did not disclose uncertain claim", prior.Sequence, e)
+				}
 				var spent ai.DurableTask
 				obs := call("current_task", nil, 0)
 				if json.Unmarshal(obs, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || spent.Used <= prior.Used || spent.Packets != prior.Packets+1 || spent.Work != 32*spent.Used {

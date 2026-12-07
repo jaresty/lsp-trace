@@ -34,6 +34,10 @@ func TestPreparationBytesRefusal(t *testing.T) {
 	t.Setenv("PINNED_PREP_CONTROL", "bytes")
 	runMixedRelationshipFixture(t, "process-prep35")
 }
+func TestPreparationSpentHandoff(t *testing.T) {
+	t.Setenv("PINNED_PREP_CONTROL", "handoff")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
 func TestPreparationSpentInput(t *testing.T) {
 	t.Setenv("PINNED_PREP_CONTROL", "spent")
 	runMixedRelationshipFixture(t, "process-prep35")
@@ -116,6 +120,8 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	if mode == "process-prep35" {
 		switch os.Getenv("PINNED_PREP_CONTROL") {
+		case "handoff":
+			args = append(args, "--completion-packet-limit", "36")
 		case "packets":
 			args = append(args, "--completion-packet-limit", "1")
 		case "bytes":
@@ -160,7 +166,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	if e != nil && mode == "process-prep35" {
-		for _, m := range []string{"partition-*/observation.json", "durable/inventory-evidence-*.json", "durable/inventory-state-*.json", "durable/inventory-run-*"} {
+		for _, m := range []string{"partition-*/observation.json", "durable/inventory-preparation-source-*.json", "durable/inventory-evidence-*.json", "durable/inventory-state-*.json", "durable/inventory-run-*"} {
 			paths, _ := filepath.Glob(filepath.Join(home, "Library/Application Support/lsp-trace/census/durable-quota-v1", m))
 			t.Log(m, len(paths))
 		}

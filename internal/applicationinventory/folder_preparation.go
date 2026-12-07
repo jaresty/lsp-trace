@@ -267,7 +267,9 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		return bad(e)
 	}
 	if e = h.startCapacityRefusal(); e != nil {
-		return bad(e)
+		// The handoff claim already advanced the ledger. Its rejected
+		// successor is not a pre-effect refusal of this task.
+		return bad(ErrDurableInventory)
 	}
 	h.AcceptanceDeadline = h.Deadline
 	return s.commitPreparation(ctx, claimed, h)
