@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"lsp-trace/internal/acquisition/sessionclient"
+	"lsp-trace/internal/acquisitionmanifest"
 	ai "lsp-trace/internal/applicationinventory"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/censussourceplan"
@@ -190,8 +192,42 @@ func censusFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceF
 	return censusFolderDiscoveryWithGaps(o, files, nil)
 }
 func censusFolderDiscoveryWithGaps(o censusCLIOptions, files []censusacquisition.SourceFile, unavailable func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+	return censusFolderDiscoveryTo(o, files, unavailable, nil)
+}
+
+func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+	return censusFolderDiscoveryTo(o, files, nil, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery) error {
+		if len(d.Targets) == 0 || len(d.Targets) > o.MaxNodes || len(d.Targets) > o.MaxBatchTargets {
+			return errNativeCatalogBoundReached
+		}
+		b := censusacquisition.BatchRequest{Session: d.Session, Targets: d.Targets, UpDepth: o.UpDepth, DownDepth: o.DownDepth}
+		frame := 65536
+		q, e := b.AcquisitionManifest(acquisitionmanifest.Limits{MaxResponseBytes: &frame}).Request(acquisitionmanifest.SliceV3)
+		if e != nil {
+			return e
+		}
+		q.Context = s.FolderAcquisitionContext()
+		if q.Context.SessionID != d.Session.SessionID || q.Context.Generation != d.Session.Generation {
+			return sessionruntime.ErrPrivateDiscovery
+		}
+		return sessionclient.AcquireFolderMixed(ctx, s, q)
+	})
+}
+
+type mixedFolderDiscovery struct {
+	*sessionruntime.PrivateDiscoverySession
+}
+
+func (m mixedFolderDiscovery) PrepareCallHierarchy(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
+	return m.FolderDiscoveryPrepare(ctx, p)
+}
+func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.SourceFile, unavailable func(string, lsp.Position) error, selected func(context.Context, *sessionruntime.PrivateDiscoverySession, censusacquisition.Discovery) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
-		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: s, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
+		var client censusacquisition.DiscoveryClient = s
+		if selected != nil {
+			client = mixedFolderDiscovery{s}
+		}
+		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
 		if err != nil {
 			return err
 		}
@@ -202,6 +238,9 @@ func censusFolderDiscoveryWithGaps(o censusCLIOptions, files []censusacquisition
 				return nil
 			}
 			return errors.New("folder discovery incomplete; structural evidence unavailable")
+		}
+		if selected != nil {
+			return selected(ctx, s, discovery)
 		}
 		var missing func(string, lsp.Position) (bool, error)
 		if unavailable != nil {

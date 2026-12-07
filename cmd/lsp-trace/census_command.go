@@ -250,6 +250,12 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		return o, errors.New("durable Describe requires normal folder invocation")
 	}
 	if o.FolderInvocation {
+		if !censusFlagPresent(clean, "down-depth") {
+			o.DownDepth = 2
+		}
+		if !censusFlagPresent(clean, "up-depth") {
+			o.UpDepth = 2
+		}
 		o.Machine = true // Structured normal protocol; --machine is compatibility syntax only.
 		o.Workspace = "."
 		if fs.NArg() == 1 {

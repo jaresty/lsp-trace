@@ -230,6 +230,18 @@ func (f *folderInventoryWire) serveFolder() {
 			continue
 		}
 		value, handled := folderInventoryResponse(m, f.checkout, f.price)
+		if os.Getenv("DURABLE_INVENTORY_MODE") == "single-mixed-root" {
+			price := folderInventoryItem(f.price, "price")
+			switch {
+			case m.Method == "textDocument/documentSymbol" && bytes.Contains(m.Params, []byte(f.price)):
+				value = []any{}
+			case m.Method == "textDocument/definition" && bytes.Contains(m.Params, []byte(f.checkout)):
+				loc := lsp.Location{URI: f.price, Range: &price.SelectionRange}
+				value = []lsp.Location{loc, loc}
+			case m.Method == "callHierarchy/outgoingCalls" && bytes.Contains(m.Params, []byte(f.price)):
+				value = []lsp.CallHierarchyOutgoingCall{{To: folderInventoryItem(f.checkout, "Checkout"), FromRanges: []lsp.Range{price.SelectionRange}}}
+			}
+		}
 		if os.Getenv("DURABLE_INVENTORY_MODE") == "three-item" {
 			extra := strings.Replace(f.checkout, "checkout.go", "extra.go", 1)
 			extra2 := strings.Replace(f.checkout, "checkout.go", "extra2.go", 1)

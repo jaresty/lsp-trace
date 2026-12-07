@@ -410,6 +410,9 @@ func computeProjection(p Projection, seed uint64, source SourceBinding, composit
 }
 
 func partitionMath(p Projection, seed uint64) (PartitionMathPrivate, *Failure) {
+	return partitionMathWitness(p, seed, nil)
+}
+func partitionMathWitness(p Projection, seed uint64, witness *[]graphkernel.Arc) (PartitionMathPrivate, *Failure) {
 	outcome := "COMPLETE"
 	canonical := make([]Community, 0, len(p.NodeIdentities))
 	seen := make(map[string]bool, len(p.NodeIdentities))
@@ -427,6 +430,19 @@ func partitionMath(p Projection, seed uint64) (PartitionMathPrivate, *Failure) {
 					reduced = nil
 				}
 			}()
+			if witness != nil {
+				ids := g.NodeIdentities()
+				ns := g.Nodes()
+				for ns.Next() {
+					from := ns.Node().ID()
+					neighbors := g.From(from)
+					for neighbors.Next() {
+						to := neighbors.Node().ID()
+						weight, _ := g.Weight(from, to)
+						*witness = append(*witness, graphkernel.Arc{From: ids[from], To: ids[to], Weight: weight})
+					}
+				}
+			}
 			reduced = community.Leiden(g, 1, rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 		}()
 		if reduced == nil {
