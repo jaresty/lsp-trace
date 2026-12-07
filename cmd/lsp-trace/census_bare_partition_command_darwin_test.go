@@ -20,6 +20,10 @@ import (
 )
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
+func TestExplicit64PacketBareCommand(t *testing.T) {
+	runMixedRelationshipFixture(t, "process-packets-capped")
+}
+func TestAbove64PacketBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-packets") }
 func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
@@ -86,13 +90,17 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if mode == "process-limit-progress" {
 		args = append(args, "--completion-byte-limit", "67108864")
 	}
+	if mode == "process-packets-capped" {
+		args = append(args, "--completion-packet-limit", "64")
+	}
 	cmd := exec.CommandContext(ctx, exe, append(args, ws)...)
 	variant := "scoped"
 	if mode != "process" {
 		variant = ""
 	}
-	if mode == "process-fifteen" {
-		variant = "fifteen"
+	sources, _ := numberedFolder(mode)
+	if sources > 0 {
+		variant = strings.TrimPrefix(mode, "process-")
 	}
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
@@ -126,8 +134,8 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e, diag.String())
 	}
 	ranges := 2
-	if variant == "fifteen" {
-		ranges = 4
+	if sources > 0 {
+		ranges = (sources + 16) / 16
 	}
 	entries, e := os.ReadDir(logDir)
 	if e != nil || len(entries) != ranges {
@@ -153,7 +161,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 		}
 		i := 0
-		if variant == "fifteen" {
+		if sources > 0 {
 			i = -1
 			for _, q := range rows {
 				if q.Method != "textDocument/documentSymbol" {
@@ -175,7 +183,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				i = r
 			}
-			if i < 0 || docs != []int{16, 16, 16, 4}[i] {
+			if i < 0 || docs != min(16, sources+1-i*16) {
 				t.Fatal("wrong document requests", i, docs)
 			}
 		} else if docs == 1 {

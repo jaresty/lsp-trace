@@ -302,7 +302,7 @@ func (h durableInventoryHead) completionValid() bool {
 	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < uint64(h.CompletionCursor) {
 		return false
 	}
-	if !ok || !h.validLimits() || n > h.remainingBytes() || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || h.Packets > 64 || packets > 64-h.Packets || uint64(h.State.Bytes) > h.Completion.StateUpper {
+	if !ok || !h.validLimits() || n > h.remainingBytes() || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || !h.packetAdmission(packets) || uint64(h.State.Bytes) > h.Completion.StateUpper {
 		return false
 	}
 	expected := h.Sequence - 1

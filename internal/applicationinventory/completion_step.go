@@ -37,3 +37,23 @@ func pastCharges(h durableInventoryHead) uint64 {
 	}
 	return v + h.DeliverySpent
 }
+
+// packetAdmission bounds the whole protected forward window, independently of
+// lifetime usage. Subtract before adding so even an uncapped counter cannot wrap.
+const completionPacketWindow uint64 = 64
+
+func (h durableInventoryHead) packetAdmission(need uint64) bool {
+	if need > completionPacketWindow || need > ^uint64(0)-h.Packets {
+		return false
+	}
+	limit := uint64(completionPacketWindow)
+	if h.incremental() {
+		limit = h.CompletionPacketLimit
+		if limit == 0 {
+			return true
+		}
+	} else if h.CompletionPacketLimit != 0 {
+		return false
+	}
+	return h.Packets <= limit && need <= limit-h.Packets
+}

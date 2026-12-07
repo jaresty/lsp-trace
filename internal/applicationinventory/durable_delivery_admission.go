@@ -46,6 +46,18 @@ func successorEscrow(h durableInventoryHead) (uint64, uint64, error) {
 	return total, packets, nil
 }
 
+func proposalDeliveryUpper(base, answer, worst int) int {
+	// ApplyNativeDecisionV3 reuses the base evidence and changes only the
+	// supplied decision fields, membership counts and fixed lineage metadata.
+	// Allow 3x for replacement UTF-8 and 6x JSON escaping; field punctuation
+	// is already present in the submitted decision. The fixed slack covers
+	// digests, status and decimal counters. Never narrow the semantic review.
+	if base < 1 || base > 8<<20 || answer < 1 || answer > 65536 {
+		return worst
+	}
+	return min(worst, base+18*answer+4096)
+}
+
 // submitPlan is length-only preflight, funded by the prior claim. It neither parses a judgment nor opens an
 // evidence object. The canonical adapter's actual byte length bounds its future
 // record, including escaping, exactly as the original adapter ceiling did.
@@ -109,6 +121,9 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		}
 	case "GroupDecision":
 		nextBytes = next.ProposedUpper
+		if h.incremental() {
+			nextBytes = proposalDeliveryUpper(h.Input.Bytes, answerBytes, nextBytes)
+		}
 	case "Reviewer": // Published has no required caller evidence pass.
 	default:
 		return p, 0, 0, ErrDurableInventory
@@ -188,7 +203,8 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 	}
 	tail, ok := capacitySum(futureStages...)
 	required, sumOK := capacitySum(topup, currentRead, tail, delivery)
-	if !ok || !sumOK || required > h.remainingBytes() || required > (h.workLimit()-h.Work)/32 || h.Packets+currentPackets+uint64(len(futureStages))+packets > 64 {
+
+	if !ok || !sumOK || required > h.remainingBytes() || required > (h.workLimit()-h.Work)/32 || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets) {
 		return bad()
 	}
 	h.Completion = next

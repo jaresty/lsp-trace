@@ -23,6 +23,7 @@ type TaskContract struct {
 	MaxSemanticBytes   int
 	StepByteLimit      uint64 `json:",omitempty"`
 	RunByteLimit       uint64
+	StepPacketLimit    uint64 `json:",omitempty"`
 	RunPacketLimit     uint64
 }
 

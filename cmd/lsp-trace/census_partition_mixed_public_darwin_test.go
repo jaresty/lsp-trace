@@ -24,6 +24,16 @@ import (
 
 // A second pair has the same token widths as the historical pair. Each
 // response is dispatched from the incoming URI, not from an expected sequence.
+// The numbered-folder arms differ only in the number of distinct source roots.
+func numberedFolder(arm string) (sources, roots int) {
+	switch strings.TrimPrefix(arm, "process-") {
+	case "fifteen":
+		return 51, 15
+	case "packets", "packets-capped":
+		return 98, 26
+	}
+	return 0, 0
+}
 func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, variant string) *folderInventoryWire {
 	uri := func(n string) string { return (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() }
 	a, b := io.Pipe()
@@ -80,7 +90,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				}
 			}
-			if variant == "fifteen" {
+			if sources, _ := numberedFolder(variant); sources > 0 {
 				var p struct {
 					TextDocument struct{ URI string }
 					Item         lsp.CallHierarchyItem
@@ -94,7 +104,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				}
 				var k int
 				_, err := fmt.Sscanf(filepath.Base(u), "s%03d.go", &k)
-				ok := err == nil && k%16 < 4 && k < 51
+				ok := err == nil && k%16 < 4 && k < sources
 				item := folderInventoryItem(u, "price")
 				item.Name = fmt.Sprintf("f%04d", k)
 				switch m.Method {
@@ -163,9 +173,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	}
 	files["member00.go"] = "package checkout\nfunc LocalRun() int { return local() }\n"
 	files["member01.go"] = "package checkout\nfunc local() int { return 9}\n"
-	if variant == "process-fifteen" {
+	if sources, _ := numberedFolder(variant); sources > 0 {
 		files = map[string]string{"go.mod": files["go.mod"]}
-		for i := 0; i < 51; i++ {
+		for i := 0; i < sources; i++ {
 			body := "package checkout\n"
 			if i%16 < 4 {
 				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)

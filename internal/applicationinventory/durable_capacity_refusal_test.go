@@ -74,3 +74,24 @@ func TestStartCapacityRefusalBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestCompletionPacketWindow(t *testing.T) {
+	h := durableInventoryHead{Schema: discoveryInventoryHeadVersion, StepByteLimit: durableRunLimit, Packets: 64}
+	if !h.packetAdmission(64) || h.packetAdmission(65) {
+		t.Fatal("paid window changed with lifetime use")
+	}
+	h.CompletionPacketLimit = 70
+	if !h.packetAdmission(6) || h.packetAdmission(7) {
+		t.Fatal("explicit cumulative boundary")
+	}
+	h.CompletionPacketLimit = 0
+	h.Packets = math.MaxUint64 - 1
+	if !h.packetAdmission(1) || h.packetAdmission(2) {
+		t.Fatal("packet wrap")
+	}
+	h.StepByteLimit = 0
+	h.Packets = 64
+	if h.packetAdmission(1) {
+		t.Fatal("fixed profile lost ceiling")
+	}
+}

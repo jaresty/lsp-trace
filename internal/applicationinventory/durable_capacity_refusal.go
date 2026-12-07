@@ -47,10 +47,14 @@ func (h durableInventoryHead) startCapacityRefusal() error {
 		// A valid protectedCapacity quote is <=64 MiB, so *32 is bounded.
 		return capacityRefusal(CapacityWork, "work_units", h.Work, protected*32, h.workLimit())
 	}
-	if packets > 64 {
-		// Start's original guard compares the protected packet count with 64,
-		// not with 64-h.Packets. No packet has been spent at this boundary.
-		return capacityRefusal(CapacityPackets, "packets", 0, packets, 64)
+	// Start has not spent a packet. Both the forward window and any
+	// explicitly smaller cumulative ceiling must cover this first delivery.
+	limit := completionPacketWindow
+	if h.incremental() && h.CompletionPacketLimit != 0 {
+		limit = min(limit, h.CompletionPacketLimit)
+	}
+	if packets > limit {
+		return capacityRefusal(CapacityPackets, "packets", 0, packets, limit)
 	}
 	return nil
 }

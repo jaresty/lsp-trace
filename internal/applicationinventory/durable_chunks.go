@@ -129,7 +129,7 @@ func (s DurableStore) reserveChunkRead(ctx context.Context, h durableInventoryHe
 	if !required {
 		h, _, e = s.reserve(ctx, h, old, quote, false, false)
 	} else {
-		if !h.completionValid() || quote > h.remainingBytes() || h.Packets >= 64 {
+		if !h.completionValid() || quote > h.remainingBytes() || !h.packetAdmission(1) {
 			return bad()
 		}
 		ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.operationDeadline()))

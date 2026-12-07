@@ -64,7 +64,8 @@ type NativePreparer func(context.Context, Lead) (NativeResult, error)
 // Output overflow poisons the exchange even if a callback ignores Write's error.
 type ByteExchange func(context.Context, []byte, io.Writer) error
 type Request struct {
-	IncrementalFolder                     bool `json:",omitempty"`
+	CompletionPacketLimit                 uint64 `json:",omitempty"`
+	IncrementalFolder                     bool   `json:",omitempty"`
 	Manifest                              Manifest
 	Preparer                              NativePreparer
 	DescribeHost, GroupDecision, Reviewer ByteExchange

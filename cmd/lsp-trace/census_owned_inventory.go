@@ -409,8 +409,8 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
 	}
-	if o.CompletionByteLimit != 0 && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
-		return fail(errors.New("completion byte limit requires the first-folder completion route"))
+	if (o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0) && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
+		return fail(errors.New("completion limit requires the first-folder completion route"))
 	}
 	dir, _, e := preflightCensusQuotaStore(workspace, o.PublicationRoot)
 	if e != nil {
@@ -447,8 +447,8 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 				return code
 			}
 		}
-		if o.CompletionByteLimit != 0 {
-			return fail(errors.New("completion byte limit requires the first-folder completion route"))
+		if o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0 {
+			return fail(errors.New("completion limit requires the first-folder completion route"))
 		}
 		// Start alone drives this one step. Never execute a projected argv or loop
 		// on status: preview, exact-head reservation and permit consumption revalidate.

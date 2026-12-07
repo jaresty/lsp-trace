@@ -27,6 +27,7 @@ import (
 
 func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [][]folderInventoryReply, raw []byte, variant string) {
 	t.Helper()
+	sources, roots := numberedFolder(variant)
 	peer := map[string]int{}
 	for i, rows := range issued {
 		seen := map[string]bool{}
@@ -57,7 +58,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				if _, ok := files[filepath.Base(uri)]; !ok {
 					t.Fatal("unknown URI", uri)
 				}
-				if variant == "fifteen" {
+				if roots > 0 {
 					var k int
 					if _, e := fmt.Sscanf(filepath.Base(uri), "s%03d.go", &k); e != nil || k < 0 || (k+1)/16 != i {
 						t.Fatal("foreign fifteen-root query", i, key)
@@ -110,8 +111,8 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if variant == "" || strings.HasPrefix(variant, "heavy") {
 		n = 4
 	}
-	if variant == "fifteen" {
-		n = 15
+	if roots > 0 {
+		n = roots
 	}
 	phases := make([]string, n)
 	for i := range phases {
@@ -121,6 +122,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if task.Phase != phase {
 			t.Fatal(task.Phase, phase)
 		}
+		var pages uint64
 		var data []byte
 		for {
 			var p struct {
@@ -131,6 +133,10 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if json.Unmarshal(call("read", nil, len(data)), &p) != nil || p.Offset != len(data) || p.TaskID != task.TaskID || len(p.Data) == 0 {
 				t.Fatal("bad read")
 			}
+			if len(p.Data) != min(32768, p.Total-p.Offset) {
+				t.Fatal("unexpected partial forward page")
+			}
+			pages++
 			data = append(data, p.Data...)
 			if len(data) == p.Total {
 				break
@@ -142,7 +148,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if json.Unmarshal(answer, &adapter) != nil {
 				t.Fatal("invalid example")
 			}
-			answer = dw.EncodeAdapterResultV2(strings.Repeat(" ", 25000) + adapter.Text)
+			answer = dw.EncodeAdapterResultV2(strings.Repeat(" ", 31000) + adapter.Text)
 		}
 		if phase == "Describe" {
 			var in struct {
@@ -161,9 +167,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if file == "price.go" {
 				r = 1
 			}
-			if variant == "fifteen" {
+			if roots > 0 {
 				var k int
-				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= 51 {
+				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= sources {
 					t.Fatal("unexpected selected file", file)
 				}
 				r = (k + 1) / 16
@@ -192,6 +198,15 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			answer, _ = json.Marshal(decision)
 		}
 		prior := task
+		if variant == "packets" || variant == "packets-capped" {
+			var limit uint64
+			if variant == "packets-capped" {
+				limit = 64
+			}
+			if task.Contract.StepPacketLimit != 64 || task.Contract.RunPacketLimit != limit {
+				t.Fatal("incorrect advertised packet budget", task.Contract)
+			}
+		}
 		if n == 4 && prior.Sequence == 1 {
 			before := call("current_task", nil, 0)
 			interruptPartialSubmit(t, exe, prior.Contract.Operations["submit"])
@@ -204,6 +219,27 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if e == nil || len(prefix) != 0 {
 				t.Fatal("published Describe prefix")
 			}
+		}
+		if variant == "packets-capped" && prior.Sequence == 26 {
+			out, e := attempt("submit", answer, 0)
+			if e == nil || len(out) != 0 {
+				t.Fatal("expected explicit lifetime refusal")
+			}
+			obs := call("current_task", nil, 0)
+			var spent ai.DurableTask
+			if json.Unmarshal(obs, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || spent.Packets != 52 || spent.Used <= prior.Used || spent.RunDeadlineUnixNano != prior.RunDeadlineUnixNano {
+				t.Fatal("wrong permanent claim", spent)
+			}
+			for _, op := range []string{"result", "submit"} {
+				if raw, e := attempt(op, answer, 0); e == nil || len(raw) != 0 {
+					t.Fatal("published prefix or replayed claim", op)
+				}
+			}
+			if !bytes.Equal(obs, call("current_task", nil, 0)) {
+				t.Fatal("changed spent head")
+			}
+			t.Logf("explicit packet ceiling stopped Describe %d at %d charged packets", prior.Sequence, spent.Packets)
+			return
 		}
 		if variant == "heavy-capped" {
 			out, e := attempt("submit", answer, 0)
@@ -241,6 +277,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if json.Unmarshal(raw, &task) != nil || task.PreviousTaskID != prior.TaskID || task.Sequence != prior.Sequence+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano || task.Used <= prior.Used || task.Work != 32*task.Used || task.Packets <= prior.Packets {
 			t.Fatal("lost durable progress", prior.Sequence, task.Sequence)
 		}
+		if variant == "packets" && task.Packets != prior.Packets+pages+1 {
+			t.Fatal("unexplained packet charge", prior.Packets, pages, task.Packets)
+		}
 		if n >= 4 {
 			var wantLimit uint64
 			if variant == "heavy-capped" {
@@ -258,12 +297,22 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if variant == "heavy" && task.Used <= 64<<20 {
 		t.Fatal("did not cross one step cumulatively", task.Used)
 	}
+	if variant == "packets" && task.Packets <= 64 {
+		t.Fatalf("only %d packets", task.Packets)
+	}
 	if task.Phase != "Published" {
 		t.Fatal(task.Phase)
 	}
 	var result struct{ InventoryPath string }
 	if json.Unmarshal(call("result", nil, 0), &result) != nil {
 		t.Fatal("no result")
+	}
+	if variant == "packets" {
+		var observed ai.DurableTask
+		if json.Unmarshal(call("current_task", nil, 0), &observed) != nil || observed.TaskID != task.TaskID || observed.Packets != task.Packets+1 {
+			t.Fatal("incorrect result charge", observed.Packets)
+		}
+		t.Logf("verified result at %d packets", observed.Packets)
 	}
 	b, e := os.ReadFile(result.InventoryPath)
 	if e != nil {
@@ -327,9 +376,10 @@ func TestScopedMixedCopy(t *testing.T) {
 		n = 4
 	}
 	ranges := 2
-	if os.Getenv("SCOPED_ARM") == "fifteen" {
-		n = 15
-		ranges = 4
+	sources, roots := numberedFolder(os.Getenv("SCOPED_ARM"))
+	if roots > 0 {
+		n = roots
+		ranges = (sources + 16) / 16
 	}
 	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")
@@ -342,9 +392,9 @@ func TestScopedMixedCopy(t *testing.T) {
 		names = append(names, fmt.Sprintf("member%02d.go", i))
 	}
 	names = append(names, "price.go")
-	if n == 15 {
+	if roots > 0 {
 		names = []string{"go.mod"}
-		for k := 0; k < 51; k++ {
+		for k := 0; k < sources; k++ {
 			names = append(names, fmt.Sprintf("s%03d.go", k))
 		}
 	}
@@ -385,9 +435,9 @@ func TestScopedMixedCopy(t *testing.T) {
 			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != n || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != n {
 				t.Fatal("missing reviewed evidence", a)
 			}
-			if n == 15 {
+			if roots > 0 {
 				var k int
-				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= 51 || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
+				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= sources || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
 					t.Fatal("wrong copied trace", f, tr)
 				}
 				continue
