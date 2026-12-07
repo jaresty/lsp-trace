@@ -21,7 +21,8 @@ type discoveryGroup struct {
 	Members               []discoveryMember
 }
 type discoveryInventory struct {
-	PartitionAccounting                                             *pa.Coverage `json:",omitempty"`
+	MixedTraces                                                     map[string]json.RawMessage `json:",omitempty"`
+	PartitionAccounting                                             *pa.Coverage               `json:",omitempty"`
 	Schema, RunID, Status, Completeness, Feature, Consumer, Absence string
 	Authority                                                       int
 	Accepted                                                        bool
@@ -117,6 +118,15 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 		members[ev.ID] = discoveryMember{anchor, item.File, ev.ID}
 		x.Items[anchor] = item
 		d.EvidenceIDs[anchor] = ev.ID
+		if len(ev.MixedTrace) > 0 {
+			if cat.NativeDigestV3(ev.MixedTrace) != ev.Unit.ID {
+				return nil, ErrDurableInventory
+			}
+			if d.MixedTraces == nil {
+				d.MixedTraces = map[string]json.RawMessage{}
+			}
+			d.MixedTraces[anchor] = ev.MixedTrace
+		}
 	}
 	for _, decision := range []struct {
 		groups   []cat.NativeGroupV3

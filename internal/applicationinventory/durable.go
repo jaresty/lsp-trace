@@ -18,6 +18,7 @@ import (
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 )
 
 const durableRunLimit uint64 = 64 << 20
@@ -439,17 +440,17 @@ func (s DurableStore) Start(ctx context.Context, q Request, policy sc.DurableDes
 // discovery identity is covered by inventoryAcceptance, not the inventory CAS
 // predecessor: the first head still requires absence.
 func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, producer is.DiscoveryProducer, proof is.DiscoveryCompletion) (DurableTask, error) {
-	id, e := producer.TakeCompletion(proof)
+	id, mixed, e := producer.TakeFolderSource(proof)
 	if e != nil {
 		return DurableTask{}, e
 	}
-	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof)
+	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed)
 	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || task.Phase == "GroupDecision" && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && task.Role == "interpreter" {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err
 }
-func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion) (DurableTask, error) {
+func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion, mixed ...sessionruntime.PrivateDiscoveryOwnedMethods) (DurableTask, error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
 		return bad(ErrDurableInventory)
@@ -494,6 +495,20 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 		v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_FAILED", "CALLER_PREPARER_REFUSED"}
+		if len(mixed) == 1 {
+			if sel, _, ok := mixed[0].SingleFolderSelection(); ok {
+				if len(out.Census) != 1 || sel != l.ID {
+					return bad(ErrDurableInventory)
+				}
+				v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, mixed[0], q.Interpreter, q.Pins, q.ResponseLimits, b)
+				if e != nil {
+					return bad(e)
+				}
+				recordInventoryStage(&v.Report, "native_preparation", true)
+				v.Report.Dispositions[i] = Disposition{l.ID, "PREPARED", "DESCRIBE_PENDING"}
+				continue
+			}
+		}
 		native, e := q.Preparer(ctx, l)
 		if e != nil || ctx.Err() != nil {
 			recordInventoryStage(&v.Report, "native_preparation", false)

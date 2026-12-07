@@ -69,6 +69,9 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 	if e != nil {
 		return true, fail(censusStageConfig, e)
 	}
+	if o.FolderInvocation {
+		c.FolderDepths = sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
+	}
 	permit, e := s.ReserveFirstFolder(ctx, st.RunID, st.Head, p, c)
 	if e != nil {
 		return true, fail(censusStageAcquisition, e)

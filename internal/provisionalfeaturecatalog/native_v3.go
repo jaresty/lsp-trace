@@ -33,7 +33,8 @@ type NativeInventoryAdmissionV1 struct{ RunID, LeadID, AdmissionSHA256, Evidence
 
 type SelectedEvidenceV3 struct {
 	ID, HandoffID, CheckpointID, OriginalInputID, Interpreter, Origin, Execution string
-	Selected                                                                     NativeSelectedRowV3
+	MixedTrace                                                                   json.RawMessage     `json:",omitempty"`
+	Selected                                                                     NativeSelectedRowV3 `json:",omitzero"`
 	Unit                                                                         tp.PrivateSourceUnit
 	Request                                                                      describerequest.Record
 	Record                                                                       json.RawMessage

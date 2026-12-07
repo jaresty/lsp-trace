@@ -6,6 +6,7 @@ import (
 	"fmt"
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 	"sync/atomic"
 )
 
@@ -56,7 +57,17 @@ func (op PrivateDiscoveryOperationV2) CompletionEvidence() DiscoveryCompletion {
 // DiscoveryProducer is scoped to the already admitted controller callback. Its
 // expectation comes from that controller's acquisition, not the proposed proof.
 type DiscoveryProducer struct{ slot *producerSlot }
+
+func (p DiscoveryProducer) TakeFolderSource(c DiscoveryCompletion) (string, sessionruntime.PrivateDiscoveryOwnedMethods, error) {
+	id, e := p.TakeCompletion(c)
+	if e != nil {
+		return "", sessionruntime.PrivateDiscoveryOwnedMethods{}, e
+	}
+	return id, p.slot.mixed, nil
+}
+
 type producerSlot struct {
+	mixed    sessionruntime.PrivateDiscoveryOwnedMethods
 	expected *completionRecord
 	spent    atomic.Bool
 }
@@ -90,7 +101,7 @@ func WithBoundFolderControllerV1(ctx context.Context, root *publication.Root, op
 		if expected == nil {
 			return ErrDiscoveryProvenance
 		}
-		slot := &producerSlot{expected: expected}
+		slot := &producerSlot{expected: expected, mixed: op.OwnedMethods()}
 		defer slot.spent.Store(true)
 		return consume(admitted, executable, DiscoveryProducer{slot})
 	})

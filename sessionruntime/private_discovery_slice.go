@@ -86,6 +86,29 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 	o.mixed = &r
 	return nil
 }
+
+// SingleFolderSelection reports the frozen identity and a conservative read/copy
+// quote only. It cannot transfer the selection or reconstruct a released owner.
+func (o PrivateDiscoveryOwnedMethods) SingleFolderSelection() (string, uint64, bool) {
+	if o.state == nil {
+		return "", 0, false
+	}
+	s := o.state
+	s.nativeMu.Lock()
+	defer s.nativeMu.Unlock()
+	r := s.mixed
+	if r == nil || len(r.Targets) != 1 || !time.Now().Before(s.deadline) {
+		return "", 0, false
+	}
+	n := uint64(r.Usage.EvidenceBytes) + uint64(len(r.Requests)+len(r.Graph.Nodes)+len(r.EdgeObservations)+len(r.References)+len(r.Definitions))*4096 + 65536
+	for _, p := range s.pairs {
+		n += uint64(len(p.Result) + len(p.Params))
+	}
+	for _, v := range s.sources {
+		n += uint64(len(v.Content) + len(v.Params))
+	}
+	return r.Request.Root.ID, n, true
+}
 func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, bool) {
 	if o.state == nil {
 		return acquisition.Result{}, false

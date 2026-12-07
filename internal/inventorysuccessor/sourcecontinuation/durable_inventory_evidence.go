@@ -28,6 +28,7 @@ type retainedInventoryEvidence struct {
 	Host                             dw.ResponseHostV2
 	Limits                           dw.SuppliedResponseLimits
 	OriginalReferences               *inv.InventoryReferenceWitnessV1 `json:",omitempty"`
+	MixedTrace                       json.RawMessage                  `json:",omitempty"`
 }
 
 // ordinaryIndexedEvidence is the retained storage representation, not the
@@ -97,7 +98,7 @@ func retainInventoryEvidence(ctx context.Context, root *publication.Root, run, l
 	if !ok || payload > 8<<20 {
 		return publication.StoredObject{}, 0, ErrDurableDescribeV1
 	}
-	p := retainedInventoryEvidence{"lsp-trace.inventory-evidence.v1", run, lead, v.selected, r.state.accounting, v.unit, v.request, v.handoff, v.checkpoint, b.Interpreter, v.host, b.Limits, nil}
+	p := retainedInventoryEvidence{"lsp-trace.inventory-evidence.v1", run, lead, v.selected, r.state.accounting, v.unit, v.request, v.handoff, v.checkpoint, b.Interpreter, v.host, b.Limits, nil, nil}
 	if storageOnly {
 		p.Schema = "lsp-trace.inventory-prepared-evidence.v1"
 	}
@@ -149,6 +150,14 @@ func readInventoryEvidence(ctx context.Context, root *publication.Root, ref publ
 		return p, ErrDurableDescribeV1
 	}
 	raw, e := publication.ReadObject(root, "inventory-evidence-", ref)
+	var header struct{ Schema string }
+	if e == nil && json.Unmarshal(raw, &header) == nil && header.Schema == "lsp-trace.mixed-folder-describe.v1" {
+		var m mixedFolderEvidence
+		if durableStrict(raw, &m) != nil || m.RunID != run || m.LeadID != lead || m.Interpreter == "" || !m.Limits.Valid() || m.Unit.ID != cat.NativeDigestV3(m.Trace) || m.Request.Envelope.AdmissionID != m.Unit.ID || describerequest.ValidateRecord(m.Request) != nil || m.Host.RequestRecordID != m.Request.RecordID || m.Host.Custody.GraphDigest != m.Unit.ID || m.Host.Pins.PromptSHA256 != "sha256:"+m.Request.Envelope.InputSHA256 {
+			return p, ErrDurableDescribeV1
+		}
+		return retainedInventoryEvidence{Schema: m.Schema, RunID: run, LeadID: lead, Interpreter: m.Interpreter, Unit: m.Unit, Request: m.Request, Host: m.Host, Limits: m.Limits, MixedTrace: m.Trace, Handoff: "sha256:" + ref.ID, Checkpoint: m.Unit.ID}, nil
+	}
 	if e != nil || durableStrict(raw, &p) != nil || (p.Schema != "lsp-trace.inventory-evidence.v1" && p.Schema != "lsp-trace.inventory-evidence.v2") || p.RunID != run || p.LeadID != lead || p.Accounting.Head == "" || p.Accounting.Event != "OBSERVE" || p.Accounting.Disposition != "OBSERVED" || p.Accounting.Windows != 3 || p.Handoff == "" || p.Checkpoint == "" || !p.Limits.Valid() || !selectedSelectorBoundV2(p.Selected) || describerequest.ValidateRecord(p.Request) != nil || p.Unit.ID != p.Request.Envelope.AdmissionID || p.Host.RequestRecordID != p.Request.RecordID || p.Host.Pins.PromptSHA256 != "sha256:"+p.Request.Envelope.InputSHA256 {
 		return p, ErrDurableDescribeV1
 	}
@@ -202,6 +211,7 @@ func completeInventoryEvidence(ctx context.Context, root *publication.Root, ref,
 	}
 	b := CallerDescribeBindingV3{AttemptID: p.Host.AttemptID, Interpreter: p.Interpreter, Pins: p.Host.Pins, Deadline: deadline, Limits: p.Limits, Budget: budget}
 	a := SelectedDescribeV3{&selectedDescribeStateV3{selected: p.Selected, unit: p.Unit, request: p.Request, handoff: p.Handoff, checkpoint: p.Checkpoint, binding: b, host: p.Host}}
+	a.state.mixedTrace = p.MixedTrace
 	d, e := CompleteSelectedDescribeV3(ctx, a, answer)
 	if e != nil || p.OriginalReferences == nil {
 		return d, e

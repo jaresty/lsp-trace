@@ -31,6 +31,7 @@ type CallerDescribeBindingV3 struct {
 }
 type SelectedDescribeV3 struct{ state *selectedDescribeStateV3 }
 type selectedDescribeStateV3 struct {
+	mixedTrace          json.RawMessage
 	mu                  sync.Mutex
 	used                bool
 	selected            PrivateSelectedEndpointV2
@@ -240,6 +241,11 @@ func CompleteSelectedDescribeV3(ctx context.Context, a SelectedDescribeV3, adapt
 		return BoundSelectedDescriptionV3{}, e
 	}
 	evidence := SelectedEvidenceV3{ID: record.ID(), HandoffID: s.handoff, CheckpointID: s.checkpoint, OriginalInputID: s.selected.Intent.InputID, Interpreter: s.binding.Interpreter, Origin: dw.SuppliedTerminalResponseOnly, Execution: dw.NoProcessOrHostExecutionVerified, Selected: cat.NativeSelectedRowV3{RowPosition: s.selected.RowPosition, SlotOrdinal: s.selected.Slot.Ordinal, Mode: s.selected.Slot.Mode, RunID: s.selected.Slot.RunID, SeedNamespace: s.selected.Slot.SeedNamespace, Seed: s.selected.Slot.Seed, Intent: s.selected.Intent}, Unit: s.unit, Request: s.request, Record: raw, RawAdapterDigest: candidate.RawAdapterDigest()}
+	if len(s.mixedTrace) > 0 {
+		evidence.MixedTrace = s.mixedTrace
+		evidence.OriginalInputID = s.unit.ID
+		evidence.Selected = cat.NativeSelectedRowV3{}
+	}
 	encoded, e := json.Marshal(evidence)
 	if e != nil || len(encoded) > 8<<20 || !liveSelectedV3(ctx, s.binding.Deadline) {
 		return bad()
@@ -252,6 +258,7 @@ func (b BoundSelectedDescriptionV3) Evidence(ctx context.Context) (SelectedEvide
 		return SelectedEvidenceV3{}, ErrSelectedConsumerV3
 	}
 	e := b.state.evidence
+	e.MixedTrace = append(json.RawMessage(nil), e.MixedTrace...)
 	e.Record = append(json.RawMessage(nil), e.Record...)
 	e.OriginalReferences = append(json.RawMessage(nil), e.OriginalReferences...)
 	if e.InventoryAdmission != nil {

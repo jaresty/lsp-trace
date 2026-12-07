@@ -73,7 +73,7 @@ func TestFirstDescribeProcess(t *testing.T) {
 }
 
 func TestFirstDescribePublic(t *testing.T) {
-	for _, mode := range []string{"historical", "candidate"} {
+	for _, mode := range []string{"historical", "candidate", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			privateHome := censusF11ProtectedHome(t)
 			t.Setenv("HOME", privateHome)
@@ -114,7 +114,12 @@ func TestFirstDescribePublic(t *testing.T) {
 				}
 				return raw
 			}
-			raw := invoke(mode, workspace)
+			producer := mode
+			if mode == "mixed" {
+				producer = "candidate"
+				t.Setenv("DURABLE_INVENTORY_MODE", "single-mixed-root")
+			}
+			raw := invoke(producer, workspace)
 			var task ai.DurableTask
 			if e := json.Unmarshal(raw, &task); e != nil {
 				t.Fatal(e)
@@ -137,9 +142,26 @@ func TestFirstDescribePublic(t *testing.T) {
 				Offset, Total             int
 				Data                      []byte
 			}
-			if e := json.Unmarshal(invoke("consumer", ops["read"][1:]...), &page); e != nil {
-				t.Fatal(e)
+			read := func() {
+				args := append([]string(nil), task.Contract.Operations["read"][1:]...)
+				var data []byte
+				for {
+					args[6] = fmt.Sprint(len(data))
+					if e := json.Unmarshal(invoke("consumer", args...), &page); e != nil || page.Offset != len(data) || page.TaskID != task.TaskID || len(page.Data) == 0 {
+						t.Fatal("invalid advertised read", e)
+					}
+					data = append(data, page.Data...)
+					if len(data) == page.Total {
+						break
+					}
+					if len(data) > page.Total {
+						t.Fatal("invalid read length")
+					}
+				}
+				page.Data = data
+				page.Offset = 0
 			}
+			read()
 			var evidence struct {
 				Schema, RunID string
 				Unit          struct{ Body, URI string }
@@ -148,21 +170,32 @@ func TestFirstDescribePublic(t *testing.T) {
 			if err := json.Unmarshal(page.Data, &evidence); err != nil {
 				t.Fatal(err)
 			}
-			if len(task.Artifacts) != 1 || page.Offset != 0 || page.RunID != task.RunID || page.TaskID != task.TaskID || page.ArtifactID != "input" || page.Total != task.Artifacts[0].Bytes || page.Total != len(page.Data) || evidence.RunID != task.RunID || evidence.Schema != "lsp-trace.inventory-evidence.v1" || evidence.Unit.Body != "func Checkout() int { return price() }" || filepath.Base(evidence.Unit.URI) != "checkout.go" || evidence.Accounting.Event != "OBSERVE" || evidence.Accounting.Disposition != "OBSERVED" {
+			if mode == "mixed" {
+				if evidence.Schema != "lsp-trace.mixed-folder-describe.v1" || evidence.RunID != task.RunID || evidence.Unit.Body != "func Checkout() int { return price() }" {
+					t.Fatal("wrong mixed Describe input", evidence)
+				}
+				t.Logf("fresh advertised mixed Describe read: %d bytes", page.Total)
+			} else if len(task.Artifacts) != 1 || page.Offset != 0 || page.RunID != task.RunID || page.TaskID != task.TaskID || page.ArtifactID != "input" || page.Total != task.Artifacts[0].Bytes || page.Total != len(page.Data) || evidence.RunID != task.RunID || evidence.Schema != "lsp-trace.inventory-evidence.v1" || evidence.Unit.Body != "func Checkout() int { return price() }" || filepath.Base(evidence.Unit.URI) != "checkout.go" || evidence.Accounting.Event != "OBSERVE" || evidence.Accounting.Disposition != "OBSERVED" {
 				t.Fatalf("fresh read: bytes=%d total=%d unit=%+v accounting=%+v", len(page.Data), page.Total, evidence.Unit, evidence.Accounting)
 			}
 			t.Logf("first.public.pending: Describe/PENDING/interpreter; fresh current_task and read: %d bytes", page.Total)
-			if mode != "candidate" {
+			if mode == "historical" {
 				return
 			}
-			for _, phase := range []string{"Describe", "Describe", "GroupDecision", "Reviewer"} {
+			phases := []string{"Describe", "Describe", "GroupDecision", "Reviewer"}
+			nEvidence := 2
+			if mode == "mixed" {
+				phases = phases[1:]
+				nEvidence = 1
+			}
+			for _, phase := range phases {
 				if task.Phase != phase || task.Status != "PENDING" {
 					t.Fatal("unexpected task", task.Phase, task.Status)
 				}
 				answer := []byte(task.Contract.Example)
 				if phase != "Describe" {
 					var catalog cat.NativeCatalogWireV3
-					if err := cat.DecodeNativeV3(page.Data, &catalog); err != nil || len(catalog.Evidence) != 2 {
+					if err := cat.DecodeNativeV3(page.Data, &catalog); err != nil || len(catalog.Evidence) != nEvidence {
 						t.Fatal("catalog", err)
 					}
 					decision := cat.NativeDecisionV3{Predecessor: catalog.Revision, Actor: task.Actor, Reason: "controlled caller decision", Affected: []string{}, Groups: []cat.NativeGroupV3{{ID: "checkout", Label: "proposal label", Reason: "one described member", Members: []string{catalog.Evidence[0].ID}}}}
@@ -179,9 +212,7 @@ func TestFirstDescribePublic(t *testing.T) {
 				if err := json.Unmarshal(raw, &task); err != nil {
 					t.Fatal(err)
 				}
-				if err := json.Unmarshal(invoke("consumer", task.Contract.Operations["read"][1:]...), &page); err != nil || page.Total != len(page.Data) {
-					t.Fatal("incomplete page", err)
-				}
+				read()
 			}
 			if task.Phase != "Published" || task.Status != "PUBLISHED" {
 				t.Fatal(task.Phase, task.Status)
@@ -193,12 +224,16 @@ func TestFirstDescribePublic(t *testing.T) {
 			if result.InventoryPath == "" {
 				t.Fatal("ordinary PUBLISHED result did not deliver a private inventory.json file")
 			}
-			if calls != 12 {
+			if mode != "mixed" && calls != 12 {
 				t.Fatalf("got %d invocations; want one start and eleven advertised followups", calls)
 			}
 			var corrected cat.NativeCatalogWireV3
 			if err := cat.DecodeNativeV3(page.Data, &corrected); err != nil {
 				t.Fatal(err)
+			}
+			if mode == "mixed" {
+				verifyMixedDelivery(t, result.InventoryPath, workspace, privateHome)
+				return
 			}
 			predecessor, revision, member := checkStandaloneDelivery(t, result.InventoryPath, workspace, privateHome)
 			if revision != corrected.Revision || predecessor != corrected.Predecessor || len(corrected.Groups) != 1 || len(corrected.Groups[0].Members) != 1 || member != corrected.Groups[0].Members[0] {

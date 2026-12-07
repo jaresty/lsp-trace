@@ -47,7 +47,7 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	if p == nil || p.workspace != o.Workspace || p.runRoot != o.PublicationRoot || cfg.folderStarter == nil || len(p.records) > censusMaxDiscoveredEntries {
 		return fail(censusStageConfig, errors.New("folder preparation binding unavailable"))
 	}
-	if o.DownDepth > 1 || o.UpDepth > 1 {
+	if !o.FolderInvocation && (o.DownDepth > 1 || o.UpDepth > 1) {
 		return fail(censusStageDiscovery, errNativeCatalogBoundReached)
 	}
 	files := censusacquisition.PreparedWorkspaceFiles(o.Workspace, p.records)
@@ -95,6 +95,9 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	// Automatic inventory has broad structural scope. Legacy query depths do
 	// not silently remove a direction; the original one-hop/resource caps remain.
 	construction.CaptureCallDirections = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
+	if o.FolderInvocation {
+		construction.FolderDepths = sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
+	}
 	for _, f := range plan.Files {
 		construction.Members = append(construction.Members, sessionruntime.PrivateDiscoveryMember{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID})
 	}
@@ -118,7 +121,12 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 	deadline := construction.Deadline
 	// Execute cannot invoke NewStarter until Reserve and independent readback
 	// have succeeded. Its concrete runtime retains custody through cleanup.
-	err := op.Execute(ctx, construction, censusFolderDiscovery(o, files))
+	// The completed owner, not this closure, releases the result.
+	callback := censusFolderDiscovery(o, files)
+	if o.FolderInvocation {
+		callback = censusMixedFolderDiscovery(o, files)
+	}
+	err := op.Execute(ctx, construction, callback)
 	// Complete records FAILED/INDETERMINATE without refund when execution fails;
 	// successful readback is required before considering acquisition closed.
 	completion := op.Complete(ctx)
@@ -128,7 +136,7 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 	if !op.OwnedMethods().Available() {
 		return fail(censusStageAcquisition, errors.New("folder owned method originals unavailable"))
 	}
-	if construction.CaptureCallDirections != 0 && !op.OwnedMethods().NativeCallsAvailable() {
+	if !o.FolderInvocation && construction.CaptureCallDirections != 0 && !op.OwnedMethods().NativeCallsAvailable() {
 		return fail(censusStageAcquisition, errors.New("folder directional originals unavailable"))
 	}
 	// Every retained callable gets its own one-shot, separately bounded native
@@ -152,7 +160,7 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 	// The controller alone schedules M/P/S while the original selected roots are
 	// held. Never eagerly prepare and then replay those one-shot owners.
 	var terminal bytes.Buffer
-	if err := withCensusFolderRetained(ctx, o, op, natives, func(inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead) error {
+	consume := func(inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead) error {
 		grant, err := product.InventoryLocalGrantV3(deadline, uint64(len(leads)+2), applicationCoordinatorQuote(1, 16))
 		if err != nil {
 			return err
@@ -175,7 +183,17 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 			return controller(ctx, o, inputs, targets, leads, &terminal, grant, producer, expected, completion)
 		})
 		return errors.Join(err, root.Close())
-	}); err != nil {
+	}
+	if o.FolderInvocation {
+		sel, _, ok := op.OwnedMethods().SingleFolderSelection()
+		if !ok {
+			return fail(censusStageAssembly, errors.New("one frozen mixed selection required"))
+		}
+		err = consume(nil, nil, []ai.Lead{{ID: sel, Provenance: "selected by the completed single-window mixed acquisition; no completeness or semantic acceptance"}})
+	} else {
+		err = withCensusFolderRetained(ctx, o, op, natives, consume)
+	}
+	if err != nil {
 		return fail(censusStageAssembly, err)
 	}
 	// Cleanup is part of success: do not expose the terminal until retained roots
