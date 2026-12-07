@@ -7,6 +7,7 @@ import (
 	"lsp-trace/internal/censusacquisition"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 	"os"
@@ -15,7 +16,9 @@ import (
 	"testing"
 )
 
-func TestClaimedPartitionReplayCorruptTail(t *testing.T) {
+func TestClaimedPartitionReplayCorruptTail(t *testing.T) { claimedTail(t, false) }
+func TestClaimedIndexCorruptTail(t *testing.T)           { claimedTail(t, true) }
+func claimedTail(t *testing.T, indexed bool) {
 	ctx := context.Background()
 	ec := *enumerationTestConfig(t, 16).Enumeration
 	var err error
@@ -57,7 +60,13 @@ func TestClaimedPartitionReplayCorruptTail(t *testing.T) {
 	}
 	s := ownedTestStore(t)
 	_, ready := enumerationRun(t, s, c)
-	p, proof, err := s.FirstFolderPartitionOwnerV2(ctx, ready.RunID, ready.Head)
+	claim := func() (is.FolderPartitionsV2, publication.BoundFileCommit, error) {
+		if indexed {
+			return s.IndexedFolderOwner(ctx, ready)
+		}
+		return s.FirstFolderPartitionOwnerV2(ctx, ready.RunID, ready.Head)
+	}
+	p, proof, err := claim()
 	if err != nil || !p.NeedsClaimedReplay() {
 		t.Fatal("no funded claim", err)
 	}
@@ -97,7 +106,7 @@ func TestClaimedPartitionReplayCorruptTail(t *testing.T) {
 	if attempt() == nil {
 		t.Fatal("replayed consumed commit proof")
 	}
-	if _, _, err = s.FirstFolderPartitionOwnerV2(ctx, ready.RunID, ready.Head); err == nil {
+	if _, _, err = claim(); err == nil {
 		t.Fatal("reclaimed spent predecessor")
 	}
 	_, after, err := s.head(ready.RunID)

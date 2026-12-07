@@ -186,20 +186,32 @@ partitioned acquisition still have independent budgets; closure replay,
 metadata projection, provider acquisition and whole-catalog decisions remain
 bounded. Enumeration funding is not semantic-task or completion funding.
 
-For a partitioned v6 replay over 12 MiB of closed metadata, the ordinary
-24 MiB segment lane does not cover both passes. Before projecting any members,
-the READY owner claims the ordinary control debit plus the exact shortfall
-from its remaining acquisition account. The supplemental reservation is itself
-bounded by one segment lane. Each input read is limited by the smaller of
-4 MiB and the remaining authenticated length. A failed claimed replay cannot
-retry from READY, and no range starts before verification of the last segment,
-EOF, membership, work and total length. A verified plan can have one range:
-the same consumed claim drives that one range and its controller; it does not
-fall back to another preview or reserve a second owner. A multi-range plan must
-finish all of its ranges. On an unconfirmed owner CAS or a postclaim failure,
-inspect owner status rather than retrying the spent operation.
+Fresh ordinary Start builds a **process-local authenticated membership index**
+while the paid enumerator encodes each DFS batch. The encoding is the stored
+segment: its ordinal, run, predecessor, records and frontier/EOF are covered
+by its SHA-256. The index retains a 40-byte digest/length witness per segment
+and compact relative regular-file descriptors with original segment and record
+ordinals, role, language and observed size. Together these consume a bounded
+32 KiB logical descriptor allowance; this is not a measurement of process RAM.
+There is no second walk. Cursor creation, every batch and closure still require
+the original pre-effect claims, including explicit cumulative limits.
 
-This is a routing change, not an index: both full-history passes remain priced.
-A future index would need to bind each ordered membership delta to its source
-segment and predecessor before closure, then bind the final count, EOF and index
-digest to the same owner. A cached list of filenames is not that proof.
+Closing the live cursor does not by itself authorize a provider. To use the
+index the owner must commit exact closure and match the config, final digest,
+claims, batches, steps, work, counts and aggregate bytes. The acquisition CAS
+precedes checking the private namespace and streaming each expected segment
+once against its own length and digest. Verification failures consume the claim;
+no checked prefix supplies a range. The partition claim pays the non-history
+control lanes plus that exact read length, subject to both the original 64 MiB
+step and the remaining acquisition balance. The cursor records the successful
+integrity read length, and link verification compares it to the owner charge.
+The native small-window route uses the integrity lane of its original claim.
+A singleton range is not a partial multirange plan: the same one-shot claim
+drives every range in the verified plan, without a second provider grant.
+
+This removes full-history *decoding* from the fresh handoff, not the need to
+read history for tamper detection. Independent status inspection still replays
+persisted segments; it cannot reconstruct the live index. A source edit need
+not change previously observed metadata: actual source selection, supply and
+source digest remain acquisition responsibilities. Retained older routes,
+index capacity, acquisition and semantic limits, and deadlines remain distinct.

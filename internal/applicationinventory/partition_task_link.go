@@ -42,7 +42,10 @@ func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventor
 		return false
 	}
 	debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
-	if !ok || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge, debit > is.InventoryNativeControlBytesV1) {
+	if h.FolderIndexBytes != 0 {
+		debit, ok = is.IndexedPartitionDebit(h.FolderIndexBytes)
+	}
+	if !ok || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge, h.FolderIndexBytes != 0 || debit > is.InventoryNativeControlBytesV1, h.FolderIndexBytes) {
 		return false
 	}
 	r, e := s.Root.OpenPrivateChild("durable", false)

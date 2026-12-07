@@ -160,6 +160,9 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
+	if h.FolderIndexBytes != 0 && (h.Phase != "FirstFolderPartitionsV2" || h.Enumeration == nil || h.Enumeration.Policy != scopejob.InventoryExtensionFunding || h.Enumeration.MetadataBytes != h.FolderIndexBytes) {
+		return false
+	}
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
@@ -176,6 +179,10 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 			return false
 		}
 		debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
+		if h.FolderIndexBytes != 0 {
+			debit, ok = is.IndexedPartitionDebit(h.FolderIndexBytes)
+			h.FolderIndexBytes = 0
+		}
 		if !ok || h.Status != "CLAIMED" || !validDurableID(h.TaskID) || h.Packets == 0 || h.Used < debit {
 			return false
 		}

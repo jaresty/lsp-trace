@@ -206,6 +206,13 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 		return ctx.Err()
 	}
+	var index *is.FolderMembershipIndex
+	if c.ResourcePolicy == scopejob.InventoryExtensionFunding {
+		index, err = is.NewFolderMembershipIndex(run, ec)
+		if err != nil {
+			return failure(err)
+		}
+	}
 	finish := func(reason string) (InventoryJobStatus, error) {
 		op, cancel := context.WithTimeout(ctx, c.OperationWindow)
 		defer cancel()
@@ -230,7 +237,22 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		if _, e := s.change(op, old, h); e != nil {
 			return failure(e)
 		}
-		return s.JobStatus(op, run)
+		var sealed *is.FolderMembershipIndex
+		if reason == "" && index != nil {
+			counts, ok := index.Closure(run, h.Enumeration.Last, h.Enumeration.Batches, h.Enumeration.Steps, h.Enumeration.PolicyWork, h.Enumeration.MetadataBytes)
+			if ok && counts.Selected > 0 && counts.Boundaries == 0 {
+				sealed = index
+			}
+		}
+		st, err := s.jobStatus(op, run, sealed)
+		if err == nil && sealed != nil {
+			counts, ok := index.Closure(run, h.Enumeration.Last, h.Enumeration.Batches, h.Enumeration.Steps, h.Enumeration.PolicyWork, h.Enumeration.MetadataBytes)
+			if !ok || st.Enumeration == nil || st.Enumeration.Counts != counts {
+				return failure(ErrDurableInventory)
+			}
+			st.folderIndex = index
+		}
+		return st, err
 	}
 	replay := scopejob.EnumerationReplay{}
 	for {
@@ -316,15 +338,20 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			cancel()
 			return failure(err)
 		}
-		if err = replay.Apply(op, ec, batch, n); err != nil {
-			cancel()
-			return failure(err)
+		ordinal := h.Enumeration.Batches
+		var raw []byte
+		var digest string
+		if index != nil {
+			raw, digest, err = index.EncodeBatch(op, batch, n)
+		} else if err = replay.Apply(op, ec, batch, n); err == nil {
+			raw, err = json.Marshal(inventoryScopeSegment{Schema: enumerationSegmentSchema(ec, c.ResourcePolicy), RunID: run, Previous: h.Enumeration.Last, Index: ordinal, Steps: n, Batch: batch})
+			if err == nil {
+				digest = cat.NativeDigestV3(raw)[7:]
+			}
 		}
-		record := inventoryScopeSegment{Schema: enumerationSegmentSchema(ec, c.ResourcePolicy), RunID: run, Previous: h.Enumeration.Last, Index: h.Enumeration.Batches, Steps: n, Batch: batch}
-		raw, e := json.Marshal(record)
-		if e != nil || uint64(len(raw)) > scopejob.SegmentBytes {
+		if err != nil || uint64(len(raw)) > scopejob.SegmentBytes {
 			cancel()
-			return failure(ErrDurableInventory)
+			return failure(errors.Join(ErrDurableInventory, err))
 		}
 		if err = check("before-segment"); err != nil {
 			cancel()
@@ -334,7 +361,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			cancel()
 			return failure(err)
 		}
-		result, e := publication.PublishBoundFile(s.Root, enumerationName(run, record.Index), raw, func(got []byte) error {
+		result, e := publication.PublishBoundFile(s.Root, enumerationName(run, ordinal), raw, func(got []byte) error {
 			if !bytes.Equal(raw, got) {
 				return ErrDurableInventory
 			}
@@ -348,7 +375,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			cancel()
 			return failure(err)
 		}
-		h.Enumeration.Last = cat.NativeDigestV3(raw)[7:]
+		h.Enumeration.Last = digest
 		h.Enumeration.Batches++
 		h.Enumeration.MetadataBytes += uint64(len(raw))
 		old, err = s.change(op, old, h)
@@ -371,6 +398,9 @@ func (s DurableStore) inspectEnumeration(ctx context.Context, h durableInventory
 	return s.inspectEnumerationAt(ctx, h, time.Now())
 }
 func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInventoryHead, started time.Time) (out InventoryEnumerationStatus, err error) {
+	return s.inspectEnumerationForStatus(ctx, h, started, nil)
+}
+func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durableInventoryHead, started time.Time, index *is.FolderMembershipIndex) (out InventoryEnumerationStatus, err error) {
 	defer func() {
 		if e := ctx.Err(); e != nil {
 			out = InventoryEnumerationStatus{}
@@ -415,40 +445,51 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	var metadata, steps uint64
 	done := false
 	reason := ""
-	for i := 0; i < e.Batches; i++ {
-		if metadata > ec.Budget.RetainedBytes || scopejob.SegmentBytes > ec.Budget.RetainedBytes-metadata {
+	var counts scopejob.Counts
+	if index != nil {
+		var ok bool
+		counts, ok = index.Closure(h.RunID, e.Last, e.Batches, e.Steps, e.PolicyWork, e.MetadataBytes)
+		if !ok || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || !e.Closed || e.Claims != e.Batches || c.ResourcePolicy != scopejob.InventoryExtensionFunding || c.AcquisitionLimits == nil || len(c.AcquisitionLimits.LanguageRoutes) != 0 {
 			return out, ErrDurableInventory
 		}
-		raw, x := publication.ReadVerifiedBoundFileCheckedContext(op, s.Root, enumerationName(h.RunID, i), int64(scopejob.SegmentBytes))
-		if x != nil {
-			return out, x
-		}
-		var segment inventoryScopeSegment
-		if strictInventory(raw, &segment) != nil || steps >= ec.Budget.Steps || segment.Steps != min(scopejob.BatchSteps, ec.Budget.Steps-steps) || segment.Batch.Reason == "EXPIRED" || segment.Schema != enumerationSegmentSchema(ec, c.ResourcePolicy) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous || done || reason != "" {
-			return out, ErrDurableInventory
-		}
-		if x = replay.Apply(op, ec, segment.Batch, segment.Steps); x != nil {
-			return out, x
-		}
-		if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
-			for _, r := range segment.Batch.Records {
-				if r.Role == "SUPPORTED_UNACQUIRED" {
-					if firstLanguage == "" {
-						firstLanguage = r.LanguageID
-					} else if firstLanguage != r.LanguageID {
-						mixed = true
-					}
-					if disposition == "MATCHED" {
-						_, disposition = frozenProvider(c.AcquisitionLimits.LanguageRoutes, r.LanguageID)
+		steps, metadata, previous, done = e.Steps, e.MetadataBytes, e.Last, true
+	} else {
+		for i := 0; i < e.Batches; i++ {
+			if metadata > ec.Budget.RetainedBytes || scopejob.SegmentBytes > ec.Budget.RetainedBytes-metadata {
+				return out, ErrDurableInventory
+			}
+			raw, x := publication.ReadVerifiedBoundFileCheckedContext(op, s.Root, enumerationName(h.RunID, i), int64(scopejob.SegmentBytes))
+			if x != nil {
+				return out, x
+			}
+			var segment inventoryScopeSegment
+			if strictInventory(raw, &segment) != nil || steps >= ec.Budget.Steps || segment.Steps != min(scopejob.BatchSteps, ec.Budget.Steps-steps) || segment.Batch.Reason == "EXPIRED" || segment.Schema != enumerationSegmentSchema(ec, c.ResourcePolicy) || segment.RunID != h.RunID || segment.Index != i || segment.Previous != previous || done || reason != "" {
+				return out, ErrDurableInventory
+			}
+			if x = replay.Apply(op, ec, segment.Batch, segment.Steps); x != nil {
+				return out, x
+			}
+			if c.AcquisitionLimits != nil && len(c.AcquisitionLimits.LanguageRoutes) > 0 {
+				for _, r := range segment.Batch.Records {
+					if r.Role == "SUPPORTED_UNACQUIRED" {
+						if firstLanguage == "" {
+							firstLanguage = r.LanguageID
+						} else if firstLanguage != r.LanguageID {
+							mixed = true
+						}
+						if disposition == "MATCHED" {
+							_, disposition = frozenProvider(c.AcquisitionLimits.LanguageRoutes, r.LanguageID)
+						}
 					}
 				}
 			}
+			steps += segment.Steps
+			metadata += uint64(len(raw))
+			previous = cat.NativeDigestV3(raw)[7:]
+			done = segment.Batch.Done
+			reason = segment.Batch.Reason
 		}
-		steps += segment.Steps
-		metadata += uint64(len(raw))
-		previous = cat.NativeDigestV3(raw)[7:]
-		done = segment.Batch.Done
-		reason = segment.Batch.Reason
+		counts = replay.Counts()
 	}
 	if steps > ec.Budget.Steps {
 		return out, ErrDurableInventory
@@ -518,7 +559,7 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 			return out, errors.Join(ErrDurableInventory, x)
 		}
 	}
-	out = InventoryEnumerationStatus{Counts: replay.Counts(), Closed: e.Closed, UnknownRemainder: !e.Closed || replay.Counts().Boundaries > 0, Reason: e.Reason, CapabilityGap: "ACQUISITION_UNAVAILABLE; metadata is not source identity; future acquisition requires paid revalidation", CommittedSegmentBytes: metadata}
+	out = InventoryEnumerationStatus{Counts: counts, Closed: e.Closed, UnknownRemainder: !e.Closed || counts.Boundaries > 0, Reason: e.Reason, CapabilityGap: "ACQUISITION_UNAVAILABLE; metadata is not source identity; future acquisition requires paid revalidation", CommittedSegmentBytes: metadata}
 	if ec.Selection != nil {
 		out.CapabilityGap = "CLIENT_DECLARED_ELIGIBILITY_NOT_SERVER_CONFIRMED; " + out.CapabilityGap
 	}

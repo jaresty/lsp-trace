@@ -19,6 +19,8 @@ import (
 // the exact verified bytes; exported accessors return copies, not mutable state.
 type FirstFolderPlan struct{ p *firstFolderPlan }
 type firstFolderPlan struct {
+	index                             *FolderMembershipIndex
+	enum                              retainedEnumerationV1
 	root                              *publication.Root
 	prior                             []byte
 	run, workspace, denominator, plan string
@@ -39,6 +41,9 @@ func (p FirstFolderPlan) Members() []sessionruntime.PrivateDiscoveryMember {
 	return slices.Clone(p.p.members)
 }
 func PreviewFirstFolder(ctx context.Context, r *publication.Root, run string, prior []byte) (FirstFolderPlan, error) {
+	return PreviewIndexedFirstFolder(ctx, r, run, prior, nil)
+}
+func PreviewIndexedFirstFolder(ctx context.Context, r *publication.Root, run string, prior []byte, index *FolderMembershipIndex) (FirstFolderPlan, error) {
 	bad := func() (FirstFolderPlan, error) { return FirstFolderPlan{}, ErrPrivateDiscoveryOperationV2 }
 	h, f, e := inventoryParentDecodeV1(prior)
 	if e != nil || h.Phase != "ReadyForAcquisition" || h.Status != "READY" || h.Native != nil || h.RunID != run || h.Sequence != 0 || h.Schema != InventoryRetainedHeadVersionV1 || f["Acquisition"] != nil {
@@ -60,11 +65,19 @@ func PreviewFirstFolder(ctx context.Context, r *publication.Root, run string, pr
 			return bad()
 		}
 	}
-	projection, e := VerifyFrozenFolderProjectionV1(ctx, r, run, prior)
+	var projection FrozenFolderProjectionV1
+	if index == nil {
+		projection, e = VerifyFrozenFolderProjectionV1(ctx, r, run, prior)
+	} else {
+		if !SingleIndexFits(en.MetadataBytes) || en.Config != h.State {
+			return bad()
+		}
+		projection, e = index.preview(*cfg.Enumeration, en, run)
+	}
 	if e != nil {
 		return bad()
 	}
-	v := &firstFolderPlan{root: r, prior: bytes.Clone(prior), run: run, workspace: cfg.Scope, denominator: projection.Denominator}
+	v := &firstFolderPlan{index: index, enum: en, root: r, prior: bytes.Clone(prior), run: run, workspace: cfg.Scope, denominator: projection.Denominator}
 	for _, file := range projection.Files {
 		if file.Role == "SUPPORTED_UNACQUIRED" && file.Language != "go" {
 			return bad()
@@ -144,6 +157,11 @@ func (p FirstFolderPlan) Consume(ctx context.Context, proof publication.BoundFil
 	}
 	if !retainedFieldsEqualV1(of, hf) {
 		return bad()
+	}
+	if ix := p.p.index; ix != nil {
+		if _, _, e = ix.verify(ctx, root, ix.c, p.p.enum, p.p.run); e != nil {
+			return bad()
+		}
 	}
 	return FirstFolderPermit{InventoryNativePermitV1{&inventoryNativePermitV1{root: root, selector: key, schema: h.Schema, claimed: bytes.Clone(a), claim: claim}}}, nil
 }

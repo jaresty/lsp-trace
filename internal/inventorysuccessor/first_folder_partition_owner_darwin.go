@@ -14,25 +14,32 @@ import (
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
-	pending  bool
-	root     *publication.Root
-	before   []byte
-	run, den string
-	plan     censussourceplan.Plan
-	sizes    map[string]uint32
-	eligible map[string]bool
+	index     *FolderMembershipIndex
+	readBytes uint64
+	pending   bool
+	root      *publication.Root
+	before    []byte
+	run, den  string
+	plan      censussourceplan.Plan
+	sizes     map[string]uint32
+	eligible  map[string]bool
 }
 
 func PreviewFolderPartitionsV2(ctx context.Context, r *publication.Root, run string, before []byte) (FolderPartitionsV2, error) {
-	return previewFolderPartitions(ctx, r, run, before, 0)
+	return previewFolderPartitions(ctx, r, run, before, 0, nil)
 }
 
 // This placeholder authorizes no replay and has no fabricated range count.
 func PendingPartitionReplay(r *publication.Root, run string, before []byte) FolderPartitionsV2 {
 	return FolderPartitionsV2{pending: true, root: r, run: run, before: bytes.Clone(before)}
 }
+func PendingIndexedFolder(r *publication.Root, run string, b []byte, x *FolderMembershipIndex) FolderPartitionsV2 {
+	p := PendingPartitionReplay(r, run, b)
+	p.index = x
+	return p
+}
 func (p FolderPartitionsV2) NeedsClaimedReplay() bool { return p.pending }
-func previewFolderPartitions(ctx context.Context, r *publication.Root, run string, before []byte, extra uint64) (FolderPartitionsV2, error) {
+func previewFolderPartitions(ctx context.Context, r *publication.Root, run string, before []byte, extra uint64, index *FolderMembershipIndex) (FolderPartitionsV2, error) {
 	bad := ErrPrivateDiscoveryOperationV2
 	h, fields, e := inventoryParentDecodeV1(before)
 	if e != nil || h.RunID != run || h.Schema != InventoryRetainedHeadVersionV1 || h.Phase != "ReadyForAcquisition" || h.Status != "READY" || h.Native != nil || fields["Acquisition"] != nil {
@@ -43,7 +50,17 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PartitionCursorV2 || !cfg.AcquisitionLimits.FirstFolder || cfg.AcquisitionBytesExplicit || cfg.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !cfg.EnumerationRequireGoRoot || cfg.Enumeration == nil {
 		return FolderPartitionsV2{}, bad
 	}
-	projection, e := fundedFolderProjection(ctx, r, run, before, true, extra)
+	var projection FrozenFolderProjectionV1
+	var readBytes uint64
+	if index != nil {
+		var en retainedEnumerationV1
+		if !inventoryRetainedConfigMatchesHeadV1(h.Schema, cfg) || cfg.Scope != cfg.Enumeration.Workspace || cfg.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || en.Config != h.State || !retainedEnumerationFundingValid(cfg, en, len(raw)) {
+			return FolderPartitionsV2{}, bad
+		}
+		projection, readBytes, e = index.verify(ctx, r, *cfg.Enumeration, en, run)
+	} else {
+		projection, e = fundedFolderProjection(ctx, r, run, before, true, extra)
+	}
 	if e != nil {
 		return FolderPartitionsV2{}, e
 	}
@@ -69,7 +86,7 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 	if e != nil {
 		return FolderPartitionsV2{}, e
 	}
-	return FolderPartitionsV2{root: r, before: bytes.Clone(before), run: run, den: projection.Denominator, plan: plan, sizes: sizes, eligible: eligible}, nil
+	return FolderPartitionsV2{readBytes: readBytes, root: r, before: bytes.Clone(before), run: run, den: projection.Denominator, plan: plan, sizes: sizes, eligible: eligible}, nil
 }
 
 // Budget initial supply plus one directional preparation per eligible member.
@@ -136,7 +153,18 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		return nil, ErrPrivateDiscoveryOperationV2
 	}
 	debit, ok := FolderPartitionDebit(en.Policy, en.MetadataBytes)
-	if !ok || (debit > InventoryNativeControlBytesV1) != p.pending || debit > old.acquisitionRemaining() || e != nil || ae != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.TaskID != cat.NativeDigestV3(b)[7:] || h.Packets != old.Packets+1 || h.Used != old.Used+debit || h.Work != 32*h.Used {
+	extra := uint64(0)
+	if p.index != nil {
+		var charged uint64
+		if json.Unmarshal(hf["FolderIndexBytes"], &charged) != nil || charged != en.MetadataBytes || of["FolderIndexBytes"] != nil {
+			return nil, ErrPrivateDiscoveryOperationV2
+		}
+		debit, ok = IndexedPartitionDebit(charged)
+		delete(hf, "FolderIndexBytes")
+	} else if debit > InventoryNativeControlBytesV1 {
+		extra = debit - InventoryNativeControlBytesV1
+	}
+	if !ok || (p.index != nil || debit > InventoryNativeControlBytesV1) != p.pending || debit > old.acquisitionRemaining() || e != nil || ae != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.TaskID != cat.NativeDigestV3(b)[7:] || h.Packets != old.Packets+1 || h.Used != old.Used+debit || h.Work != 32*h.Used {
 		return nil, ErrPrivateDiscoveryOperationV2
 	}
 	for _, k := range []string{"Phase", "Status", "TaskID", "Packets", "Used", "Work"} {
@@ -147,7 +175,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		return nil, ErrPrivateDiscoveryOperationV2
 	}
 	if p.pending {
-		verified, err := previewFolderPartitions(ctx, r, p.run, b, debit-InventoryNativeControlBytesV1)
+		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
 		if err != nil || verified.Count() == 0 {
 			return nil, ErrPrivateDiscoveryOperationV2
 		}
@@ -161,7 +189,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		}
 		cap[i] = v * n
 	}
-	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap)
+	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes)
 	if e != nil {
 		return nil, e
 	}

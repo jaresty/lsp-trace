@@ -90,10 +90,16 @@ func TestFolderEnumerationWindowCustody(t *testing.T) {
 			}
 			switch arm {
 			case "packet-short":
+				if st.folderIndex != nil {
+					t.Fatal("unfunded prefix escaped")
+				}
 				if e != nil || st.Enumeration.Closed || !st.Enumeration.UnknownRemainder || st.Enumeration.Reason != "BUDGET_EXHAUSTED" || st.Enumeration.DenominatorComplete {
 					t.Fatal("closed unpaid prefix", st, e)
 				}
 			case "spent-claim":
+				if st.folderIndex != nil {
+					t.Fatal("spent prefix escaped")
+				}
 				if e == nil || st.Status != "PARTIAL_UNCERTAIN" || en.Closed {
 					t.Fatal("lost spent claim", st, e)
 				}

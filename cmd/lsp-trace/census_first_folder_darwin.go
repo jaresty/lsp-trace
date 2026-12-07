@@ -19,8 +19,8 @@ import (
 func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer) (bool, int) {
 	// Up to eight members fit the source quote even if all eight require a
 	// maximum-sized directional re-read. Keep that existing single-window path.
-	if st.Enumeration != nil && st.Enumeration.Counts.Regular > 8 && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
-		p, proof, e := s.FirstFolderPartitionOwnerV2(ctx, st.RunID, st.Head)
+	if st.Enumeration != nil && (st.Enumeration.Counts.Regular > 8 || !is.SingleIndexFits(st.Enumeration.CommittedSegmentBytes)) && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
+		p, proof, e := s.IndexedFolderOwner(ctx, st)
 		if e != nil {
 			return true, writeFolderClaimFailure(diag, st.RunID, e)
 		}
@@ -117,7 +117,7 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 	if st.Enumeration == nil || st.Enumeration.Counts.Selected == 0 || st.Enumeration.Counts.Selected > 16 || st.Enumeration.UnknownRemainder {
 		return false, 0
 	}
-	p, e := s.FirstFolderPreview(ctx, st.RunID, st.Head)
+	p, e := s.FreshFirstFolderPreview(ctx, st)
 	if e != nil {
 		return false, 0
 	}
@@ -132,6 +132,12 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 	}
 	permit, e := s.ReserveFirstFolder(ctx, st.RunID, st.Head, p, c)
 	if e != nil {
+		if errors.Is(e, ai.ErrFolderClaimSpent) {
+			return true, writeClaimedFolderFailure(diag, st.RunID, "single_window_verification")
+		}
+		if errors.Is(e, ai.ErrFolderClaimUnconfirmed) {
+			return true, writeFolderClaimFailure(diag, st.RunID, e)
+		}
 		return true, fail(censusStageAcquisition, e)
 	}
 	child, cancel := context.WithDeadline(ctx, end)

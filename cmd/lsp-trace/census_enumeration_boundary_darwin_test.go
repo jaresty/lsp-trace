@@ -20,6 +20,10 @@ import (
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBareNineFileIndexBoundary(t *testing.T) {
+	t.Setenv(enumFixture, "history-index")
+	runMixedRelationshipFixture(t, "process-nine")
+}
 func TestBareNineFilePaidReplay(t *testing.T) {
 	t.Setenv(enumFixture, "history-pass")
 	runMixedRelationshipFixture(t, "process-nine")
@@ -71,8 +75,11 @@ func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
 	if strings.HasPrefix(arm, "history") {
 		dirs = 5100
 		root = filepath.Join(ws, strings.Repeat("a", 220), strings.Repeat("b", 220), strings.Repeat("c", 220))
-		if arm == "history-pass" {
+		if arm == "history-pass" || arm == "history-index" {
 			dirs = 5700
+			if arm == "history-index" {
+				dirs = 11000
+			}
 			for range 110 {
 				root = filepath.Join(root, "q")
 			}
@@ -190,8 +197,12 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	claims := 32
 	if strings.HasPrefix(arm, "history") {
 		claims = (5100*2 + 6 + 2 + len(files) + 127) / 128
-		if arm == "history-pass" {
-			claims = (5700*2 + 226 + 2 + len(files) + 127) / 128
+		if arm == "history-pass" || arm == "history-index" {
+			dirs := 5700
+			if arm == "history-index" {
+				dirs = 11000
+			}
+			claims = (dirs*2 + 226 + 2 + len(files) + 127) / 128
 		}
 		if done && metadata <= 4<<20 {
 			t.Fatal("fixture too small")
@@ -241,14 +252,25 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		t.Log(diag)
 		t.Fatalf("no exact frozen owner-to-Describe handoff: %v phase=%s status=%s packets=%d", cmdErr, task.Phase, h.Status, h.Packets)
 	}
-	if arm == "history-pass" {
+	if arm == "history-pass" || arm == "history-index" {
 		const lane = 6 * (4 << 20)
-		extra := 2*uint64(metadata) - lane
+		var cursor struct {
+			VerifiedIndexReadBytes uint64
+			Next, Spent, Limit     uint64
+		}
+		b, err := os.ReadFile(filepath.Join(owner.Store, "inventory-folder-cursor-v2-"+owner.RunID+".json"))
+		if err != nil || json.Unmarshal(b, &cursor) != nil || cursor.VerifiedIndexReadBytes != uint64(metadata) || cursor.Next != cursor.Limit || cursor.Next != cursor.Spent {
+			t.Fatal("missing integrity read witness", err, cursor)
+		}
+		if _, legacyFits := is.FolderPartitionDebit(en.Policy, uint64(metadata)); arm == "history-index" && (metadata <= lane || legacyFits) {
+			t.Fatal("not beyond legacy replay")
+		}
+		want, ok := is.IndexedPartitionDebit(uint64(metadata))
 		spent := scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used)
-		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryExtensionFunding || spent != is.InventoryNativeControlBytesV1+extra || h.Work != 32*h.Used {
+		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryExtensionFunding || !ok || spent != want || h.Work != 32*h.Used {
 			t.Fatal("wrong charged replay", metadata, spent, h.Work)
 		}
-		t.Logf("acquisition debit=%d supplemental replay=%d", spent, extra)
+		t.Logf("acquisition debit=%d verified segment bytes read=%d", spent, cursor.VerifiedIndexReadBytes)
 	}
-	return arm != "partition" && arm != "history-partition" && arm != "history-pass"
+	return arm != "history-index" && arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }

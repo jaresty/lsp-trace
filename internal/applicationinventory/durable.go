@@ -44,6 +44,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	FolderIndexBytes                                     uint64                         `json:",omitempty"`
 	splitReview                                          bool                           // transient decision on the permanently claimed submit
 	ReviewGate                                           *reviewGate                    `json:",omitempty"`
 	ProposalTaskID                                       string                         `json:",omitempty"`

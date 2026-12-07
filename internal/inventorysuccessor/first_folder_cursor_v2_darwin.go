@@ -19,6 +19,7 @@ const folderCursorSchema = "lsp-trace.first-folder-partition-cursor.v2"
 var errFolderCeiling = errors.New("partition lifetime ceiling exhausted")
 
 type folderCursorState struct {
+	VerifiedIndexReadBytes                uint64 `json:",omitempty"`
 	Schema, Run, Plan, Denominator, Phase string
 	Next, Spent                           uint64
 	Limit                                 uint64
@@ -35,7 +36,7 @@ type folderRangeClaim struct {
 	state folderCursorState
 }
 
-func newFolderCursorV2(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64) (*folderCursorV2, folderCursorState, error) {
+func newFolderCursorV2(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64, indexRead ...uint64) (*folderCursorV2, folderCursorState, error) {
 	bad := ErrPrivateDiscoveryOperationV2
 	if root == nil || !hashV2("sha256:"+run) || !hashV2(denominator) || censussourceplan.Validate(plan, 16) != nil {
 		return nil, folderCursorState{}, bad
@@ -50,6 +51,9 @@ func newFolderCursorV2(root *publication.Root, run, denominator string, plan cen
 		plan.Partitions[i].Members = slices.Clone(p.Members)
 	}
 	s := folderCursorState{Schema: folderCursorSchema, Run: run, Plan: plan.Identity, Denominator: denominator, Phase: "READY", Limit: limit, Ceiling: ceiling}
+	if len(indexRead) == 1 {
+		s.VerifiedIndexReadBytes = indexRead[0]
+	}
 	c := &folderCursorV2{root: root, key: "inventory-folder-cursor-v2-" + run + ".json", plan: plan}
 	raw, _ := json.Marshal(s)
 	_, e := publication.PublishBoundFile(root, c.key, raw, func(got []byte) error {

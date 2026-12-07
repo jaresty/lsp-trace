@@ -118,6 +118,11 @@ func censusOwnerStatus(s ai.DurableStore, ctx context.Context, run string) (cens
 	if e != nil {
 		return censusOwnerView{}, e
 	}
+	return censusOwnerViewFromStatus(s, ctx, st)
+}
+func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.InventoryJobStatus) (censusOwnerView, error) {
+	run := st.RunID
+	var e error
 	v := censusOwnerView{Schema: "lsp-trace.census-owner.v1", Store: s.Directory, RunID: st.RunID, Head: st.Head, TaskID: st.TaskID, Phase: st.Phase, Status: st.Status, JobExpiry: st.JobExpiry, Used: st.Used, Limit: st.Limit, Packets: st.Packets, Admissions: st.Admissions, Enumeration: st.Enumeration, Capability: "UNSUPPORTED_SCOPE_OR_PROFILE", Qualification: censusOwnerQualification, Operations: map[string][]string{"status": censusOwnerArgv(s.Directory, "status", run)}}
 	v.NextOperationBudget = st.NextOperationBudget
 	v.Acquisition = st.Acquisition
@@ -444,7 +449,12 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	if e != nil {
 		return fail(e)
 	}
-	v, e := censusOwnerStatus(s, ctx, st.RunID)
+	var v censusOwnerView
+	if st.HasLiveFolderIndex() {
+		v, e = censusOwnerViewFromStatus(s, ctx, st)
+	} else {
+		v, e = censusOwnerStatus(s, ctx, st.RunID)
+	}
 	if e == nil && config.AcquisitionLimits != nil && config.AcquisitionLimits.DefaultUnit == is.InventoryFirstUnitV1 && v.Capability == "RETAINED_ACQUISITION_READY" {
 		if config.AcquisitionLimits.FirstFolder {
 			if selected, code := firstFolderStart(ctx, o, s, st, construct, out, diagnostic); selected {

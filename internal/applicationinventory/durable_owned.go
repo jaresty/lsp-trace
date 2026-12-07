@@ -52,7 +52,10 @@ type OwnedInventoryConfig struct {
 	AcquisitionLimits                                     *InventoryAcquisitionLimits    `json:",omitempty"`
 }
 
+func (st InventoryJobStatus) HasLiveFolderIndex() bool { return st.folderIndex != nil }
+
 type InventoryJobStatus struct {
+	folderIndex                                   *is.FolderMembershipIndex
 	FirstFolderLink                               *FirstFolderLink          `json:",omitempty"`
 	RetainedInput                                 *is.RetainedPreparerClaim `json:",omitempty"`
 	Linux                                         *is.InventoryLinuxStateV1 `json:",omitempty"`
@@ -289,7 +292,10 @@ func (s DurableStore) Create(ctx context.Context, c OwnedInventoryConfig) (Inven
 // CLAIMED is PARTIAL_UNCERTAIN to a reopening observer, not a request to poll
 // or retry. Only the already-running one-shot operation can still commit its
 // exact predecessor; once lost, there is no recovery/replay transition.
-func (s DurableStore) JobStatus(ctx context.Context, run string) (result InventoryJobStatus, err error) {
+func (s DurableStore) JobStatus(ctx context.Context, run string) (InventoryJobStatus, error) {
+	return s.jobStatus(ctx, run, nil)
+}
+func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.FolderMembershipIndex) (result InventoryJobStatus, err error) {
 	if ctx == nil {
 		return result, ErrDurableInventory
 	}
@@ -364,7 +370,7 @@ func (s DurableStore) JobStatus(ctx context.Context, run string) (result Invento
 	if h.Enumeration != nil {
 		result.Schema = "lsp-trace.inventory-job-status.v2"
 		var enumeration InventoryEnumerationStatus
-		enumeration, err = s.inspectEnumerationAt(ctx, h, started)
+		enumeration, err = s.inspectEnumerationForStatus(ctx, h, started, index)
 		if err != nil {
 			return InventoryJobStatus{}, err
 		}
