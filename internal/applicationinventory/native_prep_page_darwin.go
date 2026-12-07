@@ -13,10 +13,19 @@ import (
 )
 
 type preparedMember struct {
+	Ordinal  uint64 `json:",omitempty"`
 	File     censusacquisition.SourceFile
 	Size     uint32
 	Eligible bool
 	Digest   [32]byte
+}
+
+type preparedPage struct {
+	Run, Plan       string
+	Page            uint64
+	Input, Previous publication.StoredObject
+	Children        []is.PrepPeak `json:",omitempty"`
+	Members         []preparedMember
 }
 
 // Consume exactly one authenticated native run page, in ascending order. The
@@ -35,12 +44,7 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 	if e != nil {
 		return x, e
 	}
-	out := struct {
-		Run, Plan       string
-		Page            uint64
-		Input, Previous publication.StoredObject
-		Members         []preparedMember
-	}{Run: run, Plan: p.Identity, Page: x.Pages, Input: x.Next, Previous: x.Tail}
+	out := preparedPage{Run: run, Plan: p.Identity, Page: x.Pages, Input: x.Next, Previous: x.Tail}
 	for i := len(page.Rows) - 1; i >= 0; i-- {
 		v := page.Rows[i]
 		if ctx.Err() != nil || v.Path <= x.Last || v.Size < 0 {
@@ -66,7 +70,29 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 		if e != nil {
 			return x, e
 		}
-		out.Members = append(out.Members, preparedMember{f, size, v.Selected, d})
+		var ordinal uint64
+		if p.PrepPageBound != 0 {
+			price := uint64(size) + 1
+			if v.Selected {
+				price *= 2
+			}
+			limit := is.NewInventoryNativeProfileV1().Limits.SourceBytes
+			if price > limit || x.RangeBytes > limit {
+				return x, bad
+			}
+			if x.RangeMembers == 0 || x.RangeMembers == 16 || price > limit-x.RangeBytes {
+				x.Ranges++
+				x.RangeMembers = 0
+				x.RangeBytes = 0
+			}
+			if x.Ranges > p.Ranges {
+				return x, bad
+			}
+			x.RangeMembers++
+			x.RangeBytes += price
+			ordinal = x.Ranges - 1
+		}
+		out.Members = append(out.Members, preparedMember{Ordinal: ordinal, File: f, Size: size, Eligible: v.Selected, Digest: d})
 		x.Members++
 	}
 	x.Pages++
@@ -75,10 +101,21 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 	if (x.Rows == p.Regular) != (x.Next == (publication.StoredObject{})) || x.Rows == p.Regular && (x.Members != p.Members || x.SourceSpend != p.SourceDebit) {
 		return x, bad
 	}
+	var peak is.PrepPeak
+	if p.PrepPageBound != 0 {
+		if x.Rows == p.Regular && x.Ranges != p.Ranges {
+			return x, bad
+		}
+		peak = out.attach(&x)
+	}
 	b, e := json.Marshal(out)
-	if e != nil || len(b) > nativePrepOutputMax || ctx.Err() != nil {
+	if e != nil || len(b) > prepBound(p.PrepPageBound) || ctx.Err() != nil {
 		return x, bad
 	}
 	x.Tail, e = publication.StoreObject(r, "folder-prepared-page-", b)
+	if e == nil && p.PrepPageBound != 0 {
+		peak.Ref = x.Tail
+		x.Peaks = append(x.Peaks, peak)
+	}
 	return x, e
 }

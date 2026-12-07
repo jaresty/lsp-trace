@@ -251,13 +251,22 @@ func (s *nativeSorter) seal() (nativeRun, error) {
 	return nativeRun{}, ErrDiscoveryProvenance
 }
 
+// Peaks are consecutive binary subtrees in source order, largest first.
+// First/End are priced ordinal bounds; End==0 means no plan members.
+type PrepPeak struct {
+	Ref               publication.StoredObject
+	Pages, First, End uint64
+}
 type NativePrepCursor struct {
+	Peaks                                         []PrepPeak `json:",omitempty"`
+	Ranges, RangeBytes, RangeMembers              uint64     `json:",omitempty"`
 	Next, Tail                                    publication.StoredObject
 	Rows, Members, SourceSpend, Pages, InputBytes uint64
 	Last                                          string
 }
 
 type StagedNativePlan struct {
+	PrepPageBound                                                                                                   int `json:",omitempty"`
 	Root                                                                                                            publication.StoredObject
 	Identity                                                                                                        string
 	Regular, Members, Ranges, StageDebit, WrittenBytes, ReadBytes, SourceDebit, ScanDebit, ScanBytes, StageReserved uint64
@@ -288,6 +297,7 @@ func (s *nativeSorter) finish(c scopejob.Config) (StagedNativePlan, error) {
 func (s *nativeSorter) walk(c scopejob.Config, run nativeRun, visit func(int, censusacquisition.SourceFile, uint32, bool) error) (StagedNativePlan, error) {
 	var z StagedNativePlan
 	var source uint64
+
 	id, e := censussourceplan.NewOrderedIdentity(c.Workspace, 16)
 	if e != nil {
 		return z, e
@@ -355,5 +365,10 @@ func (s *nativeSorter) walk(c scopejob.Config, run nativeRun, visit func(int, ce
 	if e != nil {
 		return z, e
 	}
-	return StagedNativePlan{Root: run.root, Identity: identity, Regular: run.count, Members: members, Ranges: ranges, SourceDebit: source}, s.ctx.Err()
+	bound := 0
+	// Reuse the encoded identity width already paid by Append, including JSON escaping.
+	if ranges > 512 {
+		bound = min(256<<10, (12<<10)+nativeRows*(256+id.MaxEncodedFileBytes()))
+	}
+	return StagedNativePlan{PrepPageBound: bound, Root: run.root, Identity: identity, Regular: run.count, Members: members, Ranges: ranges, SourceDebit: source}, s.ctx.Err()
 }

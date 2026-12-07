@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/scopejob"
 
 	"net/url"
 	"os"
@@ -460,6 +461,99 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			return c.CombinedOutput()
 		}
 		u, d, _, _, _ := read()
+		if os.Getenv("LSP_TRACE_FULL_PREP") != "" {
+			names := make([]string, 0, len(files))
+			for n := range files {
+				names = append(names, n)
+			}
+			slices.Sort(names)
+			start := time.Now()
+			for i := 0; i < 66; i++ {
+				adv = v.Operations["prepare-source-page"]
+				if len(adv) != 8 {
+					t.Fatal("missing advertised source-page head")
+				}
+				b, e := run(adv)
+				if e != nil {
+					u2, _, rows, _, _ := read()
+					bb, er := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
+					var h struct {
+						Content struct {
+							Limit, Used uint64
+							Enumeration struct {
+								Policy string
+								Claims int
+								Config ref
+							}
+							NativePrep struct {
+								Stage string
+								Debit uint64
+								Plan  struct {
+									PrepPageBound          int
+									ScanBytes, SourceDebit uint64
+								}
+								Cursor struct {
+									Pages, InputBytes uint64
+									Next              ref
+								}
+							}
+						}
+					}
+					if er != nil || json.Unmarshal(bb, &h) != nil {
+						t.Fatal("read refused head", er)
+					}
+					acq := scopejob.InventoryAcquisitionUsed(h.Content.Enumeration.Policy, h.Content.Enumeration.Config.Bytes, h.Content.Enumeration.Claims, h.Content.Used)
+					t.Logf("refused head %+v acquisition used %d / %d", h.Content, acq, h.Content.Limit)
+					t.Fatalf("source-page %d refused: rows=%d cumulative=%d remaining=%v elapsed=%v %v %s", i, rows, u2, time.Until(time.Unix(0, d)), time.Since(start), e, b)
+				}
+				if json.Unmarshal(b, &v) != nil {
+					t.Fatal(string(b))
+				}
+				if v.Status == "SOURCE_PAGES_PREPARED_NO_RANGE_AUTHORITY" {
+					break
+				}
+			}
+			spent, deadline, rows, tail, _ := read()
+			if rows != len(names) || deadline != d || v.Status != "SOURCE_PAGES_PREPARED_NO_RANGE_AUTHORITY" {
+				t.Fatal("incomplete", rows, v)
+			}
+			pos := rows
+			for i := (rows+127)/128 - 1; i >= 0; i-- {
+				raw, err := os.ReadFile(filepath.Join(adv[7], "folder-prepared-page-"+tail.ID+".json"))
+				var p struct {
+					Page     int
+					Previous ref
+					Members  []struct {
+						File     struct{ Path, URI, LanguageID string }
+						Digest   [32]byte
+						Eligible bool
+						Size     uint32
+					}
+				}
+				if err != nil || len(raw) != tail.Bytes || fmt.Sprintf("%x", sha256.Sum256(raw)) != tail.ID || json.Unmarshal(raw, &p) != nil || p.Page != i || len(p.Members) == 0 {
+					t.Fatal("invalid page", i)
+				}
+				for j := len(p.Members) - 1; j >= 0; j-- {
+					pos--
+					m := p.Members[j]
+					n := names[pos]
+					if m.File.Path != n || m.File.URI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() || m.Size != uint32(len(files[n])) || m.Digest != sha256.Sum256([]byte(files[n])) || m.Eligible != strings.HasSuffix(n, ".go") {
+						t.Fatal("oracle mismatch", pos, n)
+					}
+
+				}
+				tail = p.Previous
+			}
+			if pos != 0 || tail != (ref{}) {
+				t.Fatal("incomplete oracle")
+			}
+			peers, err := os.ReadDir(starts)
+			if err != nil || len(peers) != 0 {
+				t.Fatal("premature peer")
+			}
+			t.Logf("complete %d identities, cumulative %d delta %d deadline remaining %v", rows, spent, spent-u, time.Until(time.Unix(0, d)))
+			return
+		}
 		b, err := run(adv)
 		if err != nil || json.Unmarshal(b, &v) != nil {
 			t.Fatal("prepare first", err, string(b))

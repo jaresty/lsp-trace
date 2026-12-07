@@ -15,6 +15,7 @@ type OrderedIdentity struct {
 	workspace, last string
 	h               hash.Hash
 	closed          bool
+	maxEncoded      int
 }
 
 func NewOrderedIdentity(workspace string, size int) (*OrderedIdentity, error) {
@@ -48,9 +49,14 @@ func (x *OrderedIdentity) Append(f censusacquisition.SourceFile) error {
 		x.h.Write([]byte{','})
 	}
 	x.h.Write(b)
+	x.maxEncoded = max(x.maxEncoded, len(b))
 	x.last = k
 	return nil
 }
+
+// MaxEncodedFileBytes measures bytes already written to the identity hash.
+func (x *OrderedIdentity) MaxEncodedFileBytes() int { return x.maxEncoded }
+
 func (x *OrderedIdentity) Finish() (string, error) {
 	if x.closed || x.last == "" {
 		return "", ErrInvalidIdentity

@@ -42,7 +42,7 @@ func (s DurableStore) PrepareNativePage(ctx context.Context, run, head string) (
 	}
 	ctx, stop := context.WithDeadline(ctx, time.Unix(0, x.Deadline))
 	defer stop()
-	q, ok := prepPageGrant(h.Enumeration.Config.Bytes, x.Cursor.Next.Bytes, h.acquisitionRemaining())
+	q, ok := prepPageGrant(h.Enumeration.Config.Bytes, x.Cursor.Next.Bytes, prepBound(x.Plan.PrepPageBound), h.acquisitionRemaining())
 	if !ok {
 		return "", false, ErrDurableInventory
 	}
