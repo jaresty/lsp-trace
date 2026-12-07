@@ -20,6 +20,10 @@ import (
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBareSparse600Membership(t *testing.T) {
+	t.Setenv(enumFixture, "sparse600")
+	runMixedRelationshipFixture(t, "process-sparse600")
+}
 func TestBareNineFileIntegrityBeyond64MiBContent(t *testing.T) {
 	t.Setenv(enumFixture, "history-index")
 	t.Setenv("CENSUS_TEST_LARGE_INTEGRITY", "content")
@@ -76,6 +80,9 @@ func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
 		t.Fatal(e)
 	}
 	dirs := 1975
+	if arm == "sparse600" {
+		dirs = 0
+	}
 	if arm == "single" {
 		dirs = 1982
 	} else if arm == "exact31" {
@@ -220,6 +227,11 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	t.Logf("owner segments=%d closed=%v observed regular files=%d", len(paths), done, len(seen))
 	t.Logf("metadata=%d bytes", metadata)
 	claims := 32
+	if arm == "sparse600" {
+		claims = 5
+		entries, _ := os.ReadDir(peerLog)
+		t.Logf("sparse600 peers=%d command=%v diag=%s", len(entries), cmdErr, diag)
+	}
 	if strings.HasPrefix(arm, "history") {
 		claims = (5100*2 + 6 + 2 + len(files) + 127) / 128
 		if arm == "history-pass" || arm == "history-index" {
