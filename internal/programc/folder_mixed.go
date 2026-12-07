@@ -19,6 +19,14 @@ type FolderMixedWitness struct {
 	Partition     PartitionMathPrivate
 	Graph         []graphkernel.Arc
 	Contributions []rg.PairContribution
+	// Parallel to Contributions. Request IDs join directly to each root's recorded
+	// method expansions; sharing this index avoids multiplying support by paths.
+	Predecessors []FolderOccurrencePredecessor
+}
+type FolderOccurrencePredecessor struct {
+	RequestIDs      []string
+	BindingRequests []string
+	Range           graph.Range
 }
 
 // PartitionFolderMixed accepts the released window, not caller-authored nodes
@@ -43,10 +51,14 @@ func PartitionFolderMixed(owner sessionruntime.PrivateDiscoveryOwnedMethods, see
 	}
 	sort.Strings(ids)
 	var rows []rg.PairContribution
-	add := func(kind, from, to, key string, ord int) error {
+	add := func(kind, from, to, key string, ord int, pred FolderOccurrencePredecessor) error {
 		if len(rows) >= rg.EvaluationMaxOccurrencesPrivate {
 			return errors.New("mixed occurrence bound")
 		}
+		if len(pred.RequestIDs) == 0 {
+			return errors.New("missing occurrence predecessor")
+		}
+		w.Predecessors = append(w.Predecessors, pred)
 		rows = append(rows, rg.PairContribution{Kind: kind, From: from, To: to, OccurrenceIdentity: fmt.Sprintf("%s:%s:%d", kind, key, ord), Weight: rg.Rational{Numerator: 1, Denominator: 1}})
 		return nil
 	}
@@ -54,30 +66,32 @@ func PartitionFolderMixed(owner sessionruntime.PrivateDiscoveryOwnedMethods, see
 		id string
 		r  graph.Range
 	}
-	supported := map[site]bool{}
+	supported := map[site][]string{}
 	for _, o := range r.EdgeObservations {
 		for _, p := range o.CallSites {
-			supported[site{o.RelationID, p}] = true
+			k := site{o.RelationID, p}
+			supported[k] = append(supported[k], o.RequestID)
 		}
 	}
 	for _, e := range r.Graph.Edges {
 		for i, p := range e.CallSites {
-			if !supported[site{e.RelationID, p}] {
+			requests := supported[site{e.RelationID, p}]
+			if len(requests) == 0 {
 				return w, errors.New("missing CALLS predecessor")
 			}
-			if err := add("CALLS", e.CallerNodeID, e.CalleeNodeID, e.RelationID, i); err != nil {
+			if err := add("CALLS", e.CallerNodeID, e.CalleeNodeID, e.RelationID, i, FolderOccurrencePredecessor{RequestIDs: requests, Range: p}); err != nil {
 				return w, err
 			}
 		}
 	}
 	for _, d := range r.Definitions {
-		if err := add("RESOLVES_TO_DEFINITION", d.SourceNodeID, d.TargetNodeID, d.RequestID, d.Ordinal); err != nil {
+		if err := add("RESOLVES_TO_DEFINITION", d.SourceNodeID, d.TargetNodeID, d.RequestID, d.Ordinal, FolderOccurrencePredecessor{RequestIDs: []string{d.RequestID}, BindingRequests: d.BindingRequests, Range: d.SelectionRange}); err != nil {
 			return w, err
 		}
 	}
 	for _, ref := range r.References {
 		if ref.BoundSourceNodeID != "" {
-			if err := add("REFERENCES_SYMBOL", ref.BoundSourceNodeID, ref.TargetNodeID, ref.RequestID, ref.Ordinal); err != nil {
+			if err := add("REFERENCES_SYMBOL", ref.BoundSourceNodeID, ref.TargetNodeID, ref.RequestID, ref.Ordinal, FolderOccurrencePredecessor{RequestIDs: []string{ref.RequestID}, BindingRequests: ref.BindingRequests, Range: ref.SourceRange}); err != nil {
 				return w, err
 			}
 		}

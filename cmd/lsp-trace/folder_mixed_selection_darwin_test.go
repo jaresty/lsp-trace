@@ -71,6 +71,37 @@ func TestFolderMixedSelectedRelease(t *testing.T) {
 				if a.Ordinal != 0 || b.Ordinal != 1 || a.RequestID != b.RequestID || a.SourceNodeID != r.Targets[0].Resolution.Identity.ID || a.TargetNodeID != b.TargetNodeID || a.SelectionRange != b.SelectionRange || len(a.BindingRequests) == 0 || len(b.BindingRequests) == 0 {
 					t.Fatal("lost definition occurrence or binding", r.Definitions)
 				}
+				if len(witness.Predecessors) != len(witness.Contributions) {
+					t.Fatal("grouping input lost predecessor")
+				}
+				queried := map[string]acquisition.Expansion{}
+				for _, exp := range r.Targets[0].Outgoing.Expansions {
+					for _, method := range exp.Methods {
+						queried[method.RequestID] = exp
+					}
+				}
+				defs := 0
+				for i, row := range witness.Contributions {
+					p := witness.Predecessors[i]
+					for _, id := range p.RequestIDs {
+						exp, ok := queried[id]
+						if !ok || exp.NodeID != row.From {
+							t.Fatalf("row %v predecessor %q has no matching outgoing expansion", row, id)
+						}
+						if row.Kind == "RESOLVES_TO_DEFINITION" {
+							if id != a.RequestID || p.Range != a.SelectionRange || len(p.BindingRequests) == 0 || exp.Depth != 0 {
+								t.Fatal("wrong first hop", p, exp)
+							}
+							defs++
+						}
+						if row.From == a.TargetNodeID && (row.Kind != "CALLS" || exp.Depth != 1 || p.Range != a.SelectionRange) {
+							t.Fatal("wrong second hop", row, p, exp)
+						}
+					}
+				}
+				if defs != 2 {
+					t.Fatal("grouping inputs collapsed duplicates")
+				}
 				weights := map[[2]string]float64{}
 				for _, arc := range witness.Graph {
 					weights[[2]string{arc.From, arc.To}] = arc.Weight
