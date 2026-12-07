@@ -51,6 +51,13 @@ func (p *durableCompletionPlan) fundDiscoveryFile() error {
 	return nil
 }
 
+// CompletionQuoteRefusal is a lower bound on future reservations alone, not a
+// debit or the total spent by the caller. No next task has been issued.
+type CompletionQuoteRefusal struct{ Required, Limit uint64 }
+
+func (*CompletionQuoteRefusal) Error() string { return "COMPLETION_STAGES_EXCEED_RUN_LIMIT" }
+func (*CompletionQuoteRefusal) Unwrap() error { return ErrDurableInventory }
+
 func capacitySum(xs ...uint64) (uint64, bool) {
 	var n uint64
 	for _, x := range xs {
@@ -200,7 +207,13 @@ func quoteDurableCompletionBounds(refs []publication.StoredObject, stateBytes in
 	result := 8*outputs + 8*durableManifestUpper
 	plan.Stages = append(plan.Stages, group, review, result)
 	if _, ok := capacitySum(plan.Stages...); !ok {
-		return bad()
+		// The stage count and every operand were bounded above. Report the actual
+		// protected-byte deficit, not a malformed-input refusal.
+		var protected uint64
+		for _, stage := range plan.Stages {
+			protected += stage
+		}
+		return durableCompletionPlan{}, &CompletionQuoteRefusal{Required: protected, Limit: durableRunLimit}
 	}
 	return plan, nil
 }

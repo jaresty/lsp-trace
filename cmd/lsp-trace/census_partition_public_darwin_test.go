@@ -83,7 +83,7 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 			directional[q.Member]++
 		}
 	}
-	if len(reads) != 17 || len(sourceReads) != 19 || reads["go.mod"] != 1 || directional["checkout.go"] != 1 || directional["price.go"] != 1 {
+	if len(reads) != 17 || len(sourceReads) != 17 || reads["go.mod"] != 1 || len(directional) != 0 {
 		t.Fatal("missed initial supply or directional re-read", reads, directional)
 	}
 	observed := 0
@@ -136,7 +136,7 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 		want = append(want, k)
 	}
 	sort.Strings(want)
-	if !slices.Equal(order, want) || proofs[0] == proofs[1] || missing != 1 {
+	if !slices.Equal(order, want) || proofs[0] == proofs[1] || missing != 0 {
 		t.Fatal("range identity or missing definition accounting", order, proofs, missing)
 	}
 	t.Logf("two committed ranges reconciled: %d plan members; %d unavailable cross-range definition", len(order), missing)
@@ -159,6 +159,24 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 		}
 		return o.Bytes()
 	}
+	for i, file := range []string{"checkout.go", "price.go"} {
+		if task.Phase != "Describe" {
+			t.Fatal(task.Phase)
+		}
+		var page struct{ Data []byte }
+		var in struct {
+			LeadID string
+			Unit   struct{ URI string }
+		}
+		if json.Unmarshal(call("read", nil), &page) != nil || json.Unmarshal(page.Data, &in) != nil || filepath.Base(in.Unit.URI) != file || in.LeadID != fmt.Sprintf("range-%06d-root", i) {
+			t.Fatal("wrong range", in)
+		}
+		next := call("submit", []byte(task.Contract.Example))
+		task = ai.DurableTask{}
+		if json.Unmarshal(next, &task) != nil {
+			t.Fatal("missing next task")
+		}
+	}
 	for _, phase := range []string{"GroupDecision", "Reviewer"} {
 		if task.Phase != phase {
 			t.Fatal("unexpected task", task.Phase)
@@ -171,10 +189,10 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 			t.Fatal("read", e)
 		}
 		var catalog cat.NativeCatalogWireV3
-		if e := cat.DecodeNativeV3(page.Data, &catalog); e != nil || len(catalog.Evidence) != 0 {
+		if e := cat.DecodeNativeV3(page.Data, &catalog); e != nil || len(catalog.Evidence) != 2 {
 			t.Fatal("unexpected semantic evidence", e)
 		}
-		answer, _ := json.Marshal(cat.NativeDecisionV3{Predecessor: catalog.Revision, Actor: task.Actor, Reason: "bounded caller " + phase + ": no source-closed semantic candidates", Groups: []cat.NativeGroupV3{}, Affected: []string{}})
+		answer, _ := json.Marshal(cat.NativeDecisionV3{Predecessor: catalog.Revision, Actor: task.Actor, Reason: "bounded caller " + phase + ": no grouping proposed", Groups: []cat.NativeGroupV3{}, Affected: []string{}})
 		next := call("submit", answer)
 		task = ai.DurableTask{}
 		if e := json.Unmarshal(next, &task); e != nil {
@@ -195,8 +213,14 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 	var inv struct {
 		Completeness        string
 		PartitionAccounting *pa.Coverage
-		Dispositions        []ai.Disposition
-		Groups              []json.RawMessage
+		MixedTraces         map[string]struct {
+			ReferenceGaps []struct {
+				Reason          string
+				BindingRequests []string
+			}
+		}
+		Dispositions []ai.Disposition
+		Groups       []json.RawMessage
 	}
 	if e = json.Unmarshal(raw, &inv); e != nil {
 		t.Fatal(e)
@@ -221,11 +245,11 @@ func TestBarePublicStartObservedPartitions(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(order, want) || len(coverage.Ranges[1].Unavailable) != 1 || len(inv.Dispositions) != 2 {
+	if !slices.Equal(order, want) || len(inv.MixedTraces["item-2"].ReferenceGaps) != 1 || inv.MixedTraces["item-2"].ReferenceGaps[0].Reason != "TARGET_URI_NOT_ADMITTED" || len(inv.MixedTraces["item-2"].ReferenceGaps[0].BindingRequests) != 0 || len(inv.Dispositions) != 2 {
 		t.Fatal("missing range or unavailable disposition", coverage, inv.Dispositions)
 	}
 	for _, d := range inv.Dispositions {
-		if d.Status != "UNAVAILABLE" {
+		if d.Status != "DESCRIBED_UNMATCHED" {
 			t.Fatal("false semantic evidence", d)
 		}
 	}

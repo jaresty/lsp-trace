@@ -243,6 +243,7 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	}
 	trace, err := json.Marshal(struct {
 		Target, Node, LeadID           string
+		DownDepth, UpDepth             int
 		DocumentSymbolWireID           int64
 		Contributions                  []rg.PairContribution
 		Predecessors                   []programc.FolderOccurrencePredecessor
@@ -251,7 +252,7 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 		SharedPartitionArcs            []graphkernel.Arc
 		ReferenceGaps                  []referenceGap
 		DefinitionGaps                 []acquisition.DefinitionGap
-	}{target, node.ID, lead, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
+	}{target, node.ID, lead, t.Requested.DownDepth, t.Requested.UpDepth, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
 	if err != nil || len(trace) > 1<<20 {
 		return zero, ErrSelectedConsumerV3
 	}

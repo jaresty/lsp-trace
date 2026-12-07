@@ -285,6 +285,25 @@ func threePublic(t *testing.T, empty bool) {
 		}
 		return o.Bytes()
 	}
+	if !empty {
+		if task.Phase != "Describe" {
+			t.Fatal("missing third-range task", task.Phase)
+		}
+		var page struct{ Data []byte }
+		var in struct {
+			LeadID string
+			Trace  struct{ DocumentSymbolWireID int64 }
+			Unit   struct{ URI string }
+		}
+		if json.Unmarshal(call("read", nil), &page) != nil || json.Unmarshal(page.Data, &in) != nil || in.LeadID != "range-000002-root" || filepath.Base(in.Unit.URI) != "zzthird.go" || fmt.Sprint(in.Trace.DocumentSymbolWireID) != thirdRequest {
+			t.Fatal("wrong third-range input", in)
+		}
+		next := call("submit", []byte(task.Contract.Example))
+		task = ai.DurableTask{}
+		if json.Unmarshal(next, &task) != nil {
+			t.Fatal("missing proposal")
+		}
+	}
 	for _, phase := range []string{"GroupDecision", "Reviewer"} {
 		if task.Phase != phase {
 			t.Fatal("phase", task.Phase)

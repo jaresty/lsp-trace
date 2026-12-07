@@ -29,9 +29,9 @@ func startCensusDurableInventory(ctx context.Context, o censusCLIOptions, inputs
 	return startCensusDurableInventoryObserved(ctx, o, inputs, targets, leads, out, expected, completion, nil)
 }
 func startCensusDurableInventoryObserved(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion, issued *ai.DurableTask) error {
-	return startFolderInventoryWithCoverage(ctx, o, inputs, targets, leads, out, expected, completion, issued, nil, nil)
+	return startFolderInventoryWithCoverage(ctx, o, inputs, targets, leads, out, expected, completion, issued, nil)
 }
-func startFolderInventoryWithCoverage(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion, issued *ai.DurableTask, coverage []string, missing map[string]bool) error {
+func startFolderInventoryWithCoverage(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, expected is.DiscoveryProducer, completion is.DiscoveryCompletion, issued *ai.DurableTask, coverage []string) error {
 	hello, e := defaultCensusDeclaration()
 	if e != nil {
 		return e
@@ -51,14 +51,7 @@ func startFolderInventoryWithCoverage(ctx context.Context, o censusCLIOptions, i
 	}
 	q := ai.Request{Manifest: ai.Manifest{Scope: o.Workspace, Provenance: "bounded normal-folder paid acquisition; original D/R and both CALLS retained", Leads: leads, UntouchedGaps: []string{"bounded acquisition; unselected source and whole-application completeness unknown"}}, Preparer: inputs.Preparer(o.Workspace, revision, targets...), Interpreter: hello.Interpreter, ReviewerIdentity: hello.Reviewer, Pins: hello.Pins, MaxNativeAttempts: len(leads), NativeRetainedUpper: 8 << 20, BudgetBytes: 64 << 20, HostWindow: min(o.RequestTimeout, 30*time.Second), ReviewMode: mode}
 	if coverage != nil {
-		q.Manifest.Provenance = "ordered frozen partition acquisitions; semantic admission only for available native originals"
-		prepare := q.Preparer
-		q.Preparer = func(ctx context.Context, l ai.Lead) (ai.NativeResult, error) {
-			if missing[l.ID] {
-				return ai.NativeResult{Status: "UNAVAILABLE"}, nil
-			}
-			return prepare(ctx, l)
-		}
+		q.Manifest.Provenance = "ordered frozen partition acquisitions; semantic inputs from range-local selected source originals"
 	}
 	q.Manifest.UntouchedGaps = append(q.Manifest.UntouchedGaps, coverage...)
 	task, e := (ai.DurableStore{Root: root, Directory: dir}).StartFromDiscovery(ctx, q, policy, o.durableDeadline, expected, completion)

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-
+	"errors"
 	"io"
 
 	ai "lsp-trace/internal/applicationinventory"
@@ -26,29 +26,20 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 		}
 		if p.Count() > 1 {
 			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
-			var scoped bool
 
 			done, e := p.Execute(ctx, proof, func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
 				c, e := construct(ai.InventoryNativeBatchV1{RunID: st.RunID, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
 				if e != nil {
 					return c, e
 				}
-				if o.FolderDepthExplicit {
-					c.FolderDepths = sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
-				}
-				if c.FolderDepths.Enabled && (c.FolderDepths.Down != o.DownDepth || c.FolderDepths.Up != o.UpDepth) {
+				depths := sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
+				if c.FolderDepths.Enabled && c.FolderDepths != depths {
 					return c, is.ErrDiscoveryProvenance
 				}
-				if ordinal > 0 && scoped != c.FolderDepths.Enabled {
-					return c, is.ErrDiscoveryProvenance
-				}
-				scoped = c.FolderDepths.Enabled
+				c.FolderDepths = depths
 				return c, nil
-			}, func(files []censusacquisition.SourceFile, gap func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
-				if scoped {
-					return censusScopedMixedDiscovery(o, files, true)
-				}
-				return censusFolderDiscoveryWithGaps(o, files, gap)
+			}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+				return censusScopedMixedDiscovery(o, files, true)
 			})
 			if e != nil {
 				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
@@ -66,7 +57,18 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			}
 			child, cancel := context.WithDeadline(ctx, end)
 			defer cancel()
-			if e := partitionController(child, o, s, st.RunID, p, done, scoped, out); e != nil {
+			if e := partitionController(child, o, s, st.RunID, p, done, out); e != nil {
+				var quote *ai.CompletionQuoteRefusal
+				if errors.As(e, &quote) {
+					_ = json.NewEncoder(diag).Encode(struct {
+						Schema, Reason, Action string
+						Required, Limit        uint64
+					}{"lsp-trace.folder-completion-refusal.v1", quote.Error(), "STOP", quote.Required, quote.Limit})
+					return true, 1
+				}
+				if writeCensusCapacityFailure(diag, e) {
+					return true, 1
+				}
 				return true, writeCensusFailure(diag, censusStageAssembly, true, e)
 			}
 			return true, 0

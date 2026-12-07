@@ -24,13 +24,18 @@ import (
 	"time"
 )
 
-func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, wires []*folderInventoryWire, issued [2][]folderInventoryReply, raw []byte) {
+func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [2][]folderInventoryReply, raw []byte, variant string) {
 	t.Helper()
+	peer := map[string]int{}
 	for i, rows := range issued {
 		seen := map[string]bool{}
 		for _, q := range rows {
+			peer[q.method]++
 			switch q.method {
 			case "textDocument/definition", "textDocument/references", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
+				if variant == "scoped-down-zero" && (q.method == "textDocument/definition" || q.method == "callHierarchy/outgoingCalls") || variant == "scoped-up-zero" && (q.method == "textDocument/references" || q.method == "callHierarchy/incomingCalls") {
+					t.Fatal("unfunded direction reached peer", q.method)
+				}
 				key := q.method + string(q.params)
 				if seen[key] {
 					t.Fatal("duplicate peer query", i, key)
@@ -47,7 +52,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				if uri == "" {
 					uri = params.Item.URI
 				}
-				foreign := uri == wires[i].price
+				foreign := filepath.Base(uri) == "price.go"
 				if _, ok := files[filepath.Base(uri)]; !ok {
 					t.Fatal("unknown URI", uri)
 				}
@@ -55,6 +60,11 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 					t.Fatal("out-of-range peer query", i, key)
 				}
 			}
+		}
+	}
+	for method, enabled := range map[string]bool{"callHierarchy/outgoingCalls": variant != "scoped-down-zero", "textDocument/definition": variant != "scoped-down-zero", "callHierarchy/incomingCalls": variant != "scoped-up-zero", "textDocument/references": variant != "scoped-up-zero"} {
+		if (peer[method] > 0) != enabled {
+			t.Fatal(method, peer)
 		}
 	}
 	exe, _ := os.Executable()
@@ -120,7 +130,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				r = 1
 			}
 			found := false
-			for _, q := range wires[r].snapshot() {
+			for _, q := range issued[r] {
 				if q.method == "textDocument/documentSymbol" && q.id == fmt.Sprint(in.Trace.DocumentSymbolWireID) && bytes.Contains(q.params, []byte(in.Unit.URI)) {
 					found = true
 				}
@@ -168,9 +178,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			t.Fatal(e)
 		}
 	}
+	if _, e := os.Stat(result.InventoryPath); !os.IsNotExist(e) {
+		t.Fatal("original inventory still accessible", e)
+	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -195,6 +208,7 @@ func TestScopedMixedCopy(t *testing.T) {
 		}
 		MixedTraces map[string]struct {
 			Target, Node, LeadID string
+			DownDepth, UpDepth   *int
 			Outgoing, Incoming   []acquisition.Expansion
 			Contributions        []rg.PairContribution
 			Predecessors         []programc.FolderOccurrencePredecessor
@@ -235,15 +249,54 @@ func TestScopedMixedCopy(t *testing.T) {
 			t.Fatal("duplicate file", f)
 		}
 		foundFiles[f] = true
+		arm := os.Getenv("SCOPED_ARM")
+		down, up := 2, 2
+		if arm == "scoped-down-zero" {
+			down = 0
+		}
+		if arm == "scoped-up-zero" {
+			up = 0
+		}
+		if tr.DownDepth == nil || tr.UpDepth == nil || *tr.DownDepth != down || *tr.UpDepth != up {
+			t.Fatal("wrong frozen depths", tr)
+		}
 		switch f {
 		case "price.go":
+			if up == 0 {
+				if len(tr.ReferenceGaps) != 0 || len(tr.Contributions) != 0 {
+					t.Fatal("unissued incoming graph")
+				}
+				continue
+			}
 			if tr.LeadID != "range-000001-root" || len(tr.Contributions) != 0 || len(tr.ReferenceGaps) != 1 || tr.ReferenceGaps[0].Reason != "TARGET_URI_NOT_ADMITTED" || len(tr.ReferenceGaps[0].BindingRequests) != 0 || len(tr.SharedPartitionArcs) != 0 || tr.ReferenceGaps[0].Range.Start.Character != 29 || tr.ReferenceGaps[0].Range.End.Character != 34 || tr.ReferenceGaps[0].RequestID == "" {
 				t.Fatal("cross-range ref became a binding", tr)
 			}
 		case "member00.go":
+			if down == 0 {
+				if len(tr.Outgoing) != 1 || tr.Outgoing[0].Status != acquisition.Frontier || tr.Outgoing[0].RequestID != "" {
+					t.Fatal("wrong limit disposition", tr.Outgoing)
+				}
+				continue
+			}
 			n := 0
+			calls := 0
 			var id string
 			for i, c := range tr.Contributions {
+				if c.Kind == "CALLS" {
+					calls++
+					r := tr.Predecessors[i].Range
+					if arm == "reverse" {
+						if c.To != tr.Node || c.From == tr.Node || r.Start.Character != 5 {
+							t.Fatal("not reverse", c, r)
+						}
+					} else if arm == "wrong-target" {
+						if c.From != tr.Node || c.To != tr.Node || r.Start.Character != 29 {
+							t.Fatal("not self", c, r)
+						}
+					} else if c.From != tr.Node || c.To == tr.Node || r.Start.Character != 29 {
+						t.Fatal("wrong call", c, r)
+					}
+				}
 				if c.Kind == "RESOLVES_TO_DEFINITION" {
 					p := tr.Predecessors[i]
 					if len(p.RequestIDs) != 1 || len(p.BindingRequests) == 0 || n > 0 && id != p.RequestIDs[0] || c.From != tr.Node || !strings.HasSuffix(c.OccurrenceIdentity, fmt.Sprintf(":%d", n)) {
@@ -253,7 +306,11 @@ func TestScopedMixedCopy(t *testing.T) {
 					n++
 				}
 			}
-			if tr.LeadID != "range-000000-root" || len(tr.Outgoing) != 2 || tr.Outgoing[1].Depth != 1 || tr.Outgoing[1].Status != acquisition.SuccessEmpty || n != 2 || len(tr.SharedPartitionArcs) != 1 || tr.SharedPartitionArcs[0].Weight != 3 {
+			wantCalls := 1
+			if arm == "withheld" {
+				wantCalls = 0
+			}
+			if tr.LeadID != "range-000000-root" || len(tr.Outgoing) != 2 || tr.Outgoing[1].Depth != 1 || (arm != "reverse" && tr.Outgoing[1].Status != acquisition.SuccessEmpty) || n != 2 || calls != wantCalls || (strings.HasPrefix(arm, "scoped") && (len(tr.SharedPartitionArcs) != 1 || tr.SharedPartitionArcs[0].Weight != 3)) {
 				t.Fatal("local graph", tr)
 			}
 
