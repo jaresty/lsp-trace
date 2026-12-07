@@ -3,9 +3,11 @@
 package publication
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -27,6 +29,24 @@ func revision(info os.FileInfo) ([32]byte, error) {
 	return sha256.Sum256(b[:]), nil
 }
 func VerifyPrivateStreamRevision(ctx context.Context, r *Root, name string, size int64, digest string) ([32]byte, error) {
+	return verifiedRevision(ctx, r, name, size, digest, nil)
+}
+
+// VisitVerifiedPage exposes one bounded extent only after exact-content,
+// revision, close and cancellation checks on the same file descriptor.
+func VisitVerifiedPage(ctx context.Context, r *Root, name string, size int64, digest string, visit func([]byte) error) ([32]byte, error) {
+	if size <= 0 || size > 4<<20 || visit == nil {
+		return [32]byte{}, ErrBoundFilePolicy
+	}
+	var b bytes.Buffer
+	b.Grow(int(size))
+	rev, e := verifiedRevision(ctx, r, name, size, digest, &b)
+	if e != nil {
+		return [32]byte{}, e
+	}
+	return rev, visit(b.Bytes())
+}
+func verifiedRevision(ctx context.Context, r *Root, name string, size int64, digest string, capture io.Writer) ([32]byte, error) {
 	var rev [32]byte
 	err := verifyPrivateStream(ctx, r, name, size, digest, func(a, b os.FileInfo) error {
 		before, e := revision(a)
@@ -38,7 +58,7 @@ func VerifyPrivateStreamRevision(ctx context.Context, r *Root, name string, size
 			return ErrBoundFilePolicy
 		}
 		return nil
-	})
+	}, capture)
 	if err != nil {
 		return [32]byte{}, err
 	}

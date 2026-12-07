@@ -12,7 +12,10 @@ import (
 )
 
 // The persisted claim describes the complete schedule, not completed work.
-type IntegrityWindowPlan struct{ Count, Peak uint64 }
+type IntegrityWindowPlan struct {
+	Count, Peak uint64
+	PageControl uint64 `json:",omitempty"`
+}
 
 func (p IntegrityWindowPlan) Valid(total uint64, claims int) bool {
 	return claims > 0 && p.Count > 0 && p.Count <= uint64(claims) && p.Count >= (uint64(claims)+63)/64 && p.Peak > 0 && p.Peak <= scopejob.SegmentBytes && p.Peak <= total && p.Count >= (total-1)/p.Peak+1
@@ -37,6 +40,9 @@ func (x *FolderMembershipIndex) WindowPlan() (p IntegrityWindowPlan, ok bool) {
 	if x == nil || x.failed || !x.done || x.policy != scopejob.InventoryReadbackFunding {
 		return
 	}
+	if x.paged {
+		p.PageControl = x.pageCharge()
+	}
 	var total uint64
 	for i := 0; i < len(x.chain); {
 		end, cost := nextWindow(x.chain, i)
@@ -56,7 +62,7 @@ type readbackWindows struct{ count, peak, spent uint64 }
 // The READY -> CLAIMED CAS retires the entire transfer, not just the first
 // window. Neither this loop nor after() writes a resumable checkpoint. A
 // failure returns no projection; no cursor or provider exists at this point.
-func verifyReadbackWindows(ctx context.Context, child *publication.Root, chain []segmentWitness, total, reserve uint64, after func(uint64) error) (uint64, readbackWindows, error) {
+func verifyReadbackWindows(ctx context.Context, child *publication.Root, chain []segmentWitness, total, reserve uint64, after func(uint64) error, page func(int, []byte) error) (uint64, readbackWindows, error) {
 	var w readbackWindows
 	bad := ErrPrivateDiscoveryOperationV2
 	if len(chain) == 0 || !scopejob.ReadbackReserveValid(scopejob.InventoryReadbackFunding, len(chain), reserve) || total == 0 || total > reserve {
@@ -76,7 +82,14 @@ func verifyReadbackWindows(ctx context.Context, child *publication.Root, chain [
 		w.peak = max(w.peak, cost)
 		for k := start; k < i; k++ {
 			v := chain[k]
-			rev, e := publication.VerifyPrivateStreamRevision(ctx, child, fmt.Sprintf("segment-%08d.json", k), int64(v.length), fmt.Sprintf("sha256:%x", v.digest))
+			name, digest := fmt.Sprintf("segment-%08d.json", k), fmt.Sprintf("sha256:%x", v.digest)
+			var rev [32]byte
+			var e error
+			if page != nil {
+				rev, e = publication.VisitVerifiedPage(ctx, child, name, int64(v.length), digest, func(b []byte) error { return page(k, b) })
+			} else {
+				rev, e = publication.VerifyPrivateStreamRevision(ctx, child, name, int64(v.length), digest)
+			}
 			if e != nil {
 				return verified, w, e
 			}
@@ -104,4 +117,18 @@ func verifyReadbackWindows(ctx context.Context, child *publication.Root, chain [
 		return verified, w, bad
 	}
 	return verified, w, nil
+}
+
+// A paid fifth pass covers disk content, not page decoding or native plan building.
+func (p *IntegrityWindowPlan) AddPageDebit(base uint64, ok bool) (uint64, bool) {
+	if !ok || base > 64<<20 {
+		return 0, false
+	}
+	if p == nil {
+		return base, true
+	}
+	if p.PageControl > (64<<20)-base {
+		return 0, false
+	}
+	return base + p.PageControl, true
 }

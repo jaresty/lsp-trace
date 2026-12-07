@@ -19,6 +19,7 @@ var ErrFolderClaimUnconfirmed = errors.New("partition owner CAS unconfirmed")
 func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expected string) (p is.FolderPartitionsV2, proof publication.BoundFileCommit, err error) {
 	return s.partitionOwner(ctx, run, expected, nil)
 }
+func (s InventoryJobStatus) NeedsMembershipPages() bool { return s.folderIndex.NeedsMembershipPages() }
 func (s DurableStore) IndexedFolderOwner(ctx context.Context, st InventoryJobStatus) (is.FolderPartitionsV2, publication.BoundFileCommit, error) {
 	if st.folderIndex == nil {
 		return is.FolderPartitionsV2{}, publication.BoundFileCommit{}, ErrDurableInventory
@@ -55,6 +56,7 @@ func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, 
 		}
 		h.FolderIndexBytes = en.MetadataBytes
 		debit, ok = is.IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, h.FolderIndexBytes)
+		debit, ok = h.IndexWindows.AddPageDebit(debit, ok)
 	}
 	if !ok {
 		return p, proof, ErrDurableInventory

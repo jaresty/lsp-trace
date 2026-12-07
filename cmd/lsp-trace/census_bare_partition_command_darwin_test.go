@@ -223,7 +223,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
-	if verifyEnumerationBoundary(t, files, raw, e, diag.String(), logDir) {
+	if verifyEnumerationBoundary(t, ws, files, raw, e, diag.String(), logDir) {
 		return
 	}
 

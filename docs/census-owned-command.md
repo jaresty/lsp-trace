@@ -193,7 +193,11 @@ by its SHA-256. The index retains a 40-byte digest/length witness per segment
 and compact relative regular-file descriptors with original segment and record
 ordinals, role, language and observed size. Together these consume a bounded
 32 KiB logical descriptor allowance; this is not a measurement of process RAM.
-There is no second walk. Cursor creation, every batch and closure still require
+When relative descriptors crowd out segment witnesses, or absolute consumer descriptors
+would exceed their small allowance, the writer discards the optional file cache.
+The already committed DFS segments themselves are the membership pages. Only the
+ordered 40-byte witnesses and scalar counts/quotes survive in the index; running
+out of witness space still refuses. There is no second walk. Cursor creation, every batch and closure still require
 the original pre-effect claims, including explicit cumulative limits.
 
 Closing the live cursor does not by itself authorize a provider. To use the
@@ -251,4 +255,20 @@ not change previously observed metadata: actual source selection, supply and
 source digest remain acquisition responsibilities. Retained older routes,
 index capacity, acquisition and semantic limits, and deadlines remain distinct.
 
-Next descriptor discriminator: send 600 short regular-file names through real DFS and measure the first refused descriptor and remaining allowance. This is a planned probe, not an established public 333-file threshold.
+A paged partition claim separately pays for decoding and plan construction from
+its remaining acquisition balance: four logical passes over authenticated segment
+bytes (buffer, parse, decode and traverse), and sixteen over the expanded descriptor
+size (URI and path, role, language, and fixed record cost) for selection, canonical
+identity, copies and range planning. This supplements, not replaces, the v8 read
+reservation. A single content read feeds both digest and bounded page buffer. Rows
+enter the private plan builder in original segment/record order only after the
+page digest and revision checks. No cursor or provider can use that builder until
+terminal closure, counts, total descriptor bytes and final revision audit agree.
+Native range planning still materializes/sorts a separately charged complete plan;
+this is not constant-memory acquisition or a resumable membership index.
+
+Bare 600-file regression: 599 short Go filenames, go.mod, four symbol-bearing
+files. Before paging, the third batch refused a 93-byte descriptor with 18 bytes
+left. This was neither a public 333-file threshold nor a semantic limit. The paged
+fixture closed five segments and built 38 ranges. Partial acquisition under the
+original deadline is not an inventory or a successful Describe.

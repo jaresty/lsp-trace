@@ -16,9 +16,10 @@ import (
 	"testing"
 )
 
-func TestClaimedPartitionReplayCorruptTail(t *testing.T) { claimedTail(t, false) }
-func TestClaimedIndexCorruptTail(t *testing.T)           { claimedTail(t, true) }
-func claimedTail(t *testing.T, indexed bool) {
+func TestClaimedPartitionReplayCorruptTail(t *testing.T) { claimedTail(t, false, false) }
+func TestClaimedIndexCorruptTail(t *testing.T)           { claimedTail(t, true, false) }
+func TestClaimedMembershipPagesCorruptTail(t *testing.T) { claimedTail(t, true, true) }
+func claimedTail(t *testing.T, indexed, pages bool) {
 	ctx := context.Background()
 	ec := *enumerationTestConfig(t, 16).Enumeration
 	var err error
@@ -29,16 +30,24 @@ func claimedTail(t *testing.T, indexed bool) {
 	if err = os.WriteFile(filepath.Join(ec.Workspace, "go.mod"), []byte("module example\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(ec.Workspace, strings.Repeat("a", 220), strings.Repeat("b", 220), strings.Repeat("c", 220))
-	for range 110 {
-		dir = filepath.Join(dir, "q")
-	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 5700; i++ {
-		if err = os.Mkdir(filepath.Join(dir, fmt.Sprintf("d%04d", i)), 0700); err != nil {
+	if pages {
+		for i := range 600 {
+			if err = os.WriteFile(filepath.Join(ec.Workspace, fmt.Sprintf("p%03d.go", i)), []byte("package p"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	} else {
+		dir := filepath.Join(ec.Workspace, strings.Repeat("a", 220), strings.Repeat("b", 220), strings.Repeat("c", 220))
+		for range 110 {
+			dir = filepath.Join(dir, "q")
+		}
+		if err = os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
+		}
+		for i := 0; i < 5700; i++ {
+			if err = os.Mkdir(filepath.Join(dir, fmt.Sprintf("d%04d", i)), 0700); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	_, v, _ := is.InventoryRetainedBatchQuoteV1(1)
@@ -71,7 +80,7 @@ func claimedTail(t *testing.T, indexed bool) {
 		t.Fatal("no funded claim", err)
 	}
 	h, b, err := s.head(ready.RunID)
-	if err != nil || h.Status != "CLAIMED" || h.Enumeration.MetadataBytes <= 12<<20 {
+	if err != nil || h.Status != "CLAIMED" || !pages && h.Enumeration.MetadataBytes <= 12<<20 {
 		t.Fatal("no extended replay", err)
 	}
 	name := filepath.Join(s.Directory, enumerationName(ready.RunID, h.Enumeration.Batches-1))
@@ -101,7 +110,7 @@ func claimedTail(t *testing.T, indexed bool) {
 		t.Fatal("corrupt tail accepted")
 	}
 	if indexed {
-		if h.IndexWindows == nil || h.IndexWindows.Count < 2 {
+		if h.IndexWindows == nil || (!pages && h.IndexWindows.Count < 2) || (pages && h.IndexWindows.PageControl == 0) {
 			t.Fatal("no bound window plan")
 		}
 		if _, statErr := os.Lstat(filepath.Join(s.Directory, "inventory-folder-cursor-v2-"+ready.RunID+".json")); !os.IsNotExist(statErr) {

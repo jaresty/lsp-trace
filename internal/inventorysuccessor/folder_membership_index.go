@@ -29,6 +29,8 @@ type FolderMembershipIndex struct {
 	c                         scopejob.Config
 	dfs                       scopejob.EnumerationReplay
 	chain                     []segmentWitness
+	paged                     bool
+	compact, expanded         uint64
 	files                     []FrozenFolderFileV1
 	last                      string
 	steps, total, work, space uint64
@@ -73,6 +75,9 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 	if err = x.dfs.Apply(ctx, x.c, s.Batch, s.Steps); err != nil {
 		return nil, "", err
 	}
+	if x.policy == scopejob.InventoryReadbackFunding && x.space < 40 {
+		x.dropCache()
+	}
 	if !takeControl(&x.space, 1, 40) {
 		return nil, "", bad
 	}
@@ -101,13 +106,36 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		}
 		// Keep relative metadata only; no repeated workspace prefix or URI
 		// in the live index. Full descriptors pay their separate consumer lane.
-		if !takeControl(&x.space, 1, uint64(64+len(r.Path)+len(r.Role)+len(r.LanguageID))) {
+		cost := uint64(64 + len(r.Path) + len(r.Role) + len(r.LanguageID))
+		if x.policy == scopejob.InventoryReadbackFunding {
+			full := filepath.Join(x.c.Workspace, r.Path)
+			uri := (&url.URL{Scheme: "file", Path: full}).String()
+			x.expanded += uint64(64 + len(full) + len(uri) + len(r.Role) + len(r.LanguageID))
+			if cost > x.space || x.expanded > newFolderControlBudget().descriptor {
+				x.dropCache()
+			}
+			if x.paged {
+				continue
+			}
+		}
+		if !takeControl(&x.space, 1, cost) {
 			return nil, "", bad
 		}
+		x.compact += cost
 		x.files = append(x.files, FrozenFolderFileV1{Size: r.Size, Segment: s.Index, Record: j, Path: r.Path, Language: r.LanguageID, Role: r.Role})
 	}
 	return raw, x.last, nil
 }
+
+// NeedsMembershipPages is a routing hint. Neither it nor a page is a permit.
+func (x *FolderMembershipIndex) NeedsMembershipPages() bool { return x != nil && x.paged }
+func (x *FolderMembershipIndex) dropCache() {
+	x.space += x.compact
+	x.compact = 0
+	x.files = nil
+	x.paged = true
+}
+func (x *FolderMembershipIndex) pageCharge() uint64 { return 4*x.total + 16*x.expanded }
 func (x *FolderMembershipIndex) Closure(run, last string, n int, steps, work, total uint64) (scopejob.Counts, bool) {
 	if x == nil || x.failed || !x.done || run != x.run || last != x.last || len(x.chain) != n || total != x.total || steps != x.steps || work != x.work {
 		return scopejob.Counts{}, false
@@ -149,7 +177,7 @@ func IndexedOwnerDebit(policy string, claims int, reserved, n uint64) (uint64, b
 func SingleIndexFits(n uint64) bool { return n != 0 && n <= newFolderControlBudget().segment }
 func (x *FolderMembershipIndex) preview(c scopejob.Config, en retainedEnumerationV1, run string) (FrozenFolderProjectionV1, error) {
 	bad := ErrPrivateDiscoveryOperationV2
-	if x == nil || x.unsupported || !reflect.DeepEqual(c, x.c) || en.Policy != x.policy || !scopejob.ReadbackReserveValid(en.Policy, en.Claims, en.ReadbackReserved) || !en.Closed || en.Reason != "" || en.Claims != en.Batches {
+	if x == nil || x.paged || x.unsupported || !reflect.DeepEqual(c, x.c) || en.Policy != x.policy || !scopejob.ReadbackReserveValid(en.Policy, en.Claims, en.ReadbackReserved) || !en.Closed || en.Reason != "" || en.Claims != en.Batches {
 		return FrozenFolderProjectionV1{}, bad
 	}
 	counts, ok := x.Closure(run, en.Last, en.Batches, en.Steps, en.PolicyWork, en.MetadataBytes)
@@ -172,13 +200,67 @@ func (x *FolderMembershipIndex) verify(ctx context.Context, r *publication.Root,
 	return x.verifyWindows(ctx, r, c, en, run, nil)
 }
 func (x *FolderMembershipIndex) verifyWindows(ctx context.Context, r *publication.Root, c scopejob.Config, en retainedEnumerationV1, run string, after func(uint64) error) (FrozenFolderProjectionV1, uint64, error) {
+	return x.verifyPages(ctx, r, c, en, run, after, nil)
+}
+func (x *FolderMembershipIndex) verifyPages(ctx context.Context, r *publication.Root, c scopejob.Config, en retainedEnumerationV1, run string, after func(uint64) error, consume func(FrozenFolderFileV1) error) (FrozenFolderProjectionV1, uint64, error) {
 	bad := ErrPrivateDiscoveryOperationV2
 	if x == nil || !x.used.CompareAndSwap(false, true) {
 		return FrozenFolderProjectionV1{}, 0, bad
 	}
-	projection, err := x.preview(c, en, run)
-	if err != nil {
-		return FrozenFolderProjectionV1{}, 0, err
+	var projection FrozenFolderProjectionV1
+	var page func(int, []byte) error
+	var regular, expanded uint64
+	if x.paged {
+		counts, ok := x.Closure(run, en.Last, en.Batches, en.Steps, en.PolicyWork, en.MetadataBytes)
+		if !ok || consume == nil || x.unsupported || !reflect.DeepEqual(x.c, c) || en.Policy != x.policy || !en.Closed || en.Claims != en.Batches || en.Reason != "" || counts.Selected == 0 {
+			return FrozenFolderProjectionV1{}, 0, bad
+		}
+		projection = FrozenFolderProjectionV1{Counts: counts, Denominator: "sha256:" + x.last}
+		page = func(i int, b []byte) error {
+			var s struct {
+				RunID, Previous string
+				Index           int
+				Batch           struct {
+					Records []scopejob.Record
+					Done    bool
+				}
+			}
+			prev := ""
+			if i > 0 {
+				prev = fmt.Sprintf("%x", x.chain[i-1].digest)
+			}
+			if json.Unmarshal(b, &s) != nil || s.Index != i || s.Previous != prev || s.RunID != run || s.Batch.Done != (i == len(x.chain)-1) || len(s.Batch.Records) > int(scopejob.BatchSteps) {
+				return bad
+			}
+			for j, r := range s.Batch.Records {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if r.Kind == "DIRECTORY" {
+					continue
+				}
+				if r.Kind != "REGULAR_FILE" || regular >= counts.Regular {
+					return bad
+				}
+				full := filepath.Join(c.Workspace, r.Path)
+				uri := (&url.URL{Scheme: "file", Path: full}).String()
+				expanded += uint64(64 + len(full) + len(uri) + len(r.Role) + len(r.LanguageID))
+				if expanded > x.expanded {
+					return bad
+				}
+				if err := consume(FrozenFolderFileV1{Size: r.Size, Segment: i, Record: j, Path: r.Path, URI: uri, Language: r.LanguageID, Role: r.Role}); err != nil {
+					return err
+				}
+				regular++
+			}
+			return nil
+		}
+	} else {
+		var err error
+		projection, err = x.preview(c, en, run)
+		if err != nil {
+			return FrozenFolderProjectionV1{}, 0, err
+		}
 	}
 	child, e := r.OpenPrivateChild("inventory-scope-"+run, false)
 	if e != nil {
@@ -200,7 +282,7 @@ func (x *FolderMembershipIndex) verifyWindows(ctx context.Context, r *publicatio
 	var n uint64
 	var w readbackWindows
 	if x.policy == scopejob.InventoryReadbackFunding {
-		n, w, e = verifyReadbackWindows(ctx, child, x.chain, en.MetadataBytes, en.ReadbackReserved, after)
+		n, w, e = verifyReadbackWindows(ctx, child, x.chain, en.MetadataBytes, en.ReadbackReserved, after, page)
 		if e == nil {
 			last, err := publication.PrivateChildRevision(ctx, r, "inventory-scope-"+run, child)
 			if err != nil || last != dirRev {
@@ -216,7 +298,7 @@ func (x *FolderMembershipIndex) verifyWindows(ctx context.Context, r *publicatio
 		}
 	}
 	ce := child.Close()
-	if e != nil || ce != nil || ctx.Err() != nil || n != en.MetadataBytes {
+	if e != nil || ce != nil || ctx.Err() != nil || n != en.MetadataBytes || x.paged && (regular != projection.Counts.Regular || expanded != x.expanded) {
 		return FrozenFolderProjectionV1{}, n, bad
 	}
 	x.windows, x.peak = w.count, w.peak

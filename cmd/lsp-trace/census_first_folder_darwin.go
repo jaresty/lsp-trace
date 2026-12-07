@@ -19,7 +19,7 @@ import (
 func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer) (bool, int) {
 	// Up to eight members fit the source quote even if all eight require a
 	// maximum-sized directional re-read. Keep that existing single-window path.
-	if st.Enumeration != nil && (st.Enumeration.Counts.Regular > 8 || !is.SingleIndexFits(st.Enumeration.CommittedSegmentBytes)) && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
+	if st.Enumeration != nil && (st.NeedsMembershipPages() || st.Enumeration.Counts.Regular > 8 || !is.SingleIndexFits(st.Enumeration.CommittedSegmentBytes)) && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
 		p, proof, e := s.IndexedFolderOwner(ctx, st)
 		if e != nil {
 			return true, writeFolderClaimFailure(diag, st.RunID, e)

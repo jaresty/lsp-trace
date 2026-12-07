@@ -52,32 +52,38 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 		return FolderPartitionsV2{}, bad
 	}
 	var projection FrozenFolderProjectionV1
+	eligible := map[string]bool{}
+	sizes := map[string]uint32{}
+	var files []censusacquisition.SourceFile
+	collect := func(f FrozenFolderFileV1) error {
+		if f.Role == "SUPPORTED_UNACQUIRED" && f.Language != "go" {
+			return bad
+		}
+		if f.Size < 0 {
+			return bad
+		}
+		eligible[f.URI] = f.Role == "SUPPORTED_UNACQUIRED"
+		sizes[f.URI] = uint32(max(1, min(f.Size, sessionruntime.MaxDocumentSupplyBytes)))
+		files = append(files, censusacquisition.SourceFile{Path: f.Path, URI: f.URI, LanguageID: f.Language})
+		return nil
+	}
 	var readBytes uint64
 	if index != nil {
 		var en retainedEnumerationV1
 		if !inventoryRetainedConfigMatchesHeadV1(h.Schema, cfg) || cfg.Scope != cfg.Enumeration.Workspace || cfg.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || en.Config != h.State || !retainedEnumerationFundingValid(cfg, en, len(raw)) {
 			return FolderPartitionsV2{}, bad
 		}
-		projection, readBytes, e = index.verify(ctx, r, *cfg.Enumeration, en, run)
+		projection, readBytes, e = index.verifyPages(ctx, r, *cfg.Enumeration, en, run, nil, collect)
 	} else {
 		projection, e = fundedFolderProjection(ctx, r, run, before, true, extra)
 	}
 	if e != nil {
 		return FolderPartitionsV2{}, e
 	}
-	eligible := map[string]bool{}
-	sizes := make(map[string]uint32, len(projection.Files))
-	var files []censusacquisition.SourceFile
 	for _, f := range projection.Files {
-		if f.Role == "SUPPORTED_UNACQUIRED" && f.Language != "go" {
-			return FolderPartitionsV2{}, bad
+		if err := collect(f); err != nil {
+			return FolderPartitionsV2{}, err
 		}
-		if f.Size < 0 {
-			return FolderPartitionsV2{}, bad
-		}
-		eligible[f.URI] = f.Role == "SUPPORTED_UNACQUIRED"
-		sizes[f.URI] = uint32(max(1, min(f.Size, sessionruntime.MaxDocumentSupplyBytes)))
-		files = append(files, censusacquisition.SourceFile{Path: f.Path, URI: f.URI, LanguageID: f.Language})
 	}
 	plan, e := firstFolderPartitions(cfg.Scope, files, censusacquisition.Filters{Includes: cfg.Enumeration.Includes, Excludes: cfg.Enumeration.Excludes})
 	if e != nil {
@@ -172,6 +178,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 			if !valid || of["IndexWindows"] != nil || retainedDecodeContextV1(ctx, hf["IndexWindows"], &planned, true) != nil || expected != planned {
 				return nil, ErrPrivateDiscoveryOperationV2
 			}
+			debit, ok = planned.AddPageDebit(debit, ok)
 			delete(hf, "IndexWindows")
 		}
 	} else if debit > InventoryNativeControlBytesV1 {
@@ -202,7 +209,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		}
 		cap[i] = v * n
 	}
-	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes, p.windows, p.peak)
+	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes, p.windows, p.peak, planned.PageControl)
 	if e != nil {
 		return nil, e
 	}

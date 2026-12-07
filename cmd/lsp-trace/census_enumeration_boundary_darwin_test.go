@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/censussourceplan"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,7 +171,7 @@ func trackEnumerationBoundaryFiles(t *testing.T, ws string, files map[string]str
 
 // Use only the bare command's emitted owner and its immutable records; file
 // counts alone cannot distinguish the incomplete final-EOF case.
-func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte, cmdErr error, diag, peerLog string) bool {
+func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string, raw []byte, cmdErr error, diag, peerLog string) bool {
 	t.Helper()
 	arm := os.Getenv(enumFixture)
 	if arm == "" {
@@ -282,6 +285,7 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 				Closed                                bool
 				Claims, Batches, Steps, MetadataBytes int
 			}
+			IndexWindows    *is.IntegrityWindowPlan
 			FirstFolderLink *ai.FirstFolderLink
 		}
 	}
@@ -291,6 +295,54 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	}
 	h := head.Content
 	en := h.Enumeration
+	if arm == "sparse600" {
+		var c struct {
+			PageControl, VerifiedIndexReadBytes, Next, Spent, Limit uint64
+			Plan, Denominator                                       string
+		}
+		b, err := os.ReadFile(filepath.Join(owner.Store, "inventory-folder-cursor-v2-"+owner.RunID+".json"))
+		if err != nil || json.Unmarshal(b, &c) != nil {
+			t.Fatal("no paid range cursor", err)
+		}
+		var ff []censusacquisition.SourceFile
+		var roots int
+		var expanded uint64
+		for name, body := range files {
+			lang, role := "", "NOT_SOURCE"
+			if strings.HasSuffix(name, ".go") {
+				lang, role = "go", "SUPPORTED_UNACQUIRED"
+			}
+			if strings.Contains(body, "func ") {
+				roots++
+			}
+			full := filepath.Join(ws, name)
+			uri := (&url.URL{Scheme: "file", Path: full}).String()
+			expanded += uint64(64 + len(full) + len(uri) + len(lang) + len(role))
+			ff = append(ff, censusacquisition.SourceFile{Path: name, URI: uri, LanguageID: lang})
+		}
+		plan, err := censussourceplan.Build(ff, ws, 16)
+		if err != nil || c.Plan != plan.Identity || c.Limit != 38 || roots != 4 || c.Denominator != "sha256:"+prev || c.VerifiedIndexReadBytes != uint64(metadata) || h.IndexWindows == nil || c.PageControl != h.IndexWindows.PageControl || h.IndexWindows.PageControl != 4*uint64(metadata)+16*expanded {
+			t.Fatal("page identity/funding", err, c, h.IndexWindows, expanded, roots)
+		}
+		base, ok := is.IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, uint64(metadata))
+		debit, ok := h.IndexWindows.AddPageDebit(base, ok)
+		if !ok || scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used) != debit {
+			t.Fatal("uncharged pages")
+		}
+		t.Logf("complete plan: 600 files, four fixture symbols, %d ranges; page debit=%d cursor next=%d spent=%d", c.Limit, h.IndexWindows.PageControl, c.Next, c.Spent)
+		if cmdErr != nil {
+			if len(raw) != 0 || h.Status != "CLAIMED" || h.FirstFolderLink != nil || c.Next == 0 || c.Next >= 38 || !strings.Contains(diag, `"Operation":"range_acquisition"`) || !strings.Contains(diag, `"retry":false`) {
+				t.Fatal("unexpected downstream refusal", diag, c)
+			}
+			for _, pattern := range []string{"folder-range-seal-*", "inventory-output-*", "inventory-run-*"} {
+				matches, err := filepath.Glob(filepath.Join(owner.Store, "durable", pattern))
+				if err != nil || len(matches) != 0 {
+					t.Fatal("published prefix", matches, err)
+				}
+			}
+			return true
+		}
+	}
 	var task ai.DurableTask
 	if cmdErr != nil || json.Unmarshal(raw, &task) != nil || task.Phase != "Describe" || h.Status != "LINKED" || h.RunID != owner.RunID || !en.Closed || en.Last != prev || en.Claims != claims || en.Batches != claims || en.Steps != 128*claims || en.MetadataBytes != metadata || h.Packets != 2+2*claims+2 || h.FirstFolderLink == nil || h.FirstFolderLink.RunID != task.RunID || h.FirstFolderLink.TaskID != task.TaskID {
 		t.Log(diag)

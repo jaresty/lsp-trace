@@ -17,18 +17,18 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	}
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "inventory-folder-cursor-v2-"+run+".json", 8192)
 	var c struct {
-		Schema, Run, Plan, Denominator, Phase                                             string
-		IntegrityWindows, PeakIntegrityWindow, Next, Spent, Limit, VerifiedIndexReadBytes uint64
-		Charged, Ceiling                                                                  [14]uint64
+		Schema, Run, Plan, Denominator, Phase                                                          string
+		PageControl, IntegrityWindows, PeakIntegrityWindow, Next, Spent, Limit, VerifiedIndexReadBytes uint64
+		Charged, Ceiling                                                                               [14]uint64
 	}
-	if e != nil || json.Unmarshal(raw, &c) != nil || c.Schema != "lsp-trace.first-folder-partition-cursor.v2" || c.Run != run || c.Phase != "DONE" || c.Denominator != den || c.VerifiedIndexReadBytes != indexBytes || c.Next != c.Spent || c.Next != c.Limit || (c.Next == 0 || c.Next == 1 && !extendedReplay) || c.Next > 512 /* at most 32 KiB of frozen descriptors, each costing at least 64 bytes */ || c.Charged != c.Ceiling {
+	if e != nil || json.Unmarshal(raw, &c) != nil || c.Schema != "lsp-trace.first-folder-partition-cursor.v2" || c.Run != run || c.Phase != "DONE" || c.Denominator != den || c.VerifiedIndexReadBytes != indexBytes || c.Next != c.Spent || c.Next != c.Limit || (c.Next == 0 || c.Next == 1 && !extendedReplay) || c.Next > 512 /* independent bounded history inspection; not a membership-page limit */ || c.Charged != c.Ceiling {
 		return false
 	}
 	if planned == nil {
-		if c.IntegrityWindows != 0 || c.PeakIntegrityWindow != 0 {
+		if c.PageControl != 0 || c.IntegrityWindows != 0 || c.PeakIntegrityWindow != 0 {
 			return false
 		}
-	} else if planned.Count != c.IntegrityWindows || planned.Peak != c.PeakIntegrityWindow {
+	} else if planned.PageControl != c.PageControl || planned.Count != c.IntegrityWindows || planned.Peak != c.PeakIntegrityWindow {
 		return false
 	}
 	durable, e := r.OpenPrivateChild("durable", false)

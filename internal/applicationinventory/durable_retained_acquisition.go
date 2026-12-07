@@ -185,6 +185,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
 		if h.FolderIndexBytes != 0 {
 			debit, ok = is.IndexedOwnerDebit(h.Enumeration.Policy, h.Enumeration.Claims, h.Enumeration.ReadbackReserved, h.FolderIndexBytes)
+			debit, ok = h.IndexWindows.AddPageDebit(debit, ok)
 			h.FolderIndexBytes = 0
 			h.IndexWindows = nil
 		}
