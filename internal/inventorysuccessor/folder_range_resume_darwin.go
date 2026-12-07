@@ -62,6 +62,19 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 	if !retainedFieldsEqualV1(pf, fields) || p.FreezeDebit() == 0 {
 		return FrozenRangeSnapshot{}, ErrDiscoveryProvenance
 	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, paid.Deadline))
+	defer cancel()
+	s := FrozenRangeSnapshot{Run: p.run, Den: p.den, Plan: p.plan, Sizes: p.sizes, Eligible: p.eligible}
+	if p.Count() > 2 {
+		out, first, err := s.freezePages(ctx, p.root, func(f censusacquisition.SourceFile) ([32]byte, error) {
+			return sessionruntime.FrozenMemberDigest(ctx, workspace, f.Path, f.URI, p.sizes[f.URI])
+		})
+		if err != nil {
+			return FrozenRangeSnapshot{}, err
+		}
+		p.digests = first
+		return out, nil
+	}
 	p.digests = map[string][32]byte{}
 	for _, f := range p.plan.Files {
 		v, e := sessionruntime.FrozenMemberDigest(ctx, workspace, f.Path, f.URI, p.sizes[f.URI])
@@ -70,11 +83,8 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 		}
 		p.digests[f.URI] = v
 	}
-	s := FrozenRangeSnapshot{Run: p.run, Den: p.den, Plan: p.plan, Sizes: p.sizes, Eligible: p.eligible, Digests: p.digests}
-	if p.Count() == 2 {
-		return s, nil
-	}
-	return s.page(ctx, p.root)
+	s.Digests = p.digests
+	return s, nil
 }
 func (p FolderPartitionsV2) CapturedBoundary(ctx context.Context, d PartitionExecutionV2) (CapturedRangePrefix, error) {
 	b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, p.root, "inventory-folder-cursor-v2-"+p.run+".json", 8192)

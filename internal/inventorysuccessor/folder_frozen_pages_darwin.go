@@ -36,27 +36,41 @@ type frozenRangePage struct {
 	Members []frozenRangeMember
 }
 
-func (s FrozenRangeSnapshot) page(ctx context.Context, r *publication.Root) (FrozenRangeSnapshot, error) {
+// freezePages reads each paid source exactly once. Only the first page's
+// digests are returned live; subsequent operations obtain theirs from the
+// content-addressed page, never from a new baseline of the workspace.
+func (s FrozenRangeSnapshot) freezePages(ctx context.Context, r *publication.Root, freeze func(censusacquisition.SourceFile) ([32]byte, error)) (FrozenRangeSnapshot, map[string][32]byte, error) {
+	first := make(map[string][32]byte, 16)
 	out := FrozenRangeSnapshot{AuditV1: true, Run: s.Run, Den: s.Den, Plan: censussourceplan.Plan{Identity: s.Plan.Identity, Authority: s.Plan.Authority}}
 	for _, part := range s.Plan.Partitions {
 		if ctx.Err() != nil {
-			return out, ctx.Err()
+			return FrozenRangeSnapshot{}, nil, ctx.Err()
 		}
 		page := frozenRangePage{Ordinal: part.Ordinal}
 		for _, f := range part.Members {
-			page.Members = append(page.Members, frozenRangeMember{f, s.Sizes[f.URI], s.Eligible[f.URI], s.Digests[f.URI]})
+			v, e := freeze(f)
+			if e != nil {
+				return FrozenRangeSnapshot{}, nil, e
+			}
+			if part.Ordinal == 0 {
+				first[f.URI] = v
+			}
+			page.Members = append(page.Members, frozenRangeMember{f, s.Sizes[f.URI], s.Eligible[f.URI], v})
 		}
 		raw, e := json.Marshal(page)
 		if e != nil || len(raw) > folderRangePageMax {
-			return out, ErrDiscoveryProvenance
+			return FrozenRangeSnapshot{}, nil, ErrDiscoveryProvenance
 		}
 		ref, e := publication.StoreObject(r, "folder-frozen-page-", raw)
 		if e != nil {
-			return out, e
+			return FrozenRangeSnapshot{}, nil, e
 		}
 		out.Pages = append(out.Pages, ref)
 	}
-	return out, nil
+	if e := ctx.Err(); e != nil {
+		return FrozenRangeSnapshot{}, nil, e
+	}
+	return out, first, nil
 }
 func (s FrozenRangeSnapshot) loadPages(ctx context.Context, r *publication.Root, next int, all bool) (FrozenRangeSnapshot, error) {
 	base := 0
