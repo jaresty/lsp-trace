@@ -37,10 +37,10 @@ func capacityRefusal(reason, unit string, spent, protected, limit uint64) error 
 // are preserved. Malformed counters cannot turn subtraction into underflow.
 func (h durableInventoryHead) startCapacityRefusal() error {
 	protected, packets, ok := h.protectedCapacity()
-	if !ok || h.Used > h.Limit || h.Work > h.workLimit() {
+	if !ok || !h.validLimits() || h.Work > h.workLimit() {
 		return &CapacityRefusal{Reason: CapacityInvalidQuote}
 	}
-	if protected > h.Limit-h.Used {
+	if protected > h.remainingBytes() {
 		return capacityRefusal(CapacityBytes, "bytes", h.Used, protected, h.Limit)
 	}
 	if protected > (h.workLimit()-h.Work)/32 {

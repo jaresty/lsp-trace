@@ -42,6 +42,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	StepByteLimit                                        uint64                         `json:",omitempty"`
 	FirstFolderLink                                      *FirstFolderLink               `json:",omitempty"`
 	DiscoveryCompletion                                  string                         `json:",omitempty"`
 	MixedDescribe                                        *mixedDescribeCursor           `json:",omitempty"`
@@ -167,7 +168,7 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 		}
 		return h, raw, nil
 	}
-	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || h.Sequence > 102 || !h.State.Valid() || !h.Input.Valid() || h.Limit == 0 || h.Limit > h.runLimit() || h.Used > h.Limit || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || h.Packets > 64 || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
+	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || h.Sequence > 102 || !h.State.Valid() || !h.Input.Valid() || !h.validLimits() || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || h.Packets > 64 || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
 		return h, nil, ErrDurableInventory
 	}
 	if h.Status != "READY" && h.Status != "CLAIMED" {
@@ -231,17 +232,17 @@ func (s DurableStore) change(ctx context.Context, old []byte, h durableInventory
 }
 func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old []byte, n uint64, claim, required bool) (durableInventoryHead, []byte, error) {
 	protected, packets, valid := h.protectedCapacity()
-	if !valid || !h.completionValid() {
+	if !valid || !h.completionValid() || (h.incremental() && n > h.StepByteLimit) {
 		return h, nil, ErrDurableInventory
 	}
 	if required {
 		if h.CompletionCursor >= len(h.Completion.Stages) || n != h.Completion.Stages[h.CompletionCursor] {
 			return h, nil, ErrDurableInventory
 		}
-	} else if n > h.Limit-h.Used-protected || h.Packets+packets >= 64 || n > (h.workLimit()-h.Work-protected*32)/32 {
+	} else if n > h.remainingBytes()-protected || h.Packets+packets >= 64 || n > (h.workLimit()-h.Work-protected*32)/32 {
 		return h, nil, ErrDurableInventory
 	}
-	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || s.accepted(h) != nil || n > h.Limit-h.Used || h.Packets >= 64 || n > (h.workLimit()-h.Work)/32 {
+	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || s.accepted(h) != nil || n > h.remainingBytes() || h.Packets >= 64 || n > (h.workLimit()-h.Work)/32 {
 		return h, nil, ErrDurableInventory
 	}
 	if h.Phase != "Published" {
@@ -455,10 +456,20 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
 		return bad(ErrDurableInventory)
 	}
-	if q.BudgetBytes == 0 {
+	if q.BudgetBytes == 0 && !q.IncrementalFolder {
 		q.BudgetBytes = durableRunLimit
 	}
-	b, e := sc.NewCallerBudgetV3(runDeadline, q.BudgetBytes)
+	prepLimit := q.BudgetBytes
+	if q.IncrementalFolder {
+		if completion == "" || len(mixed) == 0 || q.BudgetBytes > ^uint64(0)/32 {
+			return bad(ErrDurableInventory)
+		}
+		prepLimit = durableRunLimit
+		if q.BudgetBytes != 0 {
+			prepLimit = min(prepLimit, q.BudgetBytes)
+		}
+	}
+	b, e := sc.NewCallerBudgetV3(runDeadline, prepLimit)
 	if e != nil {
 		return bad(e)
 	}
@@ -612,9 +623,12 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		return bad(e)
 	}
 	h.Limit = q.BudgetBytes
+	if q.IncrementalFolder {
+		h.StepByteLimit = durableRunLimit
+	}
 	h.Used, _ = b.Usage()
 	h.Work = h.Used * 32
-	h.Completion, e = quoteDurableCompletion(v.Prepared, h.State.Bytes, v.ManifestCost, q.ResponseLimits, sealPayloads)
+	h.Completion, e = completionBounds(v.Prepared, h.State.Bytes, v.ManifestCost, q.ResponseLimits, sealPayloads, nil, q.IncrementalFolder)
 	if e == nil && h.Schema == discoveryInventoryHeadVersion {
 		e = h.Completion.fundDiscoveryFile()
 	}
@@ -682,6 +696,10 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 		t.Contract.Rules += " For this configured job, MaxSubmissionBytes and MaxSemanticBytes are the binding ceilings even where the general grammar describes larger absolute maxima."
 	}
 	t.Contract.RunByteLimit = h.Limit
+	if h.incremental() {
+		t.Contract.StepByteLimit = h.StepByteLimit
+		t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "RunByteLimit is the stored run byte ceiling (at most 67108864);", "StepByteLimit bounds one completion operation; RunByteLimit is an optional cumulative completion ceiling (0 means none);")
+	}
 	if is.InventoryConnectedHead(h.Schema) {
 		t.Contract.Operations = nil // Slice 1 is API-only; do not advertise CLI dispatch.
 		t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "RunByteLimit is the stored run byte ceiling (at most 67108864);", "RunByteLimit is the stored initial connected-profile ceiling;")

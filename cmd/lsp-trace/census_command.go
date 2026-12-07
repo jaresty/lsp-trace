@@ -58,6 +58,7 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
+	CompletionByteLimit                                                              uint64
 	StorageBytes                                                                     uint64
 	AcquisitionBytesExplicit, AcquisitionBatchesExplicit, AcquisitionQueriesExplicit bool
 	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                         uint64
@@ -109,6 +110,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.StringVar(&o.InventoryInterpreter, "interpreter", "interpreter", "declared semantic interpreter identity (not authentication)")
 	fs.StringVar(&o.InventoryReviewer, "reviewer", "reviewer", "distinct declared semantic reviewer identity (not authentication)")
 	fs.DurationVar(&o.SemanticWindow, "semantic-window", 10*time.Minute, "new-job finite response lease; four stages, no overall expiry")
+	fs.Uint64Var(&o.CompletionByteLimit, "completion-byte-limit", 0, "optional cumulative logical byte ceiling for ordinary first-folder completion")
 	fs.Uint64Var(&o.StorageBytes, "storage-bytes", publication.DefaultStorageBytes, "new shared-store content-length capacity; immutable; not allocated filesystem blocks")
 	fs.Uint64Var(&o.AcquisitionBytes, "acquisition-bytes", 64<<20, "explicit finite logical H allowance; not storage capacity")
 	fs.Uint64Var(&o.AcquisitionBatches, "acquisition-batches", 0, "explicit finite native/conversion allocation units; history checks also spend this immutable budget; zero preserves the small native-only allowance and may pause")
@@ -246,6 +248,9 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		return o, errors.New("folder invocation rejects legacy/private controls and accepts one folder")
 	}
 	o.FolderInvocation = !legacy && !o.Help
+	if censusFlagPresent(clean, "completion-byte-limit") && (!o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.CompletionByteLimit == 0 || o.CompletionByteLimit > ^uint64(0)/32) {
+		return o, errors.New("invalid ordinary completion byte limit")
+	}
 	if o.DurableDescribe && !o.FolderInvocation {
 		return o, errors.New("durable Describe requires normal folder invocation")
 	}

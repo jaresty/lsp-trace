@@ -96,6 +96,9 @@ func connectedSemanticValid(h durableInventoryHead) bool {
 	return is.InventoryConnectedHead(h.Schema) && h.Limit == h.connectedLimit() && h.Closure != nil && h.Closure.Head.Valid() && h.Closure.Head.Bytes <= 16384 && h.Closure.Used <= h.acquisitionLimit() && h.Completion.PreparationUsed == h.Closure.Used+h.connectedSealBytes() && len(h.Completion.Inputs) == 2 && h.Completion.InitialStateBytes <= cat.InventoryConnectedStateV1 && h.Completion.Manifest <= h.manifestLimit() && h.Completion.Limits.MaxAdapterBytes <= cat.InventoryConnectedAdapterV1 && h.Completion.Limits.MaxSemanticBytes <= cat.InventoryConnectedSemanticV1
 }
 func (h durableInventoryHead) workLimit() uint64 {
+	if h.incremental() {
+		return ^uint64(0)
+	}
 	if is.InventoryConnectedHead(h.Schema) {
 		return h.connectedLimit() * 32
 	}
@@ -111,6 +114,9 @@ func (h durableInventoryHead) independentTaskLeases() bool {
 	return h.Schema == is.InventoryLinuxHeadVersionV1 || h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || is.InventoryConnectedHead(h.Schema)
 }
 func (h durableInventoryHead) sliceBudget(deadline time.Time, amount, prior uint64, semantic time.Duration) (*cat.CallerBudgetV3, error) {
+	if h.incremental() {
+		return cat.NewReservedCompletionStep(deadline, amount, prior, semantic)
+	}
 	if h.Schema == is.InventorySemanticHeadVersionV1 && !ownedPhase(h) {
 		if h.SemanticPolicy == nil {
 			return nil, ErrDurableInventory

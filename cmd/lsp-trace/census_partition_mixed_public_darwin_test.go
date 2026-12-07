@@ -136,8 +136,8 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			t.Fatal(e)
 		}
 	}
-	if variant == "process" {
-		verifyBareCommand(t, ws, home, bin, files)
+	if strings.HasPrefix(variant, "process") {
+		verifyBareCommand(t, ws, home, bin, files, variant)
 		return
 	}
 	var wires []*folderInventoryWire
@@ -179,19 +179,6 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	}
 	if !slices.Equal(sizes, []int{16, 1}) || len(wires) != 2 {
 		t.Fatal(code, sizes, diag.String())
-	}
-	if variant == "" { // Four selected roots: prove the normal grant cannot cover the completion stages alone.
-		var owner struct{ RunID string }
-		var refusal struct {
-			Schema, Reason, Action string
-			Required, Limit        uint64
-		}
-		dec := json.NewDecoder(&diag)
-		if code == 0 || out.Len() != 0 || dec.Decode(&owner) != nil || owner.RunID == "" || dec.Decode(&refusal) != nil || refusal.Schema != "lsp-trace.folder-completion-refusal.v1" || refusal.Action != "STOP" || refusal.Reason != "COMPLETION_STAGES_EXCEED_RUN_LIMIT" || refusal.Limit != 64<<20 || refusal.Required <= refusal.Limit {
-			t.Fatal("expected quantified pre-task refusal", refusal, code)
-		}
-		t.Logf("completion stages alone require %d bytes; limit %d", refusal.Required, refusal.Limit)
-		return
 	}
 	if code != 0 {
 		t.Fatal(diag.String())

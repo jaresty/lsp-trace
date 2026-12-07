@@ -50,6 +50,10 @@ func startFolderInventoryWithCoverage(ctx context.Context, o censusCLIOptions, i
 		revision = targets[0].Revision
 	}
 	q := ai.Request{Manifest: ai.Manifest{Scope: o.Workspace, Provenance: "bounded normal-folder paid acquisition; original D/R and both CALLS retained", Leads: leads, UntouchedGaps: []string{"bounded acquisition; unselected source and whole-application completeness unknown"}}, Preparer: inputs.Preparer(o.Workspace, revision, targets...), Interpreter: hello.Interpreter, ReviewerIdentity: hello.Reviewer, Pins: hello.Pins, MaxNativeAttempts: len(leads), NativeRetainedUpper: 8 << 20, BudgetBytes: 64 << 20, HostWindow: min(o.RequestTimeout, 30*time.Second), ReviewMode: mode}
+	q.IncrementalFolder = o.FolderInvocation
+	if q.IncrementalFolder {
+		q.BudgetBytes = o.CompletionByteLimit
+	}
 	if coverage != nil {
 		q.Manifest.Provenance = "ordered frozen partition acquisitions; semantic inputs from range-local selected source originals"
 	}

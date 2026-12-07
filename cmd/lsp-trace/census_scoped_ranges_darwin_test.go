@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"lsp-trace/internal/acquisition"
 	ai "lsp-trace/internal/applicationinventory"
+	dw "lsp-trace/internal/describeworker"
 	"lsp-trace/internal/graphkernel"
 	"lsp-trace/internal/lsp"
 	pa "lsp-trace/internal/partitionaccounting"
@@ -72,7 +73,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if json.Unmarshal(raw, &task) != nil {
 		t.Fatal("no first task")
 	}
-	call := func(op string, body []byte, offset int) []byte {
+	attempt := func(op string, body []byte, offset int) ([]byte, error) {
 		t.Helper()
 		argv := slices.Clone(task.Contract.Operations[op])
 		if op == "read" {
@@ -87,12 +88,28 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		cmd.Stderr = &stderr
 		b, e := cmd.Output()
 		if e != nil {
-			t.Fatal(op, e, stderr.String())
+			return b, fmt.Errorf("%s: %w: %s", op, e, stderr.String())
+		}
+		return b, nil
+	}
+	call := func(op string, body []byte, offset int) []byte {
+		t.Helper()
+		b, e := attempt(op, body, offset)
+		if e != nil {
+			t.Fatal(e)
 		}
 		return b
 	}
 	seen := map[string]bool{}
-	for _, phase := range []string{"Describe", "Describe", "GroupDecision", "Reviewer"} {
+	n := 2
+	if variant == "" || strings.HasPrefix(variant, "heavy") {
+		n = 4
+	}
+	phases := make([]string, n)
+	for i := range phases {
+		phases[i] = "Describe"
+	}
+	for _, phase := range append(phases, "GroupDecision", "Reviewer") {
 		if task.Phase != phase {
 			t.Fatal(task.Phase, phase)
 		}
@@ -112,6 +129,13 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 		}
 		answer := []byte(task.Contract.Example)
+		if strings.HasPrefix(variant, "heavy") && phase == "Describe" {
+			var adapter struct{ Text string }
+			if json.Unmarshal(answer, &adapter) != nil {
+				t.Fatal("invalid example")
+			}
+			answer = dw.EncodeAdapterResultV2(strings.Repeat(" ", 25000) + adapter.Text)
+		}
 		if phase == "Describe" {
 			var in struct {
 				LeadID string
@@ -141,7 +165,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			seen[file] = true
 		} else {
 			var c cat.NativeCatalogWireV3
-			if cat.DecodeNativeV3(data, &c) != nil || len(c.Evidence) != 2 {
+			if cat.DecodeNativeV3(data, &c) != nil || len(c.Evidence) != n {
 				t.Fatal("wrong catalog")
 			}
 			decision := cat.NativeDecisionV3{Predecessor: c.Revision, Actor: task.Actor, Reason: "bounded proposal", Groups: []cat.NativeGroupV3{{ID: "local", Label: "proposed", Reason: "caller proposal", Members: []string{c.Evidence[0].ID}}}, Affected: []string{}}
@@ -152,11 +176,72 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 			answer, _ = json.Marshal(decision)
 		}
-		raw = call("submit", answer, 0)
-		task = ai.DurableTask{}
-		if json.Unmarshal(raw, &task) != nil {
-			t.Fatal("bad successor")
+		prior := task
+		if n == 4 && prior.Sequence == 1 {
+			before := call("current_task", nil, 0)
+			interruptPartialSubmit(t, exe, prior.Contract.Operations["submit"])
+			if !bytes.Equal(before, call("current_task", nil, 0)) {
+				t.Fatal("partial submission changed head")
+			}
 		}
+		if n == 4 {
+			prefix, e := attempt("result", nil, 0)
+			if e == nil || len(prefix) != 0 {
+				t.Fatal("published Describe prefix")
+			}
+		}
+		if variant == "heavy-capped" {
+			out, e := attempt("submit", answer, 0)
+			if e == nil {
+				raw = out
+			} else {
+				if len(out) != 0 || phase != "GroupDecision" && phase != "Reviewer" {
+					t.Fatal("unexpected capped refusal", phase, e, string(out))
+				}
+				var spent ai.DurableTask
+				observed := call("current_task", nil, 0)
+				if json.Unmarshal(observed, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || spent.Used > 64<<20 || spent.Used <= prior.Used || spent.Contract.RunByteLimit != 64<<20 {
+					t.Fatal("capped head", spent)
+				}
+				matches, _ := filepath.Glob(filepath.Join(home, "Library", "Application Support", "lsp-trace", "census", "*", "durable", "inventory-output-*"))
+				if len(matches) > 0 {
+					t.Fatal("published incomplete catalog", matches)
+				}
+				t.Logf("explicit ceiling stopped %s before successor; charged %d of %d", phase, spent.Used, spent.Contract.RunByteLimit)
+				return
+			}
+		} else {
+			raw = call("submit", answer, 0)
+		}
+		if n == 4 { // Simulate losing the whole submit reply after the process exits.
+			raw = call("current_task", nil, 0)
+			if stale, e := attempt("submit", answer, 0); e == nil || len(stale) != 0 {
+				t.Fatal("stale submit accepted")
+			}
+			if !bytes.Equal(raw, call("current_task", nil, 0)) {
+				t.Fatal("stale replay changed the durable head")
+			}
+		}
+		task = ai.DurableTask{}
+		if json.Unmarshal(raw, &task) != nil || task.PreviousTaskID != prior.TaskID || task.Sequence != prior.Sequence+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano || task.Used <= prior.Used || task.Work != 32*task.Used || task.Packets <= prior.Packets {
+			t.Fatal("lost durable progress", prior.Sequence, task.Sequence)
+		}
+		if n == 4 {
+			var wantLimit uint64
+			if variant == "heavy-capped" {
+				wantLimit = 64 << 20
+			}
+			if task.Contract.RunByteLimit != wantLimit || task.Contract.StepByteLimit != 64<<20 {
+				t.Fatal("wrong incremental policy", task.Contract)
+			}
+			t.Logf("%s -> %s; cumulative %d -> %d", prior.Phase, task.Phase, prior.Used, task.Used)
+		}
+	}
+	if variant == "heavy-capped" {
+		t.Fatal("explicit limit failed to stop completion")
+	}
+	if variant == "heavy" && task.Used <= 64<<20 {
+		t.Fatal("did not cross one step cumulatively", task.Used)
 	}
 	if task.Phase != "Published" {
 		t.Fatal(task.Phase)
@@ -197,12 +282,13 @@ func TestScopedMixedCopy(t *testing.T) {
 		t.Fatal(e)
 	}
 	var d struct {
-		Status, ProposalRevision, ReviewedRevision string
-		Groups                                     []struct{ Name string }
-		Accepted                                   bool
-		Authority                                  int
-		PartitionAccounting                        pa.Coverage
-		Explanation                                struct {
+		Status, Completeness, ProposalRevision, ReviewedRevision string
+		EvidenceIDs                                              map[string]string
+		Groups                                                   []struct{ Name string }
+		Accepted                                                 bool
+		Authority                                                int
+		PartitionAccounting                                      pa.Coverage
+		Explanation                                              struct {
 			Items          map[string]struct{ File string }
 			ProposedGroups []struct{ Name string }
 		}
@@ -221,7 +307,11 @@ func TestScopedMixedCopy(t *testing.T) {
 			SharedPartitionArcs []graphkernel.Arc
 		}
 	}
-	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != 2 || len(d.PartitionAccounting.Ranges) != 2 {
+	n := 2
+	if os.Getenv("SCOPED_ARM") == "" || os.Getenv("SCOPED_ARM") == "heavy" {
+		n = 4
+	}
+	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != 2 {
 		t.Fatal("incomplete portable inventory")
 	}
 	if d.ProposalRevision == "" || d.ReviewedRevision == d.ProposalRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposed" {
@@ -242,6 +332,7 @@ func TestScopedMixedCopy(t *testing.T) {
 			t.Fatal("wrong membership")
 		}
 	}
+	unique := map[string]bool{}
 	foundFiles := map[string]bool{}
 	for a, tr := range d.MixedTraces {
 		f := d.Explanation.Items[a].File
@@ -259,6 +350,20 @@ func TestScopedMixedCopy(t *testing.T) {
 		}
 		if tr.DownDepth == nil || tr.UpDepth == nil || *tr.DownDepth != down || *tr.UpDepth != up {
 			t.Fatal("wrong frozen depths", tr)
+		}
+		if n == 4 {
+			if unique[d.EvidenceIDs[a]] {
+				t.Fatal("duplicate evidence ID", a)
+			}
+			unique[d.EvidenceIDs[a]] = true
+			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != 4 || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != 4 {
+				t.Fatal("missing reviewed evidence", a)
+			}
+			want := map[string]string{"checkout.go": "range-000000-root", "member00.go": "range-000000-target-000001", "member01.go": "range-000000-target-000002", "price.go": "range-000001-root"}
+			if tr.LeadID != want[f] || tr.Node == "" {
+				t.Fatal("wrong four-root copy", f, tr.LeadID)
+			}
+			continue
 		}
 		switch f {
 		case "price.go":

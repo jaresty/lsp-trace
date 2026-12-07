@@ -43,6 +43,18 @@ func NewReservedCallerBudgetV3(deadline time.Time, allowance, previouslySpent ui
 	return b, nil
 }
 
+// NewReservedCompletionStep accounts within an already CAS-paid operation. Prior
+// usage is carried for reports, never made available to spend again.
+func NewReservedCompletionStep(deadline time.Time, amount, prior uint64, semantic time.Duration) (*CallerBudgetV3, error) {
+	b, e := NewCallerBudgetV3(deadline, amount)
+	if e != nil || prior > ^uint64(0)/32-amount || semantic < 0 || semantic > 120*time.Second {
+		return nil, ErrCallerBudgetV3
+	}
+	b.limit += prior
+	b.spent = prior
+	b.semantic = semantic
+	return b, nil
+}
 func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b == nil || ctx == nil {
 		return ErrCallerBudgetV3

@@ -81,6 +81,9 @@ func quoteDurableCompletion(refs []publication.StoredObject, stateBytes int, man
 }
 
 func quoteDurableCompletionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int) (durableCompletionPlan, error) {
+	return completionBounds(refs, stateBytes, manifest, limits, sealPayloads, adapters, false)
+}
+func completionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int, incremental bool) (durableCompletionPlan, error) {
 	bad := func() (durableCompletionPlan, error) { return durableCompletionPlan{}, ErrDurableInventory }
 	if adapters != nil && len(adapters) != len(refs) {
 		return bad()
@@ -206,6 +209,9 @@ func quoteDurableCompletionBounds(refs []publication.StoredObject, stateBytes in
 		4*(outputs+16384) + 16384 + 8*durableManifestUpper
 	result := 8*outputs + 8*durableManifestUpper
 	plan.Stages = append(plan.Stages, group, review, result)
+	if incremental {
+		return plan, nil
+	}
 	if _, ok := capacitySum(plan.Stages...); !ok {
 		// The stage count and every operand were bounded above. Report the actual
 		// protected-byte deficit, not a malformed-input refusal.
@@ -231,10 +237,18 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 			return 0, 0, false
 		}
 	}
-	n, ok := capacitySum(p.Stages[h.CompletionCursor:]...)
+	stages := p.Stages[h.CompletionCursor:]
+	if h.incremental() {
+		if h.Status == "CLAIMED" {
+			stages = nil
+		} else if len(stages) > 0 {
+			stages = stages[:1]
+		}
+	}
+	n, ok := capacitySum(stages...)
 	delivery, packets, valid := h.deliveryRemaining()
 	n, summed := capacitySum(n, delivery, h.SuccessorReserve)
-	return n, uint64(len(p.Stages)-h.CompletionCursor) + packets + h.SuccessorPackets, ok && valid && summed
+	return n, uint64(len(stages)) + packets + h.SuccessorPackets, ok && valid && summed
 }
 
 func (h durableInventoryHead) completionValid() bool {
@@ -253,6 +267,13 @@ func (h durableInventoryHead) completionValid() bool {
 	}
 	spent, valid := capacitySum(h.Completion.Stages[:h.CompletionCursor]...)
 	floor, validFloor := capacitySum(h.Completion.PreparationUsed, spent, h.DeliverySpent)
+	if h.incremental() {
+		if !h.validLimits() {
+			return false
+		}
+		floor = pastCharges(h)
+		valid, validFloor = true, true
+	}
 	if is.InventoryConnectedHead(h.Schema) {
 		validFloor = h.Completion.PreparationUsed <= h.runLimit() && spent <= h.runLimit()-h.Completion.PreparationUsed && h.DeliverySpent <= h.runLimit()-h.Completion.PreparationUsed-spent
 		if validFloor {
@@ -265,7 +286,7 @@ func (h durableInventoryHead) completionValid() bool {
 	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < uint64(h.CompletionCursor) {
 		return false
 	}
-	if !ok || h.Used > h.Limit || n > h.Limit-h.Used || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || h.Packets > 64 || packets > 64-h.Packets || uint64(h.State.Bytes) > h.Completion.StateUpper {
+	if !ok || !h.validLimits() || n > h.remainingBytes() || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || h.Packets > 64 || packets > 64-h.Packets || uint64(h.State.Bytes) > h.Completion.StateUpper {
 		return false
 	}
 	expected := h.Sequence - 1

@@ -21,6 +21,7 @@ type TaskContract struct {
 	Operations         map[string][]string
 	MaxSubmissionBytes int
 	MaxSemanticBytes   int
+	StepByteLimit      uint64 `json:",omitempty"`
 	RunByteLimit       uint64
 	RunPacketLimit     uint64
 }

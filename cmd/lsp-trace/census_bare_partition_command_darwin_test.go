@@ -3,10 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"io"
+	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/censusresult"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +20,14 @@ import (
 )
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
-func TestBarePartitionCommand(t *testing.T) { runMixedRelationshipFixture(t, "process") }
+func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
+func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
+func TestFourRootLimitDuringCompletion(t *testing.T) {
+	runMixedRelationshipFixture(t, "process-limit-progress")
+}
+func TestFourRootCumulativeCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-heavy") }
+func TestFourRootSpentCommand(t *testing.T)      { runMixedRelationshipFixture(t, "process-spent") }
+func TestFourRootCappedCommand(t *testing.T)     { runMixedRelationshipFixture(t, "process-capped") }
 
 type peerRequest struct {
 	Method, ID string
@@ -33,7 +44,7 @@ func TestPartitionCommandPeer(t *testing.T) {
 		t.Fatal(e)
 	}
 	var issued []folderInventoryReply
-	wire := mixedRangeWire(t, ws, &issued, "scoped")
+	wire := mixedRangeWire(t, ws, &issued, os.Getenv("PARTITION_PEER_DATA"))
 	go func() { _, _ = io.Copy(wire.Stdin(), os.Stdin); wire.Stdin().Close() }()
 	finished := make(chan struct{})
 	go func() { io.Copy(os.Stdout, wire.Stdout()); close(finished) }()
@@ -53,7 +64,7 @@ func TestPartitionCommandPeer(t *testing.T) {
 	}
 	os.Exit(0)
 }
-func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]string) {
+func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]string, mode string) {
 	t.Helper()
 	exe, e := os.Executable()
 	if e != nil {
@@ -67,11 +78,46 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestFirstDescribeProcess$", "--", "census", ws)
-	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
+	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
+	if mode == "process-capped" {
+		args = append(args, "--completion-byte-limit", "10000000")
+	}
+	if mode == "process-limit-progress" {
+		args = append(args, "--completion-byte-limit", "67108864")
+	}
+	cmd := exec.CommandContext(ctx, exe, append(args, ws)...)
+	variant := "scoped"
+	if mode != "process" {
+		variant = ""
+	}
+	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
 	cmd.Stderr = &diag
 	raw, e := cmd.Output()
+	if mode == "process-capped" {
+		var owner struct{ RunID, Store string }
+		var payload json.RawMessage
+		dec := json.NewDecoder(strings.NewReader(diag.String()))
+		if e == nil || len(raw) != 0 || dec.Decode(&owner) != nil || owner.RunID == "" || dec.Decode(&payload) != nil {
+			t.Fatal("expected pre-task capacity refusal", e, string(raw), diag.String())
+		}
+		d, err := censusresult.DecodeCapacityDiagnostic(bytes.TrimSpace(payload))
+		if err != nil || d.Reason != "CAPACITY_BYTES" || d.Metrics == nil || d.Metrics.Limit != 10000000 || d.Metrics.Protected <= d.Metrics.Available || d.Metrics.Spent == 0 || d.Action != "STOP" {
+			t.Fatal("not an explicit byte deficit", string(payload), err)
+		}
+		for _, pattern := range []string{"inventory-run-*", "inventory-accepted-*", "inventory-output-*"} {
+			matches, err := filepath.Glob(filepath.Join(owner.Store, "durable", pattern))
+			if err != nil || len(matches) != 0 {
+				t.Fatal("refused completion published state", matches, err)
+			}
+		}
+		peers, err := os.ReadDir(logDir)
+		if err != nil || len(peers) != 2 {
+			t.Fatal("wrong provider starts", err, len(peers))
+		}
+		t.Logf("before first task: spent=%d available=%d protected=%d deficit=%d", d.Metrics.Spent, d.Metrics.Available, d.Metrics.Protected, d.Metrics.Deficit)
+		return
+	}
 	if e != nil {
 		t.Fatal(e, diag.String())
 	}
@@ -105,5 +151,95 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			issued[i] = append(issued[i], folderInventoryReply{method: q.Method, id: q.ID, params: q.Params})
 		}
 	}
-	verifyScopedRanges(t, ws, home, files, issued, raw, "scoped")
+	if mode == "process-spent" {
+		verifySpentFolder(t, exe, raw)
+		return
+	}
+	if mode == "process-limit-progress" {
+		variant = "heavy-capped"
+	}
+	if mode == "process-heavy" {
+		variant = "heavy"
+	}
+	verifyScopedRanges(t, ws, home, files, issued, raw, variant)
+}
+
+// An accepted claim whose semantic body fails must not be repaired by replay.
+func verifySpentFolder(t *testing.T, exe string, first []byte) {
+	t.Helper()
+	var task ai.DurableTask
+	if json.Unmarshal(first, &task) != nil || task.Phase != "Describe" {
+		t.Fatal("missing task")
+	}
+	invoke := func(op string, body []byte, success bool) []byte {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		args := task.Contract.Operations[op]
+		cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, args[1:]...)...)
+		cmd.Env = append(os.Environ(), "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
+		cmd.Stdin = bytes.NewReader(body)
+		out, e := cmd.Output()
+		if (e == nil) != success || (!success && len(out) != 0) {
+			t.Fatal(op, e, string(out))
+		}
+		return out
+	}
+	invoke("submit", []byte("{}\n"), false)
+	spent := invoke("current_task", nil, true)
+	var v ai.DurableTask
+	if json.Unmarshal(spent, &v) != nil || v.TaskID != task.TaskID || v.Status != "UNCERTAIN_SPENT" || v.Used <= task.Used || v.Work != v.Used*32 {
+		t.Fatal("claim not preserved", v.Status, v.Used)
+	}
+	invoke("submit", []byte(task.Contract.Example), false)
+	invoke("result", nil, false)
+	if !bytes.Equal(spent, invoke("current_task", nil, true)) {
+		t.Fatal("replayed interrupted claim")
+	}
+}
+
+// Keep the writer open. The read end becomes non-readable only after the child
+// consumed the prefix; EOF and hence an admissible submission cannot occur.
+func interruptPartialSubmit(t *testing.T, exe string, argv []string) {
+	t.Helper()
+	r, w, e := os.Pipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	defer w.Close()
+	if _, e = w.Write([]byte("{")); e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, argv[1:]...)...)
+	cmd.Stdin = r
+	cmd.Env = append(os.Environ(), "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	fds := []unix.PollFd{{Fd: int32(r.Fd()), Events: unix.POLLIN}}
+	for {
+		ready, e := unix.Poll(fds, 0)
+		if e != nil || ctx.Err() != nil {
+			t.Fatal("partial input not consumed", e, ctx.Err())
+		}
+		if ready == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if e := cmd.Process.Kill(); e != nil {
+		t.Fatal(e)
+	}
+	if e := cmd.Wait(); e == nil {
+		t.Fatal("expected interrupted process")
+	}
 }

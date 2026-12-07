@@ -75,7 +75,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 			refs[i] = publication.StoredObject{ID: strings.Repeat("0", 64), Bytes: n}
 		}
 	}
-	next, e := quoteDurableCompletionBounds(refs, p.InitialStateBytes, p.Manifest, p.Limits, p.Payloads, adapters)
+	next, e := completionBounds(refs, p.InitialStateBytes, p.Manifest, p.Limits, p.Payloads, adapters, h.incremental())
 	if e != nil || len(next.Stages) != len(p.Stages) {
 		return p, 0, 0, ErrDurableInventory
 	}
@@ -180,9 +180,15 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 		return bad()
 	}
 	topup := allocation - baseAllocation
-	tail, ok := capacitySum(next.Stages[h.CompletionCursor:]...)
+	futureStages := next.Stages[h.CompletionCursor:]
+	// On the incremental route only the immediately advertised successor needs
+	// admission. Do not escrow the remainder of the census at every submit.
+	if h.incremental() && len(futureStages) > 0 {
+		futureStages = futureStages[:1]
+	}
+	tail, ok := capacitySum(futureStages...)
 	required, sumOK := capacitySum(topup, currentRead, tail, delivery)
-	if !ok || !sumOK || required > h.Limit-h.Used || required > (h.workLimit()-h.Work)/32 || h.Packets+currentPackets+uint64(len(next.Stages)-h.CompletionCursor)+packets > 64 {
+	if !ok || !sumOK || required > h.remainingBytes() || required > (h.workLimit()-h.Work)/32 || h.Packets+currentPackets+uint64(len(futureStages))+packets > 64 {
 		return bad()
 	}
 	h.Completion = next
