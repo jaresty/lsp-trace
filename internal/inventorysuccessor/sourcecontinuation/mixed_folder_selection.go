@@ -47,6 +47,10 @@ func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run,
 	if e != nil {
 		return bad(e)
 	}
+	return retainMixedSelection(ctx, root, run, lead, sel, interpreter, pins, limits, b)
+}
+func retainMixedSelection(ctx context.Context, root *publication.Root, run, lead string, sel MixedFolderSelection, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
+	bad := func(e error) (publication.StoredObject, uint64, error) { return publication.StoredObject{}, 0, e }
 	u, q := sel.unit, sel.request
 	pins.PromptSHA256 = "sha256:" + q.Envelope.InputSHA256
 	host := dw.ResponseHostV2{RequestRecordID: q.RecordID, MessageID: q.Envelope.MessageID, AttemptID: lead, Consumer: dw.ConsumerIdentityV2{Resolution: dw.ConsumerUnresolvedV2, AlternativeID: "OUTWARD_CONSUMER_UNRESOLVED"}, Pins: pins, Provenance: dw.HostProvenanceV2{PacketID: u.ID, RequestLineageIdentity: q.Lineage.LineageIdentity}, Custody: dw.HostCustodyV2{GraphDigest: u.ID, CaptureID: u.SessionID}}

@@ -17,11 +17,12 @@ const durableManifestUpper = 2048
 // inner reservations spend that slice, never the outer ledger a second time.
 // Cursor movement and Used/Work/Packets movement occur in the same head CAS.
 type durableCompletionPlan struct {
-	PortableDiscovery bool `json:",omitempty"`
-	Version           string
-	Stages            []uint64
-	StateUpper        uint64
-	PreparationUsed   uint64
+	PortableDiscovery  bool `json:",omitempty"`
+	Version            string
+	Stages             []uint64
+	StateUpper         uint64
+	PreparationUsed    uint64
+	PreparationPackets uint64 `json:",omitempty"`
 	// Staged admission inputs: only unspent future bounds may tighten.
 	Inputs                   []int
 	Payloads                 []uint64
@@ -271,6 +272,9 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if h.FolderPrep != nil {
+		return h.preparationValid()
+	}
 	if h.Completion.PortableDiscovery && h.Schema != discoveryInventoryHeadVersion {
 		return false
 	}
@@ -302,7 +306,7 @@ func (h durableInventoryHead) completionValid() bool {
 			return false
 		}
 	}
-	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < uint64(h.CompletionCursor) {
+	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < h.Completion.PreparationPackets || h.Packets-h.Completion.PreparationPackets < uint64(h.CompletionCursor) {
 		return false
 	}
 	if !ok || !h.validLimits() || n > h.remainingBytes() || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || !h.packetAdmission(packets) || uint64(h.State.Bytes) > h.Completion.StateUpper {

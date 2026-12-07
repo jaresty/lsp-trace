@@ -49,7 +49,7 @@ func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventor
 	name := "inventory-accepted-" + l.RunID + "-" + l.TaskID
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, name, 16384)
 	var first durableInventoryHead
-	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe") || first.Role != "interpreter" || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
+	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe" && first.Phase != "PrepareInputs") || (first.Role != "interpreter" && !(first.Phase == "PrepareInputs" && first.Role == "controller" && first.FolderPrep != nil && first.FolderPrep.Next == 0 && first.incremental())) || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
 		return false
 	}
 	return publication.VerifyTimedCompletion(r, name, raw, time.Unix(0, first.AcceptanceDeadline)) == nil && ctx.Err() == nil

@@ -7,7 +7,7 @@
   "required": ["schema_version", "operation", "reason", "action", "retry"],
   "properties": {
     "schema_version": {"const": "lsp-trace.census-operation-diagnostic.v2"},
-    "operation": {"enum": ["task", "read", "submit", "result"]},
+    "operation": {"enum": ["task", "read", "submit", "result", "prepare"]},
     "reason": {"const": "UNSUPPORTED_STORED_VERSION"},
     "action": {"const": "STOP"},
     "retry": {"const": false}

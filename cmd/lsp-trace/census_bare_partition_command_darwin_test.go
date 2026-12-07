@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -23,7 +25,24 @@ import (
 func TestExplicit64PacketBareCommand(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-packets-capped")
 }
-func TestCorruptProposalView(t *testing.T)        { runMixedRelationshipFixture(t, "process-corrupt-view") }
+func TestCorruptProposalView(t *testing.T) { runMixedRelationshipFixture(t, "process-corrupt-view") }
+func TestPreparationPacketRefusal(t *testing.T) {
+	t.Setenv("PINNED_PREP_CONTROL", "packets")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
+func TestPreparationBytesRefusal(t *testing.T) {
+	t.Setenv("PINNED_PREP_CONTROL", "bytes")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
+func TestPreparationSpentInput(t *testing.T) {
+	t.Setenv("PINNED_PREP_CONTROL", "spent")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
+func TestPinnedFirstDelivery35(t *testing.T) {
+	t.Setenv("PINNED_PREP_PATH", "first-delivery")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
+func TestPinnedPreparation35(t *testing.T)        { runMixedRelationshipFixture(t, "process-prep35") }
 func TestAggregateBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-aggregate") }
 func TestAbove64PacketBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-packets") }
 func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
@@ -95,6 +114,14 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if mode == "process-packets-capped" {
 		args = append(args, "--completion-packet-limit", "64")
 	}
+	if mode == "process-prep35" {
+		switch os.Getenv("PINNED_PREP_CONTROL") {
+		case "packets":
+			args = append(args, "--completion-packet-limit", "1")
+		case "bytes":
+			args = append(args, "--completion-byte-limit", "70000000")
+		}
+	}
 	cmd := exec.CommandContext(ctx, exe, append(args, ws)...)
 	variant := "scoped"
 	if mode != "process" {
@@ -131,6 +158,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 		t.Logf("before first task: spent=%d available=%d protected=%d deficit=%d", d.Metrics.Spent, d.Metrics.Available, d.Metrics.Protected, d.Metrics.Deficit)
 		return
+	}
+	if e != nil && mode == "process-prep35" {
+		for _, m := range []string{"partition-*/observation.json", "durable/inventory-evidence-*.json", "durable/inventory-state-*.json", "durable/inventory-run-*"} {
+			paths, _ := filepath.Glob(filepath.Join(home, "Library/Application Support/lsp-trace/census/durable-quota-v1", m))
+			t.Log(m, len(paths))
+		}
 	}
 	if e != nil {
 		t.Fatal(e, diag.String())
@@ -216,6 +249,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if e := os.Remove(peer); e != nil {
 		t.Fatal(e)
 	}
+	if mode == "process-prep35" {
+		if e := os.RemoveAll(ws); e != nil {
+			t.Fatal(e)
+		}
+	}
 	verifyScopedRanges(t, ws, home, files, issued, raw, variant)
 }
 
@@ -296,5 +334,36 @@ func interruptPartialSubmit(t *testing.T, exe string, argv []string) {
 	}
 	if e := cmd.Wait(); e == nil {
 		t.Fatal("expected interrupted process")
+	}
+}
+
+// Kill only in this subprocess test after the production handler has closed
+// the store and is writing its successful response. No production failpoint.
+type lostPrepareReply struct{}
+
+func (lostPrepareReply) Write([]byte) (int, error) {
+	return 0, syscall.Kill(os.Getpid(), syscall.SIGKILL)
+}
+func TestLostPreparationReplyProcess(t *testing.T) {
+	if os.Getenv("PREP_LOST_REPLY_CHILD") == "" {
+		t.Skip()
+	}
+	at := slices.Index(os.Args, "--")
+	if at < 0 {
+		t.Fatal("missing operation")
+	}
+	rc := runCensusDurable(os.Args[at+1:], os.Stdin, lostPrepareReply{}, os.Stderr)
+	t.Fatal("expected kill during committed reply", rc)
+}
+func killPreparationBeforeReply(t *testing.T, exe string, argv []string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestLostPreparationReplyProcess$", "--"}, argv[3:]...)...)
+	cmd.Env = append(os.Environ(), "PREP_LOST_REPLY_CHILD=1")
+	out, e := cmd.Output()
+	x, ok := e.(*exec.ExitError)
+	if !ok || ctx.Err() != nil || x.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(out) != 0 {
+		t.Fatal("not a killed reply", e, string(out))
 	}
 }

@@ -110,6 +110,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	}
 	h.referenceCompletion(&next)
 	next.PreparationUsed = p.PreparationUsed
+	next.PreparationPackets = p.PreparationPackets
 	// Spent stages are never requoted/refunded. The current semantic stage keeps
 	// its original full allocation too; only its successor construction is added.
 	for i := 0; i <= h.CompletionCursor; i++ {

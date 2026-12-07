@@ -48,6 +48,9 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	if json.Unmarshal(fields["Schema"], &version) != nil {
 		return ErrDurableInventory
 	}
+	if _, present := fields["FolderPrep"]; present && version != discoveryInventoryHeadVersion {
+		return ErrDurableInventory
+	}
 	if _, present := fields["FirstFolderLink"]; present && version != retainedAcquisitionHeadVersion {
 		return ErrDurableInventory
 	}
@@ -119,6 +122,13 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 		}
 		if version == discoveryInventoryHeadVersion && (len(h.DiscoveryCompletion) != 71 || h.DiscoveryCompletion[:7] != "sha256:" || !validDurableID(h.DiscoveryCompletion[7:])) {
 			return ErrDurableInventory
+		}
+		if h.FolderPrep != nil {
+			if !h.preparationValid() {
+				return ErrDurableInventory
+			}
+			*out = h
+			return nil
 		}
 		switch h.Completion.Version {
 		case durableQuoteVersion:

@@ -7,7 +7,7 @@
   "required": ["schema_version", "operation", "reason", "action", "retry"],
   "properties": {
     "schema_version": {"const": "lsp-trace.census-operation-diagnostic.v1"},
-    "operation": {"enum": ["start", "task", "read", "submit", "result", "unknown"]},
+    "operation": {"enum": ["start", "task", "read", "submit", "result", "prepare", "unknown"]},
     "reason": {"enum": ["STORE_ROOT_MISSING", "STORE_PATH_INVALID", "STORE_ALIAS_REFUSED", "STORE_PERMISSIONS", "STORE_SOURCE_OVERLAP", "STORE_IO", "CONFIG_UNCLASSIFIED", "INVALID_OPERATION", "RUN_UNAVAILABLE", "OPERATION_UNCONFIRMED"]},
     "action": {"enum": ["CORRECT_CONFIG", "OBSERVE_CURRENT_TASK", "STOP"]},
     "retry": {"const": false},
@@ -21,9 +21,9 @@
     }
   },
   "oneOf": [
-    {"properties": {"operation": {"enum": ["start", "task", "read", "submit", "result"]}, "reason": {"enum": ["STORE_ROOT_MISSING", "STORE_PATH_INVALID", "STORE_ALIAS_REFUSED", "STORE_PERMISSIONS", "STORE_SOURCE_OVERLAP", "STORE_IO", "CONFIG_UNCLASSIFIED"]}, "action": {"const": "CORRECT_CONFIG"}}, "not": {"required": ["recovery"]}},
+    {"properties": {"operation": {"enum": ["start", "task", "read", "submit", "result", "prepare"]}, "reason": {"enum": ["STORE_ROOT_MISSING", "STORE_PATH_INVALID", "STORE_ALIAS_REFUSED", "STORE_PERMISSIONS", "STORE_SOURCE_OVERLAP", "STORE_IO", "CONFIG_UNCLASSIFIED"]}, "action": {"const": "CORRECT_CONFIG"}}, "not": {"required": ["recovery"]}},
     {"properties": {"reason": {"const": "INVALID_OPERATION"}, "action": {"const": "STOP"}}, "not": {"required": ["recovery"]}},
-    {"properties": {"operation": {"enum": ["start", "task", "read", "submit", "result"]}, "reason": {"const": "RUN_UNAVAILABLE"}, "action": {"const": "STOP"}}, "not": {"required": ["recovery"]}},
-    {"properties": {"operation": {"enum": ["task", "read", "submit", "result"]}, "reason": {"const": "OPERATION_UNCONFIRMED"}, "action": {"const": "OBSERVE_CURRENT_TASK"}}, "required": ["recovery"]}
+    {"properties": {"operation": {"enum": ["start", "task", "read", "submit", "result", "prepare"]}, "reason": {"const": "RUN_UNAVAILABLE"}, "action": {"const": "STOP"}}, "not": {"required": ["recovery"]}},
+    {"properties": {"operation": {"enum": ["task", "read", "submit", "result", "prepare"]}, "reason": {"const": "OPERATION_UNCONFIRMED"}, "action": {"const": "OBSERVE_CURRENT_TASK"}}, "required": ["recovery"]}
   ]
 }

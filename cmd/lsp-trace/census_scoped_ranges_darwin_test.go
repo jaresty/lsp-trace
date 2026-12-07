@@ -106,6 +106,96 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		}
 		return b
 	}
+	if variant == "prep35" && task.Phase != "PrepareInputs" {
+		t.Fatal("expected resumable preparation", task.Phase)
+	}
+	for task.Phase == "PrepareInputs" {
+		prior := task
+		before := call("current_task", nil, 0)
+		ctl := ""
+		if variant == "prep35" {
+			ctl = os.Getenv("PINNED_PREP_CONTROL")
+			if prior.Sequence == 1 {
+				t.Logf("frozen inputs captured at %d bytes", prior.Used)
+			}
+			if len(prior.Contract.Operations) != 2 {
+				t.Fatal("semantic operation during preparation")
+			}
+		}
+		if ctl == "spent" && prior.Sequence == 2 {
+			paths, _ := filepath.Glob(filepath.Join(home, "Library/Application Support/lsp-trace/census/*/durable/inventory-preparation-source-*.json"))
+			if len(paths) != 35 {
+				t.Fatal("lost frozen source set", len(paths))
+			}
+			hits := 0
+			for _, path := range paths {
+				b, e := os.ReadFile(path)
+				var v struct{ Lead string }
+				if e != nil || json.Unmarshal(b, &v) != nil {
+					t.Fatal("bad source")
+				}
+				if v.Lead == "range-000000-target-000001" {
+					hits++
+					b[0] ^= 1
+					if e = os.WriteFile(path, b, 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			if hits != 1 {
+				t.Fatal("wrong staged target", hits)
+			}
+		}
+		var raw []byte
+		var e error
+		if prior.Sequence == 1 && variant == "prep35" && ctl == "" {
+			killPreparationBeforeReply(t, exe, prior.Contract.Operations["prepare"])
+			raw = call("current_task", nil, 0)
+		} else {
+			raw, e = attempt("prepare", nil, 0)
+		}
+		if e != nil {
+			if len(raw) != 0 {
+				t.Fatal("refusal emitted successor")
+			}
+			switch ctl {
+			case "packets", "bytes":
+				if !strings.Contains(e.Error(), `"Operation":"prepare"`) || !strings.Contains(e.Error(), `"Reason":"CAPACITY_`+strings.ToUpper(ctl)+`"`) || !bytes.Equal(before, call("current_task", nil, 0)) {
+					t.Fatal("not a pre-effect refusal", e)
+				}
+				t.Log(e)
+				return
+			case "spent":
+				var spent ai.DurableTask
+				obs := call("current_task", nil, 0)
+				if json.Unmarshal(obs, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || spent.Used <= prior.Used || spent.Packets != prior.Packets+1 || spent.Work != 32*spent.Used {
+					t.Fatal("missing spent preparation", spent)
+				}
+				if _, e = attempt("prepare", nil, 0); e == nil || !bytes.Equal(obs, call("current_task", nil, 0)) {
+					t.Fatal("replayed spent preparation")
+				}
+				return
+			default:
+				t.Fatal(e)
+			}
+		}
+		if prior.Sequence == 1 {
+			raw = call("current_task", nil, 0)
+			if stale, e := attempt("prepare", nil, 0); e == nil || len(stale) != 0 || !bytes.Equal(raw, call("current_task", nil, 0)) {
+				t.Fatal("stale prep advanced head")
+			}
+		}
+		task = ai.DurableTask{}
+		if json.Unmarshal(raw, &task) != nil || task.RunID != prior.RunID || task.PreviousTaskID != prior.TaskID || task.TaskID == prior.TaskID || task.Used <= prior.Used || task.Work != task.Used*32 || task.Packets != prior.Packets+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano {
+			t.Fatal("lost preparation custody", prior, task)
+		}
+		if task.Phase != "PrepareInputs" {
+			if ctl != "" {
+				t.Fatal("missed preparation refusal", ctl)
+			}
+			t.Logf("prepared after %d operations at %d cumulative bytes", prior.Sequence, task.Used)
+		}
+	}
 	type step struct {
 		Phase, TaskID, InputDigest string
 		Sequence                   int
@@ -149,7 +239,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		}
 		if phase != "Describe" {
 			observedSteps = append(observedSteps, step{phase, task.TaskID, cat.NativeDigestV3(data), task.Sequence})
-			if variant == "aggregate" {
+			if variant == "aggregate" || variant == "prep35" {
 				t.Logf("%s actual catalog: %d bytes in %d pages", phase, len(data), pages)
 			}
 		}
@@ -206,7 +296,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				decision.Groups[0].Label = "reviewed"
 				decision.Reason = "separate review"
 			}
-			if variant == "aggregate" {
+			if variant == "aggregate" || variant == "prep35" {
 				if pages < 2 {
 					t.Fatal("expected paged catalog")
 				}
@@ -243,7 +333,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				t.Fatal("published Describe prefix")
 			}
 		}
-		if phase == "Reviewer" && (variant == "aggregate" || variant == "corrupt-view") {
+		if phase == "Reviewer" && ((variant == "aggregate" || variant == "prep35") || variant == "corrupt-view") {
 			path := filepath.Join(home, "Library", "Application Support", "lsp-trace", "census", "*", "durable", "inventory-proposal-view-*.json")
 			views, err := filepath.Glob(path)
 			if err != nil || len(views) != 1 {
@@ -370,7 +460,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if e != nil {
 		t.Fatal(e)
 	}
-	if variant == "aggregate" {
+	if variant == "aggregate" || variant == "prep35" {
 		var d struct{ DecisionSteps []step }
 		if json.Unmarshal(b, &d) != nil || !slices.Equal(d.DecisionSteps, observedSteps) {
 			t.Fatal("exported steps did not match public task IDs and page bytes", d.DecisionSteps, observedSteps)
@@ -456,7 +546,7 @@ func TestScopedMixedCopy(t *testing.T) {
 	if d.ProposalRevision == "" || d.ReviewedRevision == d.ProposalRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposed" {
 		t.Fatal("lost review lineage")
 	}
-	if os.Getenv("SCOPED_ARM") == "aggregate" {
+	if os.Getenv("SCOPED_ARM") == "aggregate" || os.Getenv("SCOPED_ARM") == "prep35" {
 		if len(d.DecisionSteps) != 2 || d.DecisionSteps[0].Phase != "GroupDecision" || d.DecisionSteps[1].Phase != "Reviewer" || d.DecisionSteps[0].Sequence != n+1 || d.DecisionSteps[1].Sequence != n+2 || !slices.Equal(d.Explanation.AffectedProposalGroups, []string{"local"}) || len(d.Groups[0].Members) != n-1 || len(d.Explanation.ProposedGroups[0].Members) != n {
 			t.Fatal("missing global decision history")
 		}
@@ -522,7 +612,7 @@ func TestScopedMixedCopy(t *testing.T) {
 			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != n || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != n {
 				t.Fatal("missing reviewed evidence", a)
 			}
-			if arm == "aggregate" && f == "s000.go" {
+			if (arm == "aggregate" || arm == "prep35") && f == "s000.go" {
 				if tr.LeadID != "range-000000-root" || len(tr.Contributions) != 1 || tr.Contributions[0].Kind != "CALLS" || len(tr.Predecessors) != 1 || len(tr.Predecessors[0].RequestIDs) != 1 || tr.Predecessors[0].Range.Start.Character != 26 || tr.Predecessors[0].Range.End.Character != 31 || len(tr.Outgoing) != 2 || tr.Outgoing[0].RequestID != tr.Predecessors[0].RequestIDs[0] || len(tr.SharedPartitionArcs) != 1 || tr.SharedPartitionArcs[0].Weight != 1 {
 					t.Fatal("wrong retained call", tr)
 				}

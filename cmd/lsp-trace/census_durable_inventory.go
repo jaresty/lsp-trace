@@ -161,7 +161,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result":
+		case "task", "read", "submit", "result", "prepare":
 			operation = args[0]
 		}
 	}
@@ -222,12 +222,12 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result":
+		case "task", "read", "submit", "result", "prepare":
 			operation = args[0]
 		}
 	}
 	if len(args) < 2 {
-		return fail(errors.New("usage: census durable task RUN_ID [TASK_ID] | read|submit|result RUN_ID TASK_ID ..."))
+		return fail(errors.New("usage: census durable task RUN_ID [TASK_ID] | prepare|read|submit|result RUN_ID TASK_ID ..."))
 	}
 	stage = censusStageConfig
 	selected := direct
@@ -272,6 +272,12 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	var result any
 	switch args[0] {
+	case "prepare":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+		} else {
+			result, e = store.PrepareFolderInput(ctx, run, task)
+		}
 	case "task":
 		if len(args) != 2 && len(args) != 3 {
 			e = ai.ErrDurableInventory
@@ -353,6 +359,15 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	e = errors.Join(e, root.Close())
 	if e != nil {
+		var cap *ai.CapacityRefusal
+		if operation == "prepare" && errors.As(e, &cap) && cap.Metrics != nil {
+			m := cap.Metrics
+			_ = json.NewEncoder(diagnostic).Encode(struct {
+				Schema, Operation, Reason, Action           string
+				Spent, Protected, Limit, Available, Deficit uint64
+			}{"lsp-trace.folder-preparation-refusal.v1", "prepare", cap.Reason, "STOP", m.Spent, m.Protected, m.Limit, m.Available, m.Deficit})
+			return 1
+		}
 		return fail(e)
 	}
 	if task, ok := result.(ai.DurableTask); ok {

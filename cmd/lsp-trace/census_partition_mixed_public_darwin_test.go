@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,8 @@ func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
 	case "fifteen":
 		return 51, 15
+	case "prep35":
+		return 98, 35
 	case "aggregate":
 		return 98, 33
 	case "packets", "packets-capped":
@@ -40,6 +43,9 @@ func selectedNumberedSource(arm string, k int) bool {
 	sources, _ := numberedFolder(arm)
 	if k < 0 || k >= sources {
 		return false
+	}
+	if strings.TrimPrefix(arm, "process-") == "prep35" {
+		return k%16 < 5 || (k%16 == 5 && k < 48)
 	}
 	if strings.TrimPrefix(arm, "process-") == "aggregate" {
 		return k%16 < 5 || k == 5
@@ -119,7 +125,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				ok := err == nil && selectedNumberedSource(variant, k)
 				item := folderInventoryItem(u, "price")
 				item.Name = fmt.Sprintf("f%04d", k)
-				if variant == "aggregate" && k == 0 {
+				if (variant == "aggregate" || variant == "prep35") && k == 0 {
 					item.Range.End.Character = 34
 				}
 				switch m.Method {
@@ -135,7 +141,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 					v = []any{}
-					if variant == "aggregate" && ok && k == 0 && m.Method == "callHierarchy/outgoingCalls" {
+					if (variant == "aggregate" || variant == "prep35") && ok && k == 0 && m.Method == "callHierarchy/outgoingCalls" {
 						peer := folderInventoryItem(uri("s001.go"), "price")
 						peer.Name = "f0001"
 						site := lsp.Range{Start: lsp.Position{Line: 1, Character: 26}, End: lsp.Position{Line: 1, Character: 31}}
@@ -178,6 +184,13 @@ func TestMixedRelationshipResponses(t *testing.T) {
 }
 func runMixedRelationshipFixture(t *testing.T, variant string) {
 	home := censusF11ProtectedHome(t)
+	if variant == "process-prep35" {
+		home = filepath.Join(os.Getenv("HOME"), "fixed-preparation-contract-home")
+		if e := os.Mkdir(home, 0700); e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { os.RemoveAll(home) })
+	}
 	t.Setenv("HOME", home)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
@@ -188,6 +201,17 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		t.Fatal(e)
 	}
 	ws := folderInventoryTemp(t)
+	if variant == "process-prep35" {
+		ws = "/private/tmp/ordinary-folder-census-longer-canonical-path-preparation-qualification-source-01234567890123456789"
+		if os.Getenv("PINNED_PREP_PATH") == "first-delivery" {
+			ws = "/private/tmp/ordinary-folder-census-longer-canonical-path-preparation-qualification-source-0123"
+		}
+		if e := os.Mkdir(ws, 0700); e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { os.RemoveAll(ws) })
+		t.Log("pinned paths", ws, home)
+	}
 	files := map[string]string{"checkout.go": "package checkout\nfunc Checkout() int { return price() }\n", "price.go": "package checkout\nfunc price() int { return 7 }\n", "go.mod": "module controlled.example/checkout\n\ngo 1.26\n"}
 	for i := 0; i < 14; i++ {
 		files[fmt.Sprintf("member%02d.go", i)] = "package checkout\n"
@@ -201,11 +225,19 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			if selectedNumberedSource(variant, i) {
 				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)
 			}
-			if variant == "process-aggregate" && i == 0 {
+			if (variant == "process-aggregate" || variant == "process-prep35") && i == 0 {
 				body = "package checkout\nfunc f0000() int { return f0001() }\n"
 			}
 			files[fmt.Sprintf("s%03d.go", i)] = body
 		}
+	}
+	if variant == "process-prep35" {
+		raw, _ := json.Marshal(files)
+		digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+		if digest != "d962a6bde28033615383f56d76827dab70aedd634c7e0d37be4c7be992e371e0" {
+			t.Fatal("pinned input changed", digest)
+		}
+		t.Log("frozen file map SHA256", digest)
 	}
 	for k, v := range files {
 		if e := os.WriteFile(filepath.Join(ws, k), []byte(v), 0600); e != nil {

@@ -53,6 +53,18 @@ func (h durableInventoryHead) startCapacityRefusal() error {
 	if h.incremental() && h.CompletionPacketLimit != 0 {
 		limit = min(limit, h.CompletionPacketLimit)
 	}
+	if h.incremental() && h.Packets != 0 {
+		if !h.packetAdmission(packets) {
+			if packets > completionPacketWindow {
+				return capacityRefusal(CapacityPackets, "packets", 0, packets, completionPacketWindow)
+			}
+			if h.CompletionPacketLimit != 0 && h.Packets <= h.CompletionPacketLimit {
+				return capacityRefusal(CapacityPackets, "packets", h.Packets, packets, h.CompletionPacketLimit)
+			}
+			return &CapacityRefusal{Reason: CapacityInvalidQuote}
+		}
+		return nil
+	}
 	if packets > limit {
 		return capacityRefusal(CapacityPackets, "packets", 0, packets, limit)
 	}

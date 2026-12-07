@@ -43,6 +43,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	FolderPrep                                           *folderPreparation             `json:",omitempty"`
 	CompletionPacketLimit                                uint64                         `json:",omitempty"`
 	StepByteLimit                                        uint64                         `json:",omitempty"`
 	FirstFolderLink                                      *FirstFolderLink               `json:",omitempty"`
@@ -164,6 +165,12 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 	if len(raw) > inventoryHeadLimit(h) || h.Phase != "Creating" && h.Creation != nil {
 		return h, nil, ErrDurableInventory
 	}
+	if h.FolderPrep != nil {
+		if h.RunID != run || !h.preparationValid() {
+			return h, nil, ErrDurableInventory
+		}
+		return h, raw, nil
+	}
 	if ownedPhase(h) {
 		if h.RunID != run || !ownedHeadValid(h) {
 			return h, nil, ErrDurableInventory
@@ -217,7 +224,7 @@ func (s DurableStore) change(ctx context.Context, old []byte, h durableInventory
 	if e != nil {
 		return nil, e
 	}
-	if (h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
+	if (h.FolderPrep != nil || h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
 		return nil, ErrDurableInventory
 	}
 	pred := publication.BoundFilePredecessor{Absent: old == nil, Selector: inventoryHeadName(h.RunID), Digest: cat.NativeDigestV3(old), ByteLength: uint64(len(old))}
@@ -448,7 +455,7 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 		return DurableTask{}, e
 	}
 	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed...)
-	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || task.Phase == "GroupDecision" && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && task.Role == "interpreter" {
+	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || (task.Phase == "GroupDecision" || task.Phase == "PrepareInputs") && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && (task.Role == "interpreter" || task.Role == "controller" && task.Phase == "PrepareInputs") {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err
@@ -508,15 +515,23 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		target string
 	}
 	selections := make(map[string]folderSelection)
+	var forecast uint64
+	var prep *folderPreparation
 	offset := 0
 	for ordinal, owner := range mixed {
 		if !owner.HasFolderMixed() {
 			continue
 		}
-		ids, _, ok := owner.FolderSelections()
+		ids, n, ok := owner.FolderSelections()
 		if !ok || len(ids) > len(out.Census)-offset {
 			return bad(ErrDurableInventory)
 		}
+		// A routing estimate using the same frozen selection quote as the live
+		// transfer. This is not funding; both paths must pay their own work.
+		if n > 8<<20 || len(ids) > 100 {
+			return bad(ErrDurableInventory)
+		}
+		forecast += n * (16 + 5*uint64(len(ids)))
 		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
 		if e != nil {
 			return bad(e)
@@ -533,6 +548,12 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			selections[lead] = folderSelection{batch, id}
 		}
 	}
+	if q.IncrementalFolder && out.PartitionAccounting != nil && forecast >= durableRunLimit {
+		if e = b.Reserve(ctx, uint64(len(v.Prepared))*128+4096); e != nil {
+			return bad(e)
+		}
+		prep = &folderPreparation{Pins: q.Pins, Limits: q.ResponseLimits, Slots: make([]preparationSlot, len(v.Prepared))}
+	}
 	if offset > 0 && offset != len(out.Census) {
 		return bad(ErrDurableInventory)
 	}
@@ -548,6 +569,15 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			if reason := sel.batch.Unavailable(sel.target); reason != "" {
 				v.Report.Dispositions[i] = Disposition{l.ID, "UNAVAILABLE", reason}
 				recordInventoryStage(&v.Report, "native_preparation", false)
+				continue
+			}
+			if prep != nil {
+				ref, err := sc.StageMixedFolderInput(ctx, s.Root, run, l.ID, sel.target, sel.batch, b)
+				if err != nil {
+					return bad(err)
+				}
+				prep.Slots[i] = preparationSlot{Lead: l.ID, Source: ref}
+				v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_PENDING", "FROZEN_SOURCE"}
 				continue
 			}
 			v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, sel.target, sel.batch, q.Interpreter, q.Pins, q.ResponseLimits, b)
@@ -601,6 +631,13 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if completion != "" {
 		h.Schema = discoveryInventoryHeadVersion
 		h.DiscoveryCompletion = completion
+	}
+	if prep != nil {
+		if offset != len(v.Prepared) || len(prep.Slots) == 0 {
+			return bad(ErrDurableInventory)
+		}
+		v.Cursor = 0
+		return s.startFolderPreparation(ctx, h, v, q, prep, b)
 	}
 	if v.Cursor == len(v.Prepared) {
 		if len(selections) > 0 {
@@ -662,6 +699,9 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 	h, _, e := s.head(run)
 	if e != nil {
 		return DurableTask{}, e
+	}
+	if h.FolderPrep != nil {
+		return s.preparationTask(ctx, h, task)
 	}
 	if h.MixedDescribe != nil {
 		return s.mixedTask(ctx, h, task)
@@ -751,7 +791,7 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 	if h.OrdinaryReader != nil {
 		return s.readOrdinaryPage(ctx, h, old, task, artifact, offset, limit)
 	}
-	if ownedPhase(h) || task != h.TaskID || artifact != "input" || offset < 0 || offset >= h.Input.Bytes || limit < 1 || limit > 32<<10 {
+	if h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || artifact != "input" || offset < 0 || offset >= h.Input.Bytes || limit < 1 || limit > 32<<10 {
 		return sc.DurableDescribePageV1{}, ErrDurableInventory
 	}
 	if h.Schema == is.InventorySemanticHeadVersionV1 {
@@ -792,7 +832,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if h.MixedDescribe != nil {
 		return s.submitMixed(ctx, h, old, task, role, answer)
 	}
-	if ctx == nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
+	if ctx == nil || h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
 		return bad(ErrDurableInventory)
 	}
 	activeDeadline := h.activeDeadline()

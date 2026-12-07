@@ -70,3 +70,20 @@ Older explicit acquisition/caller-HOST/one-item routes and stored task versions 
 For partitioned ordinary folders, the one-shot controller handoff reserves coordination only: no provider or semantic calls. The durable completion head authorizes one current task at a time; its future stage quotes are not permits. A future worst-case review larger than a step may shrink after actual Describe replies. If it still cannot fit when admission is due, no successor is issued. The fixed-plan V3 application grant still rejects more than 16 planned calls.
 
 Incremental completion pays to retain a compact view of the sealed proposal when GroupDecision succeeds. The view contains lineage, actor, reason and the complete admitted group memberships, not a second set of evidence rows. Reviewers still receive the full proposal through the advertised paginated read. Export verifies the stored view against the committed task/state and reviewed predecessor; it never reconstructs a missing or corrupt view from caller text. Only a successfully reviewed inventory is portable. Its `DecisionSteps` identify the two actual task IDs, sequence numbers and input-object digests. These are operation provenance, not acceptance or authority. Review, reconciliation and final publication remain bounded aggregate operations.
+
+### Partitioned folder input preparation
+
+For a sufficiently large frozen mixed selection the first advertised task is
+`PrepareInputs` (role `controller`), not a semantic Describe. Follow its
+`prepare` argv (`census durable prepare RUN_ID TASK_ID`); it takes no answer.
+Repeat with each returned task. A fresh process can observe `current_task`
+using the same store after a lost reply. A stale task cannot advance the run.
+A pre-claim byte or packet refusal leaves the head unchanged; a claim without
+its accepted successor stays spent and is not a retry grant.
+
+Start transfers live owner custody once. Preparation uses retained source and
+trace, not another workspace or server read. The first delivery and subsequent
+semantic tasks retain the run deadline and preparation spend. The 64 MiB step
+bound and optional cumulative byte and packet ceilings still apply. Initial
+capture of all frozen inputs, the final preparation handoff, global review and
+publication remain separately bounded; this is not unlimited folder support.
