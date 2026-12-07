@@ -137,7 +137,7 @@ func priceFolderRanges(plan censussourceplan.Plan, sizes map[string]uint32, elig
 }
 func (p FolderPartitionsV2) Count() int { return len(p.plan.Partitions) }
 
-// The live operation is retained only for the first controller kernel. Captured
+// Only the final range retains a live operation for controller handoff. Captured
 // partitions retain no method, document or source authorities.
 
 type RangeCaptureFunc func(context.Context, int, string, string, string, sessionruntime.PrivateDiscoveryOwnedMethods) (RangeCapture, error)
@@ -282,7 +282,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 			op.state.observation = sessionruntime.PrivateDiscoveryObservation{CleanupJoined: true}
 			op.state.construction = sessionruntime.PrivateDiscoveryConstruction{}
 			op.state.mu.Unlock()
-			if part.Ordinal != 0 {
+			if part.Ordinal != p.Count()-1 {
 				d.operation = PrivateDiscoveryOperationV2{}
 			}
 		}

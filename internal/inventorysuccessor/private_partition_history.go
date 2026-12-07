@@ -60,7 +60,13 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		ids = append(ids, sealedPartitionRange{observation, rec.Receipt, rec.Members})
 	}
 	b, _ := json.Marshal(ids)
-	if producer != hashLabelV2("complete-captured-folder-partitions.v1/"+string(b)) {
+	var controllerOrdinal uint64
+	switch producer {
+	case hashLabelV2("complete-captured-folder-partitions.v1/" + string(b)):
+		// Historical handoff retained the first operation.
+	case hashLabelV2("complete-captured-folder-partitions.final-owner.v2/" + string(b)):
+		controllerOrdinal = c.Next - 1
+	default:
 		return false
 	}
 	work, e := r.OpenPrivateChild("first-folder-"+run, false)
@@ -75,7 +81,7 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	defer ctrl.Close()
 	var h resourceHeadV2
 	e = (&kernelV2{root: ctrl}).read(ctx, recordSelectorV2(headsNamespaceV2, controller), &h, &verificationBudgetV2{1, headLimitV2, 1})
-	attempt := hashLabelV2(partitionHandoffDomain + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/0", run, c.Plan)))
+	attempt := hashLabelV2(partitionHandoffDomain + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", run, c.Plan, controllerOrdinal)))
 	return charge[9] == 0 && e == nil && validateResourceHeadV2(h) == nil && h.Identity == controller && h.Attempt == attempt && h.Job.SourceAuthorization == den && h.Event == "OBSERVE" && h.Disposition == "OBSERVED" && h.Charged.vector() == charge
 }
 

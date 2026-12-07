@@ -88,9 +88,10 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		return ErrDiscoveryProvenance
 	}
 	raw, _ := json.Marshal(digests)
-	record := &completionRecord{observationBytes: observationBytes, captured: captured, coverage: &account, identity: hashLabelV2("complete-captured-folder-partitions.v1/" + string(raw))}
-	err := withBoundFolderController(ctx, root, done[0].operation, bounds, true, func(_ [14]uint64, _ string, first DiscoveryProducer) error {
-		if _, e := first.TakeCompletion(done[0].operation.CompletionEvidence()); e != nil {
+	record := &completionRecord{observationBytes: observationBytes, captured: captured, coverage: &account, identity: hashLabelV2("complete-captured-folder-partitions.final-owner.v2/" + string(raw))}
+	final := done[len(done)-1].operation
+	err := withBoundFolderController(ctx, root, final, bounds, true, func(_ [14]uint64, _ string, producer DiscoveryProducer) error {
+		if _, e := producer.TakeCompletion(final.CompletionEvidence()); e != nil {
 			return e
 		}
 		slot := &producerSlot{expected: record}
@@ -98,7 +99,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		return fn(DiscoveryProducer{slot}, DiscoveryCompletion{record}, coverage)
 	})
 	if err == nil {
-		state := done[0].operation.state
+		state := final.state
 		state.mu.Lock()
 		record.controllerHead, record.charge = state.controllerCompletion, state.controllerCharge
 		state.mu.Unlock()
