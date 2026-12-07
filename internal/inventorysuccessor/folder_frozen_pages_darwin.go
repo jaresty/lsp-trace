@@ -23,7 +23,8 @@ const (
 )
 
 // Page references in the committed manifest freeze order and range boundaries.
-// The final consumer needs the whole denominator; intermediate consumers do not.
+// Historical paged snapshots reconstructed the denominator on the final claim.
+// Fresh snapshots verify prior pages in paid, independently claimed windows.
 type frozenRangeMember struct {
 	File     censusacquisition.SourceFile
 	Size     uint32
@@ -36,7 +37,7 @@ type frozenRangePage struct {
 }
 
 func (s FrozenRangeSnapshot) page(ctx context.Context, r *publication.Root) (FrozenRangeSnapshot, error) {
-	out := FrozenRangeSnapshot{Run: s.Run, Den: s.Den, Plan: censussourceplan.Plan{Identity: s.Plan.Identity, Authority: s.Plan.Authority}}
+	out := FrozenRangeSnapshot{AuditV1: true, Run: s.Run, Den: s.Den, Plan: censussourceplan.Plan{Identity: s.Plan.Identity, Authority: s.Plan.Authority}}
 	for _, part := range s.Plan.Partitions {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -58,7 +59,13 @@ func (s FrozenRangeSnapshot) page(ctx context.Context, r *publication.Root) (Fro
 	return out, nil
 }
 func (s FrozenRangeSnapshot) loadPages(ctx context.Context, r *publication.Root, next int, all bool) (FrozenRangeSnapshot, error) {
-	s.Plan.Partitions = make([]censussourceplan.Partition, len(s.Pages))
+	base := 0
+	slots := len(s.Pages)
+	if s.AuditV1 && !all {
+		slots = 1
+		base = next
+	}
+	s.Plan.Partitions = make([]censussourceplan.Partition, slots)
 	s.Sizes = map[string]uint32{}
 	s.Eligible = map[string]bool{}
 	s.Digests = map[string][32]byte{}
@@ -91,7 +98,7 @@ func (s FrozenRangeSnapshot) loadPages(ctx context.Context, r *publication.Root,
 			s.Plan.Files = append(s.Plan.Files, f)
 			part.Members = append(part.Members, f)
 		}
-		s.Plan.Partitions[i] = part
+		s.Plan.Partitions[i-base] = part
 	}
 	return s, nil
 }

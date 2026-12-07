@@ -2,6 +2,7 @@ package applicationinventory
 
 import (
 	"context"
+	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	"time"
@@ -13,7 +14,8 @@ import (
 // The on-disk field name TwoRange and NEXT_1/SPENT_1 are the legacy two-range
 // encoding. Paged chains require a positive Next and NEXT/SPENT instead.
 type twoRangeHead struct {
-	Next             int `json:",omitempty"`
+	Audit            *is.FinalRangeAudit `json:",omitempty"`
+	Next             int                 `json:",omitempty"`
 	Stage            string
 	Debit            uint64
 	Deadline         int64
@@ -27,10 +29,17 @@ func (x twoRangeHead) valid() bool {
 	if x.Next < 0 || x.Next >= 512 {
 		return false
 	}
+	if x.Audit != nil {
+		if x.Snapshot.Bytes > 16<<10 || x.Prefix.Bytes > 4<<10 || !x.Audit.Valid(x.Next, x.Stage) || !x.Snapshot.Valid() || !x.Prefix.Valid() {
+			return false
+		}
+	} else if x.Stage == "VERIFY_READY" || x.Stage == "VERIFY_SPENT" {
+		return false
+	}
 	switch x.Stage {
 	case "FREEZING":
 		return x.Next == 0 && x.Snapshot == (publication.StoredObject{}) && x.Prefix == (publication.StoredObject{})
-	case "NEXT_1", "SPENT_1", "NEXT", "SPENT":
+	case "NEXT_1", "SPENT_1", "NEXT", "SPENT", "VERIFY_READY", "VERIFY_SPENT":
 		if (x.Next == 0) != (x.Stage == "NEXT_1" || x.Stage == "SPENT_1") {
 			return false
 		}
@@ -41,4 +50,9 @@ func (x twoRangeHead) valid() bool {
 func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
 	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+}
+
+func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected string) bool {
+	h, b, e := s.headContext(ctx, run)
+	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && h.TwoRange.Stage == "VERIFY_READY" && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
 }

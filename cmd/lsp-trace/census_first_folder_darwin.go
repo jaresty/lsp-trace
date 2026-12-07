@@ -222,6 +222,9 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		if e != nil {
 			return fail(e)
 		}
+		if s.FolderVerifyReady(op, run, head) {
+			return writeVerifyContinuation(out, s.Directory, run, head)
+		}
 		return writeRangeContinuation(out, s.Directory, run, head)
 	}
 	if e = partitionController(op, o, s, run, p, done, out); e != nil {
@@ -289,4 +292,26 @@ func folderSealFailure(diag io.Writer, run string, p is.FolderPartitionsV2, e er
 		return 1
 	}
 	return writeClaimedFolderFailure(diag, run, "range_controller", p.ConfirmedProgress())
+}
+
+func writeVerifyContinuation(out io.Writer, dir, run, head string) int {
+	if json.NewEncoder(out).Encode(struct {
+		RunID, Head, Status string
+		Operations          map[string][]string
+	}{run, head, "VERIFY_FROZEN_PREFIX", map[string][]string{"verify-ranges": censusOwnerArgv(dir, "verify-ranges", run, head), "status": censusOwnerArgv(dir, "status", run)}}) != nil {
+		return 1
+	}
+	return 0
+}
+func verifyAdvertisedRanges(ctx context.Context, s ai.DurableStore, run, head string, out io.Writer, fail func(error) int) int {
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	head, more, e := s.VerifyFolderFinalWindow(ctx, run, head)
+	if e != nil {
+		return fail(e)
+	}
+	if more {
+		return writeVerifyContinuation(out, s.Directory, run, head)
+	}
+	return writeRangeContinuation(out, s.Directory, run, head)
 }

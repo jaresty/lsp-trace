@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/trace"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,11 +37,25 @@ func TestFirstDescribeProcess(t *testing.T) {
 	}
 	args := os.Args[split+1:]
 	if mode == "consumer" {
+		if os.Getenv("CENSUS_TEST_DROP_VERIFY_CLAIM") == "1" && len(args) == 7 && args[2] == "verify-ranges" {
+			root, dir, e := openSelectedCensusStore("", args[6])
+			if e != nil {
+				t.Fatal(e)
+			}
+			s := ai.DurableStore{Root: root, Directory: dir}
+			if _, e = s.ClaimFolderFinalWindow(context.Background(), args[3], args[4]); e != nil {
+				t.Fatal(e)
+			}
+			if e = syscall.Kill(os.Getpid(), syscall.SIGKILL); e != nil {
+				t.Fatal(e)
+			}
+			select {}
+		}
 		path := ""
 		if len(args) == 2 && args[0] == "census" {
 			path = os.Getenv("CENSUS_TEST_RANGE_TRACE")
 		}
-		if dir := os.Getenv("CENSUS_TEST_RESUME_TRACE_DIR"); dir != "" && len(args) == 7 && args[2] == "next-range" {
+		if dir := os.Getenv("CENSUS_TEST_RESUME_TRACE_DIR"); dir != "" && len(args) == 7 && (args[2] == "next-range" || args[2] == "verify-ranges") {
 			path = filepath.Join(dir, fmt.Sprintf("%d.trace", os.Getpid()))
 		}
 		if path != "" {

@@ -464,6 +464,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			t.Log(cut, "refused before second peer; restored input cannot retry")
 			return
 		}
+		verified := 0
 		claimed := map[string]bool{}
 		for serviced := 2; ; serviced++ {
 			if claimed[next[5]] {
@@ -478,8 +479,85 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				Status     string
 				Operations map[string][]string
 			}
+			for e == nil && json.Unmarshal(raw, &v) == nil && v.Status == "VERIFY_FROZEN_PREFIX" {
+				verify := v.Operations["verify-ranges"]
+				if len(verify) != 8 || verify[3] != "verify-ranges" || verify[4] != next[4] || verify[7] != next[7] {
+					t.Fatal("invalid verification operation", verify)
+				}
+				next = verify
+				if verified == 0 {
+					sc := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, status[1:]...)...)
+					sc.Env = cmd.Env
+					sb, err := sc.Output()
+					var visible struct {
+						Status, TaskID string
+						Operations     map[string][]string
+					}
+					if err != nil || json.Unmarshal(sb, &visible) != nil || visible.Status != "VERIFY_FROZEN_PREFIX" || visible.TaskID != "" || len(visible.Operations) != 2 || !slices.Equal(visible.Operations["verify-ranges"], verify) {
+						t.Fatal("status did not recover verification only", string(sb), err)
+					}
+				}
+				if cut := os.Getenv("CENSUS_TEST_FINAL_VERIFY_CUT"); cut == "kill" || cut == "before" {
+					if cut == "before" {
+						if err := os.Remove(filepath.Join(next[7], "durable", "folder-range-"+next[4]+"-000000")); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						cmd.Env = append(cmd.Env, "CENSUS_TEST_DROP_VERIFY_CLAIM=1")
+					}
+					rb, err := runNext()
+					if err == nil || len(rb) != 0 || count() != serviced {
+						t.Fatal("unverified work appeared", err, string(rb))
+					}
+					if cut == "kill" {
+						var ex *exec.ExitError
+						if !errors.As(err, &ex) || ex.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+							t.Fatal("expected killed claim", err)
+						}
+					}
+					if cut == "kill" {
+						cmd.Env = cmd.Env[:len(cmd.Env)-1]
+					}
+					if rb, err = runNext(); err == nil || len(rb) != 0 || count() != serviced {
+						t.Fatal("spent audit replay", err)
+					}
+					return
+				}
+				verified++
+				raw, e = runNext()
+				if e != nil || count() != serviced {
+					t.Fatal("verification failed or started peer", e, count(), diag.String())
+				}
+				if _, err := runNext(); err == nil || count() != serviced {
+					t.Fatal("verification claim replayed")
+				}
+				v.Operations = nil
+			}
 			if e != nil || json.Unmarshal(raw, &v) != nil || v.Status != "READY_NEXT_RANGE" {
 				break
+			}
+			if cut := os.Getenv("CENSUS_TEST_FINAL_VERIFY_CUT"); (cut == "after-page" || cut == "after-witness") && verified > 0 {
+				next = v.Operations["next-range"]
+				path := filepath.Join(next[7], "folder-verified-"+next[4]+"-000000")
+				if cut == "after-page" {
+					var w struct{ Page struct{ ID string } }
+					b, err := os.ReadFile(path)
+					if err != nil || json.Unmarshal(b, &w) != nil || w.Page.ID == "" {
+						t.Fatal(err)
+					}
+					path = filepath.Join(next[7], "folder-frozen-page-"+w.Page.ID+".json")
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				b, err := runNext()
+				if err == nil || len(b) != 0 || count() != serviced+1 {
+					t.Fatal("changed input crossed semantic boundary", cut, err, string(b), count())
+				}
+				if _, err = runNext(); err == nil || count() != serviced+1 {
+					t.Fatal("final range replay")
+				}
+				return
 			}
 			adv := v.Operations["next-range"]
 			if len(adv) != 8 || adv[4] != next[4] || adv[7] != next[7] || adv[3] != "next-range" {
@@ -537,6 +615,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if _, err := runNext(); err == nil || count() != n {
 			t.Fatal("stale command replayed")
 		}
+		if want := (expectedAuditWindows(mode)); want >= 0 && verified != want {
+			t.Fatalf("verification windows: got %d want %d", verified, want)
+		}
+		t.Logf("%d independent verification windows", verified)
 		t.Logf("Start one peer, %d fresh ordinal consumers, %d total peer starts", len(claimed), n)
 	} else if mode == "process-sparse600" && os.Getenv("CENSUS_REQUIRE_SPARSE600_RESUME") == "1" {
 		n, _ := os.ReadDir(starts)
@@ -860,7 +942,10 @@ func interruptPartialSubmit(t *testing.T, exe string, argv []string) {
 type lostPrepareReply struct{}
 
 func (lostPrepareReply) Write([]byte) (int, error) {
-	return 0, syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		return 0, err
+	}
+	select {}
 }
 func TestLostPreparationReplyProcess(t *testing.T) {
 	if os.Getenv("PREP_LOST_REPLY_CHILD") == "" {
@@ -884,4 +969,23 @@ func killPreparationBeforeReply(t *testing.T, exe string, argv []string) {
 	if !ok || ctx.Err() != nil || x.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(out) != 0 {
 		t.Fatal("not a killed reply", e, string(out))
 	}
+}
+
+func TestFinalVerificationCuts(t *testing.T) {
+	for _, cut := range []string{"before", "kill", "after-page", "after-witness"} {
+		t.Run(cut, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_FINAL_VERIFY_CUT", cut)
+			runMixedRelationshipFixture(t, "process-sparse48")
+		})
+	}
+}
+
+func expectedAuditWindows(mode string) int {
+	switch mode {
+	case "process-sparse48":
+		return 1
+	case "process-sparse600":
+		return 10
+	}
+	return -1
 }

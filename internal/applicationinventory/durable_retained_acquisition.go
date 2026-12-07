@@ -175,6 +175,12 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		if h.Phase != "FirstFolderPartitionsV2" || !x.valid() || h.Used < x.Debit {
 			return false
 		}
+		if x.Audit != nil {
+			if h.Used-x.Debit < x.Audit.Spend {
+				return false
+			}
+			h.Used -= x.Audit.Spend
+		}
 		h.Used -= x.Debit
 		h.Work = h.Used * 32
 		h.TwoRange = nil

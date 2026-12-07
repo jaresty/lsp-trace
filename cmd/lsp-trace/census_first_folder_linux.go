@@ -13,3 +13,7 @@ func firstFolderStart(context.Context, censusCLIOptions, ai.DurableStore, ai.Inv
 func consumeAdvertisedRange(_ context.Context, _ ai.DurableStore, _, _ string, _ censusInventoryConstruction, _, _ io.Writer, fail func(error) int) int {
 	return fail(ai.ErrDurableInventory)
 }
+
+func verifyAdvertisedRanges(_ context.Context, _ ai.DurableStore, _, _ string, _ io.Writer, fail func(error) int) int {
+	return fail(ai.ErrDurableInventory)
+}

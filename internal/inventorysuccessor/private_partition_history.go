@@ -4,8 +4,11 @@ package inventorysuccessor
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"hash"
+	"io"
 	"lsp-trace/internal/publication"
 )
 
@@ -36,7 +39,8 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		return false
 	}
 	defer durable.Close()
-	var ids []sealedPartitionRange
+	historical := newPartitionDigest("complete-captured-folder-partitions.v1/")
+	final := newPartitionDigest("complete-captured-folder-partitions.final-owner.v2/")
 	for i := uint64(0); i < c.Next; i++ {
 		child, e := r.OpenPrivateChild(fmt.Sprintf("partition-%s-%06d", run, i), false)
 		if e != nil {
@@ -57,14 +61,14 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		if e != nil || json.Unmarshal(record, &rec) != nil || rec.Status != "CAPTURED" || rec.Run != run || rec.Plan != c.Plan || rec.Ordinal != i || rec.Observation != observation || !rec.Receipt.Valid() || !hashV2(rec.Members) {
 			return false
 		}
-		ids = append(ids, sealedPartitionRange{observation, rec.Receipt, rec.Members})
+		appendPartitionDigest(io.MultiWriter(historical, final), int(i), sealedPartitionRange{observation, rec.Receipt, rec.Members})
 	}
-	b, _ := json.Marshal(ids)
+
 	var controllerOrdinal uint64
 	switch producer {
-	case hashLabelV2("complete-captured-folder-partitions.v1/" + string(b)):
+	case finishPartitionDigest(historical):
 		// Historical handoff retained the first operation.
-	case hashLabelV2("complete-captured-folder-partitions.final-owner.v2/" + string(b)):
+	case finishPartitionDigest(final):
 		controllerOrdinal = c.Next - 1
 	default:
 		return false
@@ -89,4 +93,23 @@ type sealedPartitionRange struct {
 	Observation string
 	Receipt     publication.StoredObject
 	Members     string
+}
+
+// The historical identity hashes the canonical JSON array. Write its commas
+// and brackets once rather than allocating a duplicate slice and entire array.
+func newPartitionDigest(domain string) hash.Hash {
+	h := sha256.New()
+	io.WriteString(h, domain+"[")
+	return h
+}
+func appendPartitionDigest(w io.Writer, i int, x sealedPartitionRange) {
+	if i > 0 {
+		io.WriteString(w, ",")
+	}
+	b, _ := json.Marshal(x)
+	w.Write(b)
+}
+func finishPartitionDigest(h hash.Hash) string {
+	io.WriteString(h, "]")
+	return fmt.Sprintf("sha256:%x", h.Sum(nil))
 }

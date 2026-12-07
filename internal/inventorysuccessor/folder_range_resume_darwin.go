@@ -10,10 +10,13 @@ import (
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
+	"reflect"
+	"runtime/trace"
 	"time"
 )
 
 type FrozenRangeSnapshot struct {
+	AuditV1  bool                       `json:",omitempty"`
 	Pages    []publication.StoredObject `json:",omitempty"`
 	Run, Den string
 	Plan     censussourceplan.Plan
@@ -87,7 +90,8 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 	h, fields, he := inventoryParentDecodeV1(after)
 	_, pf, oe := inventoryParentDecodeV1(old)
 	type record struct {
-		Next             int `json:",omitempty"`
+		Audit            *FinalRangeAudit `json:",omitempty"`
+		Next             int              `json:",omitempty"`
 		Stage            string
 		Debit            uint64
 		Deadline         int64
@@ -100,7 +104,7 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 	a.Stage = b.Stage
 	delete(fields, "TwoRange")
 	delete(pf, "TwoRange")
-	if a != b || !retainedFieldsEqualV1(fields, pf) || !a.Snapshot.Valid() || a.Snapshot.Bytes > 128<<10 || !a.Prefix.Valid() || a.Prefix.Bytes > 16384 {
+	if !reflect.DeepEqual(a, b) || !retainedFieldsEqualV1(fields, pf) || !a.Snapshot.Valid() || a.Snapshot.Bytes > 128<<10 || !a.Prefix.Valid() || a.Prefix.Bytes > 16384 {
 		return p, nil, bad
 	}
 	if len(rawManifest) != a.Snapshot.Bytes || digest(rawManifest) != "sha256:"+a.Snapshot.ID {
@@ -128,13 +132,16 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 		if a.Snapshot.Bytes > FolderRangeIndexMax || a.Prefix.Bytes > FolderRangePrefixMax || total < 3 || total > 512 || n <= 0 || n >= total || n != a.Next {
 			return p, nil, bad
 		}
+		if s.AuditV1 && n+1 == total && (a.Audit == nil || !a.Audit.Valid(n, "SPENT") || a.Audit.Remaining != 0) {
+			return p, nil, bad
+		}
 		var err error
-		s, err = s.loadPages(ctx, r, n, n+1 == total)
+		s, err = s.loadPages(ctx, r, n, n+1 == total && !s.AuditV1)
 		if err != nil {
 			return p, nil, err
 		}
 	}
-	if len(s.Plan.Partitions) != total || (n+1 == total && censussourceplan.Validate(s.Plan, 16) != nil) || len(s.Plan.Files) != len(s.Digests) {
+	if (!s.AuditV1 && len(s.Plan.Partitions) != total || s.AuditV1 && len(s.Plan.Partitions) != 1) || (n+1 == total && !s.AuditV1 && censussourceplan.Validate(s.Plan, 16) != nil) || len(s.Plan.Files) != len(s.Digests) {
 		return p, nil, bad
 	}
 	for _, f := range s.Plan.Files {
@@ -143,7 +150,21 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 		}
 	}
 	p = FolderPartitionsV2{progress: ConfirmedRangeProgress{Next: uint64(n), Spent: uint64(n), Captured: uint64(n)}, root: r, run: s.Run, den: s.Den, plan: s.Plan, sizes: s.Sizes, eligible: s.Eligible, digests: s.Digests}
-	if n+1 == total && p.FreezeDebit() != a.Debit {
+	if s.AuditV1 {
+		p.windowBase = n
+		p.windowTotal = total
+		if n+1 == total {
+			p.auditRoot = a.Audit.Root
+			var caps uint64
+			for _, v := range s.Sizes {
+				caps += 4 * (uint64(v) + 1)
+			}
+			if (4<<20)+uint64(total-2)*folderContinuationDebit+a.Audit.SourceDebit+caps != a.Debit {
+				return p, nil, bad
+			}
+		}
+	}
+	if !s.AuditV1 && n+1 == total && p.FreezeDebit() != a.Debit {
 		return p, nil, bad
 	}
 	key := "inventory-folder-cursor-v2-" + s.Run + ".json"
@@ -166,7 +187,7 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 		return p, nil, bad
 	}
 	prev := PartitionExecutionV2{Ordinal: n - 1, captured: prefix.Captured, observation: prefix.Observation, completion: prefix.Completion}
-	if n+1 == total {
+	if n+1 == total && !s.AuditV1 {
 		done = make([]PartitionExecutionV2, total)
 		done[n-1] = prev
 		for i := n - 2; i >= 0; i-- {
@@ -185,11 +206,14 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 			return p, nil, bad
 		}
 	}
-	rest, e := p.service(ctx, &folderCursorV2{root: r, key: key, plan: s.Plan}, state, n, n+1, construct, discover, transfer)
+	if s.AuditV1 && n+1 == total && trace.IsEnabled() {
+		trace.Logf(ctx, "folder.final.acquisition", "total=%d pageReads=1 pageBytes=%d manifestBytes=%d immediatePrefixBytes=%d ancestorPrefixReads=0 members=%d digests=%d planSlots=%d priorExecutionSlots=%d observationBytes=%d freezeDebit=%d auditDebit=%d", total, s.Pages[n].Bytes, len(rawManifest), len(px), len(s.Plan.Files), len(s.Digests), len(s.Plan.Partitions), len(done), len(raw), a.Debit, a.Audit.Spend)
+	}
+	rest, e := p.service(ctx, &folderCursorV2{root: r, key: key, plan: s.Plan, windowBase: p.windowBase, windowTotal: p.windowTotal}, state, n, n+1, construct, discover, transfer)
 	if e != nil {
 		return p, nil, e
 	}
-	if n+1 != total {
+	if n+1 != total || s.AuditV1 {
 		return p, rest, nil
 	}
 	done[n] = rest[0]

@@ -139,7 +139,11 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 	if st.Phase == "FirstFolderPartitionsV2" {
 		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
 		v.Qualification = "Partition reservation is not authority to replay or evidence of publication."
-		if s.FolderRangeReady(ctx, run, st.Head) {
+		if s.FolderVerifyReady(ctx, run, st.Head) {
+			v.Status = "VERIFY_FROZEN_PREFIX"
+			v.Capability = "VERIFY_ONLY"
+			v.Operations["verify-ranges"] = censusOwnerArgv(s.Directory, "verify-ranges", run, st.Head)
+		} else if s.FolderRangeReady(ctx, run, st.Head) {
 			v.Status = "READY_NEXT_RANGE"
 			v.Capability = "EXACT_NEXT_RANGE"
 			v.Operations["next-range"] = censusOwnerArgv(s.Directory, "next-range", run, st.Head)
@@ -489,7 +493,7 @@ func runCensusOwnerOperation(args []string, input io.Reader, out, diagnostic io.
 	return runCensusOwnerOperationWithFactory(args, input, out, diagnostic, censusProductionInventoryConstruction)
 }
 func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, diagnostic io.Writer, construct censusInventoryConstruction) int {
-	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range") {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range" && args[0] != "verify-ranges") {
 		return runCensusDurable(args, input, out, diagnostic)
 	}
 	fail := func(e error) int {
@@ -524,6 +528,8 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	defer cancel()
 	run := args[1]
 	switch args[0] {
+	case "verify-ranges":
+		return verifyAdvertisedRanges(ctx, s, run, args[2], out, fail)
 	case "next-range":
 		return consumeAdvertisedRange(ctx, s, run, args[2], construct, out, diagnostic, fail)
 	case "inspect-retained":

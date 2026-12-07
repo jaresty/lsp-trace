@@ -18,6 +18,8 @@ func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return 
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	windowBase, windowTotal  int
+	auditRoot                string
 	digests                  map[string][32]byte
 	progress                 ConfirmedRangeProgress
 	index                    *FolderMembershipIndex
@@ -136,7 +138,12 @@ func priceFolderRanges(plan censussourceplan.Plan, sizes map[string]uint32, elig
 	}
 	return plan, censussourceplan.Validate(plan, memberLimit)
 }
-func (p FolderPartitionsV2) Count() int { return len(p.plan.Partitions) }
+func (p FolderPartitionsV2) Count() int {
+	if p.windowTotal != 0 {
+		return p.windowTotal
+	}
+	return len(p.plan.Partitions)
+}
 
 // Only the final range retains a live operation for controller handoff. Captured
 // partitions retain no method, document or source authorities.
@@ -235,7 +242,7 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 }
 func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s folderCursorState, start, stop int, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc) ([]PartitionExecutionV2, error) {
 	var done []PartitionExecutionV2
-	for _, part := range p.plan.Partitions[start:stop] {
+	for _, part := range p.plan.Partitions[start-p.windowBase : stop-p.windowBase] {
 		var members []sessionruntime.PrivateDiscoveryMember
 		for _, f := range part.Members {
 			members = append(members, sessionruntime.PrivateDiscoveryMember{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID})

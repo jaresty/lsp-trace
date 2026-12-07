@@ -332,10 +332,10 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 		for _, body := range files {
 			freeze += 4 * uint64(len(body)+1)
 		}
-		if !ok || scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used) != debit+freeze {
+		if !ok || scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used) != debit+freeze+((37+3)/4)*(224<<10)+37*(352<<10) {
 			t.Fatal("uncharged pages")
 		}
-		t.Logf("freeze debit=%d, total acquisition debit=%d", freeze, debit+freeze)
+		t.Logf("freeze debit=%d, total acquisition debit=%d", freeze, debit+freeze+((37+3)/4)*(224<<10)+37*(352<<10))
 		t.Logf("complete plan: 600 files, four fixture symbols, %d ranges; page debit=%d cursor next=%d spent=%d", c.Limit, h.IndexWindows.PageControl, c.Next, c.Spent)
 		var captured uint64
 		var deadlines [38]int64

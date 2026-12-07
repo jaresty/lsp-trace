@@ -96,7 +96,7 @@ in a fresh process. Status can redisplay this operation while the selected
 head is current and unexpired. Start returns no semantic task or interim result.
 A lost reply after the next claim is not permission to try again. Once the
 next range finishes, follow its returned operation: another exact `next-range`
-after a nonfinal capture, or the first global task after final handoff.
+after a nonfinal capture, a `verify-ranges` operation, or the first global task after final handoff.
 
 For N ≥ 2, freeze reserves `4 MiB + (N−2) × 1 MiB + 4 × sum(member read cap + 1)` logical bytes
 from the remaining acquisition balance before opening named sources. It checks
@@ -109,8 +109,9 @@ own request window (at most 15 seconds) and that original job deadline.
 The 180-second default has not been extended for human-paced continuation.
 Singletons keep their existing acquisition route. Two ranges keep the original
 manifest format. For three or more, the manifest commits an ordered index of
-per-range pages. Each intermediate consumer loads its own source page; only
-the final consumer opens all pages and joins the receipt chain for handoff.
+per-range pages. Each fresh native consumer, including the last, loads only its own source page. Before the last range the owner advertises `VERIFY_FROZEN_PREFIX` and `census durable verify-ranges RUN HEAD --store STORE`. Follow the exact returned argv. Each verification claims up to four prior ranges in reverse predecessor order, precharging 224 KiB per operation plus 352 KiB per checked range from existing acquisition funds. A spent verification is not reopenable. No verification starts a peer or issues a task. Only a complete chain returns the last `next-range`. Older paged runs retain their original verifier.
+
+The final acquisition still reads the bounded ordered reference index (16 KiB maximum), immediate predecessor, receipt and observation. It holds one range plan, not the entire membership or execution history. This is **not** constant work for the whole invocation: the subsequent global coverage pass reads observations and ordered witness records, checks page/prefix revisions and retains portable members and captured descriptors. The membership seal independently rechecks receipts, and linking/status can traverse partition review history. Those reads guard against changed or missing evidence after a window; an earlier successful window alone cannot publish. Revision checks are change detectors, not filesystem locks. Neither capture nor verification returns a partial inventory.
 An over-budget or unrepresentable plan refuses; there is no automatic serial fallback.
 
 After all ranges finish, the controller verifies their order, observation,

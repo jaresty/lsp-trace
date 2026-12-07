@@ -92,6 +92,10 @@ func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d 
 	if len(f.manifest.Snapshot.Pages) > 0 {
 		h.TwoRange.Next = d.Ordinal + 1
 		h.TwoRange.Stage = "NEXT"
+		if f.manifest.Snapshot.AuditV1 && d.Ordinal+2 == len(f.manifest.Snapshot.Pages) {
+			h.TwoRange.Stage = "VERIFY_READY"
+			h.TwoRange.Audit = &is.FinalRangeAudit{Remaining: d.Ordinal + 1, Link: ref, Expected: x.Captured}
+		}
 	}
 	if time.Now().UnixNano() >= h.TwoRange.Deadline {
 		return "", ErrDurableInventory

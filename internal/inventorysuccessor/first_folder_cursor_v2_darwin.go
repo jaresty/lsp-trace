@@ -26,9 +26,10 @@ type folderCursorState struct {
 	Charged, Ceiling                                                           [14]uint64
 }
 type folderCursorV2 struct {
-	root *publication.Root
-	key  string
-	plan censussourceplan.Plan
+	windowBase, windowTotal int
+	root                    *publication.Root
+	key                     string
+	plan                    censussourceplan.Plan
 }
 type folderRangeClaim struct {
 	owner *folderCursorV2
@@ -80,7 +81,7 @@ func newFolderCursorV2(root *publication.Root, run, denominator string, plan cen
 // The complete maximum allocation of one bounded operation is debited; no path
 // reverses the debit. Only the successful CAS owner can enter consume.
 func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (folderRangeClaim, error) {
-	if c == nil || s.Schema != folderCursorSchema || s.Plan != c.plan.Identity || s.Phase != "READY" || s.Next >= uint64(len(c.plan.Partitions)) || s.Next != s.Spent {
+	if c == nil || s.Schema != folderCursorSchema || s.Plan != c.plan.Identity || s.Phase != "READY" || s.Next < uint64(c.windowBase) || s.Next-uint64(c.windowBase) >= uint64(len(c.plan.Partitions)) || s.Next != s.Spent {
 		return folderRangeClaim{}, ErrPrivateDiscoveryOperationV2
 	}
 	old, _ := json.Marshal(s)
@@ -118,13 +119,17 @@ func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Conte
 	if r != q.owner.root || k != q.owner.key || !bytes.Equal(expected, old) {
 		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
 	}
-	p := q.owner.plan.Partitions[s.Next]
+	p := q.owner.plan.Partitions[s.Next-uint64(q.owner.windowBase)]
 	if e := effect(ctx, slices.Clone(p.Members)); e != nil {
 		return folderCursorState{}, e
 	}
 	s.Next++
 	s.Phase = "READY"
-	if s.Next == uint64(len(q.owner.plan.Partitions)) {
+	total := q.owner.windowTotal
+	if total == 0 {
+		total = len(q.owner.plan.Partitions)
+	}
+	if s.Next == uint64(total) {
 		s.Phase = "DONE"
 	}
 	raw, _ := json.Marshal(s)

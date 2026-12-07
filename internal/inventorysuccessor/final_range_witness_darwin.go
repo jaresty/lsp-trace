@@ -1,0 +1,96 @@
+package inventorysuccessor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/publication"
+	"slices"
+)
+
+// Only metadata needed by the EXISTING observation-to-coverage projection.
+// No source list, source digests, observation payload or receipt chain is
+// duplicated. The ordered window proof authenticates these transient inputs.
+type FinalRangeWitness struct {
+	Run                          string
+	Ordinal                      int
+	Eligible                     uint16
+	Prefix, Page                 publication.StoredObject
+	PrefixRevision, PageRevision [32]byte
+	Observation, Completion      string
+	Captured                     RangeCapture
+}
+
+func FinalRangeWitnessName(run string, i int) string {
+	return fmt.Sprintf("folder-verified-%s-%06d", run, i)
+}
+func FinalRangeFold(prior string, raw []byte) string {
+	return digest([]byte("verified-folder-order.v1/" + prior + "/" + digest(raw)))
+}
+func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte) (w FinalRangeWitness, caps uint64, err error) {
+	bad := ErrDiscoveryProvenance
+	i := x.Ordinal
+	if !hashV2(x.Completion) || !hashV2(x.Observation) || !s.AuditV1 || i < 0 || i >= len(s.Pages)-1 || x.Observation != x.Captured.Observation {
+		return w, 0, bad
+	}
+	ref := s.Pages[i]
+	if !ref.Valid() || ref.Bytes > folderRangePageMax {
+		return w, 0, bad
+	}
+	var page frozenRangePage
+	pr, e := publication.VisitVerifiedPage(ctx, r, "folder-frozen-page-"+ref.ID+".json", int64(ref.Bytes), "sha256:"+ref.ID, func(b []byte) error { return json.Unmarshal(b, &page) })
+	if e != nil || page.Ordinal != i || len(page.Members) == 0 || len(page.Members) > 16 {
+		return w, 0, bad
+	}
+	child, e := r.OpenPrivateChild(fmt.Sprintf("partition-%s-%06d", s.Run, i), false)
+	if e != nil {
+		return w, 0, e
+	}
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, child, "observation.json", folderPriorObservationMax)
+	if e = errors.Join(e, child.Close()); e != nil {
+		return w, 0, e
+	}
+	var o struct {
+		Schema, Run, Plan, Denominator, Completion string
+		Ordinal                                    int
+		Members                                    []censusacquisition.SourceFile
+		DocumentSymbols                            []string
+	}
+	if digest(raw) != x.Observation || json.Unmarshal(raw, &o) != nil || o.Schema != "lsp-trace.partition-observation.v2" || o.Run != s.Run || o.Plan != s.Plan.Identity || o.Denominator != s.Den || o.Completion != x.Completion || o.Ordinal != i || len(o.Members) != len(page.Members) || len(o.DocumentSymbols) != len(o.Members) {
+		return w, 0, bad
+	}
+	w = FinalRangeWitness{Run: s.Run, Ordinal: i, Prefix: prefix, Page: ref, PrefixRevision: rev, PageRevision: pr, Observation: x.Observation, Completion: x.Completion, Captured: x.Captured}
+	for j, m := range page.Members {
+		if m.File != o.Members[j] || m.Digest == ([32]byte{}) || m.Size == 0 {
+			return w, 0, bad
+		}
+		caps += 4 * (1 + uint64(m.Size))
+		if m.Eligible {
+			w.Eligible |= 1 << j
+		}
+	}
+	return w, caps, nil
+}
+func (p FolderPartitionsV2) readAuditWitness(ctx context.Context, i int) (w FinalRangeWitness, b []byte, e error) {
+	bad := ErrDiscoveryProvenance
+	b, e = publication.ReadVerifiedBoundFileCheckedContext(ctx, p.root, FinalRangeWitnessName(p.run, i), 2048)
+	if e != nil || json.Unmarshal(b, &w) != nil || w.Ordinal != i || w.Run != p.run || !w.Prefix.Valid() || !w.Page.Valid() || !w.Captured.Ref.Valid() || w.Captured.Observation != w.Observation {
+		return w, nil, bad
+	}
+	enc, _ := json.Marshal(w)
+	if !slices.Equal(enc, b) {
+		return w, nil, bad
+	}
+	for _, v := range []struct {
+		name string
+		rev  [32]byte
+	}{{"folder-prefix-" + w.Prefix.ID + ".json", w.PrefixRevision}, {"folder-frozen-page-" + w.Page.ID + ".json", w.PageRevision}} {
+		got, e := publication.PrivateFileRevision(ctx, p.root, v.name)
+		if e != nil || got != v.rev {
+			return w, nil, bad
+		}
+	}
+	return w, b, nil
+}
