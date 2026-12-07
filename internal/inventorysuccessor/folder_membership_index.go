@@ -123,7 +123,7 @@ func IndexedPartitionDebit(n uint64) (uint64, bool) {
 }
 
 // IndexedOwnerDebit authenticates the source of funding instead of discounting
-// an over-limit quote. Only v7 committed claims contain readback escrow.
+// an over-limit quote. Only v8 committed claims contain readback escrow.
 func IndexedOwnerDebit(policy string, claims int, reserved, n uint64) (uint64, bool) {
 	if !scopejob.ExtensionTraversal(policy) || !scopejob.ReadbackReserveValid(policy, claims, reserved) {
 		return 0, false

@@ -11,8 +11,7 @@ import (
 	"testing"
 )
 
-// The source files already exist in the first claimed window; only closing
-// the second window authorizes the index. The explicit cap differs by one byte.
+// One full v8 claim fits this explicit ceiling; one byte short must not create the job.
 func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 	ctx := context.Background()
 	ec := *enumerationTestConfig(t, 9).Enumeration
@@ -24,14 +23,17 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(ec.Workspace, "go.mod"), []byte("module bounded\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	for i := 0; i < 70; i++ {
-		if e = os.Mkdir(filepath.Join(ec.Workspace, fmt.Sprintf("d%04d", i)), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
 	_, v, _ := is.InventoryRetainedBatchQuoteV1(1)
-	for _, short := range []uint64{0, 1} {
+	for _, short := range []uint64{0, 1, 2} {
 		t.Run(fmt.Sprint(short), func(t *testing.T) {
+			twoBatch := short == 2
+			if twoBatch {
+				for i := 0; i < 70; i++ {
+					if e := os.Mkdir(filepath.Join(ec.Workspace, fmt.Sprintf("d%04d", i)), 0700); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
 			cfg := ec
 			limit := uint64(62 << 20)
 			var c OwnedInventoryConfig
@@ -58,7 +60,10 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				want := base + enumerationFixed + 2*scopejob.BatchBytes - short
+				want := base + enumerationFixed + (scopejob.BatchBytes + scopejob.SegmentBytes) - short
+				if twoBatch {
+					want = 64 << 20
+				}
 				if want == limit {
 					break
 				}
@@ -66,10 +71,16 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 			}
 			s := ownedTestStore(t)
 			created, e := s.Create(ctx, c)
+			if short == 1 {
+				if e == nil || created.RunID != "" {
+					t.Fatal("created without fifth lane", created, e)
+				}
+				return
+			}
 			if e != nil {
 				t.Fatal(e)
 			}
-			if limit+short != created.Used+enumerationFixed+2*scopejob.BatchBytes {
+			if !twoBatch && limit+short != created.Used+enumerationFixed+(scopejob.BatchBytes+scopejob.SegmentBytes) {
 				t.Fatal("incorrect cap")
 			}
 			claims := 0
@@ -77,8 +88,8 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 				if event == "after-claim" {
 					claims++
 					h, _, e := s.head(created.RunID)
-					if e != nil || h.Status != "CLAIMED" || h.Enumeration.Claims != claims || h.Enumeration.Batches != claims-1 || h.Enumeration.ReadbackReserved != uint64(claims)*scopejob.SegmentBytes || h.Used != created.Used+enumerationFixed+uint64(claims)*scopejob.BatchBytes {
-						t.Fatalf("readback was not prepaid in original batch %d: %v", claims, e)
+					if e != nil || h.Status != "CLAIMED" || h.Enumeration.Claims != claims || h.Enumeration.Batches != claims-1 || h.Enumeration.ReadbackReserved != uint64(claims)*scopejob.SegmentBytes || h.Used != created.Used+enumerationFixed+uint64(claims)*(scopejob.BatchBytes+scopejob.SegmentBytes) {
+						t.Fatalf("readback was not prepaid in separate debit for batch %d: %v", claims, e)
 					}
 				}
 				return nil
@@ -86,18 +97,21 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			want := 2 - int(short)
-			if claims != want || st.Used != created.Used+enumerationFixed+uint64(want)*scopejob.BatchBytes || st.Packets != 2+2*uint64(want) {
+			want := 1
+			if claims != want || st.Used != created.Used+enumerationFixed+uint64(want)*(scopejob.BatchBytes+scopejob.SegmentBytes) || st.Packets != 2+2*uint64(want) {
 				t.Fatal("wrong cumulative charge", claims, st.Used, st.Packets)
 			}
-			if short != 0 {
-				if st.folderIndex != nil || st.Enumeration.Closed || st.Enumeration.Reason != "BUDGET_EXHAUSTED" {
-					t.Fatal("published unpaid prefix")
+			{
+				if twoBatch {
+					if st.Enumeration.Closed || st.folderIndex != nil || st.Enumeration.Reason != "BUDGET_EXHAUSTED" {
+						t.Fatal("published unpaid prefix")
+					}
+					if _, _, e := s.IndexedFolderOwner(ctx, st); e == nil {
+						t.Fatal("prefix owner")
+					}
+					t.Logf("explicit cap=%d used=%d claims=%d no second claim", limit, st.Used, claims)
+					return
 				}
-				if _, _, e = s.IndexedFolderOwner(ctx, st); e == nil {
-					t.Fatal("prefix owner")
-				}
-			} else {
 				if !st.Enumeration.Closed || st.folderIndex == nil || st.Used != limit {
 					t.Fatal("no exact fit")
 				}

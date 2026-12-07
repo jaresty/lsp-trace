@@ -313,7 +313,7 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryReadbackFunding || !ok || spent != want || h.Work != 32*h.Used {
 			t.Fatal("wrong charged replay", metadata, spent, h.Work)
 		}
-		t.Logf("acquisition debit=%d verified segment bytes read=%d windows=%d peak=%d readback reserved within enumeration=%d owner used=%d", spent, cursor.VerifiedIndexReadBytes, cursor.IntegrityWindows, cursor.PeakIntegrityWindow, en.ReadbackReserved, h.Used)
+		t.Logf("acquisition debit=%d verified segment bytes read=%d windows=%d peak=%d additional enumeration readback reserve=%d owner used=%d", spent, cursor.VerifiedIndexReadBytes, cursor.IntegrityWindows, cursor.PeakIntegrityWindow, en.ReadbackReserved, h.Used)
 	}
 	return arm != "history-index" && arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }

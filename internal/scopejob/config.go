@@ -31,12 +31,9 @@ const (
 	ClaimBytes   = uint64(2 << 20)
 	SegmentBytes = uint64(4 << 20)
 	StopBytes    = uint64(2 << 20)
-	// Publication writes and verifies exact bytes; four encoded-buffer passes
-	// conservatively charge encoding, write, verification and later readback.
-	// v7 names the fourth segment pass explicitly; the historical numeric
-	// batch quote remains unchanged for every policy.
+	// Four original segment obligations: encode, stage write, stage read, installed read.
+	BatchBytes            = 4*ClaimBytes + 4*SegmentBytes
 	ReadbackBytesPerClaim = SegmentBytes
-	BatchBytes            = 4*ClaimBytes + 3*SegmentBytes + ReadbackBytesPerClaim
 )
 
 var ErrInvalid = errors.New("invalid scope job contract or artifact")

@@ -35,7 +35,7 @@ const ownedCreateMinimum uint64 = 32*(ownedBootstrapMaxBytes+16384) + 32768
 func ownedCreationReserve(c OwnedInventoryConfig) uint64 {
 	if c.Schema == retainedAcquisitionConfigVersion || c.Schema == is.InventoryLinuxConfigVersionV1 {
 		// Acquisition is separately charged per operation, not prepaid semantic work.
-		return enumerationFixed + scopejob.BatchBytes
+		return enumerationFixed + scopejob.InventoryBatchBytes(c.ResourcePolicy)
 	}
 	if c.Schema == is.InventorySemanticConfigVersionV1 {
 		c.Schema = is.InventoryReferenceConfigVersionV1
@@ -50,11 +50,11 @@ func ownedCreationReserve(c OwnedInventoryConfig) uint64 {
 		return ownedCreationReserve(c) + cat.InventoryConnectedSealBytesV1 + cat.InventoryConnectedDeliveryBytesV1
 	}
 	if c.Schema == is.InventoryResumeConfigVersionV1 {
-		return enumerationFixed + scopejob.BatchBytes + 2*(cat.InventoryNativeControlBytesV2+is.InventorySelectedControlForHeadV1(is.InventoryResumeHeadVersionV1))
+		return enumerationFixed + scopejob.InventoryBatchBytes(c.ResourcePolicy) + 2*(cat.InventoryNativeControlBytesV2+is.InventorySelectedControlForHeadV1(is.InventoryResumeHeadVersionV1))
 	}
 	reserve := c.AdmissionBytes + ownedSealCost
 	if c.Enumeration != nil {
-		reserve = max(reserve, enumerationFixed+scopejob.BatchBytes)
+		reserve = max(reserve, enumerationFixed+scopejob.InventoryBatchBytes(c.ResourcePolicy))
 	}
 	if c.NativeProfile != nil {
 		reserve += is.InventoryNativeControlBytesV1

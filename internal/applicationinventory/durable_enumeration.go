@@ -126,7 +126,7 @@ func enumerationHeadValid(h durableInventoryHead) bool {
 	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy && !scopejob.InventorySplitLedger(e.Policy)) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
 		return false
 	}
-	if e.Claims > 0 && h.Used < ownedCreateMinimum+enumerationFixed+uint64(e.Claims)*scopejob.BatchBytes {
+	if e.Claims > 0 && h.Used < ownedCreateMinimum+enumerationFixed+uint64(e.Claims)*scopejob.InventoryBatchBytes(e.Policy) {
 		return false
 	}
 	if e.Closed && (e.Batches == 0 || e.Claims != e.Batches || e.Reason != "") {
@@ -505,7 +505,7 @@ func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durable
 	minimum := quote
 	minimumPackets := uint64(1) + uint64(e.Claims)*2
 	if e.Claims > 0 {
-		minimum += enumerationFixed + uint64(e.Claims)*scopejob.BatchBytes
+		minimum += enumerationFixed + uint64(e.Claims)*scopejob.InventoryBatchBytes(e.Policy)
 		minimumPackets++
 	}
 	if c.EnumerationLifetime != nil && minimum > *c.EnumerationLifetime || qerr != nil || h.Used < minimum || h.Packets < minimumPackets || minimumPackets > ec.Budget.Packets {

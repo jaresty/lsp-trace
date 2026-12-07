@@ -102,7 +102,7 @@ func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV
 	if configBytes < 1 || configBytes > 65536 || c.Enumeration == nil || en.Policy != c.ResourcePolicy || en.Claims < 1 || en.Claims > scopejob.InventoryClaimBound(c.ResourcePolicy) {
 		return false
 	}
-	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
+	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.InventoryBatchBytes(en.Policy)
 	if !scopejob.InventorySplitLedger(c.ResourcePolicy) && base > c.BudgetBytes || !scopejob.InventoryClaimsFit(c.ResourcePolicy, c.Enumeration.Budget, en.Claims) {
 		return false
 	}
@@ -479,7 +479,7 @@ func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1
 	if !ok {
 		return false
 	}
-	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
+	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.InventoryBatchBytes(en.Policy)
 	chargeBase := base
 	if scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		if p.scopePolicy != en.Policy || p.scopeClaims != en.Claims {

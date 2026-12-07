@@ -291,7 +291,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	}
 	basePackets := uint64(1) + uint64(h.Enumeration.Claims)*2
 	if h.Enumeration.Claims != 0 {
-		baseUsed += enumerationFixed + uint64(h.Enumeration.Claims)*scopejob.BatchBytes
+		baseUsed += enumerationFixed + uint64(h.Enumeration.Claims)*scopejob.InventoryBatchBytes(h.Enumeration.Policy)
 		basePackets++
 	}
 	if h.Acquisition != nil {

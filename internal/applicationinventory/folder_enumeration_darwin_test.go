@@ -82,7 +82,7 @@ func TestFolderEnumerationWindowCustody(t *testing.T) {
 			if arm == "spent-claim" {
 				wantBatches = 31
 			}
-			if issued != wantClaims || en.Claims != wantClaims || en.Batches != wantBatches || h.Packets != uint64(2+2*wantClaims) || h.Used != created.Used+enumerationFixed+uint64(wantClaims)*scopejob.BatchBytes || h.Work != 32*h.Used {
+			if issued != wantClaims || en.Claims != wantClaims || en.Batches != wantBatches || h.Packets != uint64(2+2*wantClaims) || h.Used != created.Used+enumerationFixed+uint64(wantClaims)*(scopejob.BatchBytes+scopejob.SegmentBytes) || h.Work != 32*h.Used {
 				t.Fatal("claim/segment ledger mismatch", en, h.Packets, h.Used)
 			}
 			if _, again := s.Enumerate(ctx, created.RunID, created.Head); again == nil {

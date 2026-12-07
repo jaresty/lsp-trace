@@ -160,13 +160,13 @@ all its own references; consumers may choose to load it entirely.
 
 ### Enumeration claims are not files or acquisition ranges
 
-Fresh ordinary first-folder owners use enumeration resource policy v7. A frozen
+Fresh ordinary first-folder owners use enumeration resource policy v8. A frozen
 set of literal extension rules prices one suffix scan and bounded rule comparisons;
 policies containing general globs retain the earlier selection-work quote. One
 claim pays for at most 128 traversal steps (root, directory entry, or
 end-of-directory), not 128 selected files. Acquisition ranges are selected
 only after the observed denominator closes. Creation uses one packet, closure
-is reserved once, and every claim costs two more packets and the same 24 MiB
+is reserved once, and every claim costs two more packets and a 28 MiB
 logical batch quote. The pristine owner keeps the canonical traversal's
 cumulative packet budget rather than conflating it with the 64-packet
 forward window. Work, retained metadata, explicit enumeration funding,
@@ -201,12 +201,19 @@ index the owner must commit exact closure and match the config, final digest,
 claims, batches, steps, work, counts and aggregate bytes. The acquisition CAS
 precedes checking the private namespace and streaming each expected segment
 once against its own length and digest. Verification failures consume the claim;
-no checked prefix supplies a range. Under v7 each successful enumeration claim
-CAS explicitly reserves
-its one later segment-read pass (4 MiB within the original 24 MiB batch
-charge). The reservation is cumulative, including a claim interrupted before
+no checked prefix supplies a range. Under v8 the owner claim CAS must buy a separate 4 MiB
+readback allowance **in addition to** the original 24 MiB. The resulting
+28 MiB debit comes from the same owner before DFS or publication; no limit
+is increased. The original 8 MiB control allowance remains for the claim and
+progress head replacements (encoding, predecessor checks, staging and final
+verification). The original four 4 MiB segment lanes cover JSON encoding,
+staging write, staging reread and installed reread. The two publication rereads may each probe one extra byte on a malformed file;
+two bytes are carved out of the 8 MiB head-control envelope for these probes.
+Only the fifth segment
+lane transfers. Hashing and comparison are CPU work on these bytes; this is
+logical payload accounting, not RSS, filesystem block traffic or fsync cost. The reservation is cumulative, including a claim interrupted before
 segment commit. Creation + all batches must still fit explicit lifetime, step,
-work, storage, packet and deadline limits. No v6 claim can transfer a v7
+work, storage, packet and deadline limits. No older claim can transfer a v8
 reservation. An independently reopened status may inspect the committed
 records, but cannot spend the live invocation's escrow or instantiate its index.
 
@@ -243,3 +250,5 @@ persisted segments; it cannot reconstruct the live index. A source edit need
 not change previously observed metadata: actual source selection, supply and
 source digest remain acquisition responsibilities. Retained older routes,
 index capacity, acquisition and semantic limits, and deadlines remain distinct.
+
+Next descriptor discriminator: send 600 short regular-file names through real DFS and measure the first refused descriptor and remaining allowance. This is a planned probe, not an established public 333-file threshold.

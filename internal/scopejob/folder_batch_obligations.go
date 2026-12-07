@@ -1,0 +1,43 @@
+package scopejob
+
+// FolderBatchAllocation divides a single committed owner charge. Logical bytes,
+// not physical disk blocks or a CPU counter. Fields may not lend to each other.
+type FolderBatchAllocation struct {
+	ClaimHead, ProgressHead                                     uint64
+	Encode, StageWrite, StageRead, InstalledRead, IntegrityRead uint64
+}
+
+func FolderBatchObligations() FolderBatchAllocation {
+	// Each durable head is <=16 KiB here; even 32 passes per replacement
+	// (the bootstrap head model) is <=512 KiB. Preserve the balance for
+	// bounded claim/progress control. Two bytes pay for the publisher's
+	// length+1 probes on malformed or concurrently changed files.
+	return FolderBatchAllocation{2*ClaimBytes - 1, 2*ClaimBytes - 1, SegmentBytes, SegmentBytes, SegmentBytes + 1, SegmentBytes + 1, ReadbackBytesPerClaim}
+}
+
+// Total is used only on the fixed canonical quote, not caller input.
+func (q FolderBatchAllocation) Total() uint64 {
+	return q.ClaimHead + q.ProgressHead + q.Encode + q.StageWrite + q.StageRead + q.InstalledRead + q.IntegrityRead
+}
+
+// Split the owner's remaining balance before any CAS. Cuts are local until
+// every obligation fits: no partially reserved schedule may be used.
+func ReserveFolderBatch(available uint64) (FolderBatchAllocation, bool) {
+	return reserveFolderBatch(available, nil)
+}
+func reserveFolderBatch(available uint64, charged func(string, uint64)) (FolderBatchAllocation, bool) {
+	q := FolderBatchObligations()
+	for _, lane := range [...]struct {
+		name string
+		size uint64
+	}{{"claim-head", q.ClaimHead}, {"progress-head", q.ProgressHead}, {"encode", q.Encode}, {"stage-write", q.StageWrite}, {"stage-read", q.StageRead}, {"installed-read", q.InstalledRead}, {"integrity-read", q.IntegrityRead}} {
+		if available < lane.size {
+			return FolderBatchAllocation{}, false
+		}
+		available -= lane.size
+		if charged != nil {
+			charged(lane.name, lane.size)
+		}
+	}
+	return q, true
+}

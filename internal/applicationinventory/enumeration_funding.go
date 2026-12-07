@@ -69,14 +69,25 @@ func enumerationCharge(policy string, claims int, used uint64, lifetime *uint64)
 	if lifetime != nil {
 		limit = min(limit, *lifetime)
 	}
-	cost := scopejob.BatchBytes
+	fixed := uint64(0)
 	if claims == 0 {
-		cost += enumerationFixed
+		fixed = enumerationFixed
 	}
-	if used > limit || cost > limit-used {
+	if used > limit || fixed > limit-used {
 		return 0, false
 	}
-	return used + cost, true
+	available := limit - used - fixed
+	cost := scopejob.BatchBytes
+	if policy == scopejob.InventoryReadbackFunding {
+		lanes, ok := scopejob.ReserveFolderBatch(available)
+		if !ok {
+			return 0, false
+		}
+		cost = lanes.Total()
+	} else if cost > available {
+		return 0, false
+	}
+	return used + fixed + cost, true
 }
 
 func (h durableInventoryHead) folderPacketAvailable(link bool) bool {

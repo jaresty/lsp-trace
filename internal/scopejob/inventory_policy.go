@@ -12,10 +12,18 @@ const InventoryFolderFunding = "lsp-trace.inventory-enumeration-resource.v5"
 
 const InventoryExtensionFunding = "lsp-trace.inventory-enumeration-resource.v6"
 
-// Each paid batch earmarks its fourth SegmentBytes pass for one later integrity
-// read. This is a subdivision of BatchBytes, not an additional credit.
-const InventoryReadbackFunding = "lsp-trace.inventory-enumeration-resource.v7"
+// v8 buys the later integrity read separately. v7 heads cannot mint this reservation.
+const InventoryReadbackFunding = "lsp-trace.inventory-enumeration-resource.v8"
 
+// InventoryBatchBytes is a debit, never a limit. The control allowance covers
+// the claim and progress head CAS operations. No unused control or segment
+// allowance is available to fund the fifth pass.
+func InventoryBatchBytes(policy string) uint64 {
+	if policy == InventoryReadbackFunding {
+		return FolderBatchObligations().Total()
+	}
+	return BatchBytes
+}
 func ExtensionTraversal(p string) bool {
 	return p == InventoryExtensionFunding || p == InventoryReadbackFunding
 }
@@ -83,7 +91,7 @@ func InventoryAcquisitionUsed(policy string, configBytes, claims int, used uint6
 	}
 	e := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes)
 	if claims != 0 {
-		e += 4*(HeadBytes+StopBytes) + uint64(claims)*BatchBytes
+		e += 4*(HeadBytes+StopBytes) + uint64(claims)*InventoryBatchBytes(policy)
 	}
 	if used < e {
 		return ^uint64(0)
@@ -105,7 +113,7 @@ func InventoryClaimBound(policy string) int {
 func InventorySegmentSchema(policy string, selected bool) string {
 	switch {
 	case selected && policy == InventoryReadbackFunding:
-		return "lsp-trace.inventory-scope-segment.v7"
+		return "lsp-trace.inventory-scope-segment.v8"
 	case selected && policy == InventoryExtensionFunding:
 		return "lsp-trace.inventory-scope-segment.v6"
 	case selected && policy == InventoryFolderFunding:
