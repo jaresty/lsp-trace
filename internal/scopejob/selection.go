@@ -114,7 +114,7 @@ func (p *SelectionPolicy) Resolve(file string) (string, error) {
 	// A *.literal rule with no other dot or metacharacter matches exactly
 	// the final extension of the basename, including dotfiles. Other patterns
 	// still participate (and can conflict) under ordinary path.Match rules.
-	ext := path.Ext(file)
+	ext := path.Ext(strings.TrimRight(file, "/")) // path.Base ignores trailing separators
 	for _, a := range p.Associations {
 		match := false
 		if literalExtension(a.Pattern) {

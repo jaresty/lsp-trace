@@ -12,7 +12,7 @@ func TestExtensionSelectionParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, f := range []string{"x.go", "x.Go", "x.GO", "api/a.gen.go", "d/.go", "d/a.b.gen.go", "api/file3.ts", "dir.go/file", "无.go", "d/x.tsx", "file1.ts", "d/noext"} {
+		for _, f := range []string{"x.go", "x.Go", "x.GO", "api/a.gen.go", "d/.go", "d/a.b.gen.go", "api/file3.ts", "dir.go/file", "无.go", "d/x.tsx", "a.go///", "file1.ts", "d/noext"} {
 			var want string
 			var conflict bool
 			for _, a := range p.Associations {
