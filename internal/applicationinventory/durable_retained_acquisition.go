@@ -170,6 +170,15 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
+	if q := h.PreparedPeer; q != nil {
+		x := h.NativePrep
+		if x == nil || x.Stage != "PREPARED" || len(x.Options) == 0 || !q.Valid(x.Plan.Ranges, x.Plan.SourceDebit) || q.Debit > h.Used {
+			return false
+		}
+		h.Used -= q.Debit
+		h.Work = h.Used * 32
+		h.PreparedPeer = nil
+	}
 	if x := h.NativePrep; x != nil {
 		if h.Enumeration == nil || !x.accounting(h.Enumeration.Config.Bytes) || h.TwoRange != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.IndexWindows == nil || x.Plan.Ranges <= 512 || x.Deadline <= 0 || x.Plan.SourceDebit > x.Debit || x.Debit > h.Used || x.Cursor.Rows > x.Plan.Regular || x.Cursor.SourceSpend > x.Plan.SourceDebit || (x.Stage != "READY" && x.Stage != "SPENT" && x.Stage != "PREPARED") || ((x.Stage == "PREPARED") != (x.Cursor.Rows == x.Plan.Regular)) {
 			return false

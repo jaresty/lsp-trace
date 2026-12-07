@@ -509,21 +509,23 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if json.Unmarshal(b, &v) != nil {
 					t.Fatal(string(b))
 				}
-				if v.Status == "SOURCE_PAGES_PREPARED_NO_RANGE_AUTHORITY" {
+				if v.Status == "READY_PREPARED_RANGE" {
 					break
 				}
 			}
 			spent, deadline, rows, tail, _ := read()
-			if rows != len(names) || deadline != d || v.Status != "SOURCE_PAGES_PREPARED_NO_RANGE_AUTHORITY" {
+			if rows != len(names) || deadline != d || v.Status != "READY_PREPARED_RANGE" {
 				t.Fatal("incomplete", rows, v)
 			}
 			pos := rows
+			var secondPage ref
 			for i := (rows+127)/128 - 1; i >= 0; i-- {
 				raw, err := os.ReadFile(filepath.Join(adv[7], "folder-prepared-page-"+tail.ID+".json"))
 				var p struct {
 					Page     int
 					Previous ref
 					Members  []struct {
+						Ordinal  uint64
 						File     struct{ Path, URI, LanguageID string }
 						Digest   [32]byte
 						Eligible bool
@@ -536,8 +538,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				for j := len(p.Members) - 1; j >= 0; j-- {
 					pos--
 					m := p.Members[j]
+					if pos == 16 {
+						secondPage = tail
+					}
 					n := names[pos]
-					if m.File.Path != n || m.File.URI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() || m.Size != uint32(len(files[n])) || m.Digest != sha256.Sum256([]byte(files[n])) || m.Eligible != strings.HasSuffix(n, ".go") {
+					if m.Ordinal != uint64(pos/16) || m.File.Path != n || m.File.URI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() || m.Size != uint32(len(files[n])) || m.Digest != sha256.Sum256([]byte(files[n])) || m.Eligible != strings.HasSuffix(n, ".go") {
 						t.Fatal("oracle mismatch", pos, n)
 					}
 
@@ -552,6 +557,87 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				t.Fatal("premature peer")
 			}
 			t.Logf("complete %d identities, cumulative %d delta %d deadline remaining %v", rows, spent, spent-u, time.Until(time.Unix(0, d)))
+			if err := os.WriteFile(filepath.Join(ws, "000-late.go"), []byte("package late"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for ord := 0; ord < 2; ord++ {
+				argv := v.Operations["prepared-range"]
+				if len(argv) != 8 || argv[4] != adv[4] || argv[7] != adv[7] {
+					t.Fatal("no exact peer operation", v)
+				}
+				fault := os.Getenv("LSP_TRACE_513_DRIFT")
+				if ord == 1 && (fault == "1" || fault == "page") {
+					f := filepath.Join(ws, names[16])
+					if fault == "page" {
+						f = filepath.Join(argv[7], "folder-prepared-page-"+secondPage.ID+".json")
+					}
+					old, e := os.ReadFile(f)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e = os.WriteFile(f, []byte("changed"), 0600); e != nil {
+						t.Fatal(e)
+					}
+					if _, e = run(argv); e == nil {
+						t.Fatal("fault accepted")
+					}
+					raw, e := os.ReadFile(filepath.Join(argv[7], "inventory-run-"+argv[4]+".json"))
+					var h struct {
+						Content struct {
+							PreparedPeer struct {
+								Spent bool
+								Next  uint64
+							}
+						}
+					}
+					if e != nil || json.Unmarshal(raw, &h) != nil || !h.Content.PreparedPeer.Spent || h.Content.PreparedPeer.Next != 1 || time.Now().UnixNano() >= d {
+						t.Fatal("not an in-lifetime spent fault", h, e)
+					}
+					if e = os.WriteFile(f, old, 0600); e != nil {
+						t.Fatal(e)
+					}
+					if _, e = run(argv); e == nil {
+						t.Fatal("spent replay")
+					}
+					peers, e := os.ReadDir(starts)
+					if e != nil || len(peers) != 1 {
+						t.Fatal("second peer after fault")
+					}
+					t.Logf("fault %s spent ordinal 1 before second peer; restore/replay refused", fault)
+					return
+				}
+				raw, e := run(argv)
+				peers, pe := os.ReadDir(starts)
+				if e != nil || pe != nil || len(peers) != ord+1 || json.Unmarshal(raw, &v) != nil {
+					t.Fatalf("peer %d failed starts=%d remaining=%v %v %s", ord, len(peers), time.Until(time.Unix(0, d)), e, raw)
+				}
+				checkSupply(ord)
+				used, dl, _, _, _ := read()
+				var sourceQuote uint64
+				for _, body := range files {
+					sourceQuote += 4 * (uint64(len(body)) + 1)
+				}
+				grant := sourceQuote + 1<<20
+				if ord == 0 {
+					grant += 4 << 20
+				} else {
+					grant += 1 << 20
+				}
+				if dl != d || used-spent != grant {
+					t.Fatal("peer grant or deadline mismatch", ord, used, spent, d, dl)
+				}
+				spent = used
+				for _, pattern := range []string{"inventory-run-*", "inventory-output-*", "folder-range-seal-*"} {
+					if paths, err := filepath.Glob(filepath.Join(argv[7], "durable", pattern)); err != nil || len(paths) != 0 {
+						t.Fatal("prefix exposed review or publication", pattern, paths, err)
+					}
+				}
+				t.Logf("serviced ordinal=%d grant=%d Used=%d status=%s remaining=%v", ord, grant, used, v.Status, time.Until(time.Unix(0, d)))
+				if _, e = run(argv); e == nil {
+					t.Fatal("peer replay")
+				}
+			}
+
 			return
 		}
 		b, err := run(adv)

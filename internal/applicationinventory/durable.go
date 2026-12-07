@@ -44,6 +44,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type nativePrepHead struct {
+	Options  json.RawMessage `json:",omitempty"`
 	Plan     is.StagedNativePlan
 	Cursor   is.NativePrepCursor
 	Deadline int64
@@ -51,6 +52,7 @@ type nativePrepHead struct {
 	Stage    string
 }
 type durableInventoryHead struct {
+	PreparedPeer                                         *is.PreparedPeerHead           `json:",omitempty"`
 	NativePrep                                           *nativePrepHead                `json:",omitempty"`
 	TwoRange                                             *twoRangeHead                  `json:",omitempty"`
 	IndexWindows                                         *is.IntegrityWindowPlan        `json:",omitempty"`

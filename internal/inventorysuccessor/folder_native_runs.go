@@ -42,6 +42,7 @@ type nativeSorter struct {
 	r                            *publication.Root
 	run                          string
 	funded, spent, written, read uint64
+	leaf                         rowWindow
 	levels                       [16][]nativeRun
 }
 
@@ -139,7 +140,13 @@ func (s *nativeSorter) merge(runs []nativeRun, asc bool) (nativeRun, error) {
 			return out, err
 		}
 	}
-	rows := make([]nativeRow, 0, nativeRows)
+	var window rowWindow
+	flush := func() error {
+		var e error
+		out.root, e = s.write(out.root, window.rows)
+		window.reset()
+		return e
+	}
 	last := ""
 	for {
 		best := -1
@@ -156,22 +163,22 @@ func (s *nativeSorter) merge(runs []nativeRun, asc bool) (nativeRun, error) {
 			return nativeRun{}, censussourceplan.ErrDuplicateIdentity
 		}
 		last = v.Path
-		rows = append(rows, v)
+		if e := window.admit(s, &out.root, v, flush); e != nil {
+			return nativeRun{}, e
+		}
 		out.count++
-		if len(rows) == nativeRows {
-			out.root, err = s.write(out.root, rows)
-			if err != nil {
-				return nativeRun{}, err
+		if len(window.rows) == nativeRows {
+			if e := flush(); e != nil {
+				return nativeRun{}, e
 			}
-			rows = rows[:0]
 		}
 		heads[best], live[best], err = rd[best].next()
 		if err != nil {
 			return nativeRun{}, err
 		}
 	}
-	if len(rows) > 0 {
-		out.root, err = s.write(out.root, rows)
+	if len(window.rows) > 0 {
+		err = flush()
 	}
 	return out, err
 }
@@ -190,11 +197,86 @@ func (s *nativeSorter) push(level int, r nativeRun) error {
 	s.levels[level] = nil
 	return s.push(level+1, v)
 }
+
+// Fast bound: each input byte expands to at most six JSON bytes. Only a
+// window which approaches the byte ceiling needs an extra paid exact sizing
+// pass. Switch to exact mode once per page, not once over the prefix per row.
+type rowWindow struct {
+	rows          []nativeRow
+	bytes, header int
+	exact         bool
+}
+
+func (w *rowWindow) admit(s *nativeSorter, prev *publication.StoredObject, v nativeRow, flush func() error) error {
+	bound := 64 + 6*(len(v.Path)+len(v.Language))
+	n := bound
+	var measured bool
+	for {
+		if w.header == 0 {
+			var ref publication.StoredObject
+			if prev != nil {
+				ref = *prev
+			}
+			b, e := json.Marshal(nativePage{s.run, ref, []nativeRow{}})
+			if e != nil {
+				return e
+			}
+			w.header = len(b)
+		}
+		comma := 0
+		if len(w.rows) > 0 {
+			comma = 1
+		}
+		if !w.exact && w.header+w.bytes+comma+n <= 256<<10 {
+			w.bytes += comma + n
+			break
+		}
+		if !w.exact {
+			w.exact = true
+			if len(w.rows) > 0 {
+				if e := s.pay(2 * uint64(w.bytes+2)); e != nil {
+					return e
+				}
+				b, e := json.Marshal(w.rows)
+				if e != nil {
+					return e
+				}
+				w.bytes = len(b) - 2
+			}
+		}
+		if !measured {
+			if e := s.pay(2 * uint64(bound)); e != nil {
+				return e
+			}
+			raw, e := json.Marshal(v)
+			if e != nil {
+				return e
+			}
+			n = len(raw)
+			measured = true
+		}
+		if w.header+w.bytes+comma+n <= 256<<10 {
+			w.bytes += comma + n
+			break
+		}
+		if len(w.rows) == 0 {
+			return ErrDiscoveryProvenance
+		}
+		if e := flush(); e != nil {
+			return e
+		}
+	}
+	if w.rows == nil {
+		w.rows = make([]nativeRow, 0, nativeRows)
+	}
+	w.rows = append(w.rows, v)
+	return nil
+}
+func (w *rowWindow) reset() { clear(w.rows); *w = rowWindow{rows: w.rows[:0]} }
 func (s *nativeSorter) add(records []scopejob.Record) error {
 	if len(records) > nativeRows {
 		return ErrDiscoveryProvenance
 	}
-	rows := make([]nativeRow, 0, len(records))
 	for _, r := range records {
 		if r.Kind == "DIRECTORY" {
 			continue
@@ -205,8 +287,20 @@ func (s *nativeSorter) add(records []scopejob.Record) error {
 		if e := s.pay(16 * uint64(64+len(r.Path)+len(r.LanguageID))); e != nil {
 			return e
 		}
-		rows = append(rows, nativeRow{r.Path, r.LanguageID, r.Role == "SUPPORTED_UNACQUIRED", r.Size})
+		v := nativeRow{r.Path, r.LanguageID, r.Role == "SUPPORTED_UNACQUIRED", r.Size}
+		if e := s.leaf.admit(s, nil, v, s.flushLeaf); e != nil {
+			return e
+		}
+		if len(s.leaf.rows) == nativeRows {
+			if e := s.flushLeaf(); e != nil {
+				return e
+			}
+		}
 	}
+	return nil
+}
+func (s *nativeSorter) flushLeaf() error {
+	rows := s.leaf.rows
 	if len(rows) == 0 {
 		return nil
 	}
@@ -220,9 +314,14 @@ func (s *nativeSorter) add(records []scopejob.Record) error {
 	if e != nil {
 		return e
 	}
-	return s.push(0, nativeRun{ref, uint64(len(rows))})
+	count := uint64(len(rows))
+	s.leaf.reset()
+	return s.push(0, nativeRun{ref, count})
 }
 func (s *nativeSorter) seal() (nativeRun, error) {
+	if e := s.flushLeaf(); e != nil {
+		return nativeRun{}, e
+	}
 	var carry nativeRun
 	for i := range s.levels {
 		group := s.levels[i]

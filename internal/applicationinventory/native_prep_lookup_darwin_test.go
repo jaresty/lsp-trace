@@ -111,3 +111,12 @@ func TestFrozenOrdinalLookup(t *testing.T) {
 	}
 	t.Logf("8193 frozen identities, 513 priced ordinals, 65 pages, %d peaks, max lookup debit %d, first lookup %d", len(x.Cursor.Peaks), maxCost, spent)
 }
+
+func lookupPreparedOrdinal(ctx context.Context, r *publication.Root, run string, x *nativePrepHead, ordinal, allow uint64) ([]preparedMember, uint64, error) {
+	if x == nil {
+		return nil, 0, ErrDurableInventory
+	}
+	return is.LookupPreparedOrdinal(ctx, func(ref publication.StoredObject) ([]byte, error) {
+		return publication.ReadObject(r, "folder-prepared-page-", ref)
+	}, run, &is.PreparedIndex{Plan: x.Plan, Cursor: x.Cursor, Stage: x.Stage}, ordinal, allow)
+}

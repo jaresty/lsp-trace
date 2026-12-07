@@ -139,7 +139,11 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 	if st.Phase == "FirstFolderPartitionsV2" {
 		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
 		v.Qualification = "Partition reservation is not authority to replay or evidence of publication."
-		if s.NativePrepReady(ctx, run, st.Head) {
+		if s.PreparedOrdinalReady(ctx, run, st.Head) {
+			v.Status = "READY_PREPARED_RANGE"
+			v.Capability = "EXACT_PREPARED_RANGE"
+			v.Operations["prepared-range"] = censusOwnerArgv(s.Directory, "prepared-range", run, st.Head)
+		} else if s.NativePrepReady(ctx, run, st.Head) {
 			v.Status = "READY_PREPARE_SOURCE_PAGE"
 			v.Capability = "SOURCE_PREPARATION_ONLY"
 			v.Operations["prepare-source-page"] = censusOwnerArgv(s.Directory, "prepare-source-page", run, st.Head)
@@ -497,7 +501,7 @@ func runCensusOwnerOperation(args []string, input io.Reader, out, diagnostic io.
 	return runCensusOwnerOperationWithFactory(args, input, out, diagnostic, censusProductionInventoryConstruction)
 }
 func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, diagnostic io.Writer, construct censusInventoryConstruction) int {
-	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range" && args[0] != "prepare-source-page" && args[0] != "verify-ranges") {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range" && args[0] != "prepared-range" && args[0] != "prepare-source-page" && args[0] != "verify-ranges") {
 		return runCensusDurable(args, input, out, diagnostic)
 	}
 	fail := func(e error) int {
@@ -532,6 +536,8 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	defer cancel()
 	run := args[1]
 	switch args[0] {
+	case "prepared-range":
+		return consumePreparedOrdinal(ctx, s, run, args[2], construct, out, fail)
 	case "prepare-source-page":
 		return prepareAdvertisedPage(ctx, s, run, args[2], out, fail)
 	case "verify-ranges":

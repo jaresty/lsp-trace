@@ -16,19 +16,19 @@ func (s DurableStore) commitPrep(ctx context.Context, h durableInventoryHead, b 
 	_, e = publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(h.RunID), b, a)
 	return a, e
 }
-func (s DurableStore) BeginNativePrep(ctx context.Context, run string, d *is.VerifiedFolderDenominator) (string, error) {
+func (s DurableStore) BeginNativePrep(ctx context.Context, run string, d *is.VerifiedFolderDenominator, options []byte) (string, error) {
 	h, b, e := s.headContext(ctx, run)
 	if e != nil || h.NativePrep != nil || h.TwoRange != nil {
 		return "", ErrDurableInventory
 	}
 	p, dl, ok := d.PreparationAnchor(cat.NativeDigestV3(b))
-	if !ok || p.SourceDebit > h.acquisitionRemaining() || prepHeadCharge > h.acquisitionRemaining()-p.SourceDebit {
+	if len(options) == 0 || len(options) > 8192 || !ok || p.SourceDebit > h.acquisitionRemaining() || prepHeadCharge > h.acquisitionRemaining()-p.SourceDebit {
 		return "", ErrDurableInventory
 	}
 	ctx, stop := context.WithDeadline(ctx, time.Unix(0, dl))
 	defer stop()
 	q := prepHeadCharge + p.SourceDebit
-	h.NativePrep = &nativePrepHead{Plan: p, Cursor: is.NativePrepCursor{Next: p.Root}, Deadline: dl, Debit: q, Stage: "READY"}
+	h.NativePrep = &nativePrepHead{Options: options, Plan: p, Cursor: is.NativePrepCursor{Next: p.Root}, Deadline: dl, Debit: q, Stage: "READY"}
 	h.Used += q
 	h.Work = h.Used * 32
 	a, e := s.commitPrep(ctx, h, b)

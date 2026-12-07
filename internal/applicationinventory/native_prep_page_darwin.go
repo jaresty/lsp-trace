@@ -12,13 +12,7 @@ import (
 	"path/filepath"
 )
 
-type preparedMember struct {
-	Ordinal  uint64 `json:",omitempty"`
-	File     censusacquisition.SourceFile
-	Size     uint32
-	Eligible bool
-	Digest   [32]byte
-}
+type preparedMember = is.PreparedMember
 
 type preparedPage struct {
 	Run, Plan       string

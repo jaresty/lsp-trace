@@ -61,7 +61,11 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
 			}
 			if d, ok := e.(*is.VerifiedFolderDenominator); ok && d.NativePlan != nil && d.NativePlan.Ranges > 512 {
-				head, err := s.BeginNativePrep(ctx, st.RunID, d)
+				opts, err := json.Marshal(o)
+				if err != nil {
+					return true, 1
+				}
+				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts)
 				if err != nil {
 					return true, writeClaimedFolderFailure(diag, st.RunID, "begin_source_preparation")
 				}
@@ -205,6 +209,9 @@ func prepareAdvertisedPage(ctx context.Context, s ai.DurableStore, run, head str
 	h, done, e := s.PrepareNativePage(ctx, run, head)
 	if e != nil {
 		return fail(e)
+	}
+	if done && s.PreparedOrdinalReady(ctx, run, h) {
+		return writePreparedOrdinal(out, s.Directory, run, h)
 	}
 	return writePrep(out, s.Directory, run, h, done)
 }
@@ -356,4 +363,41 @@ func verifyAdvertisedRanges(ctx context.Context, s ai.DurableStore, run, head st
 		return writeVerifyContinuation(out, s.Directory, run, head)
 	}
 	return writeRangeContinuation(out, s.Directory, run, head)
+}
+
+func writePreparedOrdinal(out io.Writer, dir, run, head string) int {
+	if e := json.NewEncoder(out).Encode(struct {
+		RunID, Head, Status string
+		Operations          map[string][]string
+	}{run, head, "READY_PREPARED_RANGE", map[string][]string{"prepared-range": censusOwnerArgv(dir, "prepared-range", run, head), "status": censusOwnerArgv(dir, "status", run)}}); e != nil {
+		return 1
+	}
+	return 0
+}
+func consumePreparedOrdinal(ctx context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out io.Writer, fail func(error) int) int {
+	owner, e := s.ClaimPreparedOrdinal(ctx, run, head)
+	if e != nil {
+		return fail(e)
+	}
+	raw, end := owner.Options()
+	var o censusCLIOptions
+	if json.Unmarshal(raw, &o) != nil {
+		return fail(ai.ErrDurableInventory)
+	}
+	o.durableDeadline = end
+	mk, svc := folderRangeCallbacks(o, run, construct, end)
+	h, ready, e := owner.Execute(ctx, mk, svc)
+	if e != nil {
+		return fail(e)
+	}
+	if ready {
+		return writePreparedOrdinal(out, s.Directory, run, h)
+	}
+	if json.NewEncoder(out).Encode(struct {
+		RunID, Head, Status string
+		Operations          map[string][]string
+	}{run, h, "CAPTURED_PREFIX_NO_NEXT_AUTHORITY", map[string][]string{"status": censusOwnerArgv(s.Directory, "status", run)}}) != nil {
+		return 1
+	}
+	return 0
 }
