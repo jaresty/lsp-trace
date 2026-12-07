@@ -76,7 +76,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 	coverage = append(coverage, "Semantic input unavailable where CALLS endpoints were not supplied together; no feature absence is inferred.")
 	raw, _ := json.Marshal(digests)
 	record := &completionRecord{coverage: &account, identity: hashLabelV2("complete-folder-partitions.v2/" + string(raw))}
-	err := WithBoundFolderControllerV1(ctx, root, done[0].Operation, bounds, func(_ [14]uint64, _ string, first DiscoveryProducer) error {
+	err := withBoundFolderController(ctx, root, done[0].Operation, bounds, true, func(_ [14]uint64, _ string, first DiscoveryProducer) error {
 		if _, e := first.TakeCompletion(done[0].Operation.CompletionEvidence()); e != nil {
 			return e
 		}

@@ -13,11 +13,17 @@ import (
 	"lsp-trace/internal/publication"
 )
 
+const partitionHandoffDomain = "partition-durable-handoff.v1/"
+
 // WithLocalFolderControllerV1 lends a one-shot, freshly prepaid controller
 // envelope while the original acquisition is present. Its callback is NOT a
 // semantic engine: the existing application controller owns all role ordering.
 // No persisted diagnostic can reconstruct this acquisition or callback permit.
 func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, child [14]uint64, consume func([14]uint64, string) error) (err error) {
+	return withLocalFolderController(ctx, root, acquisition, child, false, consume)
+}
+
+func withLocalFolderController(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, child [14]uint64, handoff bool, consume func([14]uint64, string) error) (err error) {
 	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || consume == nil {
 		return ErrPrivateDiscoveryOperationV2
 	}
@@ -28,12 +34,15 @@ func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, ac
 		return ErrPrivateDiscoveryOperationV2
 	}
 	s.controllerClaimed = true // uncertain/failed admission is never replayable
-	binding, originalAttempt := s.binding, s.attempt
+	binding, originalAttempt, partitionReceipt := s.binding, s.attempt, s.partitionReceipt
 	s.mu.Unlock()
 	grant := countersFromV2(child)
 	// Existing normal application upper bounds, not a new larger ceiling.
 	cap := countersV2{LogicalBytes: 1 << 32, ReadHashBytes: 1 << 36, WriteBytes: 1 << 36, Records: 1 << 24, ParserBytes: 1 << 36, Work: 1 << 26, ActiveNS: uint64(180 * time.Second), Calls: 16, RequestBytes: 1 << 20, ResponseBytes: 64 << 10, WireBytes: 8 << 20, OutputBytes: 4 << 20}
-	if !grant.within(cap) || grant.Calls < 2 || grant.ActiveNS == 0 {
+	if handoff && (grant.Calls != 0 || grant.RequestBytes != 0 || grant.ResponseBytes != 0 || grant.WireBytes != 0 || grant.OutputBytes != 0 || partitionReceipt == "") {
+		return ErrPrivateDiscoveryOperationV2
+	}
+	if !grant.within(cap) || !handoff && grant.Calls < 2 || grant.ActiveNS == 0 {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	now := time.Now()
@@ -49,12 +58,17 @@ func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, ac
 		return errors.Join(ErrPrivateDiscoveryOperationV2, e)
 	}
 	domain := "local-folder-controller.v1/"
+	semanticPolicy := "existing-V3-controller"
+	if handoff {
+		domain = partitionHandoffDomain
+		semanticPolicy = "durable-task-claim/no-semantic-credit"
+	}
 	encoded, e := json.Marshal(child)
 	if e != nil {
 		return e
 	}
 	attempt := hashLabelV2(domain + originalAttempt)
-	j := jobV2{Schema: jobSchemaV2, StableID: attempt, Application: hashLabelV2(domain + "census"), Scope: hashLabelV2(domain + "one-existing-controller"), SourceAuthorization: binding.DenominatorDigest, RevisionPolicy: hashLabelV2(domain + binding.Revision), EvidencePolicies: []string{hashLabelV2(domain + "retained-originals")}, ProviderPolicies: []string{hashLabelV2(domain + "no-provider-credit")}, SemanticPolicies: []string{hashLabelV2(domain + "existing-V3-controller")}, Privacy: hashLabelV2(domain + "private"), Retention: hashLabelV2(domain + "one-shot"), ResourceRules: hashLabelV2(domain + string(encoded)), Origin: "NEW_EMPTY"}
+	j := jobV2{Schema: jobSchemaV2, StableID: attempt, Application: hashLabelV2(domain + "census"), Scope: hashLabelV2(domain + "one-existing-controller"), SourceAuthorization: binding.DenominatorDigest, RevisionPolicy: hashLabelV2(domain + binding.Revision), EvidencePolicies: []string{hashLabelV2(domain + "retained-originals")}, ProviderPolicies: []string{hashLabelV2(domain + "no-provider-credit")}, SemanticPolicies: []string{hashLabelV2(domain + semanticPolicy)}, Privacy: hashLabelV2(domain + "private"), Retention: hashLabelV2(domain + "one-shot"), ResourceRules: hashLabelV2(domain + string(encoded)), Origin: "NEW_EMPTY"}
 	job, e := sealV2(&j)
 	if e != nil {
 		return e

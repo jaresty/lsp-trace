@@ -32,20 +32,28 @@ type durableCompletionPlan struct {
 	BaseUpper, ProposedUpper int
 }
 
-// Add only to a freshly constructed quote. submitPlan preserves already-spent
-// stages after bounding the remaining tail with the accepted adapter lengths.
-func (p *durableCompletionPlan) fundDiscoveryFile() error {
+// An unpayable forecast is never an allocation. Only a later length-bound
+// quote can replace it before the corresponding task becomes current.
+const overStepQuote = durableRunLimit + 1
+
+func (p *durableCompletionPlan) fundDiscoveryProjection(incremental bool) error {
 	n := len(p.Stages)
 	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || p.PortableDiscovery {
 		return ErrDurableInventory
 	}
 	review, ok := capacitySum(p.Stages[n-2], discoveryProjectionCost(p.ProposedUpper, p.ProposedUpper), 4*localInventoryBytes)
 	if !ok {
-		return ErrDurableInventory
+		if !incremental {
+			return ErrDurableInventory
+		}
+		review = overStepQuote
 	}
 	result, ok := capacitySum(p.Stages[n-1], 8*localInventoryBytes)
 	if !ok {
-		return ErrDurableInventory
+		if !incremental {
+			return ErrDurableInventory
+		}
+		result = overStepQuote
 	}
 	p.Stages[n-2], p.Stages[n-1], p.PortableDiscovery = review, result, true
 	return nil
@@ -192,7 +200,7 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 		if i == len(ins)-1 {
 			q += baseBuild
 		}
-		if q > durableRunLimit {
+		if !incremental && q > durableRunLimit {
 			return bad()
 		}
 		plan.Stages = append(plan.Stages, q)
@@ -210,6 +218,11 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 	result := 8*outputs + 8*durableManifestUpper
 	plan.Stages = append(plan.Stages, group, review, result)
 	if incremental {
+		for i, n := range plan.Stages {
+			if n > durableRunLimit {
+				plan.Stages[i] = overStepQuote
+			}
+		}
 		return plan, nil
 	}
 	if _, ok := capacitySum(plan.Stages...); !ok {
@@ -232,7 +245,10 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 	if p.Version != durableQuoteVersion || len(p.Stages) < 3 || len(p.Stages) > 103 || p.StateUpper == 0 || p.StateUpper > 8<<20 || h.CompletionCursor < 0 || h.CompletionCursor > len(p.Stages) {
 		return 0, 0, false
 	}
-	for _, q := range p.Stages {
+	for i, q := range p.Stages {
+		if h.incremental() && i >= h.CompletionCursor && q == overStepQuote {
+			continue
+		}
 		if q == 0 || q > durableRunLimit {
 			return 0, 0, false
 		}

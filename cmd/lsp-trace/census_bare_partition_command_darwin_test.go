@@ -20,6 +20,7 @@ import (
 )
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
+func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
 func TestFourRootLimitDuringCompletion(t *testing.T) {
@@ -90,6 +91,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if mode != "process" {
 		variant = ""
 	}
+	if mode == "process-fifteen" {
+		variant = "fifteen"
+	}
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
 	cmd.Stderr = &diag
@@ -121,25 +125,60 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if e != nil {
 		t.Fatal(e, diag.String())
 	}
-	entries, e := os.ReadDir(logDir)
-	if e != nil || len(entries) != 2 {
-		t.Fatal("expected two synthetic peers", entries, e)
+	ranges := 2
+	if variant == "fifteen" {
+		ranges = 4
 	}
-	var issued [2][]folderInventoryReply
+	entries, e := os.ReadDir(logDir)
+	if e != nil || len(entries) != ranges {
+		t.Fatal("wrong synthetic peer count", ranges, entries, e)
+	}
+	issued := make([][]folderInventoryReply, ranges)
 	for _, entry := range entries {
 		b, e := os.ReadFile(filepath.Join(logDir, entry.Name()))
 		var rows []peerRequest
 		if e != nil || json.Unmarshal(b, &rows) != nil {
 			t.Fatal("peer log", e)
 		}
+		seenDocs := map[string]bool{}
 		docs := 0
 		for _, q := range rows {
 			if q.Method == "textDocument/documentSymbol" {
+				var params struct{ TextDocument struct{ URI string } }
+				if json.Unmarshal(q.Params, &params) != nil || params.TextDocument.URI == "" || seenDocs[params.TextDocument.URI] {
+					t.Fatal("duplicate or missing document supply", q)
+				}
+				seenDocs[params.TextDocument.URI] = true
 				docs++
 			}
 		}
 		i := 0
-		if docs == 1 {
+		if variant == "fifteen" {
+			i = -1
+			for _, q := range rows {
+				if q.Method != "textDocument/documentSymbol" {
+					continue
+				}
+				var p struct{ TextDocument struct{ URI string } }
+				json.Unmarshal(q.Params, &p)
+				file := filepath.Base(p.TextDocument.URI)
+				var k int
+				r := 0
+				if file != "go.mod" {
+					if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil {
+						t.Fatal(file)
+					}
+					r = (k + 1) / 16
+				}
+				if i >= 0 && i != r {
+					t.Fatal("foreign document", file)
+				}
+				i = r
+			}
+			if i < 0 || docs != []int{16, 16, 16, 4}[i] {
+				t.Fatal("wrong document requests", i, docs)
+			}
+		} else if docs == 1 {
 			i = 1
 		} else if docs != 16 {
 			t.Fatal("unexpected serviced range", docs)
@@ -160,6 +199,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	if mode == "process-heavy" {
 		variant = "heavy"
+	}
+	if e := os.Remove(peer); e != nil {
+		t.Fatal(e)
 	}
 	verifyScopedRanges(t, ws, home, files, issued, raw, variant)
 }

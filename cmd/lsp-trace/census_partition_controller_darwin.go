@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
+
 	ai "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
-	product "lsp-trace/internal/privatehostproductv3"
 	"lsp-trace/internal/publication"
-	"time"
 )
 
 // Keep original range capabilities and their selected roots live until the
@@ -44,11 +44,10 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 			}
 		}
 	}
-	grant, e := product.InventoryLocalGrantV3(o.durableDeadline, uint64(len(leads)+2), applicationCoordinatorQuote(1, 16))
-	if e != nil {
-		return e
-	}
-	b := grant.Ceiling
+	// The partition callback transfers custody into one durable head; it does not
+	// execute the fixed-plan application protocol or reserve semantic calls.
+	// Each subsequent task is admitted and permanently claimed by that head.
+	b := applicationCoordinatorQuote(1, 0)
 	bounds := [14]uint64{b.LogicalBytes, b.ReadHashBytes, b.WriteBytes, b.Records, b.ParserBytes, b.ProviderRequests, b.ProviderMessages, b.Work, b.ActiveNS, b.Calls, b.RequestBytes, b.ResponseBytes, b.WireBytes, b.OutputBytes}
 	path, e := censusOwnedDirectory(o.PublicationRoot, "folder-controller", true)
 	if e != nil {

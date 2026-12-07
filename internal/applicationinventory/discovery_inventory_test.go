@@ -22,7 +22,7 @@ func TestDiscoveryFileQuote(t *testing.T) {
 	}{{"review equality", durableRunLimit - review, 1, true}, {"review overflow", durableRunLimit - review + 1, 1, false}, {"result equality", 1, durableRunLimit - result, true}, {"result overflow", 1, durableRunLimit - result + 1, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := durableCompletionPlan{Stages: []uint64{1, tc.a, tc.b}, ProposedUpper: upper}
-			err := p.fundDiscoveryFile()
+			err := p.fundDiscoveryProjection(false)
 			if (err == nil) != tc.pass || p.PortableDiscovery != tc.pass {
 				t.Fatal(p, err)
 			}
@@ -93,5 +93,25 @@ func TestDiscoverySelectionDoesNotInventAnExcerpt(t *testing.T) {
 		if o.Status != "UNKNOWN" || o.Excerpt != "" || o.Identifier != "" {
 			t.Fatal(body, o)
 		}
+	}
+}
+
+func TestIncrementalForecastIsNotAuthority(t *testing.T) {
+	h := durableInventoryHead{Schema: discoveryInventoryHeadVersion, StepByteLimit: durableRunLimit, Completion: durableCompletionPlan{Version: durableQuoteVersion, StateUpper: 1, Stages: []uint64{1, overStepQuote, 1}}}
+	if n, _, ok := h.protectedCapacity(); !ok || n != 1 {
+		t.Fatal("future forecast blocked paid task", n, ok)
+	}
+	h.CompletionCursor = 1
+	if _, _, ok := h.protectedCapacity(); ok {
+		t.Fatal("forecast admitted as current task")
+	}
+	h.CompletionCursor = 2
+	if _, _, ok := h.protectedCapacity(); ok {
+		t.Fatal("unpayable stage represented as spent")
+	}
+	h.CompletionCursor = 0
+	h.StepByteLimit = 0
+	if _, _, ok := h.protectedCapacity(); ok {
+		t.Fatal("fixed-plan grant admitted forecast")
 	}
 }

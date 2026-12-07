@@ -95,10 +95,13 @@ func (p DiscoveryProducer) TakeCompletion(c DiscoveryCompletion) (string, error)
 }
 
 func WithBoundFolderControllerV1(ctx context.Context, root *publication.Root, op PrivateDiscoveryOperationV2, child [14]uint64, consume func([14]uint64, string, DiscoveryProducer) error) error {
+	return withBoundFolderController(ctx, root, op, child, false, consume)
+}
+func withBoundFolderController(ctx context.Context, root *publication.Root, op PrivateDiscoveryOperationV2, child [14]uint64, handoff bool, consume func([14]uint64, string, DiscoveryProducer) error) error {
 	if consume == nil {
 		return ErrDiscoveryProvenance
 	}
-	return WithLocalFolderControllerV1(ctx, root, op, child, func(admitted [14]uint64, executable string) error {
+	return withLocalFolderController(ctx, root, op, child, handoff, func(admitted [14]uint64, executable string) error {
 		expected := op.CompletionEvidence().record
 		if expected == nil {
 			return ErrDiscoveryProvenance

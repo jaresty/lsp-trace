@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [2][]folderInventoryReply, raw []byte, variant string) {
+func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [][]folderInventoryReply, raw []byte, variant string) {
 	t.Helper()
 	peer := map[string]int{}
 	for i, rows := range issued {
@@ -57,7 +57,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				if _, ok := files[filepath.Base(uri)]; !ok {
 					t.Fatal("unknown URI", uri)
 				}
-				if foreign != (i == 1) {
+				if variant == "fifteen" {
+					var k int
+					if _, e := fmt.Sscanf(filepath.Base(uri), "s%03d.go", &k); e != nil || k < 0 || (k+1)/16 != i {
+						t.Fatal("foreign fifteen-root query", i, key)
+					}
+				} else if foreign != (i == 1) {
 					t.Fatal("out-of-range peer query", i, key)
 				}
 			}
@@ -104,6 +109,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	n := 2
 	if variant == "" || strings.HasPrefix(variant, "heavy") {
 		n = 4
+	}
+	if variant == "fifteen" {
+		n = 15
 	}
 	phases := make([]string, n)
 	for i := range phases {
@@ -153,6 +161,13 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if file == "price.go" {
 				r = 1
 			}
+			if variant == "fifteen" {
+				var k int
+				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= 51 {
+					t.Fatal("unexpected selected file", file)
+				}
+				r = (k + 1) / 16
+			}
 			found := false
 			for _, q := range issued[r] {
 				if q.method == "textDocument/documentSymbol" && q.id == fmt.Sprint(in.Trace.DocumentSymbolWireID) && bytes.Contains(q.params, []byte(in.Unit.URI)) {
@@ -184,7 +199,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				t.Fatal("partial submission changed head")
 			}
 		}
-		if n == 4 {
+		if n >= 4 {
 			prefix, e := attempt("result", nil, 0)
 			if e == nil || len(prefix) != 0 {
 				t.Fatal("published Describe prefix")
@@ -213,7 +228,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		} else {
 			raw = call("submit", answer, 0)
 		}
-		if n == 4 { // Simulate losing the whole submit reply after the process exits.
+		if n >= 4 { // Simulate losing the whole submit reply after the process exits.
 			raw = call("current_task", nil, 0)
 			if stale, e := attempt("submit", answer, 0); e == nil || len(stale) != 0 {
 				t.Fatal("stale submit accepted")
@@ -226,7 +241,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if json.Unmarshal(raw, &task) != nil || task.PreviousTaskID != prior.TaskID || task.Sequence != prior.Sequence+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano || task.Used <= prior.Used || task.Work != 32*task.Used || task.Packets <= prior.Packets {
 			t.Fatal("lost durable progress", prior.Sequence, task.Sequence)
 		}
-		if n == 4 {
+		if n >= 4 {
 			var wantLimit uint64
 			if variant == "heavy-capped" {
 				wantLimit = 64 << 20
@@ -234,7 +249,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if task.Contract.RunByteLimit != wantLimit || task.Contract.StepByteLimit != 64<<20 {
 				t.Fatal("wrong incremental policy", task.Contract)
 			}
-			t.Logf("%s -> %s; cumulative %d -> %d", prior.Phase, task.Phase, prior.Used, task.Used)
+			t.Logf("%s -> %s; cumulative %d -> %d; packets %d", prior.Phase, task.Phase, prior.Used, task.Used, task.Packets)
 		}
 	}
 	if variant == "heavy-capped" {
@@ -311,7 +326,12 @@ func TestScopedMixedCopy(t *testing.T) {
 	if os.Getenv("SCOPED_ARM") == "" || os.Getenv("SCOPED_ARM") == "heavy" {
 		n = 4
 	}
-	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != 2 {
+	ranges := 2
+	if os.Getenv("SCOPED_ARM") == "fifteen" {
+		n = 15
+		ranges = 4
+	}
+	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")
 	}
 	if d.ProposalRevision == "" || d.ReviewedRevision == d.ProposalRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposed" {
@@ -322,13 +342,19 @@ func TestScopedMixedCopy(t *testing.T) {
 		names = append(names, fmt.Sprintf("member%02d.go", i))
 	}
 	names = append(names, "price.go")
+	if n == 15 {
+		names = []string{"go.mod"}
+		for k := 0; k < 51; k++ {
+			names = append(names, fmt.Sprintf("s%03d.go", k))
+		}
+	}
 	for i, r := range d.PartitionAccounting.Ranges {
 		for j, m := range r.Members {
 			if m.File != names[16*i+j] {
 				t.Fatal("unordered range", i, j, m)
 			}
 		}
-		if r.Ordinal != i || len(r.Members) != []int{16, 1}[i] {
+		if r.Ordinal != i || len(r.Members) != min(16, len(names)-16*i) {
 			t.Fatal("wrong membership")
 		}
 	}
@@ -351,13 +377,20 @@ func TestScopedMixedCopy(t *testing.T) {
 		if tr.DownDepth == nil || tr.UpDepth == nil || *tr.DownDepth != down || *tr.UpDepth != up {
 			t.Fatal("wrong frozen depths", tr)
 		}
-		if n == 4 {
+		if n >= 4 {
 			if unique[d.EvidenceIDs[a]] {
 				t.Fatal("duplicate evidence ID", a)
 			}
 			unique[d.EvidenceIDs[a]] = true
-			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != 4 || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != 4 {
+			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != n || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != n {
 				t.Fatal("missing reviewed evidence", a)
+			}
+			if n == 15 {
+				var k int
+				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= 51 || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
+					t.Fatal("wrong copied trace", f, tr)
+				}
+				continue
 			}
 			want := map[string]string{"checkout.go": "range-000000-root", "member00.go": "range-000000-target-000001", "member01.go": "range-000000-target-000002", "price.go": "range-000001-root"}
 			if tr.LeadID != want[f] || tr.Node == "" {

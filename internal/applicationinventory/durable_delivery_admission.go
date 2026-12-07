@@ -80,7 +80,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		return p, 0, 0, ErrDurableInventory
 	}
 	if p.PortableDiscovery {
-		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryFile() != nil {
+		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryProjection(h.incremental()) != nil {
 			return p, 0, 0, ErrDurableInventory
 		}
 	}

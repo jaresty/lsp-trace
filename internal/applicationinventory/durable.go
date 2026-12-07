@@ -630,7 +630,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	h.Work = h.Used * 32
 	h.Completion, e = completionBounds(v.Prepared, h.State.Bytes, v.ManifestCost, q.ResponseLimits, sealPayloads, nil, q.IncrementalFolder)
 	if e == nil && h.Schema == discoveryInventoryHeadVersion {
-		e = h.Completion.fundDiscoveryFile()
+		e = h.Completion.fundDiscoveryProjection(h.incremental())
 	}
 	h.Completion.PreparationUsed = h.Used
 	if e == nil {

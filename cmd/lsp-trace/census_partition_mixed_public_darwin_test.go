@@ -80,6 +80,38 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				}
 			}
+			if variant == "fifteen" {
+				var p struct {
+					TextDocument struct{ URI string }
+					Item         lsp.CallHierarchyItem
+				}
+				if len(m.Params) > 0 && json.Unmarshal(m.Params, &p) != nil {
+					return
+				}
+				u := p.TextDocument.URI
+				if u == "" {
+					u = p.Item.URI
+				}
+				var k int
+				_, err := fmt.Sscanf(filepath.Base(u), "s%03d.go", &k)
+				ok := err == nil && k%16 < 4 && k < 51
+				item := folderInventoryItem(u, "price")
+				item.Name = fmt.Sprintf("f%04d", k)
+				switch m.Method {
+				case "textDocument/documentSymbol":
+					v = []any{}
+					if ok {
+						v = []lsp.DocumentSymbol{{Name: item.Name, Kind: item.Kind, Range: item.Range, SelectionRange: item.SelectionRange}}
+					}
+				case "textDocument/prepareCallHierarchy":
+					v = []lsp.CallHierarchyItem{}
+					if ok {
+						v = []lsp.CallHierarchyItem{item}
+					}
+				case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
+					v = []any{}
+				}
+			}
 			raw, e := json.Marshal(v)
 			if e != nil {
 				return
@@ -131,6 +163,16 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	}
 	files["member00.go"] = "package checkout\nfunc LocalRun() int { return local() }\n"
 	files["member01.go"] = "package checkout\nfunc local() int { return 9}\n"
+	if variant == "process-fifteen" {
+		files = map[string]string{"go.mod": files["go.mod"]}
+		for i := 0; i < 51; i++ {
+			body := "package checkout\n"
+			if i%16 < 4 {
+				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)
+			}
+			files[fmt.Sprintf("s%03d.go", i)] = body
+		}
+	}
 	for k, v := range files {
 		if e := os.WriteFile(filepath.Join(ws, k), []byte(v), 0600); e != nil {
 			t.Fatal(e)
@@ -183,5 +225,5 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	if code != 0 {
 		t.Fatal(diag.String())
 	}
-	verifyScopedRanges(t, ws, home, files, issued, out.Bytes(), variant)
+	verifyScopedRanges(t, ws, home, files, issued[:], out.Bytes(), variant)
 }
