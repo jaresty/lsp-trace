@@ -3,8 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"lsp-trace/internal/acquisition"
+	mr "lsp-trace/internal/adr0011methodresult"
 	"lsp-trace/internal/censusacquisition"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/managedprocess"
@@ -14,6 +19,67 @@ import (
 	"testing"
 	"time"
 )
+
+// Verify the seam before attempting any durable task: the selected definition
+// has its actual source and both returned rows, but not a legacy CALLS triplet.
+func checkMixedDescribeSource(t *testing.T, owned sessionruntime.PrivateDiscoveryOwnedMethods, r acquisition.Result, id string) {
+	t.Helper()
+	var req acquisition.RequestRecord
+	for _, q := range r.Requests {
+		if q.ID == id {
+			req = q
+		}
+	}
+	root := r.Targets[0]
+	if root.Resolution.Identity == nil || req.TargetID != root.Requested.ID || req.NodeID != root.Resolution.Identity.ID || req.Method != "textDocument/definition" {
+		t.Fatal("selected request/root mismatch")
+	}
+	var observed acquisition.DefinitionObservation
+	if err := json.Unmarshal(req.Response, &observed); err != nil {
+		t.Fatal(err)
+	}
+	matches := 0
+	for i := 0; i < owned.GroupingQueryCount(); i++ {
+		q, _ := owned.GroupingQuery(i)
+		if q.Method != req.Method || q.URI != root.Requested.Locator.URI || q.Line != root.Resolution.Position.Line || q.Character != root.Resolution.Position.Character {
+			continue
+		}
+		matches++
+		if owned.NativeCallCount() != 0 || owned.NativeCallsAvailable() {
+			t.Fatal("fixture unexpectedly produced legacy triplets")
+		}
+		if _, n := folderNativeAssociation(q, nil); n != 0 {
+			t.Fatal("legacy preparer associated a nonexistent native")
+		}
+		e := owned.ConsumeRetainedMethodV1(context.Background(), i, func(raw []byte, p sessionruntime.OwnedMethodPair) error {
+			canon, e := mr.BuildOwnerPairCanonical(p)
+			if e != nil || !bytes.Equal(canon, observed.Pair) {
+				return fmt.Errorf("selected original differs from mixed request %s", id)
+			}
+			var orig struct{ Supply sessionruntime.DocumentSupply }
+			if e = json.Unmarshal(raw, &orig); e != nil {
+				return e
+			}
+			s := orig.Supply
+			if p.Source == nil || s.SessionID != req.Context.SessionID || s.Generation != req.Context.Generation || s.URI != q.URI || s.DocumentVersion != p.Source.Version || fmt.Sprintf("sha256:%x", sha256.Sum256(s.Content)) != p.Source.SHA256 {
+				return fmt.Errorf("selected original supply mismatch")
+			}
+			for _, supply := range r.Supplies {
+				var d sessionruntime.DocumentSupply
+				if supply.URI == s.URI && json.Unmarshal(supply.Observation, &d) == nil && d.SessionID == s.SessionID && d.Generation == s.Generation && d.DocumentVersion == s.DocumentVersion && bytes.Equal(d.Content, s.Content) {
+					return nil
+				}
+			}
+			return fmt.Errorf("no matching retained supply")
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("queried original count=%d", matches)
+	}
+}
 
 func TestFolderMixedSelectedRelease(t *testing.T) {
 	for _, tc := range []struct {
@@ -68,6 +134,7 @@ func TestFolderMixedSelectedRelease(t *testing.T) {
 					t.Fatalf("single root=%+v definitions=%+v", r.Request.Root, r.Definitions)
 				}
 				a, b := r.Definitions[0], r.Definitions[1]
+				checkMixedDescribeSource(t, obs.OwnedMethods, r, a.RequestID)
 				if a.Ordinal != 0 || b.Ordinal != 1 || a.RequestID != b.RequestID || a.SourceNodeID != r.Targets[0].Resolution.Identity.ID || a.TargetNodeID != b.TargetNodeID || a.SelectionRange != b.SelectionRange || len(a.BindingRequests) == 0 || len(b.BindingRequests) == 0 {
 					t.Fatal("lost definition occurrence or binding", r.Definitions)
 				}

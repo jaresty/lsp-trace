@@ -17,6 +17,7 @@ import (
 	"lsp-trace/internal/sourceprojection"
 	"lsp-trace/internal/targetpacket"
 	"lsp-trace/internal/v5sourcesnapshotv3"
+	"lsp-trace/sessionruntime"
 )
 
 // These are the existing selected-source limits, not extra provider credit or
@@ -58,6 +59,23 @@ func prepareCensusFolderRetained(ctx context.Context, o censusCLIOptions, acquis
 	return results, err
 }
 
+var errFolderNativeAssociation = errors.New("retained native query association unavailable")
+
+// Only an actual retained triplet can satisfy this preparer's CALLS input.
+// A mixed traversal can have valid CALLS occurrences without owning a triplet.
+func folderNativeAssociation(query sessionruntime.PrivateDiscoveryGroupingQuery, natives []inv.PrivateRetainedNativeCallsV1) (inv.PrivateRetainedNativeCallsV1, int) {
+	var native inv.PrivateRetainedNativeCallsV1
+	matches := 0
+	for _, n := range natives {
+		summary, ok := n.Summary()
+		if ok && summary.URI == query.URI {
+			native = n
+			matches++
+		}
+	}
+	return native, matches
+}
+
 // withCensusFolderRetained holds original roots through the consuming controller.
 // Constructing these opaque inputs does not execute M/P/S. The callback owns the
 // sole preparation schedule and must finish using the inputs before returning.
@@ -83,22 +101,14 @@ func withCensusPartitionRetained(ctx context.Context, o censusCLIOptions, acquis
 		if !ok || query.ObservedEmpty || (query.Method != "textDocument/definition" && query.Method != "textDocument/references") {
 			continue
 		}
-		var native inv.PrivateRetainedNativeCallsV1
-		matching := 0
-		for _, n := range natives {
-			summary, ok := n.Summary()
-			if ok && summary.URI == query.URI {
-				native = n
-				matching++
-			}
-		}
+		native, matching := folderNativeAssociation(query, natives)
 		// Ambiguity is unavailable, never a first-match choice or manufactured C.
 		if matching == 0 && unavailable != nil {
 			unavailable(index, query.URI)
 			continue
 		}
 		if matching != 1 {
-			return errors.New("retained native query association unavailable")
+			return errFolderNativeAssociation
 		}
 		path, e := censusOwnedDirectory(o.PublicationRoot, fmt.Sprintf("folder-selected-%03d", index), true)
 		if e != nil {
