@@ -56,18 +56,20 @@ func (op PrivateDiscoveryOperationV2) CompletionEvidence() DiscoveryCompletion {
 
 // DiscoveryProducer is scoped to the already admitted controller callback. Its
 // expectation comes from that controller's acquisition, not the proposed proof.
+func PartitionLeadID(ordinal int, id string) string { return fmt.Sprintf("range-%06d-%s", ordinal, id) }
+
 type DiscoveryProducer struct{ slot *producerSlot }
 
-func (p DiscoveryProducer) TakeFolderSource(c DiscoveryCompletion) (string, sessionruntime.PrivateDiscoveryOwnedMethods, error) {
+func (p DiscoveryProducer) TakeFolderSources(c DiscoveryCompletion) (string, []sessionruntime.PrivateDiscoveryOwnedMethods, error) {
 	id, e := p.TakeCompletion(c)
 	if e != nil {
-		return "", sessionruntime.PrivateDiscoveryOwnedMethods{}, e
+		return "", nil, e
 	}
 	return id, p.slot.mixed, nil
 }
 
 type producerSlot struct {
-	mixed    sessionruntime.PrivateDiscoveryOwnedMethods
+	mixed    []sessionruntime.PrivateDiscoveryOwnedMethods
 	expected *completionRecord
 	spent    atomic.Bool
 }
@@ -101,7 +103,7 @@ func WithBoundFolderControllerV1(ctx context.Context, root *publication.Root, op
 		if expected == nil {
 			return ErrDiscoveryProvenance
 		}
-		slot := &producerSlot{expected: expected, mixed: op.OwnedMethods()}
+		slot := &producerSlot{expected: expected, mixed: []sessionruntime.PrivateDiscoveryOwnedMethods{op.OwnedMethods()}}
 		defer slot.spent.Store(true)
 		return consume(admitted, executable, DiscoveryProducer{slot})
 	})

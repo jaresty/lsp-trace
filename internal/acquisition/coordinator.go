@@ -996,6 +996,11 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 				q.reason = "INVALID_SERVER_RESPONSE"
 				continue
 			}
+			if c.result.Policy == definitionProbePolicy && !c.result.Request.queryAllowedPrivate(n.item.URI) {
+				q.status = Partial
+				q.reason = FrozenQueryStopPrivate
+				continue
+			}
 			if !c.admit(n.item) {
 				q.status = Partial
 				q.reason = "MAX_NODES"

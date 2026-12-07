@@ -18,6 +18,13 @@ Source roots/includes/excludes/prunes and frozen project file associations/decla
 
 Unsupported populations/profiles and incomplete enumerations return `UNSUPPORTED_SCOPE_OR_PROFILE` with the full paid counts and unknown/excluded diagnostics. They do not truncate or silently change the selected population. Explicit custom server/config overrides are metadata-only in this path. Legacy depth/node/batch/native-timeout controls cannot replace this frozen profile; use the explicit legacy `--workspace` route for those old contracts. No arbitrary multibatch continuation, allocated-block/whole-machine quota, or pacing guarantee is introduced. The new retained-content quota is defined separately below.
 
+### Darwin first-folder dispatcher: scoped mixed traversal
+
+The first-folder dispatcher is separate from the v10 composition above. One window may contain multiple selected roots; that is not a partitioned run. For a closed plan dispatched to multiple windows, the ordinary production constructor retains its existing partition policy on a bare invocation. To request mixed expansion **within** each already-funded window, supply `--down-depth` or `--up-depth`, for example `lsp-trace census --down-depth 2 FOLDER`. The unspecified direction defaults to 2; 0 is an explicit limit. An owner construction that already declares these same mixed depths needs no flag. Changing the declaration between ranges is refused.
+
+There is one provider enclosure per dispatched range and one review controller. No lookup is routed to another range. Out-of-range returned locations can record a binding gap; they are not numerical graph contributions. The selected source, typed occurrences, predecessor request IDs and graph arcs are range-local. A portable trace distinguishes its local `Target` from its range-qualified `LeadID`; request IDs in different ranges must not be joined. The output reports ordered membership and remains provisional after review. Existing quotas can refuse a larger set of Describe inputs before issuing the first task; the dispatcher does not retry with fewer roots or buy another window.
+
+
 ## Retained-content quota
 
 New ordinary stores default to **2 GiB (2,147,483,648 bytes)**. `--storage-bytes` selects the immutable shared-store capacity only at initial creation. Subsequent new jobs in that same store must specify the same value (omitting the flag requests the 2 GiB default); follow-up operations inherit the stored policy. There is no resize/top-up/automatic migration. Current implementation accepts 128 KiB through 1 PiB as validation bounds, not capacity/performance qualifications.

@@ -8,6 +8,7 @@ import (
 	"lsp-trace/internal/censusacquisition"
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 	"slices"
 )
 
@@ -24,6 +25,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 	}
 	var coverage []string
 	var digests []string
+	var mixed []sessionruntime.PrivateDiscoveryOwnedMethods
 	for i, d := range done {
 		op := d.Operation
 		if d.Ordinal != i || op.state == nil || op.CompletionEvidence().record == nil {
@@ -68,6 +70,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 			}
 			part.Unavailable = append(part.Unavailable, pa.Gap{Method: "textDocument/definition", File: file, Line: g.Position.Line, Character: g.Position.Character})
 		}
+		mixed = append(mixed, op.OwnedMethods())
 		account.Ranges = append(account.Ranges, part)
 	}
 	coverage = append(coverage, "Semantic input unavailable where CALLS endpoints were not supplied together; no feature absence is inferred.")
@@ -77,7 +80,7 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		if _, e := first.TakeCompletion(done[0].Operation.CompletionEvidence()); e != nil {
 			return e
 		}
-		slot := &producerSlot{expected: record}
+		slot := &producerSlot{expected: record, mixed: mixed}
 		defer slot.spent.Store(true)
 		return fn(DiscoveryProducer{slot}, DiscoveryCompletion{record}, coverage)
 	})

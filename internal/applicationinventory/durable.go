@@ -440,11 +440,11 @@ func (s DurableStore) Start(ctx context.Context, q Request, policy sc.DurableDes
 // discovery identity is covered by inventoryAcceptance, not the inventory CAS
 // predecessor: the first head still requires absence.
 func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, producer is.DiscoveryProducer, proof is.DiscoveryCompletion) (DurableTask, error) {
-	id, mixed, e := producer.TakeFolderSource(proof)
+	id, mixed, e := producer.TakeFolderSources(proof)
 	if e != nil {
 		return DurableTask{}, e
 	}
-	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed)
+	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed...)
 	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || task.Phase == "GroupDecision" && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && task.Role == "interpreter" {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
@@ -487,21 +487,38 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		return bad(ErrDurableInventory)
 	}
 	sealPayloads := make([]uint64, len(v.Prepared))
-	var batch *sc.MixedFolderBatch
-	if len(mixed) == 1 && mixed[0].HasFolderMixed() {
-		ids, _, ok := mixed[0].FolderSelections()
-		if !ok || len(ids) != len(out.Census) {
+	type folderSelection struct {
+		batch  *sc.MixedFolderBatch
+		target string
+	}
+	selections := make(map[string]folderSelection)
+	offset := 0
+	for ordinal, owner := range mixed {
+		if !owner.HasFolderMixed() {
+			continue
+		}
+		ids, _, ok := owner.FolderSelections()
+		if !ok || len(ids) > len(out.Census)-offset {
 			return bad(ErrDurableInventory)
 		}
-		for i, id := range ids {
-			if out.Census[i].ID != id {
-				return bad(ErrDurableInventory)
-			}
-		}
-		batch, e = sc.OpenMixedFolderBatch(ctx, mixed[0], b)
+		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
 		if e != nil {
 			return bad(e)
 		}
+		for _, id := range ids {
+			lead := id
+			if out.PartitionAccounting != nil {
+				lead = is.PartitionLeadID(ordinal, id)
+			}
+			if out.Census[offset].ID != lead {
+				return bad(ErrDurableInventory)
+			}
+			offset++
+			selections[lead] = folderSelection{batch, id}
+		}
+	}
+	if offset > 0 && offset != len(out.Census) {
+		return bad(ErrDurableInventory)
 	}
 	for i, l := range out.Census {
 		if i >= q.MaxNativeAttempts {
@@ -511,13 +528,13 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 		v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_FAILED", "CALLER_PREPARER_REFUSED"}
-		if batch != nil {
-			if reason := batch.Unavailable(l.ID); reason != "" {
+		if sel, ok := selections[l.ID]; ok {
+			if reason := sel.batch.Unavailable(sel.target); reason != "" {
 				v.Report.Dispositions[i] = Disposition{l.ID, "UNAVAILABLE", reason}
 				recordInventoryStage(&v.Report, "native_preparation", false)
 				continue
 			}
-			v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, batch, q.Interpreter, q.Pins, q.ResponseLimits, b)
+			v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, sel.target, sel.batch, q.Interpreter, q.Pins, q.ResponseLimits, b)
 			if e != nil {
 				return bad(e)
 			}
@@ -570,7 +587,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		h.DiscoveryCompletion = completion
 	}
 	if v.Cursor == len(v.Prepared) {
-		if batch != nil {
+		if len(selections) > 0 {
 			return bad(ErrDurableInventory)
 		}
 		h.Phase = "GroupDecision"

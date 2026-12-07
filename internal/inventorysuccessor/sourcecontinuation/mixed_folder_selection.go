@@ -38,12 +38,12 @@ type mixedFolderEvidence struct {
 	Trace                              json.RawMessage
 }
 
-func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run, lead string, batch *MixedFolderBatch, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
+func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run, lead, target string, batch *MixedFolderBatch, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
 	bad := func(e error) (publication.StoredObject, uint64, error) { return publication.StoredObject{}, 0, e }
 	if !durableID(run) || !smallSelectedV3(lead) || !smallSelectedV3(interpreter) || !limits.Valid() {
 		return bad(ErrSelectedConsumerV3)
 	}
-	sel, e := batch.take(ctx, lead, b)
+	sel, e := batch.take(ctx, lead, target, b)
 	if e != nil {
 		return bad(e)
 	}
@@ -119,7 +119,7 @@ func (x *MixedFolderBatch) Unavailable(id string) string {
 	}
 	return ""
 }
-func (x *MixedFolderBatch) take(ctx context.Context, target string, b *CallerBudgetV3) (MixedFolderSelection, error) {
+func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *CallerBudgetV3) (MixedFolderSelection, error) {
 	var zero MixedFolderSelection
 	i, ok := x.remaining[target]
 	if !ok || b.Reserve(ctx, x.quote*4) != nil {
@@ -242,7 +242,7 @@ func (x *MixedFolderBatch) take(ctx context.Context, target string, b *CallerBud
 		}
 	}
 	trace, err := json.Marshal(struct {
-		Target, Node                   string
+		Target, Node, LeadID           string
 		DocumentSymbolWireID           int64
 		Contributions                  []rg.PairContribution
 		Predecessors                   []programc.FolderOccurrencePredecessor
@@ -251,7 +251,7 @@ func (x *MixedFolderBatch) take(ctx context.Context, target string, b *CallerBud
 		SharedPartitionArcs            []graphkernel.Arc
 		ReferenceGaps                  []referenceGap
 		DefinitionGaps                 []acquisition.DefinitionGap
-	}{target, node.ID, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
+	}{target, node.ID, lead, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
 	if err != nil || len(trace) > 1<<20 {
 		return zero, ErrSelectedConsumerV3
 	}

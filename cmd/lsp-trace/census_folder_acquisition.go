@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lsp-trace/internal/acquisition"
 	"os"
 	"os/signal"
+	"sort"
 	"syscall"
 	"time"
 
@@ -218,6 +220,12 @@ func censusFolderDiscoveryWithGaps(o censusCLIOptions, files []censusacquisition
 }
 
 func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+	return censusScopedMixedDiscovery(o, files, false)
+}
+
+// The ordered cursor supplies this range only. Canonical URI sorting is for
+// restrict-only membership lookup; it never reorders the frozen plan.
+func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile, restricted bool) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return censusFolderDiscoveryTo(o, files, nil, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery) error {
 		if len(d.Targets) == 0 || len(d.Targets) > o.MaxNodes || len(d.Targets) > o.MaxBatchTargets {
 			return errNativeCatalogBoundReached
@@ -227,6 +235,21 @@ func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.So
 		q, e := b.AcquisitionManifest(acquisitionmanifest.Limits{MaxResponseBytes: &frame}).Request(acquisitionmanifest.SliceV3)
 		if e != nil {
 			return e
+		}
+		if restricted {
+			uris := make([]string, len(files))
+			for i, f := range files {
+				uris[i] = f.URI
+			}
+			sort.Strings(uris)
+			decl, e := acquisition.NewFrozenQueryDeclarationPrivateV2(uris)
+			if e != nil {
+				return e
+			}
+			q, e = q.WithFrozenQueryDeclarationPrivateV2(decl)
+			if e != nil {
+				return e
+			}
 		}
 		q.Context = s.FolderAcquisitionContext()
 		if q.Context.SessionID != d.Session.SessionID || q.Context.Generation != d.Session.Generation {
@@ -256,7 +279,7 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		if !discovery.Complete {
 			// A partition with successful enumeration but zero returned symbols has
 			// no relation work. Do not reinterpret it as semantic completeness.
-			if unavailable != nil && discovery.Closure == censusacquisition.DiscoveryClosureSuccessful && discovery.Accounting.SymbolDenominator == 0 && len(discovery.Targets) == 0 && ctx.Err() == nil {
+			if (unavailable != nil || selected != nil) && discovery.Closure == censusacquisition.DiscoveryClosureSuccessful && discovery.Accounting.SymbolDenominator == 0 && len(discovery.Targets) == 0 && ctx.Err() == nil {
 				return nil
 			}
 			return errors.New("folder discovery incomplete; structural evidence unavailable")

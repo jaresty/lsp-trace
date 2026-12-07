@@ -59,7 +59,14 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if !ok {
 				return
 			}
-			if local && variant != "" && strings.HasPrefix(m.Method, "callHierarchy/") {
+			if strings.HasPrefix(variant, "scoped") && m.Method == "textDocument/documentSymbol" && (bytes.Contains(m.Params, []byte(f.checkout)) || bytes.Contains(m.Params, []byte(uri("member01.go")))) {
+				v = []any{}
+			}
+			if strings.HasPrefix(variant, "scoped") && m.Method == "textDocument/definition" && bytes.Contains(m.Params, []byte(x)) {
+				r := folderInventoryItem(y, "price").SelectionRange
+				v = []lsp.Location{{URI: y, Range: &r}, {URI: y, Range: &r}}
+			}
+			if local && !strings.HasPrefix(variant, "scoped") && variant != "" && strings.HasPrefix(m.Method, "callHierarchy/") {
 				// Change only provider replies. Source, selections, D/R and requests are untouched.
 				var p struct{ Item lsp.CallHierarchyItem }
 				if json.Unmarshal(m.Params, &p) != nil {
@@ -95,6 +102,10 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 
 func TestBarePublicStartMixedPartitions(t *testing.T) {
 	runMixedRelationshipFixture(t, "")
+}
+func TestBareScopedPartitionMixed(t *testing.T) { runMixedRelationshipFixture(t, "scoped") }
+func TestExplicitScopedPartitionMixed(t *testing.T) {
+	runMixedRelationshipFixture(t, "scoped-explicit")
 }
 func TestMixedRelationshipResponses(t *testing.T) {
 	for _, v := range []string{"wrong-target", "reverse", "withheld"} {
@@ -142,17 +153,28 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		return o.startWithConstruction(out, diag, func(b ai.InventoryNativeBatchV1, end time.Time, _ *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 			c, e := censusProductionInventoryConstruction(b, end, nil)
 			sizes = append(sizes, len(c.Members))
+			if variant == "scoped" {
+				c.FolderDepths = sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
+			}
 			c.NewStarter = starter
 			return c, e
 		})
 	}
 	var out, diag bytes.Buffer
-	code := runCensusWithDependencies([]string{ws}, &out, &diag, deps)
+	args := []string{ws}
+	if variant == "scoped-explicit" {
+		args = []string{"--down-depth", "2", ws}
+	}
+	code := runCensusWithDependencies(args, &out, &diag, deps)
 	for _, w := range wires {
 		<-w.done
 	}
 	if code != 0 || !slices.Equal(sizes, []int{16, 1}) || len(wires) != 2 {
 		t.Fatal(code, sizes, diag.String())
+	}
+	if strings.HasPrefix(variant, "scoped") {
+		verifyScopedRanges(t, ws, home, files, wires, issued, out.Bytes())
+		return
 	}
 	x := strings.Replace(wires[0].checkout, "checkout.go", "member00.go", 1)
 	y := strings.Replace(x, "member00.go", "member01.go", 1)

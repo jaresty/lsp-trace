@@ -79,6 +79,7 @@ type censusCLIOptions struct {
 	ServerArgs                                                                       []string
 	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                                    int
 	Timeout, RequestTimeout                                                          time.Duration
+	FolderDepthExplicit                                                              bool
 	TimeoutExplicit                                                                  bool // syntax presence, not comparison with the shared default
 	Resume, StopAfter                                                                string
 	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight       bool
@@ -250,6 +251,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		return o, errors.New("durable Describe requires normal folder invocation")
 	}
 	if o.FolderInvocation {
+		o.FolderDepthExplicit = censusFlagPresent(clean, "down-depth") || censusFlagPresent(clean, "up-depth")
 		if !censusFlagPresent(clean, "down-depth") {
 			o.DownDepth = 2
 		}

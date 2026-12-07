@@ -16,7 +16,7 @@ import (
 // Keep original range capabilities and their selected roots live until the
 // single review controller consumes the combined admitted leads. Never reuse
 // an original from a different range to stand in for an unavailable transfer.
-func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, out io.Writer) error {
+func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, scoped bool, out io.Writer) error {
 	var e error
 	o.durablePublicRoot = s.Directory
 	o.durableStorePath, e = censusOwnedDirectory(s.Directory, "durable", false)
@@ -68,6 +68,19 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 		}
 		part := done[i]
 		op := part.Operation
+		if owner := op.OwnedMethods(); owner.HasFolderMixed() {
+			ids, _, ok := owner.FolderSelections()
+			if !ok {
+				return is.ErrDiscoveryProvenance
+			}
+			for _, id := range ids {
+				leads = append(leads, ai.Lead{ID: is.PartitionLeadID(i, id), Provenance: fmt.Sprintf("selected by frozen range %d", i)})
+			}
+			return collect(i + 1)
+		}
+		if scoped { // A completed range with no selected symbols has no mixed batch. Do not ask native preparation to invent one.
+			return collect(i + 1)
+		}
 		local := o
 		local.PublicationRoot, e = censusOwnedDirectory(o.PublicationRoot, fmt.Sprintf("range-%06d", i), true)
 		if e != nil {
