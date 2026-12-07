@@ -17,6 +17,9 @@ import (
 // boundary where the downstream native planner still requires aggregate input.
 // It is not a permit, cursor or completion of inventory acquisition.
 type VerifiedFolderDenominator struct {
+	prepPlan                                                  StagedNativePlan
+	prepHead                                                  string
+	prepDeadline                                              int64
 	NativePlan                                                *StagedNativePlan `json:",omitempty"`
 	Run, Tail, Ordered                                        string
 	Regular, Pages, ContentBytes, LogicalBytes, PeakPageBytes uint64

@@ -14,6 +14,9 @@ func consumeAdvertisedRange(_ context.Context, _ ai.DurableStore, _, _ string, _
 	return fail(ai.ErrDurableInventory)
 }
 
+func prepareAdvertisedPage(_ context.Context, _ ai.DurableStore, _, _ string, _ io.Writer, fail func(error) int) int {
+	return fail(ai.ErrDurableInventory)
+}
 func verifyAdvertisedRanges(_ context.Context, _ ai.DurableStore, _, _ string, _ io.Writer, fail func(error) int) int {
 	return fail(ai.ErrDurableInventory)
 }

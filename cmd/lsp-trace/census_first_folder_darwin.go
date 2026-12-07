@@ -60,6 +60,13 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				}
 				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
 			}
+			if d, ok := e.(*is.VerifiedFolderDenominator); ok && d.NativePlan != nil && d.NativePlan.Ranges > 512 {
+				head, err := s.BeginNativePrep(ctx, st.RunID, d)
+				if err != nil {
+					return true, writeClaimedFolderFailure(diag, st.RunID, "begin_source_preparation")
+				}
+				return true, writePrep(out, s.Directory, st.RunID, head, false)
+			}
 			if e != nil {
 				return true, folderAcquisitionFailure(diag, st.RunID, p, len(done), e)
 			}
@@ -178,6 +185,28 @@ func folderRangeCallbacks(o censusCLIOptions, run string, construct censusInvent
 		}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 			return censusScopedMixedDiscovery(o, files, true)
 		}
+}
+func writePrep(out io.Writer, dir, run, head string, done bool) int {
+	op := map[string][]string{"status": censusOwnerArgv(dir, "status", run)}
+	status := "SOURCE_PAGES_PREPARED_NO_RANGE_AUTHORITY"
+	if !done {
+		status = "READY_PREPARE_SOURCE_PAGE"
+		op["prepare-source-page"] = censusOwnerArgv(dir, "prepare-source-page", run, head)
+	}
+	if json.NewEncoder(out).Encode(struct {
+		RunID, Head, Status string
+		Operations          map[string][]string
+	}{run, head, status, op}) != nil {
+		return 1
+	}
+	return 0
+}
+func prepareAdvertisedPage(ctx context.Context, s ai.DurableStore, run, head string, out io.Writer, fail func(error) int) int {
+	h, done, e := s.PrepareNativePage(ctx, run, head)
+	if e != nil {
+		return fail(e)
+	}
+	return writePrep(out, s.Directory, run, h, done)
 }
 func writeRangeContinuation(out io.Writer, dir, run, head string) int {
 	if json.NewEncoder(out).Encode(struct {

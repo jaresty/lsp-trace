@@ -43,7 +43,15 @@ type durableInventoryState struct {
 	ProposalView                         *storedProposalView `json:",omitempty"`
 	ManifestCost                         uint64
 }
+type nativePrepHead struct {
+	Plan     is.StagedNativePlan
+	Cursor   is.NativePrepCursor
+	Deadline int64
+	Debit    uint64
+	Stage    string
+}
 type durableInventoryHead struct {
+	NativePrep                                           *nativePrepHead                `json:",omitempty"`
 	TwoRange                                             *twoRangeHead                  `json:",omitempty"`
 	IndexWindows                                         *is.IntegrityWindowPlan        `json:",omitempty"`
 	FolderIndexBytes                                     uint64                         `json:",omitempty"`

@@ -75,9 +75,9 @@ func TestLargeOrderedBareDrift(t *testing.T) {
 	t.Setenv("CENSUS_TEST_ORDERED_DRIFT", "1")
 	runMixedRelationshipFixture(t, "process-sparse48")
 }
-func TestParent513Refusal(t *testing.T) {
+func TestPublic513Preparation(t *testing.T) {
 	if os.Getenv("LSP_TRACE_TEST_513") == "" {
-		t.Skip("opt-in parent baseline only")
+		t.Skip("opt-in strict 513-range preparation fixture")
 	}
 	t.Setenv("CENSUS_513", "yes")
 	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
@@ -419,16 +419,128 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	raw, e := cmd.Output()
 	if os.Getenv("CENSUS_513") != "" {
 		var v struct {
-			Status                             string
-			PlannedRanges, RegularFiles, Pages int
-			NativeSortDebit                    uint64
+			Status     string
+			Operations map[string][]string
 		}
-		lines := strings.Split(strings.TrimSpace(diag.String()), "\n")
-		peers, pe := os.ReadDir(starts)
-		if e == nil || pe != nil || len(peers) != 0 || json.Unmarshal([]byte(lines[len(lines)-1]), &v) != nil || v.Status != "NATIVE_PLAN_STAGED_NO_RANGE_AUTHORITY" || v.PlannedRanges != 513 || v.RegularFiles != 8193 || v.Pages <= 819 {
-			t.Fatalf("unexpected baseline: %v %s peers %d", e, diag.String(), len(peers))
+		if e != nil || json.Unmarshal(raw, &v) != nil || v.Status != "READY_PREPARE_SOURCE_PAGE" {
+			t.Fatalf("begin prep %v %s %s", e, raw, diag.String())
 		}
-		t.Logf("parent: %+v, zero peer starts", v)
+		adv := v.Operations["prepare-source-page"]
+		if len(adv) != 8 {
+			t.Fatal(v)
+		}
+		type ref struct {
+			ID    string
+			Bytes int
+		}
+		read := func() (uint64, int64, int, ref, ref) {
+			var h struct {
+				Content struct {
+					Used       uint64
+					NativePrep struct {
+						Deadline int64
+						Plan     struct{ Ranges int }
+						Cursor   struct {
+							Rows       int
+							Tail, Next ref
+						}
+					}
+				}
+			}
+			b, e := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
+			if e != nil || json.Unmarshal(b, &h) != nil || h.Content.NativePrep.Plan.Ranges != 513 {
+				t.Fatal("bad head", e)
+			}
+			x := h.Content.NativePrep
+			return h.Content.Used, x.Deadline, x.Cursor.Rows, x.Cursor.Tail, x.Cursor.Next
+		}
+		run := func(a []string) ([]byte, error) {
+			c := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, a[1:]...)...)
+			c.Env = cmd.Env
+			return c.CombinedOutput()
+		}
+		u, d, _, _, _ := read()
+		b, err := run(adv)
+		if err != nil || json.Unmarshal(b, &v) != nil {
+			t.Fatal("prepare first", err, string(b))
+		}
+		u2, d2, rows, tail, next := read()
+		if rows < 1 || rows > 128 || u2 <= u || d != d2 || tail.Bytes <= 0 {
+			t.Fatal("invalid preparation", rows, u, u2, d, d2)
+		}
+		if _, e := run(adv); e == nil {
+			t.Fatal("stale head replay")
+		}
+		page, e := os.ReadFile(filepath.Join(adv[7], "folder-prepared-page-"+tail.ID+".json"))
+		var p struct {
+			Members []struct {
+				File   struct{ Path string }
+				Digest [32]byte
+			}
+		}
+		if e != nil || fmt.Sprintf("%x", sha256.Sum256(page)) != tail.ID || json.Unmarshal(page, &p) != nil || len(p.Members) != rows {
+			t.Fatal("page digest")
+		}
+		for _, m := range p.Members {
+			if body, ok := files[m.File.Path]; !ok || sha256.Sum256([]byte(body)) != m.Digest {
+				t.Fatal("wrong digest", m.File.Path)
+			}
+		}
+		adv = v.Operations["prepare-source-page"]
+		b, err = run(adv)
+		if err != nil || json.Unmarshal(b, &v) != nil {
+			t.Fatal("prepare second", err, string(b))
+		}
+		u3, d3, rows3, tail3, next3 := read()
+		if u3 <= u2 || d3 != d || rows3 <= rows || rows3-rows > 128 {
+			t.Fatal("second head", u3, d3, rows3)
+		}
+		bp, err := os.ReadFile(filepath.Join(adv[7], "folder-prepared-page-"+tail3.ID+".json"))
+		var pp struct {
+			Previous ref
+			Members  []struct {
+				File   struct{ Path string }
+				Digest [32]byte
+			}
+		}
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(bp)) != tail3.ID || json.Unmarshal(bp, &pp) != nil || pp.Previous != tail || len(pp.Members) != rows3-rows {
+			t.Fatal("broken page chain")
+		}
+		names := make([]string, 0, len(files))
+		for n := range files {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for i, m := range pp.Members {
+			if m.File.Path != names[rows+i] || m.Digest != sha256.Sum256([]byte(files[m.File.Path])) {
+				t.Fatal("wrong planned identity", m.File.Path)
+			}
+		}
+		t.Logf("second page: rows %d, encoded %d, cumulative Used %d", len(pp.Members), len(bp), u3)
+		next = next3
+		adv = v.Operations["prepare-source-page"]
+		path := filepath.Join(adv[7], "folder-native-run-"+next.ID+".json")
+		orig, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path, []byte("corrupt"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = run(adv); e == nil {
+			t.Fatal("corrupt page accepted")
+		}
+		if e = os.WriteFile(path, orig, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = run(adv); e == nil {
+			t.Fatal("spent retry")
+		}
+		peers, e := os.ReadDir(starts)
+		if e != nil || len(peers) != 0 {
+			t.Fatal("prep started peer")
+		}
+		t.Logf("513 ranges, prepared %d identities, %d encoded bytes; Used %d -> %d; deadline %d unchanged; stale/corrupt/restored refused", rows, len(page), u, u2, d)
 		return
 	}
 	var yielded struct {

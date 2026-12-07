@@ -239,6 +239,11 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
 		if d, ok := err.(*VerifiedFolderDenominator); ok && d.Pages == planned.Count && d.PeakPageBytes == planned.Peak && d.LogicalBytes == planned.OrderedReadback {
+			if freeze != nil && d.NativePlan != nil && d.NativePlan.Ranges > 512 && ctx.Err() == nil {
+				d.prepPlan = *d.NativePlan
+				d.prepHead = cat.NativeDigestV3(a)
+				d.prepDeadline = p.claimDeadline.UnixNano()
+			}
 			if freeze == nil || d.NativePlan == nil || d.NativePlan.Ranges < 3 || d.NativePlan.Ranges > 512 {
 				return nil, d
 			}

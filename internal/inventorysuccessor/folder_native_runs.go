@@ -251,6 +251,12 @@ func (s *nativeSorter) seal() (nativeRun, error) {
 	return nativeRun{}, ErrDiscoveryProvenance
 }
 
+type NativePrepCursor struct {
+	Next, Tail                                    publication.StoredObject
+	Rows, Members, SourceSpend, Pages, InputBytes uint64
+	Last                                          string
+}
+
 type StagedNativePlan struct {
 	Root                                                                                                            publication.StoredObject
 	Identity                                                                                                        string

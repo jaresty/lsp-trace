@@ -52,6 +52,11 @@ func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string
 	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
 }
 
+func (s DurableStore) NativePrepReady(ctx context.Context, run, expected string) bool {
+	h, b, e := s.headContext(ctx, run)
+	return e == nil && h.NativePrep != nil && h.NativePrep.Stage == "READY" && time.Now().UnixNano() < h.NativePrep.Deadline && cat.NativeDigestV3(b) == expected
+}
+
 func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
 	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && h.TwoRange.Stage == "VERIFY_READY" && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
