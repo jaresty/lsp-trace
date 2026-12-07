@@ -132,6 +132,9 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	if e != nil {
 		return bad(e)
 	}
+	if h.ReviewGate != nil {
+		return s.activateReview(ctx, h, old, task)
+	}
 	p := h.FolderPrep
 	if p == nil || task != h.TaskID || h.Status != "READY" || s.accepted(h) != nil {
 		return bad(ErrDurableInventory)

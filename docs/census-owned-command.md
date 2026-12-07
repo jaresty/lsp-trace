@@ -96,3 +96,27 @@ and later tasks inherit that spend and the original deadline. The 64 MiB step
 bound and optional cumulative byte and packet ceilings still apply. The seal,
 preparation handoff, proposal-to-review handoff, and final publication each
 remain bounded; successful capture does not imply any of those will fit.
+
+### Proposal delivery and review activation
+
+For a partitioned folder, a successful `GroupDecision` submit can return an
+`ActivateReview` controller instead of immediately returning `Reviewer`. Follow
+its advertised `prepare` argv with no body. There is no review input or semantic
+submit on the controller. The proposal is already sealed. Activation claims
+its own bounded control work, verifies the paginated delivery index, then
+advertises the full Reviewer. Its task ID is distinct; its semantic sequence is
+the Reviewer's reserved slot, not another semantic vote. Neither the review
+window nor the run deadline is renewed. After a lost reply use `current_task`;
+a claimed activation with no verified successor is not replayable.
+
+The split requires the proposal operation and the activation plus protected
+review/delivery window each to fit independently. Explicit whole-run ceilings
+cover both. It does not split global groups or review individual pages as
+independent catalogs. A later review, reconciliation or export may still refuse.
+
+For a byte refusal at the initial range membership seal, `NOT_CLAIMED` means
+completed captures remain paid but no seal debit was recorded.
+`SPENT_NO_SUCCESSOR` means earlier seal debits were recorded and the next
+reservation could not be made; no first task was issued. The refusal reports
+run spend, the binding limit's scope, required reservation (including journal
+cost), available bytes and deficit. Neither state is a fresh grant.

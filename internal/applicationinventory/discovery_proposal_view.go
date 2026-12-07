@@ -55,7 +55,11 @@ func (s DurableStore) retainProposalView(ctx context.Context, b *sc.CallerBudget
 func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerBudgetV3, h durableInventoryHead, v durableInventoryState, r Report, review []byte) ([]byte, error) {
 	p := v.ProposalView
 	maxView, _ := decisionViewUpper(65536)
-	if p == nil || h.RunID != v.RunID || h.Phase != "Reviewer" || p.Step.Phase != "GroupDecision" || p.Step.TaskID != h.PreviousTaskID || p.Step.Sequence != h.Sequence-1 || p.Step.InputDigest != "sha256:"+v.Base.ID || p.Catalog != h.Input || p.Catalog != v.Proposed || !p.View.Valid() || p.View.Bytes > maxView {
+	proposalTask := h.PreviousTaskID
+	if h.ProposalTaskID != "" {
+		proposalTask = h.ProposalTaskID
+	}
+	if p == nil || h.RunID != v.RunID || h.Phase != "Reviewer" || p.Step.Phase != "GroupDecision" || p.Step.TaskID != proposalTask || p.Step.Sequence != h.Sequence-1 || p.Step.InputDigest != "sha256:"+v.Base.ID || p.Catalog != h.Input || p.Catalog != v.Proposed || !p.View.Valid() || p.View.Bytes > maxView {
 		return nil, ErrDurableInventory
 	}
 	if e := b.Reserve(ctx, decisionViewRead(p.View.Bytes)+discoveryProjectionCost(p.View.Bytes, len(review))); e != nil {

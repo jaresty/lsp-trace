@@ -330,7 +330,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				t.Fatal("partial submission changed head")
 			}
 		}
-		if n >= 4 {
+		if n >= 4 && (n < 45 || phase == "Describe") {
 			prefix, e := attempt("result", nil, 0)
 			if e == nil || len(prefix) != 0 {
 				t.Fatal("published Describe prefix")
@@ -365,10 +365,10 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				return
 			}
 		}
-		if variant == "packets-capped" && prior.Sequence == 25 || variant == "prep35" && os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" && phase == "GroupDecision" {
+		if variant == "packets-capped" && prior.Sequence == 25 || (os.Getenv("REVIEW_CONTROL") == "larger" || os.Getenv("REVIEW_CONTROL") == "cap") && phase == "GroupDecision" {
 			out, e := attempt("submit", answer, 0)
 			if e == nil || len(out) != 0 {
-				t.Fatal("expected explicit lifetime refusal")
+				t.Fatal("unfunded successor was advertised")
 			}
 			obs := call("current_task", nil, 0)
 			var spent ai.DurableTask
@@ -409,7 +409,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		} else {
 			raw = call("submit", answer, 0)
 		}
-		if n >= 4 { // Simulate losing the whole submit reply after the process exits.
+		if n >= 4 && (n < 45 || phase == "Describe" && prior.Sequence < n) { // Simulate losing the whole submit reply after the process exits.
 			raw = call("current_task", nil, 0)
 			if stale, e := attempt("submit", answer, 0); e == nil || len(stale) != 0 {
 				t.Fatal("stale submit accepted")
@@ -422,11 +422,70 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if json.Unmarshal(raw, &task) != nil || task.PreviousTaskID != prior.TaskID || task.Sequence != prior.Sequence+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano || task.Used <= prior.Used || task.Work != 32*task.Used || task.Packets <= prior.Packets {
 			t.Fatal("lost durable progress", prior.Sequence, task.Sequence)
 		}
+		if variant == "prep35" && os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" && phase == "GroupDecision" {
+			gate := task
+			if gate.Phase != "ActivateReview" || gate.Role != "controller" || len(gate.Contract.Operations) != 2 || len(gate.Artifacts) != 0 {
+				t.Fatal("not a bounded activation", gate.Phase)
+			}
+			if os.Getenv("REVIEW_CONTROL") == "corrupt" {
+				dir := filepath.Join(home, "Library/Application Support/lsp-trace/census/durable-quota-v1/durable")
+				paths, e := filepath.Glob(filepath.Join(dir, "inventory-chunk-index-*.json"))
+				if e != nil {
+					t.Fatal(e)
+				}
+				hits := 0
+				for _, path := range paths {
+					b, e := os.ReadFile(path)
+					var index struct{ PreviousTaskID string }
+					if e != nil || json.Unmarshal(b, &index) != nil {
+						t.Fatal("unreadable index", e)
+					}
+					if index.PreviousTaskID == gate.TaskID {
+						hits++
+						b[0] ^= 1
+						if e = os.WriteFile(path, b, 0600); e != nil {
+							t.Fatal(e)
+						}
+					}
+				}
+				if hits != 1 {
+					t.Fatal("wrong reviewer index count", hits)
+				}
+				if out, e := attempt("prepare", nil, 0); e == nil || len(out) != 0 {
+					t.Fatal("corrupt delivery activated")
+				}
+				obs := call("current_task", nil, 0)
+				var spent ai.DurableTask
+				if json.Unmarshal(obs, &spent) != nil || spent.TaskID != gate.TaskID || spent.Phase != "ActivateReview" || spent.Status != "UNCERTAIN_SPENT" || spent.Used <= gate.Used || spent.Work != 32*spent.Used || spent.Packets != gate.Packets+1 || len(spent.Contract.Operations) != 1 {
+					t.Fatal("lost activation claim")
+				}
+				if out, e := attempt("prepare", nil, 0); e == nil || len(out) != 0 || !bytes.Equal(obs, call("current_task", nil, 0)) {
+					t.Fatal("replayed corrupt activation")
+				}
+				outputs, _ := filepath.Glob(filepath.Join(dir, "inventory-output-*"))
+				if len(outputs) != 0 {
+					t.Fatal("published prefix")
+				}
+				return
+			}
+			killPreparationBeforeReply(t, exe, gate.Contract.Operations["prepare"])
+			raw = call("current_task", nil, 0)
+			// The activation process died before writing a reply. Use its one
+			// recovery operation; the already-running reviewer lease is not renewed.
+			task = ai.DurableTask{}
+			if json.Unmarshal(raw, &task) != nil || task.Phase != "Reviewer" || task.PreviousTaskID != gate.TaskID || task.Sequence != gate.Sequence || task.Status != "PENDING" || task.Used <= gate.Used || task.Work != 32*task.Used || task.Packets != gate.Packets+1 || task.SemanticReservedNS != gate.SemanticReservedNS || task.DeadlineUnixNano != gate.DeadlineUnixNano || task.RunDeadlineUnixNano != gate.RunDeadlineUnixNano {
+				t.Fatal("review activation lost custody")
+			}
+			t.Logf("activated full Reviewer; bytes %d -> %d", gate.Used, task.Used)
+		}
 		if variant == "packets" && task.Packets != prior.Packets+pages+1 {
 			t.Fatal("unexplained packet charge", prior.Packets, pages, task.Packets)
 		}
 		if n >= 4 {
 			var wantLimit uint64
+			if os.Getenv("REVIEW_CONTROL") == "cap" {
+				wantLimit = 510000000
+			}
 			if variant == "heavy-capped" {
 				wantLimit = 64 << 20
 			}
@@ -483,7 +542,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}

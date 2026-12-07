@@ -75,6 +75,19 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			child, cancel := context.WithDeadline(ctx, end)
 			defer cancel()
 			if e := partitionController(child, o, s, st.RunID, p, done, out); e != nil {
+				var seal *ai.RangeSealCapacityRefusal
+				if errors.As(e, &seal) {
+					status := "NOT_CLAIMED"
+					if seal.JournalSpent {
+						status = "SPENT_NO_SUCCESSOR"
+					}
+					_ = json.NewEncoder(diag).Encode(struct {
+						Schema, Operation, RunID, Reason, Status, Action, Scope string
+						RunSpent                                                uint64
+						Metrics                                                 ai.CapacityMetrics
+					}{"lsp-trace.range-seal-refusal.v1", "range_membership_seal", st.RunID, "CAPACITY_BYTES", status, "STOP", seal.Scope, seal.RunSpent, seal.Metrics})
+					return true, 1
+				}
 				if errors.Is(e, ai.ErrRangeSealSpent) {
 					_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": st.RunID, "Operation": "range_membership_seal", "Status": "UNCERTAIN_SPENT", "Action": "OBSERVE_CURRENT_TASK"})
 					return true, 1

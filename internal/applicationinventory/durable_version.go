@@ -48,6 +48,9 @@ func decodeVersionedInventoryHead(raw []byte, out *durableInventoryHead) error {
 	if json.Unmarshal(fields["Schema"], &version) != nil {
 		return ErrDurableInventory
 	}
+	if version != discoveryInventoryHeadVersion && (fields["ReviewGate"] != nil || fields["ProposalTaskID"] != nil || fields["ReviewActivationSpent"] != nil) {
+		return ErrDurableInventory
+	}
 	if _, present := fields["FolderPrep"]; present && version != discoveryInventoryHeadVersion {
 		return ErrDurableInventory
 	}

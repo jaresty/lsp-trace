@@ -217,6 +217,20 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 	tail, ok := capacitySum(futureStages...)
 	required, sumOK := capacitySum(topup, currentRead, tail, delivery)
 
+	if !sumOK && ok && original.incremental() && original.Completion.PortableDiscovery && original.Phase == "GroupDecision" {
+		// Materialize the complete proposal and its delivery index in this claim.
+		// The separately advertised activation must fit *together with* full review
+		// and delivery. Lifetime limits still protect both operations, not just one.
+		_, cOK := capacitySum(allocation, currentRead) // include the base CAS already paid on this submit
+		current := topup + currentRead                 // only unpaid bytes against the lifetime ledger
+		future, fOK := capacitySum(tail, delivery, reviewActivationQuote)
+		if !cOK || !fOK || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets+1) {
+			return bad()
+		}
+		required = current + future
+		sumOK = true
+		h.splitReview = true
+	}
 	if !ok || !sumOK || required > h.remainingBytes() || required > (h.workLimit()-h.Work)/32 || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets) {
 		return bad()
 	}

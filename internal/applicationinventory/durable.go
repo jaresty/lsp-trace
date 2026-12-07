@@ -44,6 +44,10 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	splitReview                                          bool                           // transient decision on the permanently claimed submit
+	ReviewGate                                           *reviewGate                    `json:",omitempty"`
+	ProposalTaskID                                       string                         `json:",omitempty"`
+	ReviewActivationSpent                                uint64                         `json:",omitempty"`
 	FolderPrep                                           *folderPreparation             `json:",omitempty"`
 	CompletionPacketLimit                                uint64                         `json:",omitempty"`
 	StepByteLimit                                        uint64                         `json:",omitempty"`
@@ -225,7 +229,7 @@ func (s DurableStore) change(ctx context.Context, old []byte, h durableInventory
 	if e != nil {
 		return nil, e
 	}
-	if (h.FolderPrep != nil || h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
+	if (h.ProposalTaskID != "" || h.FolderPrep != nil || h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
 		return nil, ErrDurableInventory
 	}
 	pred := publication.BoundFilePredecessor{Absent: old == nil, Selector: inventoryHeadName(h.RunID), Digest: cat.NativeDigestV3(old), ByteLength: uint64(len(old))}
@@ -482,7 +486,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		}
 		prepLimit = durableRunLimit
 		if q.BudgetBytes != 0 {
-			if prior >= q.BudgetBytes {
+			if prior > q.BudgetBytes {
 				return bad(ErrDurableInventory)
 			}
 			prepLimit = min(prepLimit, q.BudgetBytes-prior)
@@ -495,16 +499,27 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		if !validDurableID(acct) {
 			return bad(ErrDurableInventory)
 		}
+		initial := 4*observationBytes + uint64(count)*256 + 4096
+		if initial+sealRecordCost > prepLimit {
+			return bad(sealByteRefusal(prior, initial+sealRecordCost, prior+prepLimit, prior, q.BudgetBytes, false))
+		}
 		b, e = s.rangeSealBudget(ctx, runDeadline, acct, last, prepLimit)
 		if e == nil {
 			// Pay before copying receipt descriptors or building the global coverage
 			// projection. Both are bounded by the authenticated observation bytes.
-			e = b.Reserve(ctx, 4*observationBytes+uint64(count)*256+4096)
+			e = b.Reserve(ctx, initial)
+			if errors.Is(e, ErrRangeCaptureSpent) {
+				return bad(errors.Join(ErrRangeSealSpent, e))
+			}
 			if e == nil {
 				ranges = proof.CapturedRanges()
 				defer func() {
 					if err != nil {
-						err = errors.Join(ErrRangeSealSpent, err)
+						if spent, need, limit, denied := b.DeniedRecordedDebit(); denied {
+							err = sealByteRefusal(spent, need, limit, prior, q.BudgetBytes, true)
+						} else {
+							err = errors.Join(ErrRangeSealSpent, err)
+						}
 					}
 				}()
 			}
@@ -756,6 +771,9 @@ func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, 
 	if e != nil {
 		return DurableTask{}, e
 	}
+	if h.ReviewGate != nil {
+		return s.reviewGateTask(ctx, h, task)
+	}
 	if h.FolderPrep != nil {
 		return s.preparationTask(ctx, h, task)
 	}
@@ -847,7 +865,7 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 	if h.OrdinaryReader != nil {
 		return s.readOrdinaryPage(ctx, h, old, task, artifact, offset, limit)
 	}
-	if h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || artifact != "input" || offset < 0 || offset >= h.Input.Bytes || limit < 1 || limit > 32<<10 {
+	if h.ReviewGate != nil || h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || artifact != "input" || offset < 0 || offset >= h.Input.Bytes || limit < 1 || limit > 32<<10 {
 		return sc.DurableDescribePageV1{}, ErrDurableInventory
 	}
 	if h.Schema == is.InventorySemanticHeadVersionV1 {
@@ -888,7 +906,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if h.MixedDescribe != nil {
 		return s.submitMixed(ctx, h, old, task, role, answer)
 	}
-	if ctx == nil || h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
+	if ctx == nil || h.ReviewGate != nil || h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
 		return bad(ErrDurableInventory)
 	}
 	activeDeadline := h.activeDeadline()
@@ -1075,6 +1093,15 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if e = s.issueNext(&h, v); e != nil {
 		return bad(e)
 	}
+	if h.splitReview {
+		control, e := newDurableID()
+		if e != nil {
+			return bad(e)
+		}
+		h.ProposalTaskID = h.PreviousTaskID
+		h.PreviousTaskID = control
+		h.ReviewGate = &reviewGate{ID: control}
+	}
 	if e = s.buildDelivery(ctx, &h, b); e != nil {
 		return bad(e)
 	}
@@ -1087,6 +1114,9 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		return bad(e)
 	}
 	h.Acceptance = "inventory-accepted-" + run + "-" + h.TaskID
+	if h.ReviewGate != nil {
+		h.Acceptance = "inventory-accepted-" + run + "-" + h.ReviewGate.ID
+	}
 	h.AcceptanceDeadline = priorDeadline
 	if _, e = s.change(ctx, claimed, h); e != nil {
 		return bad(e)

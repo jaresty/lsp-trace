@@ -182,7 +182,7 @@ func (s DurableStore) rangeSealBudget(ctx context.Context, deadline time.Time, r
 		}
 		return e
 	}
-	return cat.NewRecordedCompletionStep(deadline, limit, last.Used, 32*512, record)
+	return cat.NewRecordedCompletionStep(deadline, limit, last.Used, sealRecordCost, record)
 }
 
 func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) (rangeReceipt, []byte, string, error) {
@@ -242,4 +242,27 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 		q.MaxNativeAttempts = len(slots)
 	}
 	return slots, forecastRange, nil
+}
+
+const sealRecordCost uint64 = 32 * 512
+
+type RangeSealCapacityRefusal struct {
+	Scope        string
+	RunSpent     uint64
+	Metrics      CapacityMetrics
+	JournalSpent bool
+}
+
+func (e *RangeSealCapacityRefusal) Error() string {
+	return "range membership seal byte capacity refused"
+}
+func sealByteRefusal(spent, need, limit, prior, runLimit uint64, journal bool) error {
+	scope := "RUN"
+	total := spent
+	if runLimit == 0 || runLimit > limit {
+		scope = "STEP"
+		spent -= prior
+		limit -= prior
+	}
+	return &RangeSealCapacityRefusal{Scope: scope, RunSpent: total, Metrics: CapacityMetrics{Unit: "bytes", Spent: spent, Protected: need, Limit: limit, Available: limit - spent, Deficit: need - (limit - spent)}, JournalSpent: journal}
 }

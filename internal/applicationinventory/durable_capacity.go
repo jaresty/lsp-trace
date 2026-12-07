@@ -268,10 +268,19 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 	n, ok := capacitySum(stages...)
 	delivery, packets, valid := h.deliveryRemaining()
 	n, summed := capacitySum(n, delivery, h.SuccessorReserve)
+	if h.ReviewGate != nil && !h.ReviewGate.Claimed {
+		var fits bool
+		n, fits = capacitySum(n, reviewActivationQuote)
+		summed = summed && fits
+		packets++
+	}
 	return n, uint64(len(stages)) + packets + h.SuccessorPackets, ok && valid && summed
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if !h.validReviewActivation() {
+		return false
+	}
 	if h.FolderPrep != nil {
 		return h.preparationValid()
 	}
@@ -306,7 +315,7 @@ func (h durableInventoryHead) completionValid() bool {
 			return false
 		}
 	}
-	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < h.Completion.PreparationPackets || h.Packets-h.Completion.PreparationPackets < uint64(h.CompletionCursor) {
+	if !valid || !validFloor || h.Used < floor || h.Work != h.Used*32 || h.Packets < h.Completion.PreparationPackets || h.Packets-h.Completion.PreparationPackets < uint64(h.CompletionCursor)+activationPackets(h) {
 		return false
 	}
 	if !ok || !h.validLimits() || n > h.remainingBytes() || h.Work > h.workLimit() || n > (h.workLimit()-h.Work)/32 || !h.packetAdmission(packets) || uint64(h.State.Bytes) > h.Completion.StateUpper {

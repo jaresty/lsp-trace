@@ -35,7 +35,11 @@ func pastCharges(h durableInventoryHead) uint64 {
 	if h.DeliverySpent > ^uint64(0)-v {
 		return ^uint64(0)
 	}
-	return v + h.DeliverySpent
+	v += h.DeliverySpent
+	if h.ReviewActivationSpent > ^uint64(0)-v {
+		return ^uint64(0)
+	}
+	return v + h.ReviewActivationSpent
 }
 
 // packetAdmission bounds the whole protected forward window, independently of

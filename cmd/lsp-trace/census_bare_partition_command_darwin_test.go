@@ -62,7 +62,15 @@ func TestFourRootLimitDuringCompletion(t *testing.T) {
 }
 func TestFourRootCumulativeCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-heavy") }
 func TestFourRootSpentCommand(t *testing.T)      { runMixedRelationshipFixture(t, "process-spent") }
-func TestFourRootCappedCommand(t *testing.T)     { runMixedRelationshipFixture(t, "process-capped") }
+func TestFourRootFirstSealCappedCommand(t *testing.T) {
+	t.Setenv("PINNED_SEAL_SHORT", "boundary")
+	runMixedRelationshipFixture(t, "process-capped")
+}
+func TestFourRootSealCappedCommand(t *testing.T) {
+	t.Setenv("PINNED_SEAL_SHORT", "1")
+	runMixedRelationshipFixture(t, "process-capped")
+}
+func TestFourRootCappedCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-capped") }
 
 type peerRequest struct {
 	Method, ID string
@@ -137,6 +145,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		args = append(args, "--completion-packet-limit", "64")
 	}
 	if mode == "process-prep35" {
+		if os.Getenv("REVIEW_CONTROL") == "cap" {
+			args = append(args, "--completion-byte-limit", "510000000")
+		}
 		switch os.Getenv("PINNED_PREP_CONTROL") {
 		case "handoff":
 			args = append(args, "--completion-packet-limit", "43")
@@ -213,11 +224,51 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			t.Fatal("expected pre-task capacity refusal", e, string(raw), diag.String())
 		}
 		var d struct {
-			Operation, Status, Action, Reason, RunID string
-			Ordinal                                  int
-			Metrics                                  *ai.CapacityMetrics
+			Operation, Status, Action, Reason, RunID, Scope, Schema string
+			RunSpent                                                uint64
+			Ordinal                                                 int
+			Metrics                                                 *ai.CapacityMetrics
 		}
 		err := json.Unmarshal(payload, &d)
+		if os.Getenv("PINNED_SEAL_SHORT") != "" {
+			dir := filepath.Join(owner.Store, "durable")
+			readUsed := func(path string) uint64 {
+				t.Helper()
+				raw, e := os.ReadFile(path)
+				var row struct{ Used uint64 }
+				if e != nil || json.Unmarshal(raw, &row) != nil || row.Used == 0 {
+					t.Fatal("missing committed receipt", path, e)
+				}
+				return row.Used
+			}
+			captured := readUsed(filepath.Join(dir, "folder-range-"+owner.RunID+"-000001"))
+			spent := captured
+			status := "NOT_CLAIMED"
+			seal := filepath.Join(dir, "folder-range-seal-"+owner.RunID)
+			if os.Getenv("PINNED_SEAL_SHORT") == "boundary" {
+				if _, e = os.Stat(seal); !os.IsNotExist(e) {
+					t.Fatal("refused seal wrote journal", e)
+				}
+			} else {
+				spent = readUsed(seal)
+				status = "SPENT_NO_SUCCESSOR"
+				if spent <= captured {
+					t.Fatal("seal is not spent")
+				}
+			}
+			m := d.Metrics
+			if err != nil || d.Schema != "lsp-trace.range-seal-refusal.v1" || d.Scope != "RUN" || d.RunSpent != spent || d.Operation != "range_membership_seal" || d.Status != status || d.RunID != owner.RunID || d.Reason != "CAPACITY_BYTES" || d.Action != "STOP" || m == nil || m.Limit != 10000000 || m.Spent != spent || m.Unit != "bytes" || m.Available != m.Limit-m.Spent || m.Protected <= m.Available || m.Deficit != m.Protected-m.Available {
+				t.Fatal("inaccurate seal refusal", string(payload))
+			}
+			for _, pattern := range []string{"inventory-run-*", "inventory-accepted-*", "inventory-output-*"} {
+				matches, e := filepath.Glob(filepath.Join(dir, pattern))
+				if e != nil || len(matches) != 0 {
+					t.Fatal("seal published prefix", matches, e)
+				}
+			}
+			t.Logf("%s: spent=%d need=%d deficit=%d", status, spent, m.Protected, m.Deficit)
+			return
+		}
 		if err != nil || d.Operation != "range_capture" || d.Status != "NOT_CLAIMED" || d.Ordinal != 1 || d.RunID != owner.RunID || d.Reason != "CAPACITY_BYTES" || d.Metrics == nil || d.Metrics.Limit != 10000000 || d.Metrics.Protected <= d.Metrics.Available || d.Metrics.Spent == 0 || d.Action != "STOP" {
 			t.Fatal("not an explicit byte deficit", string(payload), err)
 		}

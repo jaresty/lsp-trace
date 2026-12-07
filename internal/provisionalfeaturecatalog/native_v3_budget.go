@@ -13,14 +13,15 @@ var ErrCallerBudgetV3 = errors.New("caller inventory v3 limit or deadline")
 // credit, an OS heap bound or physical containment of callbacks. Failed attempts
 // spend their reservations. Exhaustion is sticky and there are no refunds.
 type CallerBudgetV3 struct {
-	mu           sync.Mutex
-	deadline     time.Time
-	limit, spent uint64
-	semantic     time.Duration
-	exhausted    bool
-	dataOnly     bool
-	record       func(context.Context, uint64, uint64) error
-	recordCost   uint64
+	deniedRecordedBytes uint64
+	mu                  sync.Mutex
+	deadline            time.Time
+	limit, spent        uint64
+	semantic            time.Duration
+	exhausted           bool
+	dataOnly            bool
+	record              func(context.Context, uint64, uint64) error
+	recordCost          uint64
 }
 
 func NewCallerBudgetV3(deadline time.Time, bytes uint64) (*CallerBudgetV3, error) {
@@ -75,15 +76,19 @@ func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.exhausted || ctx.Err() != nil || !time.Now().Before(b.deadline) || bytes == 0 || bytes > b.limit-b.spent {
+	if b.exhausted || ctx.Err() != nil || !time.Now().Before(b.deadline) || bytes == 0 {
+		b.exhausted = true
+		return ErrCallerBudgetV3
+	}
+	remaining := b.limit - b.spent
+	if bytes > remaining || b.recordCost > remaining-bytes {
+		if b.record != nil && bytes <= ^uint64(0)-b.recordCost {
+			b.deniedRecordedBytes = bytes + b.recordCost
+		}
 		b.exhausted = true
 		return ErrCallerBudgetV3
 	}
 	if b.record != nil {
-		if b.recordCost > b.limit-b.spent-bytes {
-			b.exhausted = true
-			return ErrCallerBudgetV3
-		}
 		bytes += b.recordCost
 		if e := b.record(ctx, b.spent, b.spent+bytes); e != nil {
 			b.exhausted = true
@@ -126,4 +131,13 @@ func (b *CallerBudgetV3) Exhausted() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.exhausted
+}
+
+// DeniedRecordedDebit reports only an actual pre-effect size refusal on a
+// recorded ledger. A deadline, malformed request, or uncertain storage error
+// does not establish a byte deficit.
+func (b *CallerBudgetV3) DeniedRecordedDebit() (spent, need, limit uint64, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spent, b.deniedRecordedBytes, b.limit, b.deniedRecordedBytes != 0
 }

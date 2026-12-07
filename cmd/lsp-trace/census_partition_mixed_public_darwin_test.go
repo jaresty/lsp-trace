@@ -32,6 +32,9 @@ func numberedFolder(arm string) (sources, roots int) {
 		return 51, 15
 	case "prep35":
 		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
+			if os.Getenv("REVIEW_CONTROL") == "larger" {
+				return 98, 48
+			}
 			return 98, 45
 		}
 		return 98, 35
@@ -49,6 +52,9 @@ func selectedNumberedSource(arm string, k int) bool {
 	}
 	if strings.TrimPrefix(arm, "process-") == "prep35" {
 		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
+			if os.Getenv("REVIEW_CONTROL") == "larger" {
+				return k%16 < 7 || k%16 == 7 && k < 64
+			}
 			return k%16 < 7 || k == 7
 		}
 		return k%16 < 5 || (k%16 == 5 && k < 48)
@@ -188,7 +194,20 @@ func TestMixedRelationshipResponses(t *testing.T) {
 		t.Run(v, func(t *testing.T) { runMixedRelationshipFixture(t, v) })
 	}
 }
-func TestPinnedRangeCaptureProposalBoundary(t *testing.T) {
+func TestReviewActivationRunLimit(t *testing.T) {
+	t.Setenv("REVIEW_CONTROL", "cap")
+	runProposal45Fixture(t)
+}
+func TestUnfundedReviewWindow48(t *testing.T) {
+	t.Setenv("REVIEW_CONTROL", "larger")
+	runProposal45Fixture(t)
+}
+func TestReviewActivationCorruptIndex(t *testing.T) {
+	t.Setenv("REVIEW_CONTROL", "corrupt")
+	runProposal45Fixture(t)
+}
+func TestPinnedReviewActivation45(t *testing.T) { runProposal45Fixture(t) }
+func runProposal45Fixture(t *testing.T) {
 	t.Setenv("PINNED_CAPTURE_BARRIER", "proposal")
 	t.Setenv("PINNED_PREP_PATH", "range-capture")
 	runMixedRelationshipFixture(t, "process-prep35")
@@ -217,6 +236,16 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		t.Fatal(e)
 	}
 	ws := folderInventoryTemp(t)
+	if os.Getenv("PINNED_SEAL_SHORT") != "" {
+		ws = "/private/tmp/census-seal-short"
+		if os.Getenv("PINNED_SEAL_SHORT") == "boundary" {
+			ws += "-first-seal-record-admission-boundary-01234567890"
+		}
+		if e := os.Mkdir(ws, 0700); e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { os.RemoveAll(ws) })
+	}
 	if variant == "process-prep35" {
 		ws = "/private/tmp/ordinary-folder-census-longer-canonical-path-preparation-qualification-source-01234567890123456789"
 		if os.Getenv("PINNED_PREP_PATH") == "first-delivery" {
@@ -259,6 +288,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		}
 		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
 			want = "f5960e87d9f61ec5587c072fb42bcb5bca76ddc9e33983f45fe6357575e9d37d"
+		}
+		if os.Getenv("REVIEW_CONTROL") == "larger" {
+			want = "6134419bc5062df6255ec15dd7fc92bdf87bbe49b48181fafed51f71ede5b040"
 		}
 		if digest != want {
 			t.Fatal("pinned input changed", digest)
