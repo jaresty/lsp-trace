@@ -10,6 +10,7 @@ import (
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
+	"runtime/trace"
 	"slices"
 )
 
@@ -40,12 +41,16 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		digest, runtime := PrivateDiscoveryConstructionIdentityV2(construction)
 		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: digest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
 		attempt := hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", q.state.Run, q.state.Plan, q.state.Next))
+		setup := trace.StartRegion(ctx, "folder.range.provision-and-reserve")
 		op, e := OpenLocalFolderDiscoveryV1(ctx, root, b, attempt)
+		setup.End()
 		if e != nil {
 			return errors.Join(e, root.Close())
 		}
 		runErr := op.Execute(ctx, construction, discover)
+		finish := trace.StartRegion(ctx, "folder.range.complete")
 		finishErr := op.Complete(ctx)
+		finish.End()
 		if e := errors.Join(runErr, finishErr); e != nil {
 			return errors.Join(e, root.Close())
 		}

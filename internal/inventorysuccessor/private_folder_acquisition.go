@@ -2,6 +2,7 @@ package inventorysuccessor
 
 import (
 	"context"
+	"runtime/trace"
 	"time"
 
 	"lsp-trace/internal/publication"
@@ -38,7 +39,9 @@ func OpenLocalFolderDiscoveryV1(ctx context.Context, root *publication.Root, b P
 		return PrivateDiscoveryOperationV2{}, err
 	}
 	v := PrivateManagedInputVerificationV2{Records: 4096, Bytes: 64 << 20, Work: 16384}
+	init := trace.StartRegion(ctx, "folder.range.initialize-ready")
 	ready, err := InitializePrivateReadyV2(ctx, root, job, auth, PrivateReadyDecisionAssertionV2{Job: j.Identity, Authorization: a.Identity, Reference: decision}, v)
+	init.End()
 	if err != nil {
 		return PrivateDiscoveryOperationV2{}, err
 	}

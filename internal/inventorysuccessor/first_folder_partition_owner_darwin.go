@@ -11,10 +11,14 @@ import (
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
+	"runtime/trace"
 )
+
+func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return p.progress }
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	progress                 ConfirmedRangeProgress
 	index                    *FolderMembershipIndex
 	readBytes, windows, peak uint64
 	pending                  bool
@@ -231,6 +235,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		if e != nil {
 			return done, e
 		}
+		p.progress.Spent = q.state.Spent
 		var op PrivateDiscoveryOperationV2
 		var gaps []PartitionDefinitionGap
 		capture := func(uri string, pos lsp.Position) error {
@@ -244,6 +249,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		if e != nil {
 			return done, e
 		}
+		p.progress.Next = s.Next
 		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}
 		{
 			var leads []string
@@ -259,7 +265,9 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 			}
 			identity, _ := json.Marshal(leads)
 			sourceCtx, cancel := context.WithDeadline(ctx, op.state.binding.Deadline)
+			xfer := trace.StartRegion(sourceCtx, "folder.range.transfer")
 			receipt, err := transfer(sourceCtx, part.Ordinal, p.run, p.plan.Identity, d.observation, op.OwnedMethods())
+			xfer.End()
 			cancel()
 			if err != nil {
 				return done, err
@@ -267,6 +275,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 			if !receipt.Ref.Valid() {
 				return done, ErrDiscoveryProvenance
 			}
+			p.progress.Captured++
 			d.captured = receipt
 			d.captured.Members = cat.NativeDigestV3(identity)
 			op.state.mu.Lock()

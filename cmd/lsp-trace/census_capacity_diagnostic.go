@@ -8,6 +8,7 @@ import (
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	"lsp-trace/internal/censusresult"
+	is "lsp-trace/internal/inventorysuccessor"
 )
 
 func writeCensusCapacityFailure(w io.Writer, err error) bool {
@@ -29,15 +30,16 @@ func writeCensusCapacityFailure(w io.Writer, err error) bool {
 
 // A pre-claim range refusal is not a legacy Start quote: it can follow paid
 // ranges and its explicit cumulative ceiling can exceed the per-step limit.
-func writeRangeCapacityFailure(w io.Writer, run string, ordinal int, err error) bool {
+func writeRangeCapacityFailure(w io.Writer, run string, ordinal int, err error, progress is.ConfirmedRangeProgress) bool {
 	var refusal *ai.CapacityRefusal
 	if !errors.As(err, &refusal) || refusal.Metrics == nil {
 		return false
 	}
 	_ = json.NewEncoder(w).Encode(struct {
 		Schema, Operation, RunID, Reason, Status, Action string
+		ConfirmedProgress                                is.ConfirmedRangeProgress
 		Ordinal                                          int
 		Metrics                                          *ai.CapacityMetrics
-	}{"lsp-trace.range-capture-refusal.v1", "range_capture", run, refusal.Reason, "NOT_CLAIMED", "STOP", ordinal, refusal.Metrics})
+	}{"lsp-trace.range-capture-refusal.v1", "range_capture", run, refusal.Reason, "NOT_CLAIMED", "STOP", progress, ordinal, refusal.Metrics})
 	return true
 }

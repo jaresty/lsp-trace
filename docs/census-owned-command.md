@@ -272,3 +272,35 @@ files. Before paging, the third batch refused a 93-byte descriptor with 18 bytes
 left. This was neither a public 333-file threshold nor a semantic limit. The paged
 fixture closed five segments and built 38 ranges. Partial acquisition under the
 original deadline is not an inventory or a successful Describe.
+
+### Range progress and the shared deadline
+
+On a range-acquisition refusal, `ConfirmedProgress` is invocation-local and
+non-authoritative: `Spent` counts acknowledged range reservation CASes, `Next`
+counts confirmed cursor advances after service and observation, and `Captured`
+counts receipt transfers that returned successfully. A lost reply can leave the
+store ahead. Do not retry from these numbers, publish a prefix, or infer capture
+from a cursor advance. The range deadline is still one absolute 15-second bound;
+the 180-second durable deadline is independent, not an extension for a late range.
+
+On the offline Darwin 600-file control at the membership checkpoint, 24 successful
+range samples had medians of 216 ms for local provisioning and reservation,
+12 ms for peer startup/readiness, 2.4 ms for peer service, 84 ms for operation
+completion and 140 ms for receipt transfer. A separate diagnostic run counted
+1,889 fresh storage quota scans, 541,887 entry visits and 7.45 s inside scans.
+That count covers the command, not just transfer, and timings are not additive
+across nested stages. Each scan still enumerates and stats the current namespace.
+The walker now uses the fresh, identity-checked child descriptor directly instead
+of reopening `.` again, and requests names rather than allocating directory-entry
+objects. Admission, staging observation, final checks, debt and close rules are
+unchanged. This reduces repeat work but does not make growing-store scans constant.
+
+Use `TestBareSparse600Membership` for the membership/refusal control. Set
+`CENSUS_REQUIRE_SPARSE600_PUBLICATION=1` to make the **same** bare fixture require
+all 38 serviced/captured ranges, handoff, four Describes, global proposal, separate
+review and copied publication. A normal refusal-control pass is not that positive.
+`CENSUS_TEST_RANGE_TRACE=/absolute/new/path` records a Go execution trace of just
+the test's bare subprocess (exclusive create). `go tool trace -d=parsed` exposes
+paired monotonic regions for READY initialization, provisioning/reservation, peer
+startup/readiness, service, completion, transfer, complete handoff, and fresh quota
+scans. No handoff region means the stage was not reached, not that it took zero time.

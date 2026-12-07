@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"runtime/trace"
 	"sync"
 	"time"
 
@@ -621,12 +622,15 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			err = w.refusalErrorFrom(err, fallback, !joined)
 		}
 	}()
+	startup := trace.StartRegion(ctx, "folder.peer.start-and-ready")
 	started := m.Start(ctx, c.Start)
 	if started.Failure != "" {
+		startup.End()
 		return observation, ErrPrivateDiscovery
 	}
 	ready := m.BeginReadiness(ctx, started.SessionID, started.Generation, effectiveDeadline)
 	ready, _ = m.WaitReadiness(ctx, ready.ID)
+	startup.End()
 	if ready.State != ReadinessReady {
 		return observation, ErrPrivateDiscovery
 	}
@@ -636,7 +640,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	w.bindOwnedContext(metadata, started.SessionID, started.Generation, c.Start.Profile.Workspace().String())
 	surface := &PrivateDiscoverySession{client: privateDiscoveryClient{m: m, w: w, id: started.SessionID, generation: started.Generation, deadline: effectiveDeadline, metadata: metadata}, members: append([]PrivateDiscoveryMember(nil), c.Members...), supplied: make(map[string]bool)}
+	service := trace.StartRegion(ctx, "folder.peer.service")
 	err = surface.finalize(consume(ctx, surface))
+	service.End()
 	if err == nil {
 		suppliedDocuments = surface.suppliedDocumentsSnapshot()
 	}

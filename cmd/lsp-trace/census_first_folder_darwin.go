@@ -53,23 +53,24 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			}, capture.Transfer)
 			if e != nil {
 				if errors.Is(e, ai.ErrRangeCaptureSpent) {
-					_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": st.RunID, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
+					_ = json.NewEncoder(diag).Encode(map[string]any{"ConfirmedProgress": p.ConfirmedProgress(), "retry": false, "RunID": st.RunID, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
 					return true, 1
 				}
-				if writeRangeCapacityFailure(diag, st.RunID, len(done), e) {
+				if writeRangeCapacityFailure(diag, st.RunID, len(done), e, p.ConfirmedProgress()) {
 					return true, 1
 				}
 				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
 				if !known {
-					return true, writeClaimedFolderFailure(diag, st.RunID, "range_acquisition")
+					return true, writeClaimedFolderFailure(diag, st.RunID, "range_acquisition", p.ConfirmedProgress())
 				}
 				// Only report validated bounded diagnostics. A partial partition does
 				// not contribute a completion or a published evidence denominator.
 				_ = json.NewEncoder(diag).Encode(struct {
 					Schema, RunID, Status                  string
 					CompletedPartitions, PlannedPartitions int
+					ConfirmedProgress                      is.ConfirmedRangeProgress
 					Refusal                                sessionruntime.PrivateDiscoveryRefusal
-				}{"lsp-trace.partition-refusal.v2", st.RunID, "PARTIAL", len(done), p.Count(), refusal})
+				}{"lsp-trace.partition-refusal.v2", st.RunID, "PARTIAL", len(done), p.Count(), p.ConfirmedProgress(), refusal})
 				return true, 1
 			}
 			child, cancel := context.WithDeadline(ctx, end)
@@ -103,7 +104,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if writeCensusCapacityFailure(diag, e) {
 					return true, 1
 				}
-				return true, writeClaimedFolderFailure(diag, st.RunID, "range_controller")
+				return true, writeClaimedFolderFailure(diag, st.RunID, "range_controller", p.ConfirmedProgress())
 			}
 			return true, 0
 		}
@@ -182,8 +183,12 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 
 // This caller has a committed partition-owner claim; rerunning Start cannot
 // recover its execution authority, even when no provider was reached.
-func writeClaimedFolderFailure(w io.Writer, run, operation string) int {
-	_ = json.NewEncoder(w).Encode(map[string]any{"schema_version": "lsp-trace.folder-claimed-refusal.v1", "RunID": run, "Operation": operation, "Status": "CLAIMED_OUTCOME_UNCONFIRMED", "Action": "OBSERVE_OWNER_STATUS", "retry": false})
+func writeClaimedFolderFailure(w io.Writer, run, operation string, progress ...is.ConfirmedRangeProgress) int {
+	d := map[string]any{"schema_version": "lsp-trace.folder-claimed-refusal.v1", "RunID": run, "Operation": operation, "Status": "CLAIMED_OUTCOME_UNCONFIRMED", "Action": "OBSERVE_OWNER_STATUS", "retry": false}
+	if len(progress) == 1 {
+		d["ConfirmedProgress"] = progress[0]
+	}
+	_ = json.NewEncoder(w).Encode(d)
 	return 1
 }
 

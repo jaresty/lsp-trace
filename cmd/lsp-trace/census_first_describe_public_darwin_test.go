@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/trace"
 	"slices"
 	"testing"
 	"time"
@@ -35,6 +36,21 @@ func TestFirstDescribeProcess(t *testing.T) {
 	}
 	args := os.Args[split+1:]
 	if mode == "consumer" {
+		if path := os.Getenv("CENSUS_TEST_RANGE_TRACE"); path != "" && len(args) == 2 && args[0] == "census" {
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = trace.Start(f); err != nil {
+				t.Fatal(err)
+			}
+			code := run(args)
+			trace.Stop()
+			if err = f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			os.Exit(code)
+		}
 		os.Exit(run(args))
 	}
 	if len(args) != 1 || mode != "historical" && mode != "candidate" {

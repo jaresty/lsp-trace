@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/trace"
 	"sync"
 	"time"
 
@@ -175,29 +176,28 @@ func storageFind(root *Root) (string, error) {
 // the responsibility of existing exact readers. No evidence is deleted.
 func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 	var out StorageStatus
+	// Each walk consumes a fresh directory description at offset zero. The
+	// parent has already opened and identity-checked a child, so do not open
+	// the same directory a second time simply to enumerate it.
 	var walk func(int, int) error
-	walk = func(parent, depth int) (resultErr error) {
+	walk = func(fd, depth int) (resultErr error) {
+		f := os.NewFile(uintptr(fd), "quota-scan")
+		defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 		if depth > 32 || ctx == nil || ctx.Err() != nil {
 			return ErrStorageIntegrity
 		}
-		fd, e := unix.Openat(parent, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if e != nil {
-			return e
-		}
-		f := os.NewFile(uintptr(fd), "quota-scan")
-		defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 		for {
-			entries, e := f.ReadDir(128)
+			names, e := f.Readdirnames(128)
 			if e != nil && e != io.EOF {
 				return e
 			}
-			for _, entry := range entries {
+			for _, name := range names {
 				out.Entries++
 				if out.Entries > 65536 || ctx.Err() != nil {
 					return ErrStorageIntegrity
 				}
 				var st unix.Stat_t
-				if e := unix.Fstatat(fd, entry.Name(), &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+				if e := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
 					return e
 				}
 				if st.Uid != uint32(os.Geteuid()) || st.Mode&0077 != 0 {
@@ -205,7 +205,7 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 				}
 				switch st.Mode & unix.S_IFMT {
 				case unix.S_IFDIR:
-					child, e := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+					child, e := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 					if e != nil {
 						return e
 					}
@@ -215,7 +215,7 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 						return ErrStorageIntegrity
 					}
 					e = walk(child, depth+1)
-					e = errors.Join(e, unix.Close(child))
+					// walk owns and closes child.
 					if e != nil {
 						return e
 					}
@@ -238,7 +238,15 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 			}
 		}
 	}
-	e := walk(int(root.file.Fd()), 0)
+	if ctx == nil || ctx.Err() != nil {
+		return out, ErrStorageIntegrity
+	}
+	defer trace.StartRegion(ctx, "storage.quota.fresh-scan").End()
+	fd, e := unix.Openat(int(root.file.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return out, e
+	}
+	e = walk(fd, 0)
 	return out, e
 }
 func storageView(r storageRecord, v StorageStatus) StorageStatus {

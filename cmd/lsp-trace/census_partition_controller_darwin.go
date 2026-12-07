@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime/trace"
 
 	"io"
 	"time"
@@ -16,6 +17,7 @@ import (
 // The global controller seals complete membership; source custody has already
 // been transferred by each range and is never reconstructed here.
 func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, out io.Writer) error {
+	defer trace.StartRegion(ctx, "folder.complete-handoff").End()
 	var e error
 	o.durablePublicRoot = s.Directory
 	o.durableStorePath, e = censusOwnedDirectory(s.Directory, "durable", false)

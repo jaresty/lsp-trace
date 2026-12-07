@@ -330,10 +330,50 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 			t.Fatal("uncharged pages")
 		}
 		t.Logf("complete plan: 600 files, four fixture symbols, %d ranges; page debit=%d cursor next=%d spent=%d", c.Limit, h.IndexWindows.PageControl, c.Next, c.Spent)
+		var captured uint64
+		var ownerDeadline, durableDeadline int64
+		for i := uint64(0); i < c.Limit; i++ {
+			name := filepath.Join(owner.Store, "durable", fmt.Sprintf("folder-range-%s-%06d", owner.RunID, i))
+			b, err := os.ReadFile(name)
+			if os.IsNotExist(err) {
+				continue
+			}
+			var row struct {
+				Ordinal                 uint64
+				Status                  string
+				OwnerDeadline, Deadline int64
+			}
+			if err != nil || json.Unmarshal(b, &row) != nil || row.Ordinal != i {
+				t.Fatal("bad range record", i, err)
+			}
+			if i == 0 {
+				ownerDeadline, durableDeadline = row.OwnerDeadline, row.Deadline
+			}
+			if row.OwnerDeadline != ownerDeadline || row.Deadline != durableDeadline {
+				t.Fatal("deadline changed", i)
+			}
+			if row.Status == "CAPTURED" {
+				if captured != i {
+					t.Fatal("non-contiguous capture")
+				}
+				captured++
+			}
+		}
+		t.Logf("committed progress: Next=%d Spent=%d CAPTURED=%d", c.Next, c.Spent, captured)
 		if cmdErr != nil {
-			if len(raw) != 0 || h.Status != "CLAIMED" || h.FirstFolderLink != nil || c.Next == 0 || c.Next >= 38 || !strings.Contains(diag, `"Operation":"range_acquisition"`) || !strings.Contains(diag, `"retry":false`) {
+			if len(raw) != 0 || h.Status != "CLAIMED" || h.FirstFolderLink != nil || c.Next == 0 || c.Next > 38 || !(strings.Contains(diag, `"Operation":"range_acquisition"`) || strings.Contains(diag, `"Operation":"range_capture"`) || strings.Contains(diag, `"Operation":"range_controller"`)) || !strings.Contains(diag, `"retry":false`) {
 				t.Fatal("unexpected downstream refusal", diag, c)
 			}
+			var emitted struct{ ConfirmedProgress *is.ConfirmedRangeProgress }
+			d := json.NewDecoder(strings.NewReader(diag))
+			var header json.RawMessage
+			if d.Decode(&header) != nil || d.Decode(&emitted) != nil || emitted.ConfirmedProgress == nil || *emitted.ConfirmedProgress != (is.ConfirmedRangeProgress{Next: c.Next, Spent: c.Spent, Captured: captured}) {
+				t.Fatal("wrong confirmed progress", diag)
+			}
+			if os.Getenv("CENSUS_REQUIRE_SPARSE600_PUBLICATION") == "1" {
+				t.Fatalf("publication required, Next=%d Spent=%d CAPTURED=%d; no handoff", c.Next, c.Spent, captured)
+			}
+
 			for _, pattern := range []string{"folder-range-seal-*", "inventory-output-*", "inventory-run-*"} {
 				matches, err := filepath.Glob(filepath.Join(owner.Store, "durable", pattern))
 				if err != nil || len(matches) != 0 {
@@ -341,6 +381,9 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 				}
 			}
 			return true
+		}
+		if captured != 38 || c.Next != 38 || c.Spent != 38 {
+			t.Fatal("partial range handoff")
 		}
 	}
 	var task ai.DurableTask
@@ -379,5 +422,5 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 		}
 		t.Logf("acquisition debit=%d verified segment bytes read=%d windows=%d peak=%d additional enumeration readback reserve=%d owner used=%d", spent, cursor.VerifiedIndexReadBytes, cursor.IntegrityWindows, cursor.PeakIntegrityWindow, en.ReadbackReserved, h.Used)
 	}
-	return arm != "history-index" && arm != "partition" && arm != "history-partition" && arm != "history-pass"
+	return arm != "sparse600" && arm != "history-index" && arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }
