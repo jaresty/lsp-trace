@@ -170,6 +170,15 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
+	if h.TwoRange != nil {
+		x := h.TwoRange
+		if h.Phase != "FirstFolderPartitionsV2" || !x.valid() || h.Used < x.Debit {
+			return false
+		}
+		h.Used -= x.Debit
+		h.Work = h.Used * 32
+		h.TwoRange = nil
+	}
 	if h.Phase == "FirstFolderPartitionsV2" {
 		if l := h.FirstFolderLink; l != nil {
 			if h.Status != "LINKED" || h.Packets < 2 || !validDurableID(l.RunID) || !validDurableID(l.TaskID) || len(l.Producer) != 71 || len(l.ControllerHead) != 71 || l.ControllerCharge[2] == 0 {

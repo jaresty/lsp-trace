@@ -37,74 +37,35 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			}
 			defer captureRoot.Close()
 			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
-			done, e := p.Execute(ctx, proof, func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
-				c, e := construct(ai.InventoryNativeBatchV1{RunID: st.RunID, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
-				if e != nil {
-					return c, e
+			var freezer *ai.TwoRangeFreezer
+			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
+			done, e := p.ExecuteStart(ctx, proof, makeRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
+				raw, err := json.Marshal(o)
+				if err != nil {
+					return err
 				}
-				depths := sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
-				if c.FolderDepths.Enabled && c.FolderDepths != depths {
-					return c, is.ErrDiscoveryProvenance
+				freezeCtx, stop := context.WithDeadline(ctx, minTimeForFolder(end, o.durableDeadline))
+				defer stop()
+				freezer, err = s.FreezeRanges(freezeCtx, p, st.RunID, o.Workspace, raw, o.durableDeadline, o.CompletionByteLimit, o.CompletionPacketLimit)
+				return err
+			})
+			if e == nil && freezer != nil {
+				if len(done) != 1 {
+					return true, 1
 				}
-				c.FolderDepths = depths
-				return c, nil
-			}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
-				return censusScopedMixedDiscovery(o, files, true)
-			}, capture.Transfer)
+				head, err := freezer.Yield(ctx, p, done[0], &capture)
+				if err != nil {
+					return true, writeClaimedFolderFailure(diag, st.RunID, "range_yield")
+				}
+				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
+			}
 			if e != nil {
-				if errors.Is(e, ai.ErrRangeCaptureSpent) {
-					_ = json.NewEncoder(diag).Encode(map[string]any{"ConfirmedProgress": p.ConfirmedProgress(), "retry": false, "RunID": st.RunID, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
-					return true, 1
-				}
-				if writeRangeCapacityFailure(diag, st.RunID, len(done), e, p.ConfirmedProgress()) {
-					return true, 1
-				}
-				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
-				if !known {
-					return true, writeClaimedFolderFailure(diag, st.RunID, "range_acquisition", p.ConfirmedProgress())
-				}
-				// Only report validated bounded diagnostics. A partial partition does
-				// not contribute a completion or a published evidence denominator.
-				_ = json.NewEncoder(diag).Encode(struct {
-					Schema, RunID, Status                  string
-					CompletedPartitions, PlannedPartitions int
-					ConfirmedProgress                      is.ConfirmedRangeProgress
-					Refusal                                sessionruntime.PrivateDiscoveryRefusal
-				}{"lsp-trace.partition-refusal.v2", st.RunID, "PARTIAL", len(done), p.Count(), p.ConfirmedProgress(), refusal})
-				return true, 1
+				return true, folderAcquisitionFailure(diag, st.RunID, p, len(done), e)
 			}
 			child, cancel := context.WithDeadline(ctx, end)
 			defer cancel()
 			if e := partitionController(child, o, s, st.RunID, p, done, out); e != nil {
-				var seal *ai.RangeSealCapacityRefusal
-				if errors.As(e, &seal) {
-					status := "NOT_CLAIMED"
-					if seal.JournalSpent {
-						status = "SPENT_NO_SUCCESSOR"
-					}
-					_ = json.NewEncoder(diag).Encode(struct {
-						Schema, Operation, RunID, Reason, Status, Action, Scope string
-						RunSpent                                                uint64
-						Metrics                                                 ai.CapacityMetrics
-					}{"lsp-trace.range-seal-refusal.v1", "range_membership_seal", st.RunID, "CAPACITY_BYTES", status, "STOP", seal.Scope, seal.RunSpent, seal.Metrics})
-					return true, 1
-				}
-				if errors.Is(e, ai.ErrRangeSealSpent) {
-					_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": st.RunID, "Operation": "range_membership_seal", "Status": "UNCERTAIN_SPENT", "Action": "OBSERVE_CURRENT_TASK"})
-					return true, 1
-				}
-				var quote *ai.CompletionQuoteRefusal
-				if errors.As(e, &quote) {
-					_ = json.NewEncoder(diag).Encode(struct {
-						Schema, Reason, Action string
-						Required, Limit        uint64
-					}{"lsp-trace.folder-completion-refusal.v1", quote.Error(), "STOP", quote.Required, quote.Limit})
-					return true, 1
-				}
-				if writeCensusCapacityFailure(diag, e) {
-					return true, 1
-				}
-				return true, writeClaimedFolderFailure(diag, st.RunID, "range_controller", p.ConfirmedProgress())
+				return true, folderSealFailure(diag, st.RunID, p, e)
 			}
 			return true, 0
 		}
@@ -199,4 +160,120 @@ func writeFolderClaimFailure(w io.Writer, run string, err error) int {
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"schema_version": "lsp-trace.folder-claim-refusal.v1", "RunID": run, "Operation": "partition_owner_claim", "Status": status, "Action": action, "retry": false})
 	return 1
+}
+
+func folderRangeCallbacks(o censusCLIOptions, run string, construct censusInventoryConstruction, end time.Time) (func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) {
+	return func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
+			c, e := construct(ai.InventoryNativeBatchV1{RunID: run, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
+			if e != nil {
+				return c, e
+			}
+			depths := sessionruntime.FolderMixedDepths{Enabled: true, Down: o.DownDepth, Up: o.UpDepth}
+			if c.FolderDepths.Enabled && c.FolderDepths != depths {
+				return c, is.ErrDiscoveryProvenance
+			}
+			c.FolderDepths = depths
+			return c, nil
+		}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
+			return censusScopedMixedDiscovery(o, files, true)
+		}
+}
+func writeRangeContinuation(out io.Writer, dir, run, head string) int {
+	if json.NewEncoder(out).Encode(struct {
+		RunID, Head, Status string
+		Operations          map[string][]string
+	}{run, head, "READY_NEXT_RANGE", map[string][]string{"next-range": censusOwnerArgv(dir, "next-range", run, head), "status": censusOwnerArgv(dir, "status", run)}}) != nil {
+		return 1
+	}
+	return 0
+}
+func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out, diag io.Writer, fail func(error) int) int {
+	root, e := s.Root.OpenPrivateChild("durable", false)
+	if e != nil {
+		return fail(e)
+	}
+	defer root.Close()
+	m, x, c, proof, e := s.ClaimSecondRange(ctx, run, head, root)
+	if e != nil {
+		return fail(e)
+	}
+	var o censusCLIOptions
+	if json.Unmarshal(m.Options, &o) != nil {
+		return fail(ai.ErrDurableInventory)
+	}
+	o.durableDeadline = time.Unix(0, m.Deadline)
+	end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
+	end = minTimeForFolder(end, o.durableDeadline)
+	op, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
+	mk, service := folderRangeCallbacks(o, run, construct, end)
+	p, done, e := m.Snapshot.Resume(op, s.Root, x, proof, mk, service, c.Transfer)
+	if e != nil {
+		return folderAcquisitionFailure(diag, run, p, len(done), e)
+	}
+	if e = partitionController(op, o, s, run, p, done, out); e != nil {
+		return folderSealFailure(diag, run, p, e)
+	}
+	return 0
+}
+
+func minTimeForFolder(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func folderAcquisitionFailure(diag io.Writer, run string, p is.FolderPartitionsV2, n int, e error) int {
+	if errors.Is(e, ai.ErrRangeCaptureSpent) {
+		_ = json.NewEncoder(diag).Encode(map[string]any{"ConfirmedProgress": p.ConfirmedProgress(), "retry": false, "RunID": run, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
+		return 1
+	}
+	if writeRangeCapacityFailure(diag, run, n, e, p.ConfirmedProgress()) {
+		return 1
+	}
+	refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
+	if !known {
+		return writeClaimedFolderFailure(diag, run, "range_acquisition", p.ConfirmedProgress())
+	}
+	// Only report validated bounded diagnostics. A partial partition does
+	// not contribute a completion or a published evidence denominator.
+	_ = json.NewEncoder(diag).Encode(struct {
+		Schema, RunID, Status                  string
+		CompletedPartitions, PlannedPartitions int
+		ConfirmedProgress                      is.ConfirmedRangeProgress
+		Refusal                                sessionruntime.PrivateDiscoveryRefusal
+	}{"lsp-trace.partition-refusal.v2", run, "PARTIAL", n, p.Count(), p.ConfirmedProgress(), refusal})
+	return 1
+}
+func folderSealFailure(diag io.Writer, run string, p is.FolderPartitionsV2, e error) int {
+	var seal *ai.RangeSealCapacityRefusal
+	if errors.As(e, &seal) {
+		status := "NOT_CLAIMED"
+		if seal.JournalSpent {
+			status = "SPENT_NO_SUCCESSOR"
+		}
+		_ = json.NewEncoder(diag).Encode(struct {
+			Schema, Operation, RunID, Reason, Status, Action, Scope string
+			RunSpent                                                uint64
+			Metrics                                                 ai.CapacityMetrics
+		}{"lsp-trace.range-seal-refusal.v1", "range_membership_seal", run, "CAPACITY_BYTES", status, "STOP", seal.Scope, seal.RunSpent, seal.Metrics})
+		return 1
+	}
+	if errors.Is(e, ai.ErrRangeSealSpent) {
+		_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": run, "Operation": "range_membership_seal", "Status": "UNCERTAIN_SPENT", "Action": "OBSERVE_CURRENT_TASK"})
+		return 1
+	}
+	var quote *ai.CompletionQuoteRefusal
+	if errors.As(e, &quote) {
+		_ = json.NewEncoder(diag).Encode(struct {
+			Schema, Reason, Action string
+			Required, Limit        uint64
+		}{"lsp-trace.folder-completion-refusal.v1", quote.Error(), "STOP", quote.Required, quote.Limit})
+		return 1
+	}
+	if writeCensusCapacityFailure(diag, e) {
+		return 1
+	}
+	return writeClaimedFolderFailure(diag, run, "range_controller", p.ConfirmedProgress())
 }

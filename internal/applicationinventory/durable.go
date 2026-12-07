@@ -44,6 +44,7 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
+	TwoRange                                             *twoRangeHead                  `json:",omitempty"`
 	IndexWindows                                         *is.IntegrityWindowPlan        `json:",omitempty"`
 	FolderIndexBytes                                     uint64                         `json:",omitempty"`
 	splitReview                                          bool                           // transient decision on the permanently claimed submit

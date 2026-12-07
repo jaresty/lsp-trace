@@ -9,3 +9,7 @@ import (
 func firstFolderStart(context.Context, censusCLIOptions, ai.DurableStore, ai.InventoryJobStatus, censusInventoryConstruction, io.Writer, io.Writer) (bool, int) {
 	return false, 0
 }
+
+func consumeAdvertisedRange(_ context.Context, _ ai.DurableStore, _, _ string, _ censusInventoryConstruction, _, _ io.Writer, fail func(error) int) int {
+	return fail(ai.ErrDurableInventory)
+}

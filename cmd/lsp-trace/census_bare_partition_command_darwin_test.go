@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
 
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,11 +58,34 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 	t.Setenv("PINNED_PREP_PATH", "first-delivery")
 	runMixedRelationshipFixture(t, "process-prep35")
 }
-func TestPinnedPreparation35(t *testing.T)        { runMixedRelationshipFixture(t, "process-prep35") }
-func TestAggregateBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-aggregate") }
-func TestAbove64PacketBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-packets") }
-func TestEmptyTransferBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-sparse48") }
-func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
+func TestPinnedPreparation35(t *testing.T)      { runMixedRelationshipFixture(t, "process-prep35") }
+func TestAggregateBareCommand(t *testing.T)     { runMixedRelationshipFixture(t, "process-aggregate") }
+func TestAbove64PacketBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-packets") }
+func TestEmptyTransferBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-sparse48") }
+func TestFifteenBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-fifteen") }
+func TestBarePartitionExpired(t *testing.T) {
+	if os.Getenv("CENSUS_TEST_REAL_JOB_EXPIRY") != "1" {
+		t.Skip("requires the real 180-second job lifetime")
+	}
+	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "expired")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBarePartitionKilledResume(t *testing.T) {
+	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "kill")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBarePartitionDrift(t *testing.T) {
+	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "drift")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBarePartitionMissingPrefix(t *testing.T) {
+	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "missing")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBarePartitionCorruptPrefix(t *testing.T) {
+	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "corrupt")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
 func TestFourRootLimitDuringCompletion(t *testing.T) {
@@ -101,6 +126,21 @@ func TestPartitionCommandPeer(t *testing.T) {
 			os.Exit(0)
 		}
 	}
+	if marks := os.Getenv("PARTITION_PEER_START_LOG"); marks != "" {
+		if e := os.WriteFile(filepath.Join(marks, fmt.Sprint(os.Getpid())), nil, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if os.Getenv("CENSUS_TEST_BETWEEN_RANGES") == "kill" {
+			entries, e := os.ReadDir(marks)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if len(entries) == 2 {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				os.Exit(0)
+			}
+		}
+	}
 	ws, e := os.Getwd()
 	if e != nil {
 		t.Fatal(e)
@@ -133,18 +173,23 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	logDir := t.TempDir()
+	starts := t.TempDir()
 	peer := filepath.Join(bin, "gopls")
 	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run='^TestPartitionCommandPeer$'\n"
 	if e = os.WriteFile(peer, []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
 	watchdog := 30 * time.Second
+	if os.Getenv("CENSUS_TEST_BETWEEN_RANGES") == "expired" {
+		watchdog = 195 * time.Second
+	}
 	if os.Getenv("CENSUS_TEST_LARGE_INTEGRITY") != "" {
 		watchdog = 90 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
+
 	if mode == "process-capped" {
 		args = append(args, "--completion-byte-limit", "10000000")
 	}
@@ -179,7 +224,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if sources > 0 {
 		variant = strings.TrimPrefix(mode, "process-")
 	}
-	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
+	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_START_LOG="+starts, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
 	cmd.Stderr = &diag
 	if (mode == "process-prep35" || mode == "process-sparse600") && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
@@ -255,6 +300,163 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
+	var yielded struct {
+		Status     string
+		Operations map[string][]string
+	}
+	if e == nil && json.Unmarshal(raw, &yielded) == nil && yielded.Status == "READY_NEXT_RANGE" {
+		next := yielded.Operations["next-range"]
+		if len(next) != 8 || next[0] != "lsp-trace" || next[3] != "next-range" {
+			t.Fatal("missing genuine next-range command", string(raw))
+		}
+		count := func() int {
+			v, e := os.ReadDir(starts)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return len(v)
+		}
+		if count() != 1 {
+			t.Fatal("Start did not yield after exactly one serviced range")
+		}
+		if mode == "process" {
+			peerLogs, err := os.ReadDir(logDir)
+			if err != nil || len(peerLogs) != 1 {
+				t.Fatal("first peer failed to service")
+			}
+			b, err := os.ReadFile(filepath.Join(logDir, peerLogs[0].Name()))
+			var calls []peerRequest
+			if err != nil || json.Unmarshal(b, &calls) != nil {
+				t.Fatal("missing first peer traffic")
+			}
+			seen := map[string]bool{}
+			for _, q := range calls {
+				if q.Method == "textDocument/documentSymbol" {
+					var req struct{ TextDocument struct{ URI string } }
+					if json.Unmarshal(q.Params, &req) != nil {
+						t.Fatal("invalid document request")
+					}
+					seen[filepath.Base(req.TextDocument.URI)] = true
+				}
+			}
+			if len(seen) != 16 || seen["price.go"] {
+				t.Fatal("first process touched wrong membership", seen)
+			}
+			for path := range files {
+				if path != "price.go" && !seen[path] {
+					t.Fatal("missing first range source", path)
+				}
+			}
+		}
+		runNext := func() ([]byte, error) {
+			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
+			child.Env = cmd.Env
+			child.Stderr = &diag
+			return child.Output()
+		}
+		status := yielded.Operations["status"]
+		if len(status) != 7 {
+			t.Fatal("no advertised status")
+		}
+		statusCmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, status[1:]...)...)
+		statusCmd.Env = cmd.Env
+		sb, se := statusCmd.Output()
+		var view struct {
+			Operations     map[string][]string
+			TaskID, Status string
+		}
+		if se != nil || json.Unmarshal(sb, &view) != nil || view.Status != "READY_NEXT_RANGE" || view.TaskID != "" || !slices.Equal(view.Operations["next-range"], next) || len(view.Operations) != 2 {
+			t.Fatal("no exact lost-reply recovery", se, string(sb))
+		}
+		for _, pat := range []string{"inventory-output-*", "folder-range-seal-*"} {
+			paths, err := filepath.Glob(filepath.Join(next[7], "durable", pat))
+			if err != nil || len(paths) != 0 {
+				t.Fatal("interim result", paths, err)
+			}
+		}
+		if cut := os.Getenv("CENSUS_TEST_BETWEEN_RANGES"); cut == "expired" {
+			head, err := os.ReadFile(filepath.Join(next[7], "inventory-run-"+next[4]+".json"))
+			var env struct {
+				Content struct{ TwoRange struct{ Deadline int64 } }
+			}
+			if err != nil || json.Unmarshal(head, &env) != nil {
+				t.Fatal(err)
+			}
+			wait := time.Until(time.Unix(0, env.Content.TwoRange.Deadline))
+			if wait <= 0 || wait > 180*time.Second {
+				t.Fatal("unexpected absolute deadline", wait)
+			}
+			time.Sleep(wait + time.Millisecond*20)
+			if _, err := runNext(); err == nil || count() != 1 {
+				t.Fatal("expired job started a peer")
+			}
+			return
+		} else if cut == "kill" {
+			killer := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
+			killer.Env = cmd.Env
+			if err := killer.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for count() != 2 && ctx.Err() == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if ctx.Err() != nil || killer.Process.Kill() != nil {
+				t.Fatal("second peer did not start")
+			}
+			err := killer.Wait()
+			var killed *exec.ExitError
+			if !errors.As(err, &killed) || killed.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatal(err)
+			}
+			if _, err := runNext(); err == nil || count() != 2 {
+				t.Fatal("post-kill claim replay")
+			}
+			return
+		} else if cut != "" {
+			path := filepath.Join(ws, "price.go")
+			if cut != "drift" {
+				path = filepath.Join(next[7], "durable", "folder-range-"+next[4]+"-000000")
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cut == "missing" {
+				err = os.Remove(path)
+			} else {
+				different := bytes.Clone(original)
+				different[len(different)/2] ^= 1
+				err = os.WriteFile(path, different, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, e := runNext(); e == nil || count() != 1 {
+				t.Fatal("bad prefix or source admitted", cut, e, count())
+			}
+			if err = os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, e := runNext(); e == nil || count() != 1 {
+				t.Fatal("restoration revived spent claim", cut)
+			}
+			t.Log(cut, "refused before second peer; restored input cannot retry")
+			return
+		}
+		raw, e = runNext()
+		if (e != nil && mode != "process-capped" && mode != "process-packets-capped") || count() != 2 {
+			t.Fatal("fresh second range", e, count(), diag.String())
+		}
+		if _, err := runNext(); err == nil || count() != 2 {
+			t.Fatal("stale next-range replay", err, count())
+		}
+		t.Log("bare Start yielded after one peer; fresh next-range completed second; stale command refused without a third peer")
+	} else if mode == "process-sparse600" && os.Getenv("CENSUS_REQUIRE_SPARSE600_RESUME") == "1" {
+		n, _ := os.ReadDir(starts)
+		t.Fatalf("strict resumable Start: wanted READY_NEXT_RANGE after one peer, got status=%q peers=%d err=%v", yielded.Status, len(n), e)
+	} else if mode == "process" {
+		t.Fatal("bare two-range start did not yield", e, string(raw), diag.String())
+	}
 	if verifyEnumerationBoundary(t, ws, files, raw, e, diag.String(), logDir) {
 		return
 	}
@@ -407,6 +609,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				t.Fatal("wrong document requests", i, docs)
 			}
 		} else if docs == 1 {
+			if mode == "process" && !seenDocs[(&url.URL{Scheme: "file", Path: filepath.Join(ws, "price.go")}).String()] {
+				t.Fatal("fresh consumer did not service only price.go", seenDocs)
+			}
 			i = 1
 		} else if docs != 16 {
 			t.Fatal("unexpected serviced range", docs)

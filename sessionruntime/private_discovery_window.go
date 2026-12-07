@@ -42,7 +42,8 @@ type FolderMixedDepths struct {
 }
 type PrivateDiscoveryConstruction struct {
 	FolderDepths   FolderMixedDepths
-	FrozenReadCaps [16]uint32 // zero preserves the legacy full-size per-read bound
+	FrozenDigests  [16][32]byte // all zero is the historical, non-resumed route
+	FrozenReadCaps [16]uint32   // zero preserves the legacy full-size per-read bound
 	// OrdinaryLinuxPolicy is a new, explicit logical policy binding. Zero retains
 	// legacy semantics; nonzero must be matched by a successor committed permit.
 	OrdinaryLinuxPolicy managedprocess.OrdinaryLinuxQuoteV1
@@ -79,6 +80,7 @@ type PrivateDiscoveryObservation struct {
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
 	folderDepths      FolderMixedDepths
+	expectedDigests   map[string][32]byte
 	readCaps          map[string]uint32
 	ownedMethods      *privateDiscoveryOwnedMethods
 	ownedReleased     bool
@@ -548,6 +550,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			w.readCaps = make(map[string]uint32)
 		}
 		w.readCaps[c.Members[i].URI] = cap
+	}
+	if err := w.verifyFrozenMembers(c); err != nil {
+		return observation, err
 	}
 	ctx = context.WithValue(ctx, privateDiscoveryContextKey{}, w)
 	w.ctx = ctx

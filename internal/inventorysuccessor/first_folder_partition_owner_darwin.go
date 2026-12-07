@@ -18,6 +18,7 @@ func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return 
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	digests                  map[string][32]byte
 	progress                 ConfirmedRangeProgress
 	index                    *FolderMembershipIndex
 	readBytes, windows, peak uint64
@@ -142,6 +143,7 @@ func (p FolderPartitionsV2) Count() int { return len(p.plan.Partitions) }
 
 type RangeCaptureFunc func(context.Context, int, string, string, string, sessionruntime.PrivateDiscoveryOwnedMethods) (RangeCapture, error)
 type PartitionExecutionV2 struct {
+	cursorAfter             []byte // exact cursor committed by this serviced range, not a grant
 	captured                RangeCapture
 	observation, completion string
 	Ordinal                 int
@@ -154,6 +156,12 @@ type PartitionDefinitionGap struct {
 }
 
 func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.BoundFileCommit, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc) ([]PartitionExecutionV2, error) {
+	return p.execute(ctx, proof, construct, discover, transfer, nil)
+}
+func (p *FolderPartitionsV2) ExecuteStart(ctx context.Context, proof publication.BoundFileCommit, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc, freeze func(*FolderPartitionsV2) error) ([]PartitionExecutionV2, error) {
+	return p.execute(ctx, proof, construct, discover, transfer, freeze)
+}
+func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.BoundFileCommit, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc, freeze func(*FolderPartitionsV2) error) ([]PartitionExecutionV2, error) {
 	if transfer == nil {
 		return nil, ErrDiscoveryProvenance
 	}
@@ -217,8 +225,17 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 	if e != nil {
 		return nil, e
 	}
+	if freeze != nil && p.Count() == 2 {
+		if err := freeze(p); err != nil {
+			return nil, err
+		}
+		return p.service(ctx, c, s, 0, 1, construct, discover, transfer)
+	}
+	return p.service(ctx, c, s, 0, p.Count(), construct, discover, transfer)
+}
+func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s folderCursorState, start, stop int, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc) ([]PartitionExecutionV2, error) {
 	var done []PartitionExecutionV2
-	for _, part := range p.plan.Partitions {
+	for _, part := range p.plan.Partitions[start:stop] {
 		var members []sessionruntime.PrivateDiscoveryMember
 		for _, f := range part.Members {
 			members = append(members, sessionruntime.PrivateDiscoveryMember{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID})
@@ -230,6 +247,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		construction.FrozenReadCaps = [16]uint32{}
 		for i, f := range part.Members {
 			construction.FrozenReadCaps[i] = p.sizes[f.URI]
+			construction.FrozenDigests[i] = p.digests[f.URI]
 		}
 		q, e := c.reserve(ctx, s)
 		if e != nil {
@@ -252,6 +270,9 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		p.progress.Next = s.Next
 		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}
 		{
+			if p.digests != nil {
+				d.cursorAfter, _ = json.Marshal(s)
+			}
 			var leads []string
 			owner := op.OwnedMethods()
 			if owner.HasFolderMixed() {

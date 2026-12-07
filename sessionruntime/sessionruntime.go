@@ -665,6 +665,9 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 		return DocumentResult{Failure: failure}
 	}
 	digest := sha256.Sum256(text)
+	if w := privateDiscoveryFrom(ctx); w != nil && w.expectedDigests != nil && w.expectedDigests[req.URI] != digest {
+		return DocumentResult{Failure: DocumentSupplyUnavailable}
+	}
 	diagnosticHandle, collector := m.newDiagnosticOperation(diagnosticGeneration, identity)
 	m.describeDiagnosticOperation(diagnosticHandle, "textDocument/didOpen", req.URI, SessionMetadata{})
 	finishDocument := func(result DocumentResult, terminal uint16) DocumentResult {

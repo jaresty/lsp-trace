@@ -89,6 +89,25 @@ range is not a semantic task or a complete inventory. If Start is interrupted,
 a paid prefix remains in the store; it cannot authorize reopening the workspace
 or replaying a claimed transfer.
 
+For a fresh ordinary **two-range** plan, Start returns `READY_NEXT_RANGE` after
+range 0 is captured and before range 1 is claimed. Follow the exact
+`Operations["next-range"]` argv (`census durable next-range RUN HEAD --store STORE`)
+in a fresh process. Status can redisplay this operation while the selected
+head is current and unexpired. Start returns no semantic task or interim result.
+A lost reply after the next claim is not permission to try again. Once the
+second range finishes, follow the returned task operations normally.
+
+This version reserves `4 MiB + 4 × sum(member read cap + 1)` logical bytes
+from the remaining acquisition balance before opening named sources. It checks
+all frozen members by content, not size alone; a failed bounded read refuses.
+The next range separately debits its original source/work/retention pools for
+pre-start verification, and compares the digest of bytes actually supplied.
+Changing a source and restoring it after a refused claim cannot revive it.
+The job deadline is set once. Each operation is bounded by the earlier of its
+own request window (at most 15 seconds) and that original job deadline.
+The 180-second default has not been extended for human-paced continuation.
+Other plan sizes still use the historical single-process acquisition sequence.
+
 After all ranges finish, the controller verifies their order, observation,
 selection, source receipts, and cumulative charges before issuing the first
 task. The membership seal records its own reservations before use. Preparation
