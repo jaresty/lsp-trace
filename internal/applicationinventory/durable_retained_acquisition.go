@@ -160,7 +160,11 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
-	if h.FolderIndexBytes != 0 && (h.Phase != "FirstFolderPartitionsV2" || h.Enumeration == nil || h.Enumeration.Policy != scopejob.InventoryExtensionFunding || h.Enumeration.MetadataBytes != h.FolderIndexBytes) {
+	wantsWindows := h.FolderIndexBytes != 0 && h.Enumeration != nil && h.Enumeration.Policy == scopejob.InventoryReadbackFunding
+	if wantsWindows != (h.IndexWindows != nil) || wantsWindows && !h.IndexWindows.Valid(h.FolderIndexBytes, h.Enumeration.Claims) {
+		return false
+	}
+	if h.FolderIndexBytes != 0 && (h.Phase != "FirstFolderPartitionsV2" || h.Enumeration == nil || !scopejob.ExtensionTraversal(h.Enumeration.Policy) || h.Enumeration.MetadataBytes != h.FolderIndexBytes) {
 		return false
 	}
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
@@ -180,8 +184,9 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		}
 		debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
 		if h.FolderIndexBytes != 0 {
-			debit, ok = is.IndexedPartitionDebit(h.FolderIndexBytes)
+			debit, ok = is.IndexedOwnerDebit(h.Enumeration.Policy, h.Enumeration.Claims, h.Enumeration.ReadbackReserved, h.FolderIndexBytes)
 			h.FolderIndexBytes = 0
+			h.IndexWindows = nil
 		}
 		if !ok || h.Status != "CLAIMED" || !validDurableID(h.TaskID) || h.Packets == 0 || h.Used < debit {
 			return false

@@ -132,7 +132,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if e = os.WriteFile(peer, []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	watchdog := 30 * time.Second
+	if os.Getenv("CENSUS_TEST_LARGE_INTEGRITY") != "" {
+		watchdog = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
 	if mode == "process-capped" {

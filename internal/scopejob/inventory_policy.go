@@ -12,8 +12,21 @@ const InventoryFolderFunding = "lsp-trace.inventory-enumeration-resource.v5"
 
 const InventoryExtensionFunding = "lsp-trace.inventory-enumeration-resource.v6"
 
+// Each paid batch earmarks its fourth SegmentBytes pass for one later integrity
+// read. This is a subdivision of BatchBytes, not an additional credit.
+const InventoryReadbackFunding = "lsp-trace.inventory-enumeration-resource.v7"
+
+func ExtensionTraversal(p string) bool {
+	return p == InventoryExtensionFunding || p == InventoryReadbackFunding
+}
+func ReadbackReserveValid(p string, claims int, reserved uint64) bool {
+	if p != InventoryReadbackFunding {
+		return reserved == 0
+	}
+	return claims >= 0 && claims <= InventoryClaimBound(p) && reserved == uint64(claims)*ReadbackBytesPerClaim
+}
 func FolderTraversalPolicy(p string) bool {
-	return p == InventoryFolderFunding || p == InventoryExtensionFunding
+	return p == InventoryFolderFunding || ExtensionTraversal(p)
 }
 func InventorySplitLedger(p string) bool {
 	return p == InventorySplitFunding || FolderTraversalPolicy(p)
@@ -79,7 +92,7 @@ func InventoryAcquisitionUsed(policy string, configBytes, claims int, used uint6
 }
 func InventoryClaimBound(policy string) int {
 	switch policy {
-	case InventoryFolderFunding, InventoryExtensionFunding:
+	case InventoryFolderFunding, InventoryExtensionFunding, InventoryReadbackFunding:
 		return int((1 << 30) / BatchSteps) // canonical traversal step maximum, not a grant
 	case InventoryOperationFunding, InventorySplitFunding:
 		return (64 - 2) / 2 // creation + fixed closure + two packets per claim
@@ -91,6 +104,8 @@ func InventoryClaimBound(policy string) int {
 }
 func InventorySegmentSchema(policy string, selected bool) string {
 	switch {
+	case selected && policy == InventoryReadbackFunding:
+		return "lsp-trace.inventory-scope-segment.v7"
 	case selected && policy == InventoryExtensionFunding:
 		return "lsp-trace.inventory-scope-segment.v6"
 	case selected && policy == InventoryFolderFunding:

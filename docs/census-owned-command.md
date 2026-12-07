@@ -160,7 +160,7 @@ all its own references; consumers may choose to load it entirely.
 
 ### Enumeration claims are not files or acquisition ranges
 
-Fresh ordinary first-folder owners use enumeration resource policy v6. A frozen
+Fresh ordinary first-folder owners use enumeration resource policy v7. A frozen
 set of literal extension rules prices one suffix scan and bounded rule comparisons;
 policies containing general globs retain the earlier selection-work quote. One
 claim pays for at most 128 traversal steps (root, directory entry, or
@@ -201,11 +201,39 @@ index the owner must commit exact closure and match the config, final digest,
 claims, batches, steps, work, counts and aggregate bytes. The acquisition CAS
 precedes checking the private namespace and streaming each expected segment
 once against its own length and digest. Verification failures consume the claim;
-no checked prefix supplies a range. The partition claim pays the non-history
-control lanes plus that exact read length, subject to both the original 64 MiB
-step and the remaining acquisition balance. The cursor records the successful
-integrity read length, and link verification compares it to the owner charge.
-The native small-window route uses the integrity lane of its original claim.
+no checked prefix supplies a range. Under v7 each successful enumeration claim
+CAS explicitly reserves
+its one later segment-read pass (4 MiB within the original 24 MiB batch
+charge). The reservation is cumulative, including a claim interrupted before
+segment commit. Creation + all batches must still fit explicit lifetime, step,
+work, storage, packet and deadline limits. No v6 claim can transfer a v7
+reservation. An independently reopened status may inspect the committed
+records, but cannot spend the live invocation's escrow or instantiate its index.
+
+The sole partition-owner claim transfers the closed owner's readback once.
+Its acquisition debit pays the existing head/config/descriptor lanes plus 256
+logical control bytes per segment for revision accounting. Content is not
+charged twice or obtained from another acquisition grant. Before each hash
+window the live verifier debits the exact lengths from that one transfer; a
+window covers at most 4 MiB and 64 segments. No unused portion becomes a
+provider budget. The claim binds the schedule count/peak in advance; the
+first range cursor can record the measured bytes/count/peak only after the
+whole chain verifies. Link verification checks the actual against the claim.
+The native small-window route retains its original bounded acquisition claim.
+
+A window is **not** a durable checkpoint. Interruption after any window,
+even after the last content hash but before final validation, leaves the owner
+claim spent. There is no resume, prefix handoff, or new deadline. Verification
+checks namespace cardinality, reads canonical ordinals through a pinned private
+directory without following file links, and compares content SHA-256 and exact
+length. A final metadata-only pass rechecks inode identity, size, mode and
+change time for every name; the binding and revision of the directory itself
+are checked again. This catches replacement and in-place changes between a
+file's hash and its final recheck, even if mtime was restored. It is **not** an
+atomic multi-file filesystem snapshot or a lock against a writer after the
+individual rechecks; the resulting authority refers to the verified index,
+not to later disk contents. Separate status inspection remains independent.
+
 A singleton range is not a partial multirange plan: the same one-shot claim
 drives every range in the verified plan, without a second provider grant.
 

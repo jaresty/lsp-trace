@@ -19,11 +19,11 @@ const folderCursorSchema = "lsp-trace.first-folder-partition-cursor.v2"
 var errFolderCeiling = errors.New("partition lifetime ceiling exhausted")
 
 type folderCursorState struct {
-	VerifiedIndexReadBytes                uint64 `json:",omitempty"`
-	Schema, Run, Plan, Denominator, Phase string
-	Next, Spent                           uint64
-	Limit                                 uint64
-	Charged, Ceiling                      [14]uint64
+	VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64 `json:",omitempty"`
+	Schema, Run, Plan, Denominator, Phase                         string
+	Next, Spent                                                   uint64
+	Limit                                                         uint64
+	Charged, Ceiling                                              [14]uint64
 }
 type folderCursorV2 struct {
 	root *publication.Root
@@ -51,7 +51,11 @@ func newFolderCursorV2(root *publication.Root, run, denominator string, plan cen
 		plan.Partitions[i].Members = slices.Clone(p.Members)
 	}
 	s := folderCursorState{Schema: folderCursorSchema, Run: run, Plan: plan.Identity, Denominator: denominator, Phase: "READY", Limit: limit, Ceiling: ceiling}
-	if len(indexRead) == 1 {
+	if len(indexRead) == 3 {
+		s.IntegrityWindows = indexRead[1]
+		s.PeakIntegrityWindow = indexRead[2]
+	}
+	if len(indexRead) == 1 || len(indexRead) == 3 {
 		s.VerifiedIndexReadBytes = indexRead[0]
 	}
 	c := &folderCursorV2{root: root, key: "inventory-folder-cursor-v2-" + run + ".json", plan: plan}

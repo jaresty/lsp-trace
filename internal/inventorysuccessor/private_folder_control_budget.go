@@ -31,7 +31,7 @@ func takeControl(balance *uint64, count, size uint64) bool {
 // The extra is the exact shortfall and comes from the owner's acquisition funds.
 func FolderPartitionDebit(policy string, history uint64) (uint64, bool) {
 	lane := newFolderControlBudget().segment
-	if policy != scopejob.InventoryExtensionFunding || history <= lane/2 {
+	if !scopejob.ExtensionTraversal(policy) || history <= lane/2 {
 		return InventoryNativeControlBytesV1, true
 	}
 	if history > lane {

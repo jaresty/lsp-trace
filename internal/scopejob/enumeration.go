@@ -123,7 +123,7 @@ func EnumerationWork(c Config, steps uint64) (uint64, bool) {
 func InventoryEnumerationWork(policy string, c Config, steps uint64) (uint64, bool) {
 	coefficient := uint64(8 + 2*c.Budget.Depth + len(c.Roots) + len(c.Prunes) + 2*(len(c.Includes)+len(c.Excludes)))
 	if c.Selection != nil {
-		if policy == InventoryExtensionFunding {
+		if ExtensionTraversal(policy) {
 			coefficient += c.Selection.extensionWork(c.Budget.PathBytes)
 		} else {
 			coefficient += c.Selection.work(c.Budget.PathBytes)

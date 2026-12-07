@@ -100,6 +100,14 @@ func claimedTail(t *testing.T, indexed bool) {
 	if attempt() == nil {
 		t.Fatal("corrupt tail accepted")
 	}
+	if indexed {
+		if h.IndexWindows == nil || h.IndexWindows.Count < 2 {
+			t.Fatal("no bound window plan")
+		}
+		if _, statErr := os.Lstat(filepath.Join(s.Directory, "inventory-folder-cursor-v2-"+ready.RunID+".json")); !os.IsNotExist(statErr) {
+			t.Fatal("cursor before verified seal", statErr)
+		}
+	}
 	if err = os.WriteFile(name, raw, 0600); err != nil {
 		t.Fatal(err)
 	}

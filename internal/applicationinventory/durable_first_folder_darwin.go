@@ -46,8 +46,15 @@ func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, 
 		if _, bound := index.Closure(run, en.Last, en.Batches, en.Steps, en.PolicyWork, en.MetadataBytes); !bound || h.Phase != "ReadyForAcquisition" || h.Status != "READY" || !en.Closed || en.Claims != en.Batches {
 			return p, proof, ErrDurableInventory
 		}
+		if en.Policy == scopejob.InventoryReadbackFunding {
+			plan, valid := index.WindowPlan()
+			if !valid {
+				return p, proof, ErrDurableInventory
+			}
+			h.IndexWindows = &plan
+		}
 		h.FolderIndexBytes = en.MetadataBytes
-		debit, ok = is.IndexedPartitionDebit(h.FolderIndexBytes)
+		debit, ok = is.IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, h.FolderIndexBytes)
 	}
 	if !ok {
 		return p, proof, ErrDurableInventory

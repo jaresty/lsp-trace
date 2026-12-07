@@ -41,6 +41,7 @@ const enumerationFixed = 4 * (scopejob.HeadBytes + scopejob.StopBytes)
 const enumerationMaxBatches = int(durableRunLimit / scopejob.BatchBytes)
 
 type ownedEnumeration struct {
+	ReadbackReserved                 uint64 `json:",omitempty"`
 	Policy                           string
 	Config                           publication.StoredObject
 	Claims, Batches                  int
@@ -108,6 +109,9 @@ func enumerationOnlyConfigValid(c OwnedInventoryConfig) bool {
 func enumerationHeadValid(h durableInventoryHead) bool {
 	e := h.Enumeration
 	if e == nil {
+		return false
+	}
+	if !scopejob.ReadbackReserveValid(e.Policy, e.Claims, e.ReadbackReserved) {
 		return false
 	}
 	if ownedPhase(h) && h.State != e.Config {
@@ -207,8 +211,8 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		return ctx.Err()
 	}
 	var index *is.FolderMembershipIndex
-	if c.ResourcePolicy == scopejob.InventoryExtensionFunding {
-		index, err = is.NewFolderMembershipIndex(run, ec)
+	if scopejob.ExtensionTraversal(c.ResourcePolicy) {
+		index, err = is.NewPolicyFolderMembershipIndex(run, ec, c.ResourcePolicy)
 		if err != nil {
 			return failure(err)
 		}
@@ -294,6 +298,9 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		h.Work = h.Used * 32
 		h.Packets += packets
 		h.Enumeration.Claims++
+		if c.ResourcePolicy == scopejob.InventoryReadbackFunding {
+			h.Enumeration.ReadbackReserved += scopejob.ReadbackBytesPerClaim
+		}
 		h.Enumeration.Steps += n
 		h.Enumeration.PolicyWork += work
 		op, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
@@ -449,7 +456,7 @@ func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durable
 	if index != nil {
 		var ok bool
 		counts, ok = index.Closure(h.RunID, e.Last, e.Batches, e.Steps, e.PolicyWork, e.MetadataBytes)
-		if !ok || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || !e.Closed || e.Claims != e.Batches || c.ResourcePolicy != scopejob.InventoryExtensionFunding || c.AcquisitionLimits == nil || len(c.AcquisitionLimits.LanguageRoutes) != 0 {
+		if !ok || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || !e.Closed || e.Claims != e.Batches || !scopejob.ExtensionTraversal(c.ResourcePolicy) || c.AcquisitionLimits == nil || len(c.AcquisitionLimits.LanguageRoutes) != 0 {
 			return out, ErrDurableInventory
 		}
 		steps, metadata, previous, done = e.Steps, e.MetadataBytes, e.Last, true

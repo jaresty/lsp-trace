@@ -20,6 +20,16 @@ import (
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBareNineFileIntegrityBeyond64MiBContent(t *testing.T) {
+	t.Setenv(enumFixture, "history-index")
+	t.Setenv("CENSUS_TEST_LARGE_INTEGRITY", "content")
+	runMixedRelationshipFixture(t, "process-nine")
+}
+func TestBareNineFileIntegrityWindows(t *testing.T) {
+	t.Setenv(enumFixture, "history-index")
+	t.Setenv("CENSUS_TEST_LARGE_INTEGRITY", "1")
+	runMixedRelationshipFixture(t, "process-nine")
+}
 func TestBareNineFileIndexBoundary(t *testing.T) {
 	t.Setenv(enumFixture, "history-index")
 	runMixedRelationshipFixture(t, "process-nine")
@@ -79,6 +89,12 @@ func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
 			dirs = 5700
 			if arm == "history-index" {
 				dirs = 11000
+				switch os.Getenv("CENSUS_TEST_LARGE_INTEGRITY") {
+				case "1":
+					dirs = 27000
+				case "content":
+					dirs = 28000
+				}
 			}
 			for range 110 {
 				root = filepath.Join(root, "q")
@@ -163,6 +179,7 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	done := false
 	prev := ""
 	var metadata int
+	var windows, peak, windowBytes, windowFiles int
 	for i, path := range paths {
 		b, e := os.ReadFile(path)
 		var seg struct {
@@ -176,6 +193,14 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		if e != nil || json.Unmarshal(b, &seg) != nil || seg.RunID != owner.RunID || seg.Index != i || seg.Previous != prev || seg.Steps != 128 || done {
 			t.Fatal("broken segment chain", i)
 		}
+		if windowFiles == 0 || windowFiles == 64 || windowBytes+len(b) > 4<<20 {
+			windows++
+			windowFiles = 0
+			windowBytes = 0
+		}
+		windowFiles++
+		windowBytes += len(b)
+		peak = max(peak, windowBytes)
 		metadata += len(b)
 		prev = fmt.Sprintf("%x", sha256.Sum256(b))
 		done = seg.Batch.Done
@@ -201,6 +226,12 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 			dirs := 5700
 			if arm == "history-index" {
 				dirs = 11000
+				switch os.Getenv("CENSUS_TEST_LARGE_INTEGRITY") {
+				case "1":
+					dirs = 27000
+				case "content":
+					dirs = 28000
+				}
 			}
 			claims = (dirs*2 + 226 + 2 + len(files) + 127) / 128
 		}
@@ -233,6 +264,7 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 			Packets       int
 			Used, Work    uint64
 			Enumeration   struct {
+				ReadbackReserved                      uint64
 				Last, Policy                          string
 				Config                                struct{ Bytes int }
 				Closed                                bool
@@ -255,8 +287,8 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	if arm == "history-pass" || arm == "history-index" {
 		const lane = 6 * (4 << 20)
 		var cursor struct {
-			VerifiedIndexReadBytes uint64
-			Next, Spent, Limit     uint64
+			VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64
+			Next, Spent, Limit                                            uint64
 		}
 		b, err := os.ReadFile(filepath.Join(owner.Store, "inventory-folder-cursor-v2-"+owner.RunID+".json"))
 		if err != nil || json.Unmarshal(b, &cursor) != nil || cursor.VerifiedIndexReadBytes != uint64(metadata) || cursor.Next != cursor.Limit || cursor.Next != cursor.Spent {
@@ -265,12 +297,23 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		if _, legacyFits := is.FolderPartitionDebit(en.Policy, uint64(metadata)); arm == "history-index" && (metadata <= lane || legacyFits) {
 			t.Fatal("not beyond legacy replay")
 		}
-		want, ok := is.IndexedPartitionDebit(uint64(metadata))
+		want, ok := is.IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, uint64(metadata))
+		if want != is.InventoryNativeControlBytesV1-6*(4<<20)+256*uint64(en.Claims) || cursor.IntegrityWindows != uint64(windows) || cursor.PeakIntegrityWindow != uint64(peak) || en.ReadbackReserved != uint64(en.Claims)*scopejob.SegmentBytes || cursor.IntegrityWindows < 2 || cursor.PeakIntegrityWindow > scopejob.SegmentBytes || cursor.PeakIntegrityWindow == 0 {
+			t.Fatal("bad windows", cursor, en.ReadbackReserved)
+		}
+		if large := os.Getenv("CENSUS_TEST_LARGE_INTEGRITY"); large != "" {
+			if large == "content" && metadata <= 64<<20 {
+				t.Fatal("not beyond content ceiling")
+			}
+			if _, oldFits := is.IndexedPartitionDebit(uint64(metadata)); oldFits {
+				t.Fatal("old single-operation quote unexpectedly fits")
+			}
+		}
 		spent := scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used)
-		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryExtensionFunding || !ok || spent != want || h.Work != 32*h.Used {
+		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryReadbackFunding || !ok || spent != want || h.Work != 32*h.Used {
 			t.Fatal("wrong charged replay", metadata, spent, h.Work)
 		}
-		t.Logf("acquisition debit=%d verified segment bytes read=%d", spent, cursor.VerifiedIndexReadBytes)
+		t.Logf("acquisition debit=%d verified segment bytes read=%d windows=%d peak=%d readback reserved within enumeration=%d owner used=%d", spent, cursor.VerifiedIndexReadBytes, cursor.IntegrityWindows, cursor.PeakIntegrityWindow, en.ReadbackReserved, h.Used)
 	}
 	return arm != "history-index" && arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }

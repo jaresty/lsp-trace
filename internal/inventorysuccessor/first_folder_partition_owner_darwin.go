@@ -9,20 +9,21 @@ import (
 	"lsp-trace/internal/lsp"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 )
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
-	index     *FolderMembershipIndex
-	readBytes uint64
-	pending   bool
-	root      *publication.Root
-	before    []byte
-	run, den  string
-	plan      censussourceplan.Plan
-	sizes     map[string]uint32
-	eligible  map[string]bool
+	index                    *FolderMembershipIndex
+	readBytes, windows, peak uint64
+	pending                  bool
+	root                     *publication.Root
+	before                   []byte
+	run, den                 string
+	plan                     censussourceplan.Plan
+	sizes                    map[string]uint32
+	eligible                 map[string]bool
 }
 
 func PreviewFolderPartitionsV2(ctx context.Context, r *publication.Root, run string, before []byte) (FolderPartitionsV2, error) {
@@ -86,7 +87,11 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 	if e != nil {
 		return FolderPartitionsV2{}, e
 	}
-	return FolderPartitionsV2{readBytes: readBytes, root: r, before: bytes.Clone(before), run: run, den: projection.Denominator, plan: plan, sizes: sizes, eligible: eligible}, nil
+	var windows, peak uint64
+	if index != nil {
+		windows, peak = index.windows, index.peak
+	}
+	return FolderPartitionsV2{windows: windows, peak: peak, readBytes: readBytes, root: r, before: bytes.Clone(before), run: run, den: projection.Denominator, plan: plan, sizes: sizes, eligible: eligible}, nil
 }
 
 // Budget initial supply plus one directional preparation per eligible member.
@@ -153,14 +158,22 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		return nil, ErrPrivateDiscoveryOperationV2
 	}
 	debit, ok := FolderPartitionDebit(en.Policy, en.MetadataBytes)
+	var planned IntegrityWindowPlan
 	extra := uint64(0)
 	if p.index != nil {
 		var charged uint64
 		if json.Unmarshal(hf["FolderIndexBytes"], &charged) != nil || charged != en.MetadataBytes || of["FolderIndexBytes"] != nil {
 			return nil, ErrPrivateDiscoveryOperationV2
 		}
-		debit, ok = IndexedPartitionDebit(charged)
+		debit, ok = IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, charged)
 		delete(hf, "FolderIndexBytes")
+		if en.Policy == scopejob.InventoryReadbackFunding {
+			expected, valid := p.index.WindowPlan()
+			if !valid || of["IndexWindows"] != nil || retainedDecodeContextV1(ctx, hf["IndexWindows"], &planned, true) != nil || expected != planned {
+				return nil, ErrPrivateDiscoveryOperationV2
+			}
+			delete(hf, "IndexWindows")
+		}
 	} else if debit > InventoryNativeControlBytesV1 {
 		extra = debit - InventoryNativeControlBytesV1
 	}
@@ -176,7 +189,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 	}
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
-		if err != nil || verified.Count() == 0 {
+		if err != nil || verified.Count() == 0 || verified.windows != planned.Count || verified.peak != planned.Peak {
 			return nil, ErrPrivateDiscoveryOperationV2
 		}
 		*p = verified
@@ -189,7 +202,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 		}
 		cap[i] = v * n
 	}
-	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes)
+	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes, p.windows, p.peak)
 	if e != nil {
 		return nil, e
 	}

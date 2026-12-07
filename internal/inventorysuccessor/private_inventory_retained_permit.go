@@ -68,6 +68,7 @@ type retainedConfigV1 struct {
 	}
 }
 type retainedEnumerationV1 struct {
+	ReadbackReserved                 uint64 `json:",omitempty"`
 	Policy                           string
 	Config                           publication.StoredObject
 	Claims, Batches                  int
@@ -86,6 +87,9 @@ type retainedEnumeratedMemberV1 struct {
 }
 
 func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV1, configBytes int) bool {
+	if !scopejob.ReadbackReserveValid(en.Policy, en.Claims, en.ReadbackReserved) {
+		return false
+	}
 	if scopejob.FolderTraversalPolicy(c.ResourcePolicy) && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !c.EnumerationRequireGoRoot) {
 		return false
 	}
@@ -207,7 +211,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	}
 	segmentLimit := scopejob.SegmentBytes
 	if envelope != nil {
-		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes && en.Policy != scopejob.InventoryExtensionFunding || en.Batches != 1 && !scopejob.FolderTraversalPolicy(en.Policy)) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) {
+		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes && !scopejob.ExtensionTraversal(en.Policy) || en.Batches != 1 && !scopejob.FolderTraversalPolicy(en.Policy)) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) {
 			return bad()
 		}
 		first := min(en.MetadataBytes, envelope.budget.segment/2)
@@ -215,7 +219,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 			return bad()
 		}
 		if rest := en.MetadataBytes - first; rest != 0 {
-			if !envelope.partitioned || en.Policy != scopejob.InventoryExtensionFunding || !takeControl(&envelope.supplement, 2, rest) {
+			if !envelope.partitioned || !scopejob.ExtensionTraversal(en.Policy) || !takeControl(&envelope.supplement, 2, rest) {
 				return bad()
 			}
 		}

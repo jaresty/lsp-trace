@@ -24,7 +24,8 @@ type segmentWitness struct {
 // FolderMembershipIndex records the exact segment encoding produced by each
 // paid batch. It carries no source contents, open cursor, or acquisition grant.
 type FolderMembershipIndex struct {
-	run                       string
+	run, policy               string
+	windows, peak             uint64
 	c                         scopejob.Config
 	dfs                       scopejob.EnumerationReplay
 	chain                     []segmentWitness
@@ -36,11 +37,14 @@ type FolderMembershipIndex struct {
 }
 
 func NewFolderMembershipIndex(run string, c scopejob.Config) (*FolderMembershipIndex, error) {
+	return NewPolicyFolderMembershipIndex(run, c, scopejob.InventoryExtensionFunding)
+}
+func NewPolicyFolderMembershipIndex(run string, c scopejob.Config, policy string) (*FolderMembershipIndex, error) {
 	cc, e := scopejob.Canonical(c)
-	if e != nil || !reflect.DeepEqual(c, cc) || !hashV2("sha256:"+run) {
+	if !scopejob.ExtensionTraversal(policy) || e != nil || !reflect.DeepEqual(c, cc) || !hashV2("sha256:"+run) {
 		return nil, ErrPrivateDiscoveryOperationV2
 	}
-	return &FolderMembershipIndex{run: run, c: cc, space: newFolderControlBudget().descriptor}, nil
+	return &FolderMembershipIndex{run: run, policy: policy, c: cc, space: newFolderControlBudget().descriptor}, nil
 }
 
 // EncodeBatch is the only producer. It validates the actual cursor batch and
@@ -61,8 +65,8 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		Index                   int
 		Steps                   uint64
 		Batch                   scopejob.EnumerationBatch
-	}{scopejob.InventorySegmentSchema(scopejob.InventoryExtensionFunding, true), x.run, x.last, len(x.chain), steps, batch}
-	w, ok := scopejob.InventoryEnumerationWork(scopejob.InventoryExtensionFunding, x.c, s.Steps)
+	}{scopejob.InventorySegmentSchema(x.policy, true), x.run, x.last, len(x.chain), steps, batch}
+	w, ok := scopejob.InventoryEnumerationWork(x.policy, x.c, s.Steps)
 	if !ok || w > x.c.Budget.Work-x.work {
 		return nil, "", bad
 	}
@@ -118,12 +122,34 @@ func IndexedPartitionDebit(n uint64) (uint64, bool) {
 	return base + n, true
 }
 
+// IndexedOwnerDebit authenticates the source of funding instead of discounting
+// an over-limit quote. Only v7 committed claims contain readback escrow.
+func IndexedOwnerDebit(policy string, claims int, reserved, n uint64) (uint64, bool) {
+	if !scopejob.ExtensionTraversal(policy) || !scopejob.ReadbackReserveValid(policy, claims, reserved) {
+		return 0, false
+	}
+	if policy != scopejob.InventoryReadbackFunding {
+		return IndexedPartitionDebit(n)
+	}
+	if n == 0 || n > reserved {
+		return 0, false
+	}
+	// Charge the final metadata audit separately from the content escrow:
+	// logical allowance for two revision stamps, ordinal/name and digest work.
+	const perExtentControl = 256
+	base := InventoryNativeControlBytesV1 - newFolderControlBudget().segment
+	if uint64(claims) > ((64<<20)-base)/perExtentControl {
+		return 0, false
+	}
+	return base + uint64(claims)*perExtentControl, true
+}
+
 // The native single-window claim already reserves two complete control
 // profiles. Do not route more than a single existing integrity lane through it.
 func SingleIndexFits(n uint64) bool { return n != 0 && n <= newFolderControlBudget().segment }
 func (x *FolderMembershipIndex) preview(c scopejob.Config, en retainedEnumerationV1, run string) (FrozenFolderProjectionV1, error) {
 	bad := ErrPrivateDiscoveryOperationV2
-	if x == nil || x.unsupported || !reflect.DeepEqual(c, x.c) || en.Policy != scopejob.InventoryExtensionFunding || !en.Closed || en.Reason != "" || en.Claims != en.Batches {
+	if x == nil || x.unsupported || !reflect.DeepEqual(c, x.c) || en.Policy != x.policy || !scopejob.ReadbackReserveValid(en.Policy, en.Claims, en.ReadbackReserved) || !en.Closed || en.Reason != "" || en.Claims != en.Batches {
 		return FrozenFolderProjectionV1{}, bad
 	}
 	counts, ok := x.Closure(run, en.Last, en.Batches, en.Steps, en.PolicyWork, en.MetadataBytes)
@@ -143,6 +169,9 @@ func (x *FolderMembershipIndex) preview(c scopejob.Config, en retainedEnumeratio
 	return FrozenFolderProjectionV1{Files: files, Counts: counts, Denominator: "sha256:" + x.last}, nil
 }
 func (x *FolderMembershipIndex) verify(ctx context.Context, r *publication.Root, c scopejob.Config, en retainedEnumerationV1, run string) (FrozenFolderProjectionV1, uint64, error) {
+	return x.verifyWindows(ctx, r, c, en, run, nil)
+}
+func (x *FolderMembershipIndex) verifyWindows(ctx context.Context, r *publication.Root, c scopejob.Config, en retainedEnumerationV1, run string, after func(uint64) error) (FrozenFolderProjectionV1, uint64, error) {
 	bad := ErrPrivateDiscoveryOperationV2
 	if x == nil || !x.used.CompareAndSwap(false, true) {
 		return FrozenFolderProjectionV1{}, 0, bad
@@ -155,21 +184,41 @@ func (x *FolderMembershipIndex) verify(ctx context.Context, r *publication.Root,
 	if e != nil {
 		return FrozenFolderProjectionV1{}, 0, e
 	}
+	var dirRev [32]byte
+	if x.policy == scopejob.InventoryReadbackFunding {
+		dirRev, e = publication.PrivateChildRevision(ctx, r, "inventory-scope-"+run, child)
+		if e != nil {
+			child.Close()
+			return FrozenFolderProjectionV1{}, 0, bad
+		}
+	}
 	var names uint64
 	if e = child.VisitNamesBounded(uint64(len(x.chain))+1, func(string) error { names++; return ctx.Err() }); e != nil || names != uint64(len(x.chain)) {
 		child.Close()
 		return FrozenFolderProjectionV1{}, 0, bad
 	}
 	var n uint64
-	for i, v := range x.chain {
-		if e = publication.VerifyPrivateStream(ctx, child, fmt.Sprintf("segment-%08d.json", i), int64(v.length), fmt.Sprintf("sha256:%x", v.digest)); e != nil {
-			break
+	var w readbackWindows
+	if x.policy == scopejob.InventoryReadbackFunding {
+		n, w, e = verifyReadbackWindows(ctx, child, x.chain, en.MetadataBytes, en.ReadbackReserved, after)
+		if e == nil {
+			last, err := publication.PrivateChildRevision(ctx, r, "inventory-scope-"+run, child)
+			if err != nil || last != dirRev {
+				e = bad
+			}
 		}
-		n += v.length
+	} else {
+		for i, v := range x.chain {
+			if e = publication.VerifyPrivateStream(ctx, child, fmt.Sprintf("segment-%08d.json", i), int64(v.length), fmt.Sprintf("sha256:%x", v.digest)); e != nil {
+				break
+			}
+			n += v.length
+		}
 	}
 	ce := child.Close()
-	if e != nil || ce != nil || n != en.MetadataBytes {
+	if e != nil || ce != nil || ctx.Err() != nil || n != en.MetadataBytes {
 		return FrozenFolderProjectionV1{}, n, bad
 	}
+	x.windows, x.peak = w.count, w.peak
 	return projection, n, nil
 }

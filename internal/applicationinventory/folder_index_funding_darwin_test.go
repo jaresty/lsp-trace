@@ -76,6 +76,10 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 			st, e := s.enumerate(ctx, created.RunID, created.Head, func(event string) error {
 				if event == "after-claim" {
 					claims++
+					h, _, e := s.head(created.RunID)
+					if e != nil || h.Status != "CLAIMED" || h.Enumeration.Claims != claims || h.Enumeration.Batches != claims-1 || h.Enumeration.ReadbackReserved != uint64(claims)*scopejob.SegmentBytes || h.Used != created.Used+enumerationFixed+uint64(claims)*scopejob.BatchBytes {
+						t.Fatalf("readback was not prepaid in original batch %d: %v", claims, e)
+					}
 				}
 				return nil
 			})
