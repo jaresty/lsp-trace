@@ -110,6 +110,18 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		}
 	}
 	h.referenceCompletion(&next)
+	next.StreamUpper = p.StreamUpper
+	if next.StreamUpper > 0 {
+		idx := len(next.Stages) - 1
+		if next.Stages[idx] == overStepQuote || next.Stages[idx] < 8*localInventoryBytes {
+			return p, 0, 0, ErrDurableInventory
+		}
+		n, ok := capacitySum(next.Stages[idx]-8*localInventoryBytes, 8*uint64(next.StreamUpper))
+		if !ok {
+			return p, 0, 0, ErrDurableInventory
+		}
+		next.Stages[idx] = n
+	}
 	next.CommitmentReview = p.CommitmentReview
 	next.PreparationUsed = p.PreparationUsed
 	next.PreparationPackets = p.PreparationPackets
@@ -235,11 +247,17 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 			grown := uint64(next.ProposedUpper)
 			oldJoin := 8*sum + p*(16384+4096) + 9*grown + 4097
 			newJoin := cat.ReviewedBindingQuote(grown, sum, p) + normalizedDisplayQuote(p)
+			// Use the actual sealed base length as this operation's funded stream window,
+			// not a format limit. Exact length is checked before any file effect.
+			streamUpper := original.Input.Bytes
+			oldJoin += 6 * localInventoryBytes // replace encoding and file reservations, not spent charges
+			newJoin += streamProjectionQuote(streamUpper) + 4*uint64(streamUpper)
 			if oldJoin <= tail && newJoin < oldJoin {
 				tail = tail - oldJoin + newJoin
 				future, fOK = capacitySum(tail, delivery, reviewActivationQuote)
 				next.Stages[h.CompletionCursor] = tail
 				next.CommitmentReview = true
+				next.StreamUpper = streamUpper
 			}
 		}
 		if !cOK || !fOK || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets+1) {

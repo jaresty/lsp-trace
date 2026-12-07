@@ -52,7 +52,7 @@ func (s DurableStore) retainProposalView(ctx context.Context, b *sc.CallerBudget
 	}
 	return &storedProposalView{observedDecision(h), catalog, ref}, nil
 }
-func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerBudgetV3, h durableInventoryHead, v durableInventoryState, r Report, review []byte) ([]byte, error) {
+func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerBudgetV3, h durableInventoryHead, v durableInventoryState, r Report, review []byte, stream *portableStream) ([]byte, error) {
 	p := v.ProposalView
 	maxView, _ := decisionViewUpper(65536)
 	proposalTask := h.PreviousTaskID
@@ -64,6 +64,11 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	}
 	quote := decisionViewRead(p.View.Bytes) + discoveryProjectionCost(p.View.Bytes, len(review))
 	if h.Completion.CommitmentReview {
+		if stream == nil || stream.upper != h.Completion.StreamUpper {
+			return nil, ErrDurableInventory
+		}
+		quote -= 2 * localInventoryBytes // replace legacy aggregate encoding allowance
+		quote += streamProjectionQuote(stream.upper)
 		quote += normalizedDisplayQuote(uint64(len(v.Descriptions)))
 	}
 	if e := b.Reserve(ctx, quote); e != nil {
@@ -77,7 +82,7 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	if cat.DecodeNativeV3(raw, &view) != nil || view.Predecessor == "" || view.Actor != v.Interpreter {
 		return nil, ErrDurableInventory
 	}
-	return projectReviewedInventory(r, h.RunID, view, review, []decisionStep{p.Step, observedDecision(h)}, h.Completion.CommitmentReview)
+	return projectReviewedInventory(r, h.RunID, view, review, []decisionStep{p.Step, observedDecision(h)}, stream)
 }
 
 // Charge the extra anchor and basis tables before normalizing the copy.

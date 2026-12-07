@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	pa "lsp-trace/internal/partitionaccounting"
 	"regexp"
 
@@ -78,9 +79,9 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 	if cat.DecodeNativeV3(proposal, &p) != nil {
 		return nil, ErrDurableInventory
 	}
-	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil, false)
+	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil, nil)
 }
-func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep, compact bool) ([]byte, error) {
+func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep, stream *portableStream) ([]byte, error) {
 	var c cat.NativeCatalogWireV3
 	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
 		return nil, ErrDurableInventory
@@ -103,25 +104,17 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 	x.AuditNote = "Caller-supplied judgments and sequential review are unauthenticated. Evidence identifiers are optional audit references."
 	members := map[string]discoveryMember{}
 	for i, ev := range c.Evidence {
-		var rec struct {
-			Canonical json.RawMessage `json:"canonical_semantic"`
+		if stream != nil {
+			if ev.ID == "" || members[ev.ID].Anchor != "" || len(ev.MixedTrace) == 0 || cat.NativeDigestV3(ev.MixedTrace) != ev.Unit.ID {
+				return nil, ErrDurableInventory
+			}
+			members[ev.ID] = discoveryMember{Anchor: fmt.Sprintf("item-%d", i+1), Evidence: ev.ID}
+			continue
 		}
-		if json.Unmarshal(ev.Record, &rec) != nil || len(rec.Canonical) == 0 {
-			return nil, ErrDurableInventory
-		}
-		input, e := json.Marshal(struct{ Unit any }{ev.Unit})
+		item, e := projectEvidenceItem(ev)
 		if e != nil {
 			return nil, e
 		}
-		receipt, e := json.Marshal(struct{ Judgment json.RawMessage }{rec.Canonical})
-		if e != nil {
-			return nil, e
-		}
-		item, e := makePortableItem(ev.Unit.Workspace, input, receipt)
-		if e != nil {
-			return nil, e
-		}
-		attributeDiscoverySelection(&item.Observation, ev.Unit.Body)
 		anchor := fmt.Sprintf("item-%d", i+1)
 		members[ev.ID] = discoveryMember{anchor, item.File, ev.ID}
 		x.Items[anchor] = item
@@ -161,48 +154,94 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 			}
 		}
 	}
-	var raw []byte
-	var e error
-	if compact {
-		// v2 normalizes only presentation data. An anchor names both the item
-		// (including its file) and EvidenceIDs entry. Trace bytes are unchanged.
+	if stream != nil {
 		d.Schema = "lsp-trace.ordinary-discovery-inventory.v2"
 		groups := make([]portableGroup, 0, len(d.Groups))
 		for _, g := range d.Groups {
 			v := portableGroup{ID: g.ID, Name: g.Name, Description: g.Description}
 			for _, m := range g.Members {
-				if d.EvidenceIDs[m.Anchor] != m.Evidence || x.Items[m.Anchor].File != m.File {
-					return nil, ErrDurableInventory
-				}
 				v.Members = append(v.Members, m.Anchor)
 			}
 			groups = append(groups, v)
 		}
+		d.Groups = nil
+		// Membership indexes are global. Values below are produced in evidence order;
+		// neither pass builds a projected item map nor joins all trace encodings.
+		section := func(f func(cat.SelectedEvidenceV3) (any, error)) streamEntries {
+			return func(yield func(string, any) error) error {
+				for i, ev := range c.Evidence {
+					v, e := f(ev)
+					if e != nil {
+						return e
+					}
+					if e = yield(fmt.Sprintf("item-%d", i+1), v); e != nil {
+						return e
+					}
+				}
+				return nil
+			}
+		}
 		bases := map[string]string{}
 		index := map[string]string{}
-		for i := range c.Evidence {
-			a := fmt.Sprintf("item-%d", i+1)
-			item := x.Items[a]
-			basis := item.Observation.Basis
-			key := index[basis]
-			if key == "" {
-				key = fmt.Sprintf("basis-%d", len(bases)+1)
-				index[basis] = key
-				bases[key] = basis
+		items := section(func(ev cat.SelectedEvidenceV3) (any, error) {
+			item, e := projectEvidenceItem(ev)
+			if e != nil {
+				return nil, e
 			}
-			item.Observation.Basis = key
-			x.Items[a] = item
+			basis := item.Observation.Basis
+			k := index[basis]
+			if k == "" {
+				if stream.bytes != 0 {
+					return nil, ErrDurableInventory
+				}
+				k = fmt.Sprintf("basis-%d", len(bases)+1)
+				index[basis] = k
+				bases[k] = basis
+			}
+			item.Observation.Basis = k
+			return item, nil
+		})
+		type explanation struct {
+			*portableExplanation
+			Items streamEntries
 		}
-		raw, e = json.Marshal(struct {
+		stream.model = struct {
 			*discoveryInventory
-			Groups           []portableGroup
-			ObservationBases map[string]string
-		}{&d, groups, bases})
-	} else {
-		raw, e = json.Marshal(d)
+			Groups                   []portableGroup
+			Explanation              explanation
+			MixedTraces, EvidenceIDs streamEntries
+			ObservationBases         map[string]string
+		}{&d, groups, explanation{x, items}, section(func(ev cat.SelectedEvidenceV3) (any, error) { return ev.MixedTrace, nil }), section(func(ev cat.SelectedEvidenceV3) (any, error) { return ev.ID, nil }), bases}
+		var e error
+		stream.bytes, stream.digest, e = stream.pass(stream.ctx, io.Discard)
+		return nil, e
 	}
+	raw, e := json.Marshal(d)
 	if e != nil || len(raw) > localInventoryBytes {
 		return nil, ErrDurableInventory
 	}
 	return raw, nil
+}
+
+func projectEvidenceItem(ev cat.SelectedEvidenceV3) (portableItem, error) {
+	var rec struct {
+		Canonical json.RawMessage `json:"canonical_semantic"`
+	}
+	if json.Unmarshal(ev.Record, &rec) != nil || len(rec.Canonical) == 0 {
+		return portableItem{}, ErrDurableInventory
+	}
+	input, e := json.Marshal(struct{ Unit any }{ev.Unit})
+	if e != nil {
+		return portableItem{}, e
+	}
+	receipt, e := json.Marshal(struct{ Judgment json.RawMessage }{rec.Canonical})
+	if e != nil {
+		return portableItem{}, e
+	}
+	item, e := makePortableItem(ev.Unit.Workspace, input, receipt)
+	if e != nil {
+		return portableItem{}, e
+	}
+	attributeDiscoverySelection(&item.Observation, ev.Unit.Body)
+	return item, nil
 }

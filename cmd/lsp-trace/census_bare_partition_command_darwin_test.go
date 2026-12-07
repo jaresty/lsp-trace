@@ -145,6 +145,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		args = append(args, "--completion-packet-limit", "64")
 	}
 	if mode == "process-prep35" {
+		if os.Getenv("STREAM_CONTROL") == "cap" {
+			args = append(args, "--completion-byte-limit", "565000000")
+		}
 		if os.Getenv("REVIEW_CONTROL") == "cap" {
 			args = append(args, "--completion-byte-limit", "510000000")
 		}

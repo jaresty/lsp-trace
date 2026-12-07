@@ -247,6 +247,14 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 		}
 		answer := []byte(task.Contract.Example)
+		if os.Getenv("RICH_STREAM_FIXTURE") == "1" && phase == "Describe" {
+			var a struct{ Text string }
+			if json.Unmarshal(answer, &a) != nil {
+				t.Fatal("bad adapter")
+			}
+			a.Text = strings.Replace(a.Text, "performs the source-visible operation", "performs the source-visible operation; the attributed declarations describe a local source boundary and do not establish an external consumer or runtime execution", 1)
+			answer = dw.EncodeAdapterResultV2(a.Text)
+		}
 		if strings.HasPrefix(variant, "heavy") && phase == "Describe" {
 			var adapter struct{ Text string }
 			if json.Unmarshal(answer, &adapter) != nil {
@@ -365,7 +373,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				return
 			}
 		}
-		if variant == "packets-capped" && prior.Sequence == 25 || os.Getenv("REVIEW_CONTROL") == "cap" && phase == "GroupDecision" {
+		if os.Getenv("STREAM_CONTROL") == "cap" && phase == "GroupDecision" || variant == "packets-capped" && prior.Sequence == 25 || os.Getenv("REVIEW_CONTROL") == "cap" && phase == "GroupDecision" {
 			out, e := attempt("submit", answer, 0)
 			if e == nil || len(out) != 0 {
 				t.Fatal("unfunded successor was advertised")
@@ -483,6 +491,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		}
 		if n >= 4 {
 			var wantLimit uint64
+			if os.Getenv("STREAM_CONTROL") == "cap" {
+				wantLimit = 565000000
+			}
 			if os.Getenv("REVIEW_CONTROL") == "cap" {
 				wantLimit = 510000000
 			}
@@ -505,6 +516,26 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		t.Fatal(task.Phase)
 	}
 	var result struct{ InventoryPath string }
+	if os.Getenv("STREAM_CONTROL") == "tamper" {
+		paths, _ := filepath.Glob(filepath.Join(home, "Library", "Application Support", "lsp-trace", "census", "*", "durable", "inventory-output-*", "inventory.json"))
+		if len(paths) != 1 {
+			t.Fatal("output path", paths)
+		}
+		f, e := os.OpenFile(paths[0], os.O_WRONLY, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = f.WriteAt([]byte("!"), 65536); e != nil {
+			t.Fatal(e)
+		}
+		if e = f.Close(); e != nil {
+			t.Fatal(e)
+		}
+		if raw, e := attempt("result", nil, 0); e == nil || len(raw) != 0 {
+			t.Fatal("tampered inventory advertised")
+		}
+		return
+	}
 	if json.Unmarshal(call("result", nil, 0), &result) != nil {
 		t.Fatal("no result")
 	}
@@ -543,7 +574,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -610,6 +641,7 @@ func TestScopedMixedCopy(t *testing.T) {
 			Explanation      struct {
 				Items map[string]struct {
 					File        string
+					Judgment    struct{ Role string }
 					Observation struct{ Basis string }
 				}
 			}
@@ -619,7 +651,7 @@ func TestScopedMixedCopy(t *testing.T) {
 				Members []string
 			}
 		}
-		if json.Unmarshal(b, &compact) != nil || compact.Schema != "lsp-trace.ordinary-discovery-inventory.v2" || len(b) > 128<<10 {
+		if json.Unmarshal(b, &compact) != nil || compact.Schema != "lsp-trace.ordinary-discovery-inventory.v2" || ((len(b) > 128<<10) != (os.Getenv("RICH_STREAM_FIXTURE") == "1")) {
 			t.Fatal("invalid compact copy")
 		}
 		var fields map[string]json.RawMessage
@@ -632,6 +664,9 @@ func TestScopedMixedCopy(t *testing.T) {
 			t.Fatal("copy fields")
 		}
 		for _, item := range compact.Explanation.Items {
+			if os.Getenv("RICH_STREAM_FIXTURE") == "1" && !strings.HasSuffix(item.Judgment.Role, "an external consumer or runtime execution") {
+				t.Fatal("lost rich judgment")
+			}
 			if compact.ObservationBases[item.Observation.Basis] == "" {
 				t.Fatal("unresolved observation basis")
 			}

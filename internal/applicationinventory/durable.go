@@ -1016,9 +1016,13 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			report.PublicationRunPackets = h.Packets
 			report.CallerBytes = h.Used
 			var inventory []byte
+			var stream *portableStream
+			if h.Completion.CommitmentReview {
+				stream = &portableStream{ctx: ctx, upper: h.Completion.StreamUpper}
+			}
 			if h.Completion.PortableDiscovery {
 				if h.incremental() {
-					inventory, e = s.projectFromProposalView(ctx, b, h, v, report, finalRaw)
+					inventory, e = s.projectFromProposalView(ctx, b, h, v, report, finalRaw, stream)
 				} else {
 					inventory, e = projectDiscoveryInventory(ctx, b, report, run, proposedRaw, finalRaw)
 				}
@@ -1026,7 +1030,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 					return bad(e)
 				}
 			}
-			report, e = publishInventoryFiles(ctx, Request{Destination: filepath.Join(s.Directory, "inventory-output-"+run)}, b, report, v.ManifestCost, baseRaw, proposedRaw, finalRaw, inventory)
+			report, e = publishInventoryFiles(ctx, Request{Destination: filepath.Join(s.Directory, "inventory-output-"+run)}, b, report, v.ManifestCost, baseRaw, proposedRaw, finalRaw, inventory, stream)
 			if e != nil {
 				return bad(e)
 			}
@@ -1040,6 +1044,9 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			}
 			h.Report, e = publication.StoreObject(s.Root, "inventory-report-", reportRaw)
 			h.OutputBytes = uint64(v.Base.Bytes + v.Proposed.Bytes + v.Corrected.Bytes + h.Report.Bytes + len(inventory))
+			if stream != nil {
+				h.OutputBytes += uint64(stream.bytes)
+			}
 			if e != nil {
 				return bad(e)
 			}
@@ -1145,11 +1152,17 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 	var report Report
 	remaining := h.OutputBytes
 	for _, a := range m.Artifacts {
-		if !expected[a.Name] || a.Bytes < 1 || a.Bytes > 8<<20 || uint64(a.Bytes) > remaining {
+		if !expected[a.Name] || a.Bytes < 1 || (a.Bytes > 8<<20 && !(a.Name == "inventory.json" && h.Completion.CommitmentReview)) || uint64(a.Bytes) > remaining {
 			return Report{}, ErrDurableInventory
 		}
 		delete(expected, a.Name)
 		remaining -= uint64(a.Bytes)
+		if a.Name == "inventory.json" && h.Completion.CommitmentReview {
+			if e := publication.VerifyPrivateStream(ctx, root, a.Name, int64(a.Bytes), a.SHA256); e != nil {
+				return Report{}, e
+			}
+			continue
+		}
 		raw, e = publication.ReadVerifiedBoundFileChecked(root, a.Name, int64(a.Bytes))
 		if e != nil || len(raw) != a.Bytes || cat.NativeDigestV3(raw) != a.SHA256 {
 			return Report{}, ErrDurableInventory

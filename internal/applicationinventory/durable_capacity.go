@@ -20,6 +20,7 @@ type durableCompletionPlan struct {
 	PortableDiscovery  bool `json:",omitempty"`
 	Version            string
 	Stages             []uint64
+	StreamUpper        int  `json:",omitempty"`
 	CommitmentReview   bool `json:",omitempty"`
 	StateUpper         uint64
 	PreparationUsed    uint64
@@ -279,6 +280,9 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if h.Completion.CommitmentReview != (h.Completion.StreamUpper > 0) || h.Completion.StreamUpper < 0 || h.Completion.StreamUpper > h.Completion.BaseUpper || h.Completion.CommitmentReview && (!h.incremental() || !h.Completion.PortableDiscovery) {
+		return false
+	}
 	if !h.validReviewActivation() {
 		return false
 	}

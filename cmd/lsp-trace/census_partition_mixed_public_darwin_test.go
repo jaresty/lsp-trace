@@ -198,6 +198,18 @@ func TestReviewActivationRunLimit(t *testing.T) {
 	t.Setenv("REVIEW_CONTROL", "cap")
 	runProposal45Fixture(t)
 }
+func TestStreamedRichReview48(t *testing.T) {
+	t.Setenv("RICH_STREAM_FIXTURE", "1")
+	TestPinnedGlobalReview48(t)
+}
+func TestStreamedRichReview48Tamper(t *testing.T) {
+	t.Setenv("STREAM_CONTROL", "tamper")
+	TestStreamedRichReview48(t)
+}
+func TestStreamedRichReview48Capped(t *testing.T) {
+	t.Setenv("STREAM_CONTROL", "cap")
+	TestStreamedRichReview48(t)
+}
 func TestPinnedGlobalReview48(t *testing.T) {
 	t.Setenv("REVIEW_CONTROL", "larger")
 	runProposal45Fixture(t)

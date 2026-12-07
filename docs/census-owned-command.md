@@ -138,5 +138,22 @@ and its evidence ID in `EvidenceIDs[anchor]`. Resolve an item's
 `Observation.Basis` key in the top-level `ObservationBases` dictionary.
 All dictionaries, judgments, original mixed traces, group memberships and
 both decision-task identities are in the copy. No workspace or store lookup
-is needed. The copy still has a 128 KiB limit; a larger or less repetitive
-job need not fit. Existing v1 copies retain their inline display fields.
+is needed. Existing v1 copies retain their inline display fields and size policy.
+
+For the v2 mixed-commitment route, the producer no longer builds a complete
+encoded copy before writing. It reserves a stream window priced from the
+observed base catalog length, counts and hashes the actual encoding, then
+reserves storage for that measured length before creating any files. It emits
+items separately, with at most 32 KiB per write. A private 0600 staging file
+must match the count and SHA-256 before its complete inode is linked without
+replacement at `inventory.json`. The installed file is verified again. A
+public `result` requires the accepted head and manifest and re-hashes the
+file through a bounded reader. A staged prefix is never a public result.
+
+This removes the fixed 128 KiB **compact file** ceiling, not every size limit.
+The per-job stream allowance can refuse a larger encoding. The step, lifetime,
+packet, storage and deadline policies still apply. Proposal and correction
+are still whole semantic catalog revisions. Catalog decode, commitment joins,
+coverage and membership indexes, the other publication artifacts and their
+readbacks are not constant-memory operations. The standalone file contains
+all its own references; consumers may choose to load it entirely.

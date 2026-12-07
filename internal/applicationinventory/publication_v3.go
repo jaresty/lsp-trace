@@ -40,7 +40,10 @@ type publicationFaultV3 func(string) error
 func PublishV3(ctx context.Context, destination string, artifacts []ArtifactV3, budget *sc.CallerBudgetV3) (PublicationManifestV3, error) {
 	return publishV3(ctx, destination, artifacts, budget, nil)
 }
-func publishV3(ctx context.Context, destination string, artifacts []ArtifactV3, budget *sc.CallerBudgetV3, fault publicationFaultV3) (result PublicationManifestV3, err error) {
+func publishV3(ctx context.Context, destination string, artifacts []ArtifactV3, budget *sc.CallerBudgetV3, fault publicationFaultV3) (PublicationManifestV3, error) {
+	return publishWithStream(ctx, destination, artifacts, budget, fault, nil)
+}
+func publishWithStream(ctx context.Context, destination string, artifacts []ArtifactV3, budget *sc.CallerBudgetV3, fault publicationFaultV3, stream *portableStream) (result PublicationManifestV3, err error) {
 	result = PublicationManifestV3{Version: "lsp-trace.application-inventory-publication.v3", Status: "PROVISIONAL", Feature: "UNRESOLVED", Consumer: "UNRESOLVED", Completeness: "UNKNOWN", Absence: "PROHIBITED", Artifacts: []PublishedArtifactV3{}}
 	if ctx == nil || ctx.Err() != nil || !filepath.IsAbs(destination) || filepath.Clean(destination) != destination || len(destination) > 4096 || len(artifacts) == 0 || len(artifacts) > 8 {
 		return result, ErrInventoryV3
@@ -57,6 +60,12 @@ func publishV3(ctx context.Context, destination string, artifacts []ArtifactV3, 
 		}
 		seen[a.Name] = true
 		total += uint64(len(a.Bytes))
+	}
+	if stream != nil {
+		if len(artifacts) >= 8 || seen[".inventory-staging"] || seen["inventory.json"] || stream.bytes <= 0 || stream.bytes > stream.upper {
+			return result, ErrInventoryV3
+		}
+		total += uint64(stream.bytes)
 	}
 	if total > 64<<20 || budget.Reserve(ctx, total*4+16384) != nil {
 		return result, ErrInventoryV3
@@ -176,6 +185,51 @@ func publishV3(ctx context.Context, destination string, artifacts []ArtifactV3, 
 			return result, e
 		}
 		result.Artifacts = append(result.Artifacts, PublishedArtifactV3{a.Name, cat.NativeDigestV3(a.Bytes), len(a.Bytes)})
+	}
+	if stream != nil {
+		const tmp = ".inventory-staging"
+		if e = check("write:inventory.json"); e != nil {
+			return result, e
+		}
+		f, e := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e != nil {
+			return result, e
+		}
+		n, d, pe := stream.pass(ctx, f)
+		e = errors.Join(pe, f.Sync(), f.Close())
+		if e != nil || n != stream.bytes || d != stream.digest {
+			return result, errors.Join(e, ErrInventoryV3)
+		}
+		pr, e := publication.OpenRoot(destination)
+		if e != nil {
+			return result, e
+		}
+		defer func() { err = errors.Join(err, pr.Close()) }()
+		if e = check("readback:inventory.json"); e != nil {
+			return result, e
+		}
+		if e = publication.VerifyPrivateStream(ctx, pr, tmp, int64(n), d); e != nil {
+			return result, e
+		}
+		if e = check("install:inventory.json"); e != nil {
+			return result, e
+		}
+		if e = root.Link(tmp, "inventory.json"); e != nil {
+			return result, e
+		}
+		if e = root.Remove(tmp); e != nil {
+			return result, e
+		}
+		if synced, se := pr.SyncDirectory(); se != nil || !synced {
+			return result, errors.Join(se, ErrInventoryV3)
+		}
+		if e = publication.VerifyPrivateStream(ctx, pr, "inventory.json", int64(n), d); e != nil {
+			return result, e
+		}
+		if e = quota.ObserveAnonymous(nil); e != nil {
+			return result, e
+		}
+		result.Artifacts = append(result.Artifacts, PublishedArtifactV3{"inventory.json", d, n})
 	}
 	// Manifest is the sole success marker; it is created only after every owned
 	// artifact has exact readback. Cleanup/cancellation errors erase success.
