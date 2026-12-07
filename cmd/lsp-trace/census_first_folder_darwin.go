@@ -367,9 +367,9 @@ func verifyAdvertisedRanges(ctx context.Context, s ai.DurableStore, run, head st
 
 func writePreparedOrdinal(out io.Writer, dir, run, head string) int {
 	if e := json.NewEncoder(out).Encode(struct {
-		RunID, Head, Status string
-		Operations          map[string][]string
-	}{run, head, "READY_PREPARED_RANGE", map[string][]string{"prepared-range": censusOwnerArgv(dir, "prepared-range", run, head), "status": censusOwnerArgv(dir, "status", run)}}); e != nil {
+		RunID, Head, Status, Qualification string
+		Operations                         map[string][]string
+	}{run, head, "READY_PREPARED_RANGE", "Exact-head admission; peer effects require funded verification and service. No lookup refund or replay.", map[string][]string{"prepared-range": censusOwnerArgv(dir, "prepared-range", run, head), "status": censusOwnerArgv(dir, "status", run)}}); e != nil {
 		return 1
 	}
 	return 0

@@ -172,7 +172,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	}
 	if q := h.PreparedPeer; q != nil {
 		x := h.NativePrep
-		if x == nil || x.Stage != "PREPARED" || len(x.Options) == 0 || !q.Valid(x.Plan.Ranges, x.Plan.SourceDebit) || q.Debit > h.Used {
+		if x == nil || (q.Price != nil) != x.Cursor.RangePricing || x.Stage != "PREPARED" || len(x.Options) == 0 || !q.Valid(x.Plan.Ranges, x.Plan.SourceDebit) || q.Debit > h.Used {
 			return false
 		}
 		h.Used -= q.Debit

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
+	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/scopejob"
 
 	"net/url"
@@ -519,11 +520,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			pos := rows
 			var secondPage ref
+			var actualLookup [4]uint64
 			for i := (rows+127)/128 - 1; i >= 0; i-- {
 				raw, err := os.ReadFile(filepath.Join(adv[7], "folder-prepared-page-"+tail.ID+".json"))
 				var p struct {
 					Page     int
 					Previous ref
+					Children []is.PrepPeak
 					Members  []struct {
 						Ordinal  uint64
 						File     struct{ Path, URI, LanguageID string }
@@ -534,6 +537,20 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				if err != nil || len(raw) != tail.Bytes || fmt.Sprintf("%x", sha256.Sum256(raw)) != tail.ID || json.Unmarshal(raw, &p) != nil || p.Page != i || len(p.Members) == 0 {
 					t.Fatal("invalid page", i)
+				}
+				// Independent fixture oracle: a frozen node contributes one read to each
+				// ordinal spanned by its local members or committed child intervals.
+				first, last := p.Members[0].Ordinal, p.Members[len(p.Members)-1].Ordinal
+				for _, ch := range p.Children {
+					if ch.End > 0 {
+						first = min(first, ch.First)
+						last = max(last, ch.End-1)
+					}
+				}
+				for n := range actualLookup {
+					if first <= uint64(n) && uint64(n) <= last {
+						actualLookup[n] += 2*uint64(len(raw)+1) + 512
+					}
 				}
 				for j := len(p.Members) - 1; j >= 0; j-- {
 					pos--
@@ -556,14 +573,52 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if err != nil || len(peers) != 0 {
 				t.Fatal("premature peer")
 			}
+			t.Logf("oracle lookup debits (ordinals 0..3): %v", actualLookup)
 			t.Logf("complete %d identities, cumulative %d delta %d deadline remaining %v", rows, spent, spent-u, time.Until(time.Unix(0, d)))
 			if err := os.WriteFile(filepath.Join(ws, "000-late.go"), []byte("package late"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			for ord := 0; ord < 2; ord++ {
+			type priceView struct {
+				Used, Limit uint64
+				Enumeration struct {
+					Policy string
+					Claims int
+					Config ref
+				}
+				PreparedPeer is.PreparedPeerHead
+				NativePrep   struct{ Cursor is.NativePrepCursor }
+			}
+			readPrice := func() priceView {
+				var h struct{ Content priceView }
+				b, err := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
+				if err != nil || json.Unmarshal(b, &h) != nil {
+					t.Fatal("missing ledger", err)
+				}
+				return h.Content
+			}
+			for ord := 0; ord < 513; ord++ {
+				before := readPrice()
+				bound, ok := before.NativePrep.Cursor.LookupQuote(uint64(ord))
+				if !ok || ord < len(actualLookup) && bound < actualLookup[ord] {
+					t.Fatal("no adequate quote")
+				}
 				argv := v.Operations["prepared-range"]
 				if len(argv) != 8 || argv[4] != adv[4] || argv[7] != adv[7] {
 					t.Fatal("no exact peer operation", v)
+				}
+				if ord == 0 {
+					switch os.Getenv("LSP_TRACE_513_FAULT") {
+					case "expired":
+						time.Sleep(max(0, time.Until(time.Unix(0, d))) + time.Millisecond)
+						if _, err := run(argv); err == nil || readPrice().Used != before.Used {
+							t.Fatal("expired lookup accepted or charged")
+						}
+						peers, _ := os.ReadDir(starts)
+						if len(peers) != 0 {
+							t.Fatal("expired peer")
+						}
+						return
+					}
 				}
 				fault := os.Getenv("LSP_TRACE_513_DRIFT")
 				if ord == 1 && (fault == "1" || fault == "page") {
@@ -586,11 +641,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						Content struct {
 							PreparedPeer struct {
 								Spent bool
+								Price *is.RangeSpend
 								Next  uint64
 							}
 						}
 					}
-					if e != nil || json.Unmarshal(raw, &h) != nil || !h.Content.PreparedPeer.Spent || h.Content.PreparedPeer.Next != 1 || time.Now().UnixNano() >= d {
+					if e != nil || json.Unmarshal(raw, &h) != nil || !h.Content.PreparedPeer.Spent || h.Content.PreparedPeer.Next != 1 || h.Content.PreparedPeer.Price == nil || h.Content.PreparedPeer.Price.Looking != (fault == "page") || time.Now().UnixNano() >= d {
 						t.Fatal("not an in-lifetime spent fault", h, e)
 					}
 					if e = os.WriteFile(f, old, 0600); e != nil {
@@ -607,6 +663,22 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					return
 				}
 				raw, e := run(argv)
+				if e != nil && ord >= 2 {
+					h := readPrice()
+					acq := scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
+					left := h.Limit - acq
+					var source uint64
+					for _, name := range names[ord*16 : min((ord+1)*16, len(names))] {
+						source += 4 * uint64(len(files[name])+1)
+					}
+					remaining := time.Until(time.Unix(0, d))
+					if remaining > 0 && (!h.PreparedPeer.Spent || h.PreparedPeer.Price == nil || !h.PreparedPeer.Price.Looking || left >= source+is.RangeServiceControl(h.PreparedPeer.Prefix.Bytes)) {
+						t.Fatal("unexplained refusal", string(raw), h.PreparedPeer, remaining, left)
+					}
+					peers, _ := os.ReadDir(starts)
+					t.Logf("stop ordinal=%d completed=%d peer starts=%d remaining=%v acquisition used=%d free=%d spent=%t ledger=%+v", ord, ord, len(peers), remaining, acq, left, h.PreparedPeer.Spent, h.PreparedPeer.Price)
+					return
+				}
 				peers, pe := os.ReadDir(starts)
 				if e != nil || pe != nil || len(peers) != ord+1 || json.Unmarshal(raw, &v) != nil {
 					t.Fatalf("peer %d failed starts=%d remaining=%v %v %s", ord, len(peers), time.Until(time.Unix(0, d)), e, raw)
@@ -614,15 +686,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				checkSupply(ord)
 				used, dl, _, _, _ := read()
 				var sourceQuote uint64
-				for _, body := range files {
-					sourceQuote += 4 * (uint64(len(body)) + 1)
+				for _, n := range names[ord*16 : min(len(names), (ord+1)*16)] {
+					sourceQuote += 4 * (uint64(len(files[n])) + 1)
 				}
-				grant := sourceQuote + 1<<20
-				if ord == 0 {
-					grant += 4 << 20
-				} else {
-					grant += 1 << 20
-				}
+				grant := is.LookupHeadControl + bound + is.RangeServiceControl(before.PreparedPeer.Prefix.Bytes) + sourceQuote
+				t.Logf("ordinal=%d lookup allowance=%d service source=%d service control=%d", ord, bound, sourceQuote, is.RangeServiceControl(before.PreparedPeer.Prefix.Bytes))
 				if dl != d || used-spent != grant {
 					t.Fatal("peer grant or deadline mismatch", ord, used, spent, d, dl)
 				}
@@ -632,9 +700,23 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						t.Fatal("prefix exposed review or publication", pattern, paths, err)
 					}
 				}
-				t.Logf("serviced ordinal=%d grant=%d Used=%d status=%s remaining=%v", ord, grant, used, v.Status, time.Until(time.Unix(0, d)))
+				post := readPrice()
+				bp, er := os.ReadFile(filepath.Join(argv[7], "folder-prefix-"+post.PreparedPeer.Prefix.ID+".json"))
+				var prefix is.CapturedRangePrefix
+				if er != nil || json.Unmarshal(bp, &prefix) != nil || prefix.Ordinal != ord || prefix.Captured.Used <= prefix.Before.Used {
+					t.Fatal("missing capture receipt", er)
+				}
+				t.Logf("serviced ordinal=%d grant=%d Used=%d capture=%d inlineEmpty=%t acquisitionFree=%d status=%s remaining=%v", ord, grant, used, prefix.Captured.Used-prefix.Before.Used, prefix.Captured.InlineEmpty, post.Limit-scopejob.InventoryAcquisitionUsed(post.Enumeration.Policy, post.Enumeration.Config.Bytes, post.Enumeration.Claims, used), v.Status, time.Until(time.Unix(0, d)))
 				if _, e = run(argv); e == nil {
 					t.Fatal("peer replay")
+				}
+				if v.Status == "CAPTURED_PREFIX_NO_NEXT_AUTHORITY" {
+					if ord < 1 {
+						t.Fatal("second service missing")
+					}
+					h := readPrice()
+					t.Logf("stopped after %d, free=%d remaining=%v", ord+1, h.Limit-scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used), time.Until(time.Unix(0, d)))
+					return
 				}
 			}
 

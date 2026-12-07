@@ -109,6 +109,11 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 	x.Tail, e = publication.StoreObject(r, "folder-prepared-page-", b)
 	if e == nil && p.PrepPageBound != 0 {
 		peak.Ref = x.Tail
+		if x.RangePricing {
+			if !is.PricePrepPeak(&peak, out.Children) {
+				return x, bad
+			}
+		}
 		x.Peaks = append(x.Peaks, peak)
 	}
 	return x, e

@@ -14,17 +14,22 @@ import (
 )
 
 type PreparedOrdinal struct {
-	taken *atomic.Bool
-	store DurableStore
-	h     durableInventoryHead
-	after []byte
-	proof publication.BoundFileCommit
+	witness *is.PreparedWitness
+	taken   *atomic.Bool
+	store   DurableStore
+	h       durableInventoryHead
+	after   []byte
+	proof   publication.BoundFileCommit
 }
 
 func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string) (*PreparedOrdinal, error) {
 	h, b, e := s.headContext(ctx, run)
-	if e != nil || cat.NativeDigestV3(b) != head || !h.preparedOrdinalReady() {
+	charge, eligible := h.preparedOrdinalQuote()
+	if e != nil || cat.NativeDigestV3(b) != head || !eligible {
 		return nil, ErrDurableInventory
+	}
+	if charge > h.acquisitionRemaining() {
+		return nil, preparedShortfall("prepared-range admission", charge, h.acquisitionRemaining())
 	}
 	x := h.NativePrep
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, x.Deadline))
@@ -34,8 +39,16 @@ func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string
 		q = *h.PreparedPeer
 	}
 	debit := is.PreparedPeerCost(q.Next, x.Plan.SourceDebit)
-	q.Spent = true
-	q.Debit += debit
+	if x.Cursor.RangePricing {
+		var ok bool
+		q, debit, ok = q.LookupClaim(x.Cursor, h.acquisitionRemaining())
+		if !ok {
+			return nil, ErrDurableInventory
+		}
+	} else {
+		q.Spent = true
+		q.Debit += debit
+	}
 	h.PreparedPeer = &q
 	h.Used += debit
 	h.Work = h.Used * 32
@@ -47,7 +60,34 @@ func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string
 	if e != nil {
 		return nil, e
 	}
-	return &PreparedOrdinal{taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
+	var witness *is.PreparedWitness
+	if x.Cursor.RangePricing {
+		witness, e = is.ReadPaidPreparedWitness(ctx, proof)
+		if e != nil {
+			return nil, e
+		}
+		next, charge, ok := q.ServiceClaim(witness.SourceQuote(), h.acquisitionRemaining())
+		if !ok {
+			required := is.RangeServiceControl(q.Prefix.Bytes) + witness.SourceQuote()
+			if required > h.acquisitionRemaining() {
+				return nil, preparedShortfall("prepared-range-service (lookup spent)", required, h.acquisitionRemaining())
+			}
+			return nil, ErrDurableInventory
+		}
+		h.PreparedPeer = &next
+		h.Used += charge
+		h.Work = h.Used * 32
+		after, err := encodeInventoryHead(h)
+		if err != nil || len(after) > inventoryHeadLimit(h) || !retainedAcquisitionHeadValid(h) {
+			return nil, ErrDurableInventory
+		}
+		proof, e = publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(run), a, after)
+		if e != nil {
+			return nil, e
+		}
+		a = after
+	}
+	return &PreparedOrdinal{witness: witness, taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
 }
 func (o *PreparedOrdinal) Options() ([]byte, time.Time) {
 	return append([]byte(nil), o.h.NativePrep.Options...), time.Unix(0, o.h.NativePrep.Deadline)
@@ -76,7 +116,7 @@ func (o *PreparedOrdinal) Execute(ctx context.Context, makeRange func(int, []ses
 	var prior is.CapturedRangePrefix
 	if q.Next != 0 {
 		raw, e := publication.ReadObject(s.Root, "folder-prefix-", q.Prefix)
-		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) {
+		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || prior.Captured.Ref.Bytes > 16<<10 {
 			return "", false, ErrDurableInventory
 		}
 		c, e = restoreRangeCapture(ctx, root, manifest, prior)
@@ -84,11 +124,15 @@ func (o *PreparedOrdinal) Execute(ctx context.Context, makeRange func(int, []ses
 			return "", false, e
 		}
 	}
-	next, e := is.ServicePreparedOrdinal(ctx, o.proof, makeRange, discover, c.Transfer)
+	service := is.ServicePreparedOrdinal
+	if o.witness != nil {
+		service = o.witness.Service
+	}
+	next, e := service(ctx, o.proof, makeRange, discover, c.Transfer)
 	if e != nil {
 		return "", false, e
 	}
-	if next.Ordinal != int(q.Next) {
+	if next.Ordinal != int(q.Next) || next.Captured.Ref.Bytes > 16<<10 {
 		return "", false, ErrDurableInventory
 	}
 	next.Before = prior.Captured
@@ -111,4 +155,8 @@ func (o *PreparedOrdinal) Execute(ctx context.Context, makeRange func(int, []ses
 	h.PreparedPeer = &v
 	raw, e := s.commitPrep(ctx, h, o.after)
 	return cat.NativeDigestV3(raw), h.preparedOrdinalReady(), e
+}
+
+func preparedShortfall(operation string, required, available uint64) error {
+	return &InventoryBudgetShortfall{Budget: InventoryOperationBudget{Operation: operation, Currency: "acquisition bytes", Required: required, Remaining: available, Shortfall: required - available}}
 }

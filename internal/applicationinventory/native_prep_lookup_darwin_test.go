@@ -63,7 +63,7 @@ func TestFrozenOrdinalLookup(t *testing.T) {
 		end = start
 	}
 	p.Root = next
-	x := nativePrepHead{Plan: p, Stage: "READY", Cursor: is.NativePrepCursor{Next: next}}
+	x := nativePrepHead{Plan: p, Stage: "READY", Cursor: is.NativePrepCursor{Next: next, RangePricing: true}}
 	for x.Cursor.Rows < count {
 		x.Cursor, e = freezeNativePage(ctx, r, "test", scopejob.Config{Workspace: ws}, p, x.Cursor)
 		if e != nil {
@@ -79,7 +79,11 @@ func TestFrozenOrdinalLookup(t *testing.T) {
 	x.Stage = "PREPARED"
 	var spent, maxCost uint64
 	for n := 0; n < 513; n++ {
-		members, c, e := lookupPreparedOrdinal(ctx, r, "test", &x, uint64(n), 2<<20)
+		allow, ok := x.Cursor.LookupQuote(uint64(n))
+		if !ok {
+			t.Fatal(n)
+		}
+		members, c, e := lookupPreparedOrdinal(ctx, r, "test", &x, uint64(n), allow)
 		if e != nil || len(members) != min(16, count-n*16) {
 			t.Fatal("lookup", n, len(members), c, e)
 		}

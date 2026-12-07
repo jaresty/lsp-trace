@@ -64,19 +64,30 @@ func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected strin
 
 // Terminal verification is a separate protocol: never claim the final ordinal
 // here. Neither a prepared nor captured prefix can publish inventory.
-func (h durableInventoryHead) preparedOrdinalReady() bool {
+func (h durableInventoryHead) preparedOrdinalQuote() (uint64, bool) {
 	x := h.NativePrep
 	if x == nil || x.Stage != "PREPARED" || len(x.Options) == 0 || x.Plan.PrepPageBound == 0 || time.Now().UnixNano() >= x.Deadline {
-		return false
+		return 0, false
 	}
 	var n uint64
 	if q := h.PreparedPeer; q != nil {
 		if q.Spent {
-			return false
+			return 0, false
 		}
 		n = q.Next
 	}
-	return n+1 < x.Plan.Ranges && is.PreparedPeerCost(n, x.Plan.SourceDebit) <= h.acquisitionRemaining()
+	if n+1 >= x.Plan.Ranges {
+		return 0, false
+	}
+	if x.Cursor.RangePricing {
+		read, ok := x.Cursor.LookupQuote(n)
+		return read + is.LookupHeadControl, ok
+	}
+	return is.PreparedPeerCost(n, x.Plan.SourceDebit), true
+}
+func (h durableInventoryHead) preparedOrdinalReady() bool {
+	charge, ok := h.preparedOrdinalQuote()
+	return ok && charge <= h.acquisitionRemaining()
 }
 func (s DurableStore) PreparedOrdinalReady(ctx context.Context, run, head string) bool {
 	h, b, e := s.headContext(ctx, run)

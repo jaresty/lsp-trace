@@ -28,7 +28,7 @@ func (s DurableStore) BeginNativePrep(ctx context.Context, run string, d *is.Ver
 	ctx, stop := context.WithDeadline(ctx, time.Unix(0, dl))
 	defer stop()
 	q := prepHeadCharge + p.SourceDebit
-	h.NativePrep = &nativePrepHead{Options: options, Plan: p, Cursor: is.NativePrepCursor{Next: p.Root}, Deadline: dl, Debit: q, Stage: "READY"}
+	h.NativePrep = &nativePrepHead{Options: options, Plan: p, Cursor: is.NativePrepCursor{Next: p.Root, RangePricing: true}, Deadline: dl, Debit: q, Stage: "READY"}
 	h.Used += q
 	h.Work = h.Used * 32
 	a, e := s.commitPrep(ctx, h, b)

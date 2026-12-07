@@ -142,6 +142,7 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 		if s.PreparedOrdinalReady(ctx, run, st.Head) {
 			v.Status = "READY_PREPARED_RANGE"
 			v.Capability = "EXACT_PREPARED_RANGE"
+			v.Qualification = "Exact-head admission; service may refuse after paid lookup. No replay or publication."
 			v.Operations["prepared-range"] = censusOwnerArgv(s.Directory, "prepared-range", run, st.Head)
 		} else if s.NativePrepReady(ctx, run, st.Head) {
 			v.Status = "READY_PREPARE_SOURCE_PAGE"

@@ -353,10 +353,12 @@ func (s *nativeSorter) seal() (nativeRun, error) {
 // Peaks are consecutive binary subtrees in source order, largest first.
 // First/End are priced ordinal bounds; End==0 means no plan members.
 type PrepPeak struct {
+	Low, High, Max    uint64 `json:",omitempty"`
 	Ref               publication.StoredObject
 	Pages, First, End uint64
 }
 type NativePrepCursor struct {
+	RangePricing                                  bool       `json:",omitempty"`
 	Peaks                                         []PrepPeak `json:",omitempty"`
 	Ranges, RangeBytes, RangeMembers              uint64     `json:",omitempty"`
 	Next, Tail                                    publication.StoredObject

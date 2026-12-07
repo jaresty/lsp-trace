@@ -43,6 +43,9 @@ func (x *nativePrepHead) accounting(config int) bool {
 			if v.Pages == 0 || v.Pages >= prev || v.Pages&(v.Pages-1) != 0 || v.End > c.Ranges || v.First > v.End || !v.Ref.Valid() || v.Ref.Bytes > bound {
 				return false
 			}
+			if c.RangePricing && v.End != 0 && (v.Low == 0 || v.High == 0 || v.Max < max(v.Low, v.High) || v.Max > 1<<20) || !c.RangePricing && (v.Low != 0 || v.High != 0 || v.Max != 0) {
+				return false
+			}
 			prev = v.Pages
 			pages += v.Pages
 		}
