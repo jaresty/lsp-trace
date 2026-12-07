@@ -29,6 +29,9 @@ import (
 func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
 	case "sparse48":
+		if os.Getenv("CENSUS_513") != "" {
+			return 8192, 4
+		}
 		return 47, 4
 	case "sparse600":
 		return 599, 4

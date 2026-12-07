@@ -75,6 +75,14 @@ func TestLargeOrderedBareDrift(t *testing.T) {
 	t.Setenv("CENSUS_TEST_ORDERED_DRIFT", "1")
 	runMixedRelationshipFixture(t, "process-sparse48")
 }
+func TestParent513Refusal(t *testing.T) {
+	if os.Getenv("LSP_TRACE_TEST_513") == "" {
+		t.Skip("opt-in parent baseline only")
+	}
+	t.Setenv("CENSUS_513", "yes")
+	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
 func TestLargeOrderedBareCommand(t *testing.T) {
 	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
 	runMixedRelationshipFixture(t, "process-sparse48")
@@ -409,6 +417,20 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
+	if os.Getenv("CENSUS_513") != "" {
+		var v struct {
+			Status                             string
+			PlannedRanges, RegularFiles, Pages int
+			NativeSortDebit                    uint64
+		}
+		lines := strings.Split(strings.TrimSpace(diag.String()), "\n")
+		peers, pe := os.ReadDir(starts)
+		if e == nil || pe != nil || len(peers) != 0 || json.Unmarshal([]byte(lines[len(lines)-1]), &v) != nil || v.Status != "NATIVE_PLAN_STAGED_NO_RANGE_AUTHORITY" || v.PlannedRanges != 513 || v.RegularFiles != 8193 || v.Pages <= 819 {
+			t.Fatalf("unexpected baseline: %v %s peers %d", e, diag.String(), len(peers))
+		}
+		t.Logf("parent: %+v, zero peer starts", v)
+		return
+	}
 	var yielded struct {
 		Status     string
 		Operations map[string][]string
