@@ -1,0 +1,232 @@
+package sessionruntime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/lspwire"
+)
+
+// Capture accepted stdin bytes, including a partial frame; decoded peer events alone cannot prove no write.
+type slicePeer struct {
+	*discoveryPipeChild
+	mu        sync.Mutex
+	bytes     int
+	events    []string
+	originals []struct {
+		q      lspwire.Message
+		result json.RawMessage
+	}
+	done chan struct{}
+}
+type slicePeerInput struct{ p *slicePeer }
+
+func (i slicePeerInput) Write(b []byte) (int, error) {
+	n, e := i.p.stdin.Write(b)
+	i.p.mu.Lock()
+	i.p.bytes += n
+	i.p.mu.Unlock()
+	return n, e
+}
+func (i slicePeerInput) Close() error      { return i.p.stdin.Close() }
+func (p *slicePeer) Stdin() io.WriteCloser { return slicePeerInput{p} }
+func (p *slicePeer) mark() (int, []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.bytes, append([]string(nil), p.events...)
+}
+func newSlicePeer(uri string) *slicePeer { return newSlicePeerWithReplyGate(uri, nil) }
+func newSlicePeerWithReplyGate(uri string, beforeReply func(string)) *slicePeer {
+	in, wi := io.Pipe()
+	out, wo := io.Pipe()
+	p := &slicePeer{discoveryPipeChild: &discoveryPipeChild{input: in, stdin: wi, stdout: out, output: wo}, done: make(chan struct{})}
+	item := func(name string, col uint32) lsp.CallHierarchyItem {
+		r := lsp.Range{Start: lsp.Position{Character: col}, End: lsp.Position{Character: col + 1}}
+		return lsp.CallHierarchyItem{Name: name, Kind: 12, URI: uri, Range: r, SelectionRange: r}
+	}
+	m, c := item("M", 0), item("C", 2)
+	go func() {
+		defer close(p.done)
+		rd := lspwire.NewReader(in, lspwire.DefaultLimits())
+		wr := lspwire.NewWriter(wo, lspwire.DefaultLimits())
+		for {
+			q, e := rd.Read()
+			if e != nil || q.Method == "exit" {
+				return
+			}
+			if len(q.ID) == 0 {
+				continue
+			}
+			var v any
+			tag := ""
+			switch q.Method {
+			case "initialize":
+				v = map[string]any{"capabilities": map[string]bool{"documentSymbolProvider": true, "callHierarchyProvider": true, "definitionProvider": true, "referencesProvider": true}}
+			case "textDocument/definition", "textDocument/references":
+				tag = q.Method
+				v = []any{map[string]any{"uri": uri, "range": c.Range}}
+			case "textDocument/prepareCallHierarchy":
+				v = []lsp.CallHierarchyItem{m}
+				tag = "prep:M"
+			case "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
+				var a struct {
+					Item lsp.CallHierarchyItem `json:"item"`
+				}
+				if json.Unmarshal(q.Params, &a) != nil {
+					return
+				}
+				if q.Method == "callHierarchy/outgoingCalls" {
+					tag = "out:" + a.Item.Name
+					v = []lsp.CallHierarchyOutgoingCall{{To: c, FromRanges: []lsp.Range{m.Range}}}
+				} else {
+					tag = "in:" + a.Item.Name
+					v = []lsp.CallHierarchyIncomingCall{{From: m, FromRanges: []lsp.Range{m.Range}}}
+				}
+			}
+			raw, _ := json.Marshal(v)
+			if tag != "" {
+				p.mu.Lock()
+				p.events = append(p.events, tag)
+				p.originals = append(p.originals, struct {
+					q      lspwire.Message
+					result json.RawMessage
+				}{q, raw})
+				p.mu.Unlock()
+			}
+			if beforeReply != nil {
+				beforeReply(q.Method)
+			}
+			if wr.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: q.ID, Result: raw}) != nil {
+				return
+			}
+		}
+	}()
+	return p
+}
+
+// Signature bridge only: the coordinator chooses every item and direction.
+type sliceWindowClient struct {
+	typed acquisition.Client
+	*PrivateDiscoverySession
+	p                    *slicePeer
+	t                    *testing.T
+	short                bool
+	prep, attempt, first bool
+	start                int
+}
+
+func (a *sliceWindowClient) PrepareCallHierarchy(ctx context.Context, q lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
+	_, before := a.p.mark()
+	v, e := a.typed.PrepareCallHierarchy(ctx, q)
+	_, after := a.p.mark()
+	a.start = len(after)
+	a.prep = e == nil && len(v) == 1 && v[0].Name == "M"
+	if !a.prep || !reflect.DeepEqual(after[len(before):], []string{"prep:M"}) {
+		a.t.Errorf("P1 prepare-only: peer=%v resolved=%v err=%v", after[len(before):], a.prep, e)
+	}
+	return v, e
+}
+func (a *sliceWindowClient) OutgoingCalls(ctx context.Context, i lsp.CallHierarchyItem) ([]lsp.CallHierarchyOutgoingCall, bool, error) {
+	_, before := a.p.mark()
+	v, null, e := a.typed.OutgoingCalls(ctx, i)
+	_, after := a.p.mark()
+	a.first = i.Name == "M" && e == nil && len(v) == 1 && v[0].To.Name == "C" && reflect.DeepEqual(after[len(before):], []string{"out:M"})
+	return v, null, e
+}
+func (a *sliceWindowClient) IncomingCalls(ctx context.Context, i lsp.CallHierarchyItem) ([]lsp.CallHierarchyIncomingCall, bool, error) {
+	b, _ := a.p.mark()
+	v, null, e := a.typed.IncomingCalls(ctx, i)
+	n, events := a.p.mark()
+	a.attempt = i.Name == "C"
+	w := a.client.w
+	w.mu.Lock()
+	failed := w.failed
+	left := w.remaining.Requests
+	w.mu.Unlock()
+	if a.short {
+		if !a.first || !a.attempt || e == nil || !failed || left != 0 || n != b {
+			a.t.Errorf("P3 one-short: fundedFirst=%v item=%s err=%v ownerFailed=%v requestsLeft=%d written=%d", a.first, i.Name, e, failed, left, n-b)
+		}
+	} else if !a.first || !a.attempt || e != nil || len(v) != 1 || v[0].From.Name != "M" || !reflect.DeepEqual(events[a.start:], []string{"out:M", "in:C"}) {
+		a.t.Errorf("P2 funded order: firstExchange=%v item=%s postPrepare=%v err=%v", a.first, i.Name, events[a.start:], e)
+	}
+	a.t.Logf("incoming attempted=%v written=%d requestsLeft=%d failure=%v", a.attempt, n-b, left, e)
+	return v, null, e
+}
+func TestPrivateDiscoverySlicePeer(t *testing.T) {
+	var setup uint64
+	calibrated := false
+	for _, short := range []bool{false, true} {
+		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+			c, digests := suppliedDigestConstruction(t, 1)
+			f := c.Members[0]
+			p := newSlicePeer(f.URI)
+			defer func() { p.Close(); <-p.done }()
+			c.NewStarter = func() (Starter, error) { return oneChildStarter{p}, nil }
+			c.CaptureOwnedMethods = true
+			c.CaptureCallDirections = PrivateCallsIncoming | PrivateCallsOutgoing
+			if short {
+				if !calibrated {
+					t.Fatal("P3 NOT EVALUATED: missing setup calibration")
+				}
+				c.Limits.Requests = setup + 2
+			}
+			var a *sliceWindowClient
+			o, e := RunPrivateDiscovery(context.Background(), c, func(ctx context.Context, s *PrivateDiscoverySession) error {
+				if e := s.Supply(ctx, f.URI, "go"); e != nil {
+					return e
+				}
+				w := s.client.w
+				w.mu.Lock()
+				left := w.remaining.Requests
+				w.mu.Unlock()
+				if !short {
+					setup = c.Limits.Requests - left
+					calibrated = true
+				} else if left != 2 {
+					return fmt.Errorf("unmatched initial balance %d", left)
+				}
+				a = &sliceWindowClient{typed: s.FolderSliceClient(), PrivateDiscoverySession: s, p: p, t: t, short: short}
+				z := uint32(0)
+				q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "fixture", SessionID: s.SessionID(), Generation: s.Generation(), PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Line: &z, Character: &z}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxRequests: 16, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second * 3, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+				_, err := acquisition.Acquire(ctx, a, q)
+				return err
+			})
+			_, events := p.mark()
+			t.Logf("setup requests=%d peer=%v enclosureFailed=%v err=%v", setup, events, o.Failed, e)
+			if a == nil || !a.attempt {
+				t.Errorf("directional assertion NOT EVALUATED: short=%v second typed request in:C not reached", short)
+			}
+			if !short && o.OwnedMethods.state != nil {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				xs := o.OwnedMethods.state.sliceExchanges
+				if len(xs) != 3 || len(p.originals) != 3 {
+					t.Fatalf("expected three retained and peer originals: %d %d", len(xs), len(p.originals))
+				}
+				for i, x := range xs {
+					peer := p.originals[i]
+					if x.session != a.SessionID() || x.key.Generation != a.Generation() || fmt.Sprint(x.key.ID) != string(peer.q.ID) || x.method != peer.q.Method || !bytes.Equal(x.params, peer.q.Params) || !bytes.Equal(x.result, peer.result) || x.source == nil || x.source.URI != f.URI || x.source.Generation != x.key.Generation || x.source.SessionID != x.session || sha256.Sum256(x.source.Content) != digests[0] {
+						t.Fatalf("peer/custody mismatch for original %d", i)
+					}
+					t.Logf("original method=%s key=%v suppliedVersion=%d", x.method, x.key, x.source.DocumentVersion)
+				}
+			} else if !short {
+				t.Error("missing released originals")
+			}
+			if !short && (e != nil || o.Failed) {
+				t.Error("funded enclosure did not finish")
+			}
+		})
+	}
+}

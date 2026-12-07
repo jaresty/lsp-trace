@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"lsp-trace/internal/acquisition"
 	mr "lsp-trace/internal/adr0011methodresult"
+	syntax "lsp-trace/internal/adr0011methodsyntax"
 	transport "lsp-trace/internal/adr0011methodtransport"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/sessionruntime"
@@ -16,6 +17,32 @@ import (
 
 // CanonicalDefinitionProbePrivate uses the resolver's retained supply, never a returned location, as the query source.
 func CanonicalDefinitionProbePrivate(rt Runtime) acquisition.DefinitionProbePrivate {
+	return canonicalLocationProbe(func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
+		return observeLocations(ctx, rt, ac, source, method, pos, b, m)
+	})
+}
+
+// AcquireFolderMixed runs only inside the caller's existing discovery window. No
+// new session, discovery pass, graph projection, or publication is performed.
+func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, q acquisition.Request) (acquisition.Result, error) {
+	if s == nil {
+		return acquisition.Result{}, errors.New("existing discovery session required")
+	}
+	probe := canonicalLocationProbe(func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
+		p, e := s.FolderLocation(ctx, ac, source, method, pos, int(b), m)
+		if e != nil {
+			return p, mr.Result{}, e
+		}
+		locations, f := syntax.ParseRaw(p.Method, p.Result, 1000)
+		if f != nil {
+			return p, mr.Result{}, fmt.Errorf("location result: %v", f)
+		}
+		return p, locations, nil
+	})
+	return acquisition.AcquireDefinitionProbePrivate(ctx, s.FolderSliceClient(), q, probe)
+}
+
+func canonicalLocationProbe(observe func(context.Context, acquisition.AcquisitionContext, sessionruntime.OwnedDocumentBinding, string, lsp.Position, int64, int) (sessionruntime.OwnedMethodPair, mr.Result, error)) acquisition.DefinitionProbePrivate {
 	return func(ctx context.Context, ac acquisition.AcquisitionContext, s acquisition.Supply, method string, pos lsp.Position, capBytes, capMessages int) (acquisition.DefinitionObservation, error) {
 		var d sessionruntime.DocumentSupply
 		if json.Unmarshal(s.Observation, &d) != nil || d.URI != s.URI || d.SessionID != ac.SessionID || d.Generation != ac.Generation || d.Classification != "LSP_SUPPLIED" {
@@ -26,7 +53,7 @@ func CanonicalDefinitionProbePrivate(rt Runtime) acquisition.DefinitionProbePriv
 		if wire < 1 {
 			return acquisition.DefinitionObservation{}, errors.New("LOCATION_EVIDENCE_BUDGET")
 		}
-		p, locations, e := observeLocations(ctx, rt, ac, source, method, pos, int64(min(wire, 1<<20)), min(capMessages, 64))
+		p, locations, e := observe(ctx, ac, source, method, pos, int64(min(wire, 1<<20)), min(capMessages, 64))
 		if e != nil {
 			return acquisition.DefinitionObservation{}, e
 		}
