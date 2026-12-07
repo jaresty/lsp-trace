@@ -67,10 +67,11 @@ type Locator struct {
 	LanguageID string  `json:"language_id,omitempty"`
 }
 type Target struct {
-	ID        string  `json:"id"`
-	Locator   Locator `json:"locator"`
-	DownDepth int     `json:"down_depth"`
-	UpDepth   int     `json:"up_depth"`
+	definitionLocation bool
+	ID                 string  `json:"id"`
+	Locator            Locator `json:"locator"`
+	DownDepth          int     `json:"down_depth"`
+	UpDepth            int     `json:"up_depth"`
 }
 type AcquisitionContext struct {
 	ID               string `json:"id"`
@@ -219,16 +220,37 @@ type Omission struct {
 	RequestID   string         `json:"request_id,omitempty"`
 }
 
+// ReferenceOccurrence is oriented from the returned occurrence to the queried
+// symbol. Binding is independent: the location remains observed without it.
+type ReferenceOccurrence struct {
+	RequestID         string
+	Ordinal           int
+	SourceURI         string
+	SourceRange       graph.Range
+	TargetNodeID      string
+	BoundSourceNodeID string
+	BindingRequests   []string
+	Gap               string
+}
+type DefinitionGap struct {
+	RequestID       string
+	Ordinal         int
+	Reason          string
+	BindingRequests []string
+}
 type Result struct {
-	Policy              string            `json:"policy"`
-	PathProjection      string            `json:"path_projection"`
-	Request             Request           `json:"request"`
-	Graph               graph.Result      `json:"graph"`
-	Targets             []TargetResult    `json:"targets"`
-	Requests            []RequestRecord   `json:"requests"`
-	Supplies            []Supply          `json:"supplies"`
-	EdgeObservations    []EdgeObservation `json:"edge_observations"`
-	Omissions           []Omission        `json:"omissions,omitempty"`
-	Usage               Usage             `json:"usage"`
-	AcquisitionComplete bool              `json:"acquisition_complete"`
+	References          []ReferenceOccurrence        `json:"references_symbol,omitempty"`
+	DefinitionGaps      []DefinitionGap              `json:"definition_gaps,omitempty"`
+	Definitions         []graph.DefinitionOccurrence `json:"resolves_to_definition,omitempty"`
+	Policy              string                       `json:"policy"`
+	PathProjection      string                       `json:"path_projection"`
+	Request             Request                      `json:"request"`
+	Graph               graph.Result                 `json:"graph"`
+	Targets             []TargetResult               `json:"targets"`
+	Requests            []RequestRecord              `json:"requests"`
+	Supplies            []Supply                     `json:"supplies"`
+	EdgeObservations    []EdgeObservation            `json:"edge_observations"`
+	Omissions           []Omission                   `json:"omissions,omitempty"`
+	Usage               Usage                        `json:"usage"`
+	AcquisitionComplete bool                         `json:"acquisition_complete"`
 }

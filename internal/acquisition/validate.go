@@ -14,13 +14,18 @@ import (
 // ValidateResult checks the native graph and coordinator foreign keys separately.
 // It establishes consistency, not independent authentication of client claims.
 func ValidateResult(r Result) error {
+	return validateResultForPolicy(r, Policy)
+}
+
+// Public validation never opts in to the unfinished qualification policy.
+func validateResultForPolicy(r Result, policy string) error {
 	if err := ValidateRequest(r.Request); err != nil {
 		return err
 	}
 	if err := r.Graph.ValidateReferences(); err != nil {
 		return err
 	}
-	if r.Policy != Policy || r.PathProjection != "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1" {
+	if r.Policy != policy || r.PathProjection != "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1" {
 		return errors.New("unknown coordination/projection policy")
 	}
 	wanted := append([]Target{r.Request.Root}, r.Request.RequiredTargets...)
@@ -188,7 +193,24 @@ func ValidateResult(r Result) error {
 				switch e.Status {
 				case SuccessEmpty, SuccessNonempty, Partial:
 					var calls []json.RawMessage
-					if json.Unmarshal(rec.Response, &calls) != nil || (e.Status == SuccessEmpty && len(calls) != 0) || (e.Status != SuccessEmpty && len(calls) == 0) {
+					hasDefinition := false
+					if policy == definitionProbePolicy && d.direction == IncomingDirection {
+						for _, ref := range r.References {
+							if ref.TargetNodeID == e.NodeID && ref.BoundSourceNodeID != "" {
+								hasDefinition = true
+								break
+							}
+						}
+					}
+					if policy == definitionProbePolicy && d.direction == Outgoing {
+						for _, o := range r.Definitions {
+							if o.SourceNodeID == e.NodeID {
+								hasDefinition = true
+								break
+							}
+						}
+					}
+					if json.Unmarshal(rec.Response, &calls) != nil || (e.Status == SuccessEmpty && (len(calls) != 0 || hasDefinition)) || (e.Status != SuccessEmpty && len(calls) == 0 && !hasDefinition) {
 						return errors.New("expansion empty/nonempty mismatch")
 					}
 				case Failed:

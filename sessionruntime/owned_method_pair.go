@@ -21,7 +21,8 @@ type OwnedDocumentBinding struct {
 
 func matchesOwnedDocument(req RoundTripRequest, documents map[string]openDocument) bool {
 	expected := req.ExpectedOwnedDocument
-	if expected == nil || !eligibleOwnedMethodRequest(req) || expected.URI == "" || expected.Version <= 0 || expected.SHA256 == "" {
+	guardOnlyPrepare := req.Method == "textDocument/prepareCallHierarchy" && !req.CaptureOwnedMethodPair
+	if expected == nil || (!eligibleOwnedMethodRequest(req) && !guardOnlyPrepare) || expected.URI == "" || expected.Version <= 0 || expected.SHA256 == "" {
 		return false
 	}
 	uri, valid := ownedQueryURI(req)

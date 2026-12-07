@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	syntax "lsp-trace/internal/adr0011methodsyntax"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/retainedpath"
@@ -80,16 +81,17 @@ func canonicalURI(raw string) bool {
 }
 
 type runner struct {
-	ctx         context.Context
-	client      Client
-	result      Result
-	items       map[string]lsp.CallHierarchyItem
-	nodes       map[string]graph.Node
-	resolutions map[string]Resolution
-	queries     map[string]queryResult
-	members     []map[string]bool
-	relations   []map[string]bool
-	replay      *recordReplay // offline validation only; never invokes a client
+	definitionProbe DefinitionProbePrivate
+	ctx             context.Context
+	client          Client
+	result          Result
+	items           map[string]lsp.CallHierarchyItem
+	nodes           map[string]graph.Node
+	resolutions     map[string]Resolution
+	queries         map[string]queryResult
+	members         []map[string]bool
+	relations       []map[string]bool
+	replay          *recordReplay // offline validation only; never invokes a client
 }
 type neighbor struct {
 	item lsp.CallHierarchyItem
@@ -106,6 +108,47 @@ type queryResult struct {
 // failures are result data; malformed requests and internal invariant failures
 // are errors. It neither calls legacy traversals nor registers public operations.
 func Acquire(parent context.Context, client Client, request Request) (Result, error) {
+	return acquire(parent, client, request, nil)
+}
+
+// DefinitionProbePrivate returns the canonical source-bound exchange, not an admitted target.
+type definitionSupplyKey struct{}
+type definitionPrepareKey struct{}
+
+func DefinitionPrepareSource(ctx context.Context) (Supply, bool) {
+	s, ok := ctx.Value(definitionPrepareKey{}).(Supply)
+	return s, ok
+}
+
+func DefinitionSupplyBudget(ctx context.Context) (int, bool) {
+	if ctx.Value(definitionSupplyKey{}) != true {
+		return 0, false
+	}
+	s, ok := ctx.Value(callScopeKey{}).(callScope)
+	if !ok {
+		return 0, true
+	}
+	return s.limits.MaxResponseBytes, true
+}
+
+type DefinitionObservation struct {
+	Pair      []byte
+	Locations syntax.Result `json:"-"`
+}
+
+type DefinitionProbePrivate func(context.Context, AcquisitionContext, Supply, string, lsp.Position, int, int) (DefinitionObservation, error)
+
+// AcquireDefinitionProbePrivate runs the existing scheduler with a distinct, non-publishable evidence policy.
+func AcquireDefinitionProbePrivate(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
+	if probe == nil || request.Mode != Slice {
+		return Result{}, errors.New("definition probe requires Slice")
+	}
+	return acquire(parent, client, request, probe)
+}
+
+const definitionProbePolicy = "PRIVATE_SLICE_DEFINITION_OBSERVATION_V1"
+
+func acquire(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
 	if parent == nil || client == nil {
 		return Result{}, errors.New("context and client required")
 	}
@@ -115,11 +158,21 @@ func Acquire(parent context.Context, client Client, request Request) (Result, er
 	ctx, cancel := context.WithTimeout(parent, request.Limits.Timeout)
 	defer cancel()
 	c := &runner{ctx: ctx, client: client, result: Result{Request: request, Policy: Policy, PathProjection: "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1", AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
+	if probe != nil {
+		c.definitionProbe = probe
+		c.result.Policy = definitionProbePolicy
+	}
 	if err := c.acquireEvidence(); err != nil {
 		return Result{}, err
 	}
 	if err := c.connect(); err != nil {
 		return Result{}, err
+	}
+	if probe != nil {
+		if err := validateResultForPolicy(c.result, definitionProbePolicy); err != nil {
+			return Result{}, err
+		}
+		return c.result, nil
 	}
 	if err := ValidateResult(c.result); err != nil {
 		return Result{}, fmt.Errorf("coordinator invariant: %w", err)
@@ -345,6 +398,10 @@ func recordResolution(rec *RequestRecord) Resolution {
 func (c *runner) resolve(t Target) Resolution {
 	raw, _ := json.Marshal(t.Locator)
 	key := string(raw)
+	if t.definitionLocation {
+		key = "definition:" + key
+	}
+	var binding Supply
 	if r, ok := c.resolutions[key]; ok {
 		return r
 	}
@@ -354,6 +411,9 @@ func (c *runner) resolve(t Target) Resolution {
 	failure := func(rec *RequestRecord) { ids := r.RequestIDs; r = recordResolution(rec); r.RequestIDs = ids }
 	if supplier, ok := c.client.(DocumentSupplier); ok {
 		v, rec := c.invoke(t.ID, "source/prepareDocument", "", t.Locator, func(ctx context.Context) (any, error) {
+			if t.definitionLocation {
+				ctx = context.WithValue(ctx, definitionSupplyKey{}, true)
+			}
 			return supplier.PrepareDocument(ctx, c.result.Request.Context, t.Locator)
 		})
 		add(rec)
@@ -362,6 +422,7 @@ func (c *runner) resolve(t Target) Resolution {
 			return r
 		}
 		supply := v.(Supply)
+		binding = supply
 		if supply.URI != t.Locator.URI {
 			r.Status = ResolutionFailed
 			r.Reason = "SUPPLY_URI_MISMATCH"
@@ -420,7 +481,12 @@ func (c *runner) resolve(t Target) Resolution {
 			break
 		}
 		params := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}, Position: position}
-		v, rec := c.invoke(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) { return c.client.PrepareCallHierarchy(ctx, params) })
+		v, rec := c.invoke(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) {
+			if t.definitionLocation {
+				ctx = context.WithValue(ctx, definitionPrepareKey{}, binding)
+			}
+			return c.client.PrepareCallHierarchy(ctx, params)
+		})
 		add(rec)
 		if rec.Outcome != "SUCCESS" {
 			// A known identifier-miss is still an attempted failed request, not empty.
@@ -713,6 +779,106 @@ func (c *runner) expandTopmostSiblings() {
 	}
 }
 
+func observedParams(method string, p lsp.PrepareCallHierarchyParams) any {
+	if method == "textDocument/references" {
+		return struct {
+			lsp.PrepareCallHierarchyParams
+			Context struct {
+				IncludeDeclaration bool `json:"includeDeclaration"`
+			} `json:"context"`
+		}{PrepareCallHierarchyParams: p}
+	}
+	return p
+}
+
+// locationNeighbors records source-bound observations. Only independently
+// resolved targets enter the queue; reference occurrences survive refusal.
+func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.CallHierarchyItem) []neighbor {
+	var neighbors []neighbor
+
+	relation := "textDocument/definition"
+	if d == IncomingDirection {
+		relation = "textDocument/references"
+	}
+	p := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: item.URI}, Position: item.SelectionRange.Start}
+	// A CALLS endpoint may have a live server identity but no document supply yet.
+	var source Supply
+	for i := len(c.result.Supplies) - 1; i >= 0; i-- {
+		s := c.result.Supplies[i]
+		if s.URI == item.URI && len(s.Observation) > 0 {
+			source = s
+			break
+		}
+	}
+	if source.URI == "" && canonicalURI(item.URI) && c.result.Request.queryAllowedPrivate(item.URI) {
+		if supplier, ok := c.client.(DocumentSupplier); ok {
+			l := Locator{URI: item.URI, Line: &p.Position.Line, Character: &p.Position.Character}
+			v, r := c.invoke(target, "source/prepareDocument", id, l, func(ctx context.Context) (any, error) {
+				return supplier.PrepareDocument(context.WithValue(ctx, definitionSupplyKey{}, true), c.result.Request.Context, l)
+			})
+			if r.Outcome == "SUCCESS" {
+				s := v.(Supply)
+				if s.URI == item.URI && len(s.Observation) > 0 {
+					source = s
+					c.result.Supplies = append(c.result.Supplies, s)
+				}
+			}
+		}
+	}
+	value, record := c.invoke(target, relation, id, observedParams(relation, p), func(ctx context.Context) (any, error) {
+		scope := ctx.Value(callScopeKey{}).(callScope)
+		if source.URI == item.URI {
+			return c.definitionProbe(ctx, scope.context, source, relation, p.Position, scope.limits.MaxResponseBytes, scope.limits.MaxMessages)
+		}
+		return nil, errors.New("definition query source unavailable")
+	})
+	if record.Outcome == "SUCCESS" {
+		for _, loc := range value.(DefinitionObservation).Locations.Items {
+			var ref *ReferenceOccurrence
+			if d == IncomingDirection {
+				c.result.References = append(c.result.References, ReferenceOccurrence{RequestID: record.ID, Ordinal: loc.Ordinal, SourceURI: loc.URI, SourceRange: graph.Range{Start: graph.Position(loc.Range.Start), End: graph.Position(loc.Range.End)}, TargetNodeID: id})
+				ref = &c.result.References[len(c.result.References)-1]
+			}
+			gap := func(reason string, ids []string) {
+				if ref != nil {
+					ref.Gap = reason
+					ref.BindingRequests = ids
+					c.result.AcquisitionComplete = false
+					return
+				}
+				c.result.DefinitionGaps = append(c.result.DefinitionGaps, DefinitionGap{RequestID: record.ID, Ordinal: loc.Ordinal, Reason: reason, BindingRequests: ids})
+				c.result.AcquisitionComplete = false
+			}
+			if !canonicalURI(loc.URI) || !c.result.Request.queryAllowedPrivate(loc.URI) {
+				gap("TARGET_URI_NOT_ADMITTED", nil)
+				continue
+			}
+			pos := loc.Range.Start
+			resolution := c.resolve(Target{ID: target, definitionLocation: true, Locator: Locator{URI: loc.URI, Line: &pos.Line, Character: &pos.Character}})
+			match := resolution.Prepared
+			if resolution.Status != Resolved || match == nil {
+				gap(resolution.Reason, resolution.RequestIDs)
+				continue
+			}
+			if match.URI != loc.URI || match.SelectionRange.Start != (lsp.Position{Line: pos.Line, Character: pos.Character}) || match.SelectionRange.End != (lsp.Position{Line: loc.Range.End.Line, Character: loc.Range.End.Character}) {
+				gap("TARGET_SELECTION_MISMATCH", resolution.RequestIDs)
+				continue
+			}
+			if !c.admit(*match) {
+				gap("MAX_NODES", resolution.RequestIDs)
+				continue
+			}
+			if ref != nil {
+				ref.BoundSourceNodeID = resolution.Identity.ID
+				ref.BindingRequests = resolution.RequestIDs
+			} else {
+				c.result.Definitions = append(c.result.Definitions, graph.DefinitionOccurrence{SourceNodeID: id, TargetNodeID: resolution.Identity.ID, RequestID: record.ID, Ordinal: loc.Ordinal, SelectionRange: toRange(match.SelectionRange), BindingRequests: resolution.RequestIDs})
+			}
+			neighbors = append(neighbors, neighbor{item: *match})
+		}
+	}
+	return neighbors
+}
 func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 	if c.replay != nil {
 		c.replay.beforeQuery(c, target, id, d)
@@ -725,6 +891,10 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 		return q, true
 	}
 	item := c.items[id]
+	var locationNeighbors []neighbor
+	if c.result.Policy == definitionProbePolicy {
+		locationNeighbors = c.locationNeighbors(target, id, d, item)
+	}
 	method := "callHierarchy/incomingCalls"
 	if d == Outgoing {
 		method = "callHierarchy/outgoingCalls"
@@ -795,6 +965,10 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 			q.neighbors = append(q.neighbors, n)
 			c.observe(rec.ID, one)
 		}
+	}
+	q.neighbors = append(q.neighbors, locationNeighbors...)
+	if q.status == SuccessEmpty && len(locationNeighbors) > 0 {
+		q.status = SuccessNonempty
 	}
 	c.queries[key] = q
 	return q, false
@@ -890,7 +1064,9 @@ func (c *runner) traverse(d Direction) {
 					next := node(n.item).ID
 					c.members[i][next] = true
 					c.members[i][q.id] = true
-					c.relations[i][n.edge.RelationID] = true
+					if n.edge.RelationID != "" {
+						c.relations[i][n.edge.RelationID] = true
+					}
 					if _, seen := depths[i][next]; !seen {
 						depths[i][next] = q.depth + 1
 						queues[i] = append(queues[i], queued{next, q.depth + 1})

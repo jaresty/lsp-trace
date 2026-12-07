@@ -48,9 +48,10 @@ type Runtime interface {
 	Records() []sessionruntime.Record
 }
 type Executor struct {
-	runtime         Runtime
-	scopedManager   *sessionruntime.Manager
-	scopedSelection *censuslineagepilot.ScopedBatchSelectionPrivate
+	definitionQualification bool
+	runtime                 Runtime
+	scopedManager           *sessionruntime.Manager
+	scopedSelection         *censuslineagepilot.ScopedBatchSelectionPrivate
 }
 
 type CustodyReceipt struct {
@@ -67,6 +68,15 @@ type BoundedTraversalStatus struct {
 }
 
 func NewExecutor(r Runtime) *Executor { return &Executor{runtime: r} }
+
+// ExecuteDefinitionQualificationPrivate exercises the actual SliceV3 input, session and traversal,
+// returning private observation bytes only (not a Graph Provenance or admission artifact).
+func ExecuteDefinitionQualificationPrivate(ctx context.Context, runtime Runtime, op operation.Request) (operation.Result, *operation.Failure) {
+	if op.Name != SliceV3 || op.ArtifactStore != nil || op.PublicationRoot != nil {
+		return operation.Result{}, &operation.Failure{Code: operation.FailureInvalidInput, Err: fmt.Errorf("unpublished SliceV3 required")}
+	}
+	return (&Executor{runtime: runtime, definitionQualification: true}).Execute(ctx, op)
+}
 
 // ExecuteOrdinary cannot receive seed bytes or custody authority.
 func ExecuteOrdinary(ctx context.Context, runtime Runtime, op operation.Request) (operation.Result, *operation.Failure) {
@@ -546,6 +556,20 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 			}
 			return acquisition.Supply{URI: prepared.URI, LanguageID: prepared.LanguageID, Observation: observation}, nil
 		})
+	}
+	if e.definitionQualification {
+		if wantsV5 || wantsV4 || grouped || capability != nil || e.scopedSelection != nil {
+			return fail(operation.FailureInvalidInput, fmt.Errorf("incompatible definition qualification"))
+		}
+		result, err = acquisition.AcquireDefinitionProbePrivate(ctx, client, req, sessionclient.CanonicalDefinitionProbePrivate(e.runtime))
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
+		}
+		return operation.Result{Artifact: raw}, nil
 	}
 	if e.scopedSelection == nil {
 		result, err = acquisition.Acquire(ctx, client, req)

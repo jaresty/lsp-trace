@@ -4,6 +4,7 @@ package sessionclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -29,7 +30,15 @@ func New(runtime Runtime) acquisition.Client {
 	var sequence atomic.Uint64
 	client := acquisition.NewWireClient(func(ctx context.Context, r acquisition.WireRequest) (json.RawMessage, error) {
 		deadline, _ := ctx.Deadline()
-		result := runtime.RoundTrip(ctx, sessionruntime.RoundTripRequest{SessionID: r.Context.SessionID, Generation: r.Context.Generation, Method: r.Method, Params: r.Params, Deadline: deadline, MaxMessages: r.MaxMessages, MaxBytes: int64(r.MaxBytes), DiagnosticSequence: sequence.Add(1)})
+		req := sessionruntime.RoundTripRequest{SessionID: r.Context.SessionID, Generation: r.Context.Generation, Method: r.Method, Params: r.Params, Deadline: deadline, MaxMessages: r.MaxMessages, MaxBytes: int64(r.MaxBytes), DiagnosticSequence: sequence.Add(1)}
+		if supply, ok := acquisition.DefinitionPrepareSource(ctx); ok {
+			var d sessionruntime.DocumentSupply
+			if r.Method != "textDocument/prepareCallHierarchy" || json.Unmarshal(supply.Observation, &d) != nil || d.URI != supply.URI || d.SessionID != r.Context.SessionID || d.Generation != r.Context.Generation || d.Classification != "LSP_SUPPLIED" {
+				return nil, fmt.Errorf("target source unavailable")
+			}
+			req.ExpectedOwnedDocument = &sessionruntime.OwnedDocumentBinding{URI: d.URI, Version: d.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(d.Content))}
+		}
+		result := runtime.RoundTrip(ctx, req)
 		if result.Failure != "" {
 			return nil, fmt.Errorf("%s", result.Failure)
 		}
@@ -60,7 +69,16 @@ func New(runtime Runtime) acquisition.Client {
 	var supplyMu sync.Mutex
 	seenSupply := make(map[string]int)
 	return acquisition.WithDocumentSupply(client, func(ctx context.Context, a acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
-		document := supplier.PrepareDocument(ctx, sessionruntime.DocumentRequest{SessionID: a.SessionID, Generation: a.Generation, URI: l.URI, LanguageID: l.LanguageID, CaptureSupply: true})
+		req := sessionruntime.DocumentRequest{SessionID: a.SessionID, Generation: a.Generation, URI: l.URI, LanguageID: l.LanguageID, CaptureSupply: true}
+		if budget, bound := acquisition.DefinitionSupplyBudget(ctx); bound {
+			n := (budget - 8192 - 16*(len(l.URI)+len(a.SessionID))) / 8
+			if n < 1 {
+				return acquisition.Supply{}, fmt.Errorf("definition source evidence capacity unavailable")
+			}
+			req.PreparedNoFollow = true
+			req.PrivateSourceByteLimit = min(n, sessionruntime.MaxDocumentSupplyBytes)
+		}
+		document := supplier.PrepareDocument(ctx, req)
 		if document.Failure != "" {
 			return acquisition.Supply{}, fmt.Errorf("%s", document.Failure)
 		}

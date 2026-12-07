@@ -295,6 +295,14 @@ type SliceEvidence struct {
 	Preparation             *SlicePreparationEvidence `json:"preparation,omitempty"`
 }
 
+// DefinitionOccurrence retains the direction and the precise ordinal of one
+// observed result. It is not a CALLS edge or a call site.
+type DefinitionOccurrence struct {
+	SourceNodeID, TargetNodeID, RequestID string
+	Ordinal                               int
+	SelectionRange                        Range
+	BindingRequests                       []string
+}
 type Result struct {
 	SchemaVersion         string                 `json:"schema_version"`
 	Invocation            Invocation             `json:"invocation"`

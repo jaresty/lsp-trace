@@ -95,6 +95,20 @@ func validateTargetJoins(r Result, records map[string]RequestRecord) error {
 				if e.Status != SuccessNonempty && e.Status != Partial {
 					continue
 				}
+				if direction == 1 && r.Policy == definitionProbePolicy {
+					for _, ref := range r.References {
+						if ref.TargetNodeID == e.NodeID && ref.BoundSourceNodeID != "" {
+							members[ref.BoundSourceNodeID] = true
+						}
+					}
+				}
+				if direction == 0 && r.Policy == definitionProbePolicy {
+					for _, def := range r.Definitions {
+						if def.SourceNodeID == e.NodeID {
+							members[def.TargetNodeID] = true
+						}
+					}
+				}
 				for _, id := range observed[e.RequestID] {
 					edge := edges[id]
 					relations[id] = true

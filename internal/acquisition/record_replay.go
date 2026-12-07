@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	syntax "lsp-trace/internal/adr0011methodsyntax"
 	"strings"
 
 	"lsp-trace/internal/graph"
@@ -83,7 +84,7 @@ func sameJSON(a, b any) bool {
 func validateRecordReplay(r Result) error {
 	rc := &replayContext{Context: context.Background()}
 	p := &recordReplay{source: r, ctx: rc, visits: map[string]int{}}
-	c := &runner{ctx: rc, replay: p, result: Result{Request: r.Request, Policy: Policy, PathProjection: r.PathProjection, AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
+	c := &runner{ctx: rc, replay: p, result: Result{Request: r.Request, Policy: r.Policy, PathProjection: r.PathProjection, AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
 	for _, rec := range r.Requests {
 		if rec.Method == "source/prepareDocument" {
 			c.client = replaySupplier{}
@@ -105,6 +106,9 @@ func validateRecordReplay(r Result) error {
 		if !sameJSON(t.Resolution, got.Resolution) || t.Admission != got.Admission || !sameJSON(t.Outgoing, got.Outgoing) || !sameJSON(t.Incoming, got.Incoming) {
 			return fmt.Errorf("target %s differs from retained-request replay", t.Requested.ID)
 		}
+	}
+	if !sameJSON(r.References, c.result.References) || !sameJSON(r.Definitions, c.result.Definitions) || !sameJSON(r.DefinitionGaps, c.result.DefinitionGaps) {
+		return errors.New("definition bindings differ from retained operations")
 	}
 	if !sameJSON(r.Supplies, c.result.Supplies) {
 		return errors.New("supplies differ from actual supply operation results")
@@ -232,6 +236,11 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 			}
 			var dst any
 			switch method {
+			case "textDocument/definition", "textDocument/references":
+				if rPolicy := p.source.Policy; rPolicy != definitionProbePolicy {
+					return p.fail("unexpected definition record")
+				}
+				dst = new(DefinitionObservation)
 			case "source/prepareDocument":
 				dst = &Supply{}
 			case "textDocument/documentSymbol":
@@ -251,6 +260,17 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 				return p.fail("request %s invalid normalized response: %v", rec.ID, err)
 			}
 			switch v := dst.(type) {
+			case *DefinitionObservation:
+				var pair struct{ ResultBase64 []byte }
+				if json.Unmarshal(v.Pair, &pair) != nil {
+					return p.fail("invalid definition observation")
+				}
+				locations, failure := syntax.ParseRaw(method, pair.ResultBase64, 1000)
+				if failure != nil {
+					return p.fail("invalid definition result")
+				}
+				v.Locations = locations
+				value = *v
 			case *Supply:
 				value = *v
 			case *[]normalizedDocumentSymbol:
