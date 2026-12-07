@@ -10,11 +10,16 @@ const InventorySplitFunding = "lsp-trace.inventory-enumeration-resource.v4"
 // acquisition admission. The actual traversal budget remains immutable.
 const InventoryFolderFunding = "lsp-trace.inventory-enumeration-resource.v5"
 
+const InventoryExtensionFunding = "lsp-trace.inventory-enumeration-resource.v6"
+
+func FolderTraversalPolicy(p string) bool {
+	return p == InventoryFolderFunding || p == InventoryExtensionFunding
+}
 func InventorySplitLedger(p string) bool {
-	return p == InventorySplitFunding || p == InventoryFolderFunding
+	return p == InventorySplitFunding || FolderTraversalPolicy(p)
 }
 func InventoryPacketLimit(p string, b Budget) uint64 {
-	if p == InventoryFolderFunding {
+	if FolderTraversalPolicy(p) {
 		return b.Packets
 	}
 	return min(uint64(64), b.Packets)
@@ -41,7 +46,7 @@ func InventoryClaimsFit(policy string, b Budget, claims int) bool {
 // The first-folder owner has just two transitions outside enumeration: claim
 // the discovery owner, then link its verified completion. No new packet pool.
 func InventoryFolderPacketAvailable(policy string, claims int, total uint64, link bool) bool {
-	if policy != InventoryFolderFunding {
+	if !FolderTraversalPolicy(policy) {
 		return total < 64
 	}
 	if claims < 1 || claims > InventoryClaimBound(policy) {
@@ -74,7 +79,7 @@ func InventoryAcquisitionUsed(policy string, configBytes, claims int, used uint6
 }
 func InventoryClaimBound(policy string) int {
 	switch policy {
-	case InventoryFolderFunding:
+	case InventoryFolderFunding, InventoryExtensionFunding:
 		return int((1 << 30) / BatchSteps) // canonical traversal step maximum, not a grant
 	case InventoryOperationFunding, InventorySplitFunding:
 		return (64 - 2) / 2 // creation + fixed closure + two packets per claim
@@ -86,6 +91,8 @@ func InventoryClaimBound(policy string) int {
 }
 func InventorySegmentSchema(policy string, selected bool) string {
 	switch {
+	case selected && policy == InventoryExtensionFunding:
+		return "lsp-trace.inventory-scope-segment.v6"
 	case selected && policy == InventoryFolderFunding:
 		return "lsp-trace.inventory-scope-segment.v5"
 	case selected && policy == InventorySplitFunding:

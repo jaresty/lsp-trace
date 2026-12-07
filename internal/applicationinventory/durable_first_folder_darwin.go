@@ -50,7 +50,7 @@ func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expe
 
 func (s DurableStore) FirstFolderPreview(ctx context.Context, run, expected string) (is.FirstFolderPlan, error) {
 	h, b, e := s.headContext(ctx, run)
-	if e != nil || cat.NativeDigestV3(b) != expected || h.Acquisition != nil || h.Enumeration == nil || h.Enumeration.Batches != 1 && h.Enumeration.Policy != scopejob.InventoryFolderFunding {
+	if e != nil || cat.NativeDigestV3(b) != expected || h.Acquisition != nil || h.Enumeration == nil || h.Enumeration.Batches != 1 && !scopejob.FolderTraversalPolicy(h.Enumeration.Policy) {
 		return is.FirstFolderPlan{}, ErrDurableInventory
 	}
 	return is.PreviewFirstFolder(ctx, s.Root, run, b)

@@ -18,6 +18,14 @@ import (
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBarePartitionHistoryReplay(t *testing.T) {
+	t.Setenv(enumFixture, "history-partition")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBareWholeHistoryReplay(t *testing.T) {
+	t.Setenv(enumFixture, "history")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBareSingleEnumerationClaim32(t *testing.T) {
 	t.Setenv(enumFixture, "single")
 	runMixedRelationshipFixture(t, "process")
@@ -49,8 +57,22 @@ func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
 	} else if arm == "exact31" {
 		dirs = 1981
 	}
+	root := ws
+	if strings.HasPrefix(arm, "history") {
+		dirs = 5100
+		root = filepath.Join(ws, strings.Repeat("a", 220), strings.Repeat("b", 220), strings.Repeat("c", 220))
+		if arm == "history-pass" {
+			dirs = 5700
+			for range 110 {
+				root = filepath.Join(root, "q")
+			}
+		}
+		if e := os.MkdirAll(root, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
 	for i := 0; i < dirs; i++ {
-		if e := os.Mkdir(filepath.Join(ws, fmt.Sprintf("d%04d", i)), 0700); e != nil {
+		if e := os.Mkdir(filepath.Join(root, fmt.Sprintf("d%04d", i)), 0700); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -61,7 +83,7 @@ func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
 }
 func setEnumerationBoundaryFiles(files map[string]string) {
 	switch os.Getenv(enumFixture) {
-	case "single", "exact31":
+	case "single", "exact31", "history":
 		for k := range files {
 			if strings.HasPrefix(k, "member") {
 				delete(files, k)
@@ -148,7 +170,17 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		}
 	}
 	t.Logf("owner segments=%d closed=%v observed regular files=%d", len(paths), done, len(seen))
+	t.Logf("metadata=%d bytes", metadata)
 	claims := 32
+	if strings.HasPrefix(arm, "history") {
+		claims = (5100*2 + 6 + 2 + len(files) + 127) / 128
+		if arm == "history-pass" {
+			claims = (5700*2 + 226 + 2 + len(files) + 127) / 128
+		}
+		if done && metadata <= 4<<20 {
+			t.Fatal("fixture too small")
+		}
+	}
 	if arm == "exact31" {
 		claims = 31
 	}
@@ -188,7 +220,8 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	en := h.Enumeration
 	var task ai.DurableTask
 	if cmdErr != nil || json.Unmarshal(raw, &task) != nil || task.Phase != "Describe" || h.Status != "LINKED" || h.RunID != owner.RunID || !en.Closed || en.Last != prev || en.Claims != claims || en.Batches != claims || en.Steps != 128*claims || en.MetadataBytes != metadata || h.Packets != 2+2*claims+2 || h.FirstFolderLink == nil || h.FirstFolderLink.RunID != task.RunID || h.FirstFolderLink.TaskID != task.TaskID {
+		t.Log(diag)
 		t.Fatalf("no exact frozen owner-to-Describe handoff: %v phase=%s status=%s packets=%d", cmdErr, task.Phase, h.Status, h.Packets)
 	}
-	return arm != "partition"
+	return arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }

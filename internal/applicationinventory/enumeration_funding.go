@@ -61,7 +61,7 @@ func enumerationCharge(policy string, claims int, used uint64, lifetime *uint64)
 			return 0, false
 		}
 		limit = durableRunLimit
-	case operationFundingPolicy, splitFundingPolicy, scopejob.InventoryFolderFunding:
+	case operationFundingPolicy, splitFundingPolicy, scopejob.InventoryFolderFunding, scopejob.InventoryExtensionFunding:
 		// Default funding is per operation; cumulative spend is never reset.
 	default:
 		return 0, false
@@ -100,7 +100,7 @@ func BindFolderEnumerationFunding(c OwnedInventoryConfig, traversal scopejob.Bud
 	ec := *c.Enumeration
 	ec.Budget.Packets = traversal.Packets
 	c.Enumeration = &ec
-	c.ResourcePolicy = scopejob.InventoryFolderFunding
+	c.ResourcePolicy = scopejob.InventoryExtensionFunding
 	if !ownedConfigValid(c) {
 		return OwnedInventoryConfig{}, ErrDurableInventory
 	}

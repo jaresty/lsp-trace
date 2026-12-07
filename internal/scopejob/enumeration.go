@@ -118,9 +118,16 @@ func (p *EnumerationReplay) Counts() Counts { return p.counts }
 // historical per-step filter preparation allowance. Reusing prepared selection
 // does not reprice old policies. The caller conserves its own cumulative ledger.
 func EnumerationWork(c Config, steps uint64) (uint64, bool) {
+	return InventoryEnumerationWork("", c, steps)
+}
+func InventoryEnumerationWork(policy string, c Config, steps uint64) (uint64, bool) {
 	coefficient := uint64(8 + 2*c.Budget.Depth + len(c.Roots) + len(c.Prunes) + 2*(len(c.Includes)+len(c.Excludes)))
 	if c.Selection != nil {
-		coefficient += c.Selection.work(c.Budget.PathBytes)
+		if policy == InventoryExtensionFunding {
+			coefficient += c.Selection.extensionWork(c.Budget.PathBytes)
+		} else {
+			coefficient += c.Selection.work(c.Budget.PathBytes)
+		}
 	}
 	if coefficient == 0 || steps > c.Budget.Work/coefficient {
 		return 0, false

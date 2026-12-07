@@ -111,12 +111,21 @@ func (p *SelectionPolicy) clone() *SelectionPolicy {
 // entire workspace-relative path using path.Match (no recursive **).
 func (p *SelectionPolicy) Resolve(file string) (string, error) {
 	language := ""
+	// A *.literal rule with no other dot or metacharacter matches exactly
+	// the final extension of the basename, including dotfiles. Other patterns
+	// still participate (and can conflict) under ordinary path.Match rules.
+	ext := path.Ext(file)
 	for _, a := range p.Associations {
-		candidate := file
-		if !strings.Contains(a.Pattern, "/") {
-			candidate = path.Base(file)
+		match := false
+		if literalExtension(a.Pattern) {
+			match = ext == a.Pattern[1:]
+		} else {
+			candidate := file
+			if !strings.Contains(a.Pattern, "/") {
+				candidate = path.Base(file)
+			}
+			match, _ = path.Match(a.Pattern, candidate)
 		}
-		match, _ := path.Match(a.Pattern, candidate)
 		if match {
 			if language != "" && language != a.Language {
 				return "", ErrAssociationConflict
@@ -138,4 +147,30 @@ func (p *SelectionPolicy) work(pathBytes int) uint64 {
 		bytes += uint64(len(a.Pattern) + 1)
 	}
 	return 2 * (bytes*uint64(pathBytes+1) + uint64(len(p.LanguageIDs)*MaxSelectionString))
+}
+
+func literalExtension(pattern string) bool {
+	if len(pattern) < 3 || pattern[:2] != "*." {
+		return false
+	}
+	for i := 2; i < len(pattern); i++ {
+		c := pattern[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// Each of classification and replay scans the path once, checks rule syntax
+// and compares a bounded suffix. General glob sets retain their old bound.
+func (p *SelectionPolicy) extensionWork(pathBytes int) uint64 {
+	n := uint64(pathBytes + 1 + len(p.LanguageIDs)*MaxSelectionString)
+	for _, a := range p.Associations {
+		if !literalExtension(a.Pattern) {
+			return p.work(pathBytes)
+		}
+		n += uint64(4 * (len(a.Pattern) + 1))
+	}
+	return 2 * n
 }

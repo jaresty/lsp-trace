@@ -139,7 +139,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		}
 		c.MaxAdmissions = 1 /* underlying metadata-only enumeration contract */
 	}
-	folderTraversal := c.ResourcePolicy == scopejob.InventoryFolderFunding
+	folderTraversal := scopejob.FolderTraversalPolicy(c.ResourcePolicy)
 	if c.ResourcePolicy == operationFundingPolicy || scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		if c.Enumeration.Selection == nil || c.EnumerationLifetime != nil && (*c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes) {
 			return false

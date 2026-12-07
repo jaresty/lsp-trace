@@ -86,7 +86,7 @@ type retainedEnumeratedMemberV1 struct {
 }
 
 func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV1, configBytes int) bool {
-	if c.ResourcePolicy == scopejob.InventoryFolderFunding && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !c.EnumerationRequireGoRoot) {
+	if scopejob.FolderTraversalPolicy(c.ResourcePolicy) && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !c.EnumerationRequireGoRoot) {
 		return false
 	}
 	if l := c.AcquisitionLimits; l != nil && l.DefaultUnit != "" {
@@ -203,7 +203,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	}
 	segmentLimit := scopejob.SegmentBytes
 	if envelope != nil {
-		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1 && en.Policy != scopejob.InventoryFolderFunding) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
+		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes && en.Policy != scopejob.InventoryExtensionFunding || en.Batches != 1 && !scopejob.FolderTraversalPolicy(en.Policy)) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
 			return bad()
 		}
 		segmentLimit = min(en.MetadataBytes, scopejob.SegmentBytes)
@@ -214,7 +214,14 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	var members []retainedEnumeratedMemberV1
 	seen := map[string]bool{}
 	for i := 0; i < en.Batches; i++ {
-		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, fmt.Sprintf("inventory-scope-%s/segment-%08d.json", run, i), int64(segmentLimit))
+		// The complete two-pass envelope is prepaid above, not renewed for
+		// each segment. A corrupt early length cannot spend a later prefix's
+		// bytes: bound the underlying read *before* decoding or running DFS.
+		if total >= en.MetadataBytes {
+			return bad()
+		}
+		readLimit := min(segmentLimit, en.MetadataBytes-total)
+		b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, fmt.Sprintf("inventory-scope-%s/segment-%08d.json", run, i), int64(readLimit))
 		var seg struct {
 			Schema, RunID, Previous string
 			Index                   int
@@ -224,7 +231,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 		if e != nil || retainedDecodeContextV1(ctx, b, &seg, true) != nil || seg.Schema != schema || seg.RunID != run || seg.Previous != previous || seg.Index != i || steps >= c.Enumeration.Budget.Steps || seg.Steps != min(scopejob.BatchSteps, c.Enumeration.Budget.Steps-steps) || replay.Apply(ctx, *c.Enumeration, seg.Batch, seg.Steps) != nil || seg.Batch.Done != (i == en.Batches-1) || seg.Batch.Reason != "" {
 			return bad()
 		}
-		w, ok := scopejob.EnumerationWork(*c.Enumeration, seg.Steps)
+		w, ok := scopejob.InventoryEnumerationWork(c.ResourcePolicy, *c.Enumeration, seg.Steps)
 		if !ok {
 			return bad()
 		}

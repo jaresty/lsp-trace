@@ -238,7 +238,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			return failure(ErrDurableInventory)
 		}
 		n := min(scopejob.BatchSteps, ec.Budget.Steps-h.Enumeration.Steps)
-		work, ok := scopejob.EnumerationWork(ec, n)
+		work, ok := scopejob.InventoryEnumerationWork(c.ResourcePolicy, ec, n)
 		lifetime := h.Limit
 		if scopejob.InventorySplitLedger(c.ResourcePolicy) {
 			lifetime = ^uint64(0) / 32
@@ -479,7 +479,7 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 		}
 		expectedSteps += min(scopejob.BatchSteps, ec.Budget.Steps-steps)
 	}
-	work, ok := scopejob.EnumerationWork(ec, expectedSteps)
+	work, ok := scopejob.InventoryEnumerationWork(c.ResourcePolicy, ec, expectedSteps)
 	if !ok || expectedSteps != e.Steps || work != e.PolicyWork || previous != e.Last || metadata != e.MetadataBytes || e.Closed && !done || h.Phase == "EnumerationPartial" && e.Reason != "CLOSE_FAILED" && (done || reason != "" && reason != e.Reason) {
 		return out, ErrDurableInventory
 	}
