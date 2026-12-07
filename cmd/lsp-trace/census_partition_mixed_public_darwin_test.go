@@ -198,7 +198,7 @@ func TestReviewActivationRunLimit(t *testing.T) {
 	t.Setenv("REVIEW_CONTROL", "cap")
 	runProposal45Fixture(t)
 }
-func TestUnfundedReviewWindow48(t *testing.T) {
+func TestPinnedGlobalReview48(t *testing.T) {
 	t.Setenv("REVIEW_CONTROL", "larger")
 	runProposal45Fixture(t)
 }

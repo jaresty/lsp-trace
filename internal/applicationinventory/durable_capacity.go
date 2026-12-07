@@ -20,6 +20,7 @@ type durableCompletionPlan struct {
 	PortableDiscovery  bool `json:",omitempty"`
 	Version            string
 	Stages             []uint64
+	CommitmentReview   bool `json:",omitempty"`
 	StateUpper         uint64
 	PreparationUsed    uint64
 	PreparationPackets uint64 `json:",omitempty"`

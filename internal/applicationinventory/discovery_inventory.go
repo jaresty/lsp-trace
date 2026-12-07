@@ -78,9 +78,9 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 	if cat.DecodeNativeV3(proposal, &p) != nil {
 		return nil, ErrDurableInventory
 	}
-	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil)
+	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil, false)
 }
-func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep) ([]byte, error) {
+func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep, compact bool) ([]byte, error) {
 	var c cat.NativeCatalogWireV3
 	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
 		return nil, ErrDurableInventory
@@ -161,7 +161,46 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 			}
 		}
 	}
-	raw, e := json.Marshal(d)
+	var raw []byte
+	var e error
+	if compact {
+		// v2 normalizes only presentation data. An anchor names both the item
+		// (including its file) and EvidenceIDs entry. Trace bytes are unchanged.
+		d.Schema = "lsp-trace.ordinary-discovery-inventory.v2"
+		groups := make([]portableGroup, 0, len(d.Groups))
+		for _, g := range d.Groups {
+			v := portableGroup{ID: g.ID, Name: g.Name, Description: g.Description}
+			for _, m := range g.Members {
+				if d.EvidenceIDs[m.Anchor] != m.Evidence || x.Items[m.Anchor].File != m.File {
+					return nil, ErrDurableInventory
+				}
+				v.Members = append(v.Members, m.Anchor)
+			}
+			groups = append(groups, v)
+		}
+		bases := map[string]string{}
+		index := map[string]string{}
+		for i := range c.Evidence {
+			a := fmt.Sprintf("item-%d", i+1)
+			item := x.Items[a]
+			basis := item.Observation.Basis
+			key := index[basis]
+			if key == "" {
+				key = fmt.Sprintf("basis-%d", len(bases)+1)
+				index[basis] = key
+				bases[key] = basis
+			}
+			item.Observation.Basis = key
+			x.Items[a] = item
+		}
+		raw, e = json.Marshal(struct {
+			*discoveryInventory
+			Groups           []portableGroup
+			ObservationBases map[string]string
+		}{&d, groups, bases})
+	} else {
+		raw, e = json.Marshal(d)
+	}
 	if e != nil || len(raw) > localInventoryBytes {
 		return nil, ErrDurableInventory
 	}

@@ -4,6 +4,7 @@ package applicationinventory
 
 import (
 	"context"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"strings"
 
 	"lsp-trace/internal/publication"
@@ -109,6 +110,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		}
 	}
 	h.referenceCompletion(&next)
+	next.CommitmentReview = p.CommitmentReview
 	next.PreparationUsed = p.PreparationUsed
 	next.PreparationPackets = p.PreparationPackets
 	// Spent stages are never requoted/refunded. The current semantic stage keeps
@@ -224,6 +226,22 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 		_, cOK := capacitySum(allocation, currentRead) // include the base CAS already paid on this submit
 		current := topup + currentRead                 // only unpaid bytes against the lifetime ledger
 		future, fOK := capacitySum(tail, delivery, reviewActivationQuote)
+		if !fOK && cOK && tail != overStepQuote && next.BaseUpper >= 4096 {
+			// Only the unspent reviewer may switch reconciliation strategies. Preserve
+			// owner validation and publication; replace description reopens/copies and
+			// the redundant corrected catalog decode with exact commitment verification.
+			sum := uint64(next.BaseUpper - 4096)
+			p := uint64(len(next.Stages) - 3)
+			grown := uint64(next.ProposedUpper)
+			oldJoin := 8*sum + p*(16384+4096) + 9*grown + 4097
+			newJoin := cat.ReviewedBindingQuote(grown, sum, p) + normalizedDisplayQuote(p)
+			if oldJoin <= tail && newJoin < oldJoin {
+				tail = tail - oldJoin + newJoin
+				future, fOK = capacitySum(tail, delivery, reviewActivationQuote)
+				next.Stages[h.CompletionCursor] = tail
+				next.CommitmentReview = true
+			}
+		}
 		if !cOK || !fOK || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets+1) {
 			return bad()
 		}

@@ -120,3 +120,23 @@ completed captures remain paid but no seal debit was recorded.
 reservation could not be made; no first task was issued. The refusal reports
 run spend, the binding limit's scope, required reservation (including journal
 cost), available bytes and deficit. Neither state is a fresh grant.
+
+### Global review of mixed-folder commitments
+
+If the ordinary activation window does not fit with legacy reconciliation, a
+fresh mixed-folder job may instead fund a verifier over the sealed correction.
+There is still one proposal and one Reviewer. Each evidence entry must match
+its accepted Describe object (exact encoded length and SHA-256), prepared
+input digest, and attributed lead/trace. Membership is projected in original
+Describe order only after the entire corrected set checks. No additional
+semantic credit or new deadline is issued.
+
+On this route the standalone `lsp-trace.ordinary-discovery-inventory.v2`
+copy normalizes two redundant display fields. Each reviewed `Groups[].Members`
+entry is an item anchor: resolve its file in `Explanation.Items[anchor].File`
+and its evidence ID in `EvidenceIDs[anchor]`. Resolve an item's
+`Observation.Basis` key in the top-level `ObservationBases` dictionary.
+All dictionaries, judgments, original mixed traces, group memberships and
+both decision-task identities are in the copy. No workspace or store lookup
+is needed. The copy still has a 128 KiB limit; a larger or less repetitive
+job need not fit. Existing v1 copies retain their inline display fields.

@@ -62,7 +62,11 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	if p == nil || h.RunID != v.RunID || h.Phase != "Reviewer" || p.Step.Phase != "GroupDecision" || p.Step.TaskID != proposalTask || p.Step.Sequence != h.Sequence-1 || p.Step.InputDigest != "sha256:"+v.Base.ID || p.Catalog != h.Input || p.Catalog != v.Proposed || !p.View.Valid() || p.View.Bytes > maxView {
 		return nil, ErrDurableInventory
 	}
-	if e := b.Reserve(ctx, decisionViewRead(p.View.Bytes)+discoveryProjectionCost(p.View.Bytes, len(review))); e != nil {
+	quote := decisionViewRead(p.View.Bytes) + discoveryProjectionCost(p.View.Bytes, len(review))
+	if h.Completion.CommitmentReview {
+		quote += normalizedDisplayQuote(uint64(len(v.Descriptions)))
+	}
+	if e := b.Reserve(ctx, quote); e != nil {
 		return nil, e
 	}
 	raw, e := publication.ReadObject(s.Root, "inventory-proposal-view-", p.View)
@@ -73,5 +77,8 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	if cat.DecodeNativeV3(raw, &view) != nil || view.Predecessor == "" || view.Actor != v.Interpreter {
 		return nil, ErrDurableInventory
 	}
-	return projectReviewedInventory(r, h.RunID, view, review, []decisionStep{p.Step, observedDecision(h)})
+	return projectReviewedInventory(r, h.RunID, view, review, []decisionStep{p.Step, observedDecision(h)}, h.Completion.CommitmentReview)
 }
+
+// Charge the extra anchor and basis tables before normalizing the copy.
+func normalizedDisplayQuote(items uint64) uint64 { return 4096 + items*2048 }

@@ -302,44 +302,10 @@ func (s DurableStore) saveState(ctx context.Context, v durableInventoryState, b 
 	return publication.StoreObject(s.Root, "inventory-state-", raw)
 }
 func (s DurableStore) descriptions(ctx context.Context, v durableInventoryState, b *sc.CallerBudgetV3) ([]sc.BoundSelectedDescriptionV3, error) {
-	// Accepted state owns the ordered description references. Validate its
-	// structural index before reads; reopening is not a historical preparation audit.
-	n := len(v.Report.Census)
-	if len(v.RunID) != 64 || n > 10000 || len(v.Prepared) != n || len(v.Report.Dispositions) != n || v.Cursor < 0 || v.Cursor > n || len(v.Descriptions) > 100 || v.Report.SuccessfulDescriptions != len(v.Descriptions) || b.Reserve(ctx, uint64(n)*1024+4096) != nil {
-		return nil, ErrDurableInventory
+	if e := validateDescriptionOrder(ctx, v, b); e != nil {
+		return nil, e
 	}
-	if !validDurableID(v.RunID) {
-		return nil, ErrDurableInventory
-	}
-	seen := make(map[string]bool, n)
-	count := 0
-	for i, disposition := range v.Report.Dispositions {
-		lead := v.Report.Census[i].ID
-		if len(lead) == 0 || len(lead) > 256 || seen[lead] || disposition.LeadID != lead {
-			return nil, ErrDurableInventory
-		}
-		seen[lead] = true
-		switch disposition.Status {
-		case "DESCRIBED_UNMATCHED", "DESCRIBED_WITH_MEMBERSHIP":
-			if i >= v.Cursor || !v.Prepared[i].Valid() {
-				return nil, ErrDurableInventory
-			}
-			count++
-		case "PREPARED":
-			if i < v.Cursor || !v.Prepared[i].Valid() {
-				return nil, ErrDurableInventory
-			}
-		case "UNTOUCHED", "OBSERVED_EMPTY", "UNAVAILABLE", "PREPARATION_FAILED":
-			if v.Prepared[i] != (publication.StoredObject{}) {
-				return nil, ErrDurableInventory
-			}
-		default:
-			return nil, ErrDurableInventory
-		}
-	}
-	if count != len(v.Descriptions) || v.Cursor < n && v.Report.Dispositions[v.Cursor].Status != "PREPARED" {
-		return nil, ErrDurableInventory
-	}
+	count := len(v.Descriptions)
 	out := make([]sc.BoundSelectedDescriptionV3, 0, count)
 	for _, disposition := range v.Report.Dispositions {
 		if disposition.Status != "DESCRIBED_UNMATCHED" && disposition.Status != "DESCRIBED_WITH_MEMBERSHIP" {
@@ -1019,11 +985,20 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			h.Phase = "Reviewer"
 		} else {
 			v.Corrected = stored
-			ds, e := s.descriptions(ctx, v, b)
-			if e != nil {
-				return bad(e)
+			var report Report
+			finalRaw := raw
+			if h.Completion.CommitmentReview {
+				if !h.incremental() || !h.Completion.PortableDiscovery {
+					return bad(ErrDurableInventory)
+				}
+				report, e = reconcileMixedCommitments(ctx, b, v, next)
+			} else {
+				ds, err := s.descriptions(ctx, v, b)
+				if err != nil {
+					return bad(err)
+				}
+				report, finalRaw, e = reconcileInventory(ctx, b, v.Report, ds, next)
 			}
-			report, finalRaw, e := reconcileInventory(ctx, b, v.Report, ds, next)
 			if e != nil {
 				return bad(e)
 			}
@@ -1200,4 +1175,87 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 		report.InventoryPath = filepath.Join(s.Directory, "inventory-output-"+run, "inventory.json")
 	}
 	return report, nil
+}
+
+func validateDescriptionOrder(ctx context.Context, v durableInventoryState, b *sc.CallerBudgetV3) error {
+	// Accepted state owns the ordered description references. Validate its
+	// structural index before reads; reopening is not a historical preparation audit.
+	n := len(v.Report.Census)
+	if len(v.RunID) != 64 || n > 10000 || len(v.Prepared) != n || len(v.Report.Dispositions) != n || v.Cursor < 0 || v.Cursor > n || len(v.Descriptions) > 100 || v.Report.SuccessfulDescriptions != len(v.Descriptions) || b.Reserve(ctx, uint64(n)*1024+4096) != nil {
+		return ErrDurableInventory
+	}
+	if !validDurableID(v.RunID) {
+		return ErrDurableInventory
+	}
+	seen := make(map[string]bool, n)
+	count := 0
+	for i, disposition := range v.Report.Dispositions {
+		lead := v.Report.Census[i].ID
+		if len(lead) == 0 || len(lead) > 256 || seen[lead] || disposition.LeadID != lead {
+			return ErrDurableInventory
+		}
+		seen[lead] = true
+		switch disposition.Status {
+		case "DESCRIBED_UNMATCHED", "DESCRIBED_WITH_MEMBERSHIP":
+			if i >= v.Cursor || !v.Prepared[i].Valid() {
+				return ErrDurableInventory
+			}
+			count++
+		case "PREPARED":
+			if i < v.Cursor || !v.Prepared[i].Valid() {
+				return ErrDurableInventory
+			}
+		case "UNTOUCHED", "OBSERVED_EMPTY", "UNAVAILABLE", "PREPARATION_FAILED":
+			if v.Prepared[i] != (publication.StoredObject{}) {
+				return ErrDurableInventory
+			}
+		default:
+			return ErrDurableInventory
+		}
+	}
+	if count != len(v.Descriptions) || v.Cursor < n && v.Report.Dispositions[v.Cursor].Status != "PREPARED" {
+		return ErrDurableInventory
+	}
+	return nil
+}
+
+func reconcileMixedCommitments(ctx context.Context, b *sc.CallerBudgetV3, v durableInventoryState, c cat.NativeCatalogV3) (Report, error) {
+	r := v.Report
+	bad := func() (Report, error) { return r, ErrDurableInventory }
+	if validateDescriptionOrder(ctx, v, b) != nil || v.Cursor != len(v.Prepared) || b.Reserve(ctx, uint64(len(r.Dispositions))*192+uint64(len(v.Descriptions))*1024+8192) != nil {
+		return bad()
+	}
+	var rows []cat.MixedDescriptionBinding
+	for i, d := range r.Dispositions {
+		if d.Status == "DESCRIBED_WITH_MEMBERSHIP" {
+			return bad()
+		}
+		if d.Status != "DESCRIBED_UNMATCHED" {
+			continue
+		}
+		ref := v.Descriptions[len(rows)]
+		if !ref.Valid() {
+			return bad()
+		}
+		rows = append(rows, cat.MixedDescriptionBinding{Lead: d.LeadID, InputDigest: "sha256:" + v.Prepared[i].ID, DescriptionDigest: "sha256:" + ref.ID, DescriptionBytes: ref.Bytes})
+	}
+	flags, e := c.ReviewedMixedMembership(ctx, rows)
+	if e != nil {
+		return bad()
+	}
+	staged := append([]Disposition(nil), r.Dispositions...)
+	j := 0
+	for i := range staged {
+		if staged[i].Status == "DESCRIBED_UNMATCHED" {
+			if flags[j] {
+				staged[i].Status = "DESCRIBED_WITH_MEMBERSHIP"
+				staged[i].Reason = "SUPPLIED_SEMANTIC_PROPOSAL_REVIEWED_UNAUTHENTICATED"
+			}
+			j++
+		}
+	}
+	r.Dispositions = staged
+	r.WithMembership, r.WithoutMembership = c.MembershipCounts()
+	r.CatalogRevision = c.Revision()
+	return r, nil
 }

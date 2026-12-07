@@ -365,7 +365,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				return
 			}
 		}
-		if variant == "packets-capped" && prior.Sequence == 25 || (os.Getenv("REVIEW_CONTROL") == "larger" || os.Getenv("REVIEW_CONTROL") == "cap") && phase == "GroupDecision" {
+		if variant == "packets-capped" && prior.Sequence == 25 || os.Getenv("REVIEW_CONTROL") == "cap" && phase == "GroupDecision" {
 			out, e := attempt("submit", answer, 0)
 			if e == nil || len(out) != 0 {
 				t.Fatal("unfunded successor was advertised")
@@ -528,6 +528,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			t.Fatal("exported steps did not match public task IDs and page bytes", d.DecisionSteps, observedSteps)
 		}
 	}
+	t.Logf("copied standalone inventory: %d bytes", len(b))
 	path := filepath.Join(t.TempDir(), "inventory.json")
 	if e = os.WriteFile(path, b, 0600); e != nil {
 		t.Fatal(e)
@@ -542,7 +543,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -602,7 +603,54 @@ func TestScopedMixedCopy(t *testing.T) {
 		n = roots
 		ranges = (sources + 16) / 16
 	}
-	if json.Unmarshal(b, &d) != nil || d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
+	if n == 48 {
+		var compact struct {
+			Schema           string
+			ObservationBases map[string]string
+			Explanation      struct {
+				Items map[string]struct {
+					File        string
+					Observation struct{ Basis string }
+				}
+			}
+			EvidenceIDs map[string]string
+			Groups      []struct {
+				Name    string
+				Members []string
+			}
+		}
+		if json.Unmarshal(b, &compact) != nil || compact.Schema != "lsp-trace.ordinary-discovery-inventory.v2" || len(b) > 128<<10 {
+			t.Fatal("invalid compact copy")
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(b, &fields) != nil {
+			t.Fatal("copy fields")
+		}
+		delete(fields, "Groups")
+		rest, err := json.Marshal(fields)
+		if err != nil || json.Unmarshal(rest, &d) != nil {
+			t.Fatal("copy fields")
+		}
+		for _, item := range compact.Explanation.Items {
+			if compact.ObservationBases[item.Observation.Basis] == "" {
+				t.Fatal("unresolved observation basis")
+			}
+		}
+		for _, g := range compact.Groups {
+			var members []struct{ Anchor, File, Evidence string }
+			for _, a := range g.Members {
+				members = append(members, struct{ Anchor, File, Evidence string }{a, compact.Explanation.Items[a].File, compact.EvidenceIDs[a]})
+			}
+			d.Groups = append(d.Groups, struct {
+				Name    string
+				Members []struct{ Anchor, File, Evidence string }
+			}{g.Name, members})
+		}
+		t.Logf("self-contained v2: %d bytes", len(b))
+	} else if json.Unmarshal(b, &d) != nil {
+		t.Fatal("invalid copy")
+	}
+	if d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")
 	}
 	if d.ProposalRevision == "" || d.ReviewedRevision == d.ProposalRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposed" {
