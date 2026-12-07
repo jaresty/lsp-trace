@@ -42,6 +42,26 @@ func newFolderCursorV2(root *publication.Root, run, denominator string, plan cen
 	if root == nil || !hashV2("sha256:"+run) || !hashV2(denominator) || censussourceplan.Validate(plan, 16) != nil {
 		return nil, folderCursorState{}, bad
 	}
+	return publishFolderCursor(root, run, denominator, plan, limit, ceiling, indexRead...)
+}
+
+// Only the owner which consumed both the verification and freeze transitions
+// supplies this partial view. The full identity was recomputed on both scans.
+func (p *FolderPartitionsV2) startFrozenWindow(ctx context.Context, n uint64, cap [14]uint64, planned IntegrityWindowPlan) (*folderCursorV2, folderCursorState, error) {
+	if ctx == nil || ctx.Err() != nil || p.native == nil || p.plan.Identity != p.native.Identity || p.digests == nil || len(p.plan.Partitions) != 1 || len(p.plan.Files) == 0 || len(p.plan.Files) > 16 || uint64(p.Count()) != n {
+		return nil, folderCursorState{}, ErrDiscoveryProvenance
+	}
+	c, s, e := publishFolderCursor(p.root, p.run, p.den, p.plan, n, cap, p.readBytes, p.windows, p.peak, planned.PageControl)
+	if e == nil && ctx.Err() != nil {
+		return nil, folderCursorState{}, ctx.Err()
+	}
+	if e == nil {
+		c.windowTotal = int(n)
+	}
+	return c, s, e
+}
+func publishFolderCursor(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64, indexRead ...uint64) (*folderCursorV2, folderCursorState, error) {
+	bad := ErrPrivateDiscoveryOperationV2
 	// Own all slices; no caller can change a member after the identity check.
 	plan.Files = slices.Clone(plan.Files)
 	plan.Partitions = slices.Clone(plan.Partitions)

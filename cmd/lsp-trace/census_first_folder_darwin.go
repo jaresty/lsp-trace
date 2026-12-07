@@ -244,7 +244,14 @@ func minTimeForFolder(a, b time.Time) time.Time {
 func folderAcquisitionFailure(diag io.Writer, run string, p is.FolderPartitionsV2, n int, e error) int {
 	var denominator *is.VerifiedFolderDenominator
 	if errors.As(e, &denominator) && denominator.Run == run {
-		_ = json.NewEncoder(diag).Encode(map[string]any{"schema_version": "lsp-trace.folder-denominator.v1", "RunID": run, "Status": "MEMBERSHIP_VERIFIED_NATIVE_PLAN_UNAVAILABLE", "OrderedMembershipDigest": denominator.Ordered, "SegmentTail": denominator.Tail, "RegularFiles": denominator.Regular, "Pages": denominator.Pages, "retry": false})
+		d := map[string]any{"schema_version": "lsp-trace.folder-denominator.v1", "RunID": run, "Status": "MEMBERSHIP_VERIFIED_NATIVE_PLAN_UNAVAILABLE", "OrderedMembershipDigest": denominator.Ordered, "SegmentTail": denominator.Tail, "RegularFiles": denominator.Regular, "Pages": denominator.Pages, "retry": false}
+		if p := denominator.NativePlan; p != nil {
+			d["Status"] = "NATIVE_PLAN_STAGED_NO_RANGE_AUTHORITY"
+			d["PlanIdentity"] = p.Identity
+			d["PlannedRanges"] = p.Ranges
+			d["NativeSortDebit"] = p.StageDebit
+		}
+		_ = json.NewEncoder(diag).Encode(d)
 		return 1
 	}
 	if errors.Is(e, ai.ErrRangeCaptureSpent) {

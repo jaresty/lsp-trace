@@ -28,6 +28,18 @@ func ReserveOrderedFolderPage(available uint64) (progress, control uint64, ok bo
 	return q.ProgressHead - OrderedPageControl, OrderedPageControl, true
 }
 
+// Fresh native-sort scratch is reserved before the same claim CAS, from
+// progress control, not from content escrow or a later acquisition grant.
+const NativeRunControl = uint64(1 << 20)
+
+func ReserveNativeRunPage(available uint64) (progress, verify, sort uint64, ok bool) {
+	p, v, ok := ReserveOrderedFolderPage(available)
+	if !ok || p < NativeRunControl+32*16384 {
+		return 0, 0, 0, false
+	}
+	return p - NativeRunControl, v, NativeRunControl, true
+}
+
 // Total is used only on the fixed canonical quote, not caller input.
 func (q FolderBatchAllocation) Total() uint64 {
 	return q.ClaimHead + q.ProgressHead + q.Encode + q.StageWrite + q.StageRead + q.InstalledRead + q.IntegrityRead

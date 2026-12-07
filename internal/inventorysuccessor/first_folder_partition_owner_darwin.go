@@ -19,6 +19,7 @@ func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return 
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	native                   *StagedNativePlan
 	claimDeadline            time.Time
 	windowBase, windowTotal  int
 	auditRoot                string
@@ -93,7 +94,7 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 			return FolderPartitionsV2{}, bad
 		}
 		if index.stream {
-			// Verification yields a sealed denominator, not a native source plan.
+			// The streamed verifier can return a sealed, priced external plan.
 			// Never pass a large denominator into the aggregate legacy collector.
 			return FolderPartitionsV2{}, index.verifyStream(ctx, r, *cfg.Enumeration, en, run)
 		}
@@ -238,12 +239,26 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
 		if d, ok := err.(*VerifiedFolderDenominator); ok && d.Pages == planned.Count && d.PeakPageBytes == planned.Peak && d.LogicalBytes == planned.OrderedReadback {
-			return nil, d
+			if freeze == nil || d.NativePlan == nil || d.NativePlan.Ranges < 3 || d.NativePlan.Ranges > 512 {
+				return nil, d
+			}
+			p.native = d.NativePlan
+			if n := p.native; n.SourceDebit+(4<<20)+(n.Ranges-2)*folderContinuationDebit > h.acquisitionRemaining() {
+				return nil, d
+			}
+			p.den = "sha256:" + d.Tail
+			p.plan.Identity = p.native.Identity
+			p.windowTotal = int(p.native.Ranges)
+			p.readBytes = d.ContentBytes
+			p.windows = d.Pages
+			p.peak = d.PeakPageBytes
+			p.pending = false
+		} else {
+			if err != nil || verified.Count() == 0 || verified.windows != planned.Count || verified.peak != planned.Peak {
+				return nil, ErrPrivateDiscoveryOperationV2
+			}
+			*p = verified
 		}
-		if err != nil || verified.Count() == 0 || verified.windows != planned.Count || verified.peak != planned.Peak {
-			return nil, ErrPrivateDiscoveryOperationV2
-		}
-		*p = verified
 	}
 	n := uint64(p.Count())
 	cap := NewInventoryNativeProfileV1().Allocation
@@ -252,6 +267,16 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 			return nil, ErrPrivateDiscoveryOperationV2
 		}
 		cap[i] = v * n
+	}
+	if p.native != nil {
+		if err := freeze(p); err != nil {
+			return nil, err
+		}
+		c, s, e := p.startFrozenWindow(ctx, n, cap, planned)
+		if e != nil {
+			return nil, e
+		}
+		return p.service(ctx, c, s, 0, 1, construct, discover, transfer)
 	}
 	c, s, e := newFolderCursorV2(r, p.run, p.den, p.plan, n, cap, p.readBytes, p.windows, p.peak, planned.PageControl)
 	if e != nil {

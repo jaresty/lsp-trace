@@ -17,6 +17,7 @@ import (
 // boundary where the downstream native planner still requires aggregate input.
 // It is not a permit, cursor or completion of inventory acquisition.
 type VerifiedFolderDenominator struct {
+	NativePlan                                                *StagedNativePlan `json:",omitempty"`
 	Run, Tail, Ordered                                        string
 	Regular, Pages, ContentBytes, LogicalBytes, PeakPageBytes uint64
 }
@@ -61,6 +62,8 @@ func (x *FolderMembershipIndex) verifyStream(ctx context.Context, r *publication
 	ordered := sha256.Sum256([]byte("lsp-trace.ordered-regular-records.v1"))
 	observed := sha256.New()
 	result := VerifiedFolderDenominator{Run: run, Tail: en.Last}
+	sorter := nativeSorter{ctx: ctx, r: r, run: run, funded: uint64(x.prepaid) * scopejob.NativeRunControl}
+	var stageErr error
 	var steps uint64
 	for i := en.Batches - 1; i >= 0; i-- {
 		file := fmt.Sprintf("segment-%08d.json", i)
@@ -117,6 +120,9 @@ func (x *FolderMembershipIndex) verifyStream(ctx context.Context, r *publication
 		if cost > scopejob.OrderedPageControl {
 			return bad
 		}
+		if stageErr == nil {
+			stageErr = sorter.add(s.Batch.Records)
+		}
 		result.LogicalBytes += cost
 		result.Pages++
 		result.ContentBytes += uint64(len(b))
@@ -124,6 +130,14 @@ func (x *FolderMembershipIndex) verifyStream(ctx context.Context, r *publication
 	}
 	if want != "" || steps != en.Steps || result.Regular != counts.Regular || result.ContentBytes != en.MetadataBytes || result.LogicalBytes != x.orderedDebit || result.ContentBytes > en.ReadbackReserved || x.prepaid != en.Claims {
 		return bad
+	}
+	// Do not release the staged root until the terminal namespace/revision
+	// audit has passed, including changes during external merge.
+	if stageErr == nil {
+		p, e := sorter.finish(c)
+		if e == nil && p.Regular == counts.Regular {
+			result.NativePlan = &p
+		}
 	}
 	audit := sha256.New()
 	for i := en.Batches - 1; i >= 0; i-- {
@@ -141,6 +155,9 @@ func (x *FolderMembershipIndex) verifyStream(ctx context.Context, r *publication
 	closed = true
 	if e != nil || ctx.Err() != nil {
 		return bad
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	result.Ordered = fmt.Sprintf("%x", ordered)
 	return &result

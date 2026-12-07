@@ -56,7 +56,7 @@ func NewPolicyFolderMembershipIndex(run string, c scopejob.Config, policy string
 // ReserveFreshPage runs before the durable claim CAS. Failure of that CAS
 // discards this live owner; status/reopen cannot reconstruct its schedule.
 func (x *FolderMembershipIndex) ReserveFreshPage(available uint64) bool {
-	_, _, ok := scopejob.ReserveOrderedFolderPage(available)
+	_, _, _, ok := scopejob.ReserveNativeRunPage(available)
 	if !ok || x.policy != scopejob.InventoryReadbackFunding || x.prepaid != x.segments || x.failed || x.done {
 		return false
 	}

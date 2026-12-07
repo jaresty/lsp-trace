@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,15 @@ func TestIntermediateCaptureTamper(t *testing.T) {
 }
 func TestIntermediatePageTamper(t *testing.T) {
 	t.Setenv("CENSUS_TEST_INTERMEDIATE_TAMPER", "page")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
+func TestLargeOrderedBareDrift(t *testing.T) {
+	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
+	t.Setenv("CENSUS_TEST_ORDERED_DRIFT", "1")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
+func TestLargeOrderedBareCommand(t *testing.T) {
+	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
 	runMixedRelationshipFixture(t, "process-sparse48")
 }
 func TestEmptyTransferBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-sparse48") }
@@ -188,6 +198,20 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	watchdog := 30 * time.Second
+	if os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1" {
+		for i := 0; i < 52600; i++ {
+			dir := filepath.Join(ws, fmt.Sprintf("tree-%03d", i/256))
+			if i%256 == 0 {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("e%03d", i%256)), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		watchdog = 150 * time.Second
+	}
 	if mode == "process-sparse600" {
 		watchdog = 200 * time.Second
 	}
@@ -236,6 +260,70 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		variant = strings.TrimPrefix(mode, "process-")
 	}
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_START_LOG="+starts, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
+	supplyDir := t.TempDir()
+	seenPeer := map[string]bool{}
+	scale := os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1"
+	if scale {
+		cmd.Env = append(cmd.Env, "CENSUS_TEST_SUPPLY_HASH_DIR="+supplyDir)
+	}
+	checkSupply := func(ordinal int) {
+		if !scale {
+			return
+		}
+		logs, err := os.ReadDir(supplyDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for name := range files {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		expected := names[ordinal*16 : min((ordinal+1)*16, len(names))]
+		newLogs := 0
+		for _, log := range logs {
+			if seenPeer[log.Name()] {
+				continue
+			}
+			seenPeer[log.Name()] = true
+			newLogs++
+			f, err := os.Open(filepath.Join(supplyDir, log.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dec := json.NewDecoder(f)
+			opened := map[string]bool{}
+			for {
+				var pair [2]string
+				err = dec.Decode(&pair)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(pair[0])
+				if err != nil || u.Scheme != "file" {
+					t.Fatal(pair)
+				}
+				name := filepath.Base(u.Path)
+				if !slices.Contains(expected, name) || fmt.Sprintf("%x", sha256.Sum256([]byte(files[name]))) != pair[1] {
+					t.Fatal("peer received wrong member/bytes", ordinal, pair, expected)
+				}
+				if !opened[name] && name != expected[len(opened)] {
+					t.Fatal("noncanonical peer input order", ordinal, name, expected[len(opened)])
+				}
+				opened[name] = true
+			}
+			f.Close()
+			if len(opened) != len(expected) {
+				t.Fatal("incomplete peer range", ordinal, opened, expected)
+			}
+		}
+		if newLogs != 1 {
+			t.Fatal("missing distinct peer", ordinal, newLogs)
+		}
+	}
 	var diag strings.Builder
 	cmd.Stderr = &diag
 	if (mode == "process-prep35" || mode == "process-sparse600") && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
@@ -337,6 +425,84 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			return len(v)
 		}
+		if os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1" {
+			var h struct {
+				Content struct {
+					Enumeration struct {
+						Batches int
+						Closed  bool
+					}
+					IndexWindows struct{ OrderedReadback uint64 }
+					Used, Work   uint64
+					TwoRange     struct {
+						Debit    uint64
+						Snapshot struct{ ID string }
+					}
+				}
+			}
+			b, err := os.ReadFile(filepath.Join(next[7], "inventory-run-"+next[4]+".json"))
+			if err != nil || json.Unmarshal(b, &h) != nil || !h.Content.Enumeration.Closed || h.Content.Enumeration.Batches <= 820 || h.Content.IndexWindows.OrderedReadback == 0 {
+				t.Fatal("not large verified owner", err, h)
+			}
+			manifest, err := os.ReadFile(filepath.Join(next[7], "folder-frozen-"+h.Content.TwoRange.Snapshot.ID+".json"))
+			var m struct {
+				Snapshot struct {
+					NativeOrder struct{ Members, Ranges, SourceDebit, StageDebit, StageReserved, ScanDebit, ScanBytes, WrittenBytes, ReadBytes uint64 }
+					Pages       []struct {
+						ID    string
+						Bytes int
+					}
+				}
+			}
+			if err != nil || json.Unmarshal(manifest, &m) != nil {
+				t.Fatal("no frozen manifest", err)
+			}
+			var names []string
+			for f := range files {
+				names = append(names, f)
+			}
+			slices.Sort(names)
+			offset := 0
+			for i, ref := range m.Snapshot.Pages {
+				b, e := os.ReadFile(filepath.Join(next[7], "folder-frozen-page-"+ref.ID+".json"))
+				var page struct {
+					Ordinal int
+					Members []struct {
+						File     struct{ Path, URI, LanguageID string }
+						Size     uint32
+						Eligible bool
+						Digest   [32]byte
+					}
+				}
+				if e != nil || len(b) != ref.Bytes || fmt.Sprintf("%x", sha256.Sum256(b)) != ref.ID || json.Unmarshal(b, &page) != nil || page.Ordinal != i || len(page.Members) != 16 {
+					t.Fatal("invalid frozen page", i, e)
+				}
+				for _, m := range page.Members {
+					f := m.File
+					if offset >= len(names) || names[offset] != f.Path || f.URI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, f.Path)}).String() || m.Digest != sha256.Sum256([]byte(files[f.Path])) || m.Size != uint32(len(files[f.Path])) || m.Eligible != strings.HasSuffix(f.Path, ".go") {
+						t.Fatal("wrong frozen source or order", i, f)
+					}
+					offset++
+				}
+			}
+			if offset != len(files) {
+				t.Fatal("missing frozen suffix")
+			}
+			p := m.Snapshot.NativeOrder
+			var source uint64
+			for _, body := range files {
+				source += 4 * uint64(max(1, len(body))+1)
+			}
+			const continuation = 8*(64<<10) + 12*(16<<10) + 4*(16<<10) + 12*(4<<10) + (64 << 10) + 4*(16<<10) + (80 << 10)
+			if p.Ranges != 3 || p.Members != uint64(len(files)) || p.StageReserved != uint64(h.Content.Enumeration.Batches)<<20 || p.StageDebit == 0 || p.StageDebit > p.StageReserved || p.ScanDebit == 0 || p.SourceDebit != source || h.Content.Work != 32*h.Content.Used || h.Content.TwoRange.Debit != (4<<20)+continuation+source || len(m.Snapshot.Pages) != 3 {
+				t.Fatal("wrong frozen accounting", h.Content, m)
+			}
+			t.Logf("large branch %d retained segments; staged %+v freeze debit=%d cumulative Used=%d next=%q", h.Content.Enumeration.Batches, p, h.Content.TwoRange.Debit, h.Content.Used, next)
+			if err = os.WriteFile(filepath.Join(ws, "000-late.go"), []byte("package late"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		checkSupply(0)
 		if count() != 1 {
 			t.Fatal("Start did not yield after exactly one serviced range")
 		}
@@ -394,6 +560,25 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if err != nil || len(paths) != 0 {
 				t.Fatal("interim result", paths, err)
 			}
+		}
+		if os.Getenv("CENSUS_TEST_ORDERED_DRIFT") == "1" {
+			path := filepath.Join(ws, "s015.go")
+			before := []byte(files["s015.go"])
+			changed := bytes.Clone(before)
+			changed[0] ^= 1
+			if err := os.WriteFile(path, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if b, e := runNext(); e == nil || len(b) != 0 || count() != 1 {
+				t.Fatal("future drift reached peer/task", e, count())
+			}
+			if e := os.WriteFile(path, before, 0600); e != nil {
+				t.Fatal(e)
+			}
+			if _, e := runNext(); e == nil || count() != 1 {
+				t.Fatal("restoration replayed spent head")
+			}
+			return
 		}
 		if cut := os.Getenv("CENSUS_TEST_BETWEEN_RANGES"); cut == "expired" {
 			head, err := os.ReadFile(filepath.Join(next[7], "inventory-run-"+next[4]+".json"))
@@ -472,6 +657,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			claimed[next[5]] = true
 			raw, e = runNext()
+			checkSupply(serviced - 1)
 			if count() != serviced || (e != nil && mode != "process-capped" && mode != "process-packets-capped" && mode != "process-prep35") {
 				t.Fatal("next-range", serviced, e, count(), diag.String())
 			}

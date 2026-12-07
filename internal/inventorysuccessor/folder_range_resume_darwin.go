@@ -16,13 +16,14 @@ import (
 )
 
 type FrozenRangeSnapshot struct {
-	AuditV1  bool                       `json:",omitempty"`
-	Pages    []publication.StoredObject `json:",omitempty"`
-	Run, Den string
-	Plan     censussourceplan.Plan
-	Sizes    map[string]uint32
-	Eligible map[string]bool
-	Digests  map[string][32]byte
+	NativeOrder *StagedNativePlan          `json:",omitempty"` // authenticated accounting of a fresh external plan; never a resume capability
+	AuditV1     bool                       `json:",omitempty"`
+	Pages       []publication.StoredObject `json:",omitempty"`
+	Run, Den    string
+	Plan        censussourceplan.Plan
+	Sizes       map[string]uint32
+	Eligible    map[string]bool
+	Digests     map[string][32]byte
 }
 type CapturedRangePrefix struct {
 	Ordinal                 int                      `json:",omitempty"`
@@ -38,6 +39,9 @@ func (p FolderPartitionsV2) FreezeDebit() uint64 {
 		return 0
 	}
 	n := uint64(4<<20) + uint64(p.Count()-2)*folderContinuationDebit
+	if p.native != nil {
+		return n + p.native.SourceDebit
+	}
 	for _, f := range p.plan.Files {
 		n += 4 * (uint64(p.sizes[f.URI]) + 1)
 	}
@@ -64,6 +68,9 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, paid.Deadline))
 	defer cancel()
+	if p.native != nil {
+		return p.freezeOrdered(ctx, workspace)
+	}
 	s := FrozenRangeSnapshot{Run: p.run, Den: p.den, Plan: p.plan, Sizes: p.sizes, Eligible: p.eligible}
 	if p.Count() > 2 {
 		out, first, err := s.freezePages(ctx, p.root, func(f censusacquisition.SourceFile) ([32]byte, error) {
@@ -141,6 +148,9 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 	} else {
 		if a.Snapshot.Bytes > FolderRangeIndexMax || a.Prefix.Bytes > FolderRangePrefixMax || total < 3 || total > 512 || n <= 0 || n >= total || n != a.Next {
 			return p, nil, bad
+		}
+		if p := s.NativeOrder; p != nil && (!s.AuditV1 || !p.Root.Valid() || p.Identity != s.Plan.Identity || p.Ranges != uint64(total) || p.Members > p.Regular || p.ScanDebit > p.StageDebit || p.StageDebit > p.StageReserved || p.SourceDebit+(4<<20)+uint64(total-2)*folderContinuationDebit != a.Debit) {
+			return FolderPartitionsV2{}, nil, bad
 		}
 		if s.AuditV1 && n+1 == total && (a.Audit == nil || !a.Audit.Valid(n, "SPENT") || a.Audit.Remaining != 0) {
 			return p, nil, bad

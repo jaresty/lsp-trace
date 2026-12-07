@@ -90,6 +90,21 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if e != nil || m.Method == "exit" {
 				return
 			}
+			if dir := os.Getenv("CENSUS_TEST_SUPPLY_HASH_DIR"); dir != "" && m.Method == "textDocument/didOpen" {
+				var q struct{ TextDocument struct{ URI, Text string } }
+				if json.Unmarshal(m.Params, &q) != nil {
+					return
+				}
+				f, err := os.OpenFile(filepath.Join(dir, fmt.Sprint(os.Getpid())), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+				if err != nil {
+					return
+				}
+				err = json.NewEncoder(f).Encode([2]string{q.TextDocument.URI, fmt.Sprintf("%x", sha256.Sum256([]byte(q.TextDocument.Text)))})
+				ce := f.Close()
+				if err != nil || ce != nil {
+					return
+				}
+			}
 			if len(m.ID) == 0 {
 				continue
 			}

@@ -1,4 +1,4 @@
-# Ordered folder membership, not source acquisition
+# Ordered folder membership, native staging and frozen range handoff
 
 A fresh ordinary v8 enumeration keeps the existing inline path while its index and old acquisition quote fit. When they do not, it discards the optional cache and witness slice. There is no overflow file of offsets or list of page hashes. Each already-published `segment-%08d.json` is the page. The live root is the same digest committed to the durable enumeration head; count, maximum extent and debit are scalars. A segment commits the preceding segment's exact digest, its run, index, step count, records, frontier and terminal bit. An unsuccessful publication cannot create a live closed index. Reopening the head does not reconstitute one.
 
@@ -6,20 +6,27 @@ The actual partition owner takes its normal single-use durable CAS proof before 
 
 ## Charging
 
-- Same 28 MiB logical claim, unchanged limits, no extra publication, no new content read pass. Fresh claim admission splits the existing `4 MiB - 1` progress-head reservation **before** CAS: `2 MiB - 1` remains for progress control (above the existing `32 × 16 KiB` head allowance); `2 MiB` is reserved for ordered page control. The integrity content read retains its own 4 MiB allowance. No credit is recovered from a completed operation.
+- Same 28 MiB logical claim and unchanged limits. Fresh claim admission splits the existing `4 MiB - 1` progress-head reservation **before** CAS: `1 MiB - 1` remains for progress control (above `32 × 16 KiB`); `2 MiB` is reserved for ordered page control and `1 MiB` for native sort scratch. Scratch publication is metered separately from original segment publication. The integrity content read retains its own 4 MiB allowance. No credit is recovered from a completed operation.
 - Each page must fit on its own. Its control quote is `4 × segmentLength + 16 × sum(64 + len(relativePath) + len(role) + len(language))`, restricted to regular records. The owner binds the sum as `IndexWindows.OrderedReadback` and independently recomputes it while verifying. This is a logical control allowance, not resident memory. The preexisting per-extent revision/control debit is separate. Namespace scans retain at most 128 names; revision sweeps retain only hash state. Both do linear total work, and remain subject to the existing deadline and count/funding constraints.
 - On the ordered path, the 2 MiB control check implies a raw page is at most 512 KiB before per-record costs; at most 128 records can be emitted by one cursor batch. The consumer retains one decoded page and one record's hash input, not all members. Go allocation overhead and physical I/O are not measured by logical pricing. The old small path can still use its existing 4 MiB content window.
 
 ## Handoff boundary
 
-`VerifiedFolderDenominator` carries no file list or execution authority. The CLI reports `MEMBERSHIP_VERIFIED_NATIVE_PLAN_UNAVAILABLE` with retry disabled. The existing native planner retains URI maps, file and partition slices; this change deliberately does not run it on a large stream or claim acquisition, review, publication, or end-to-end inventory success. Progress, status inspection without the live index, and the final revision audit still depend on total extent count; this is bounded *working state*, not constant total work or a new deadline.
+Authenticated regular records feed sorted leaf runs of up to 128 members. The 16-way merge keeps one bounded input page per reader, one output page, and at most fifteen pending run roots per radix level. Pages are content-addressed and predecessor-linked; alternating merge directions mean no manifest of all sort page references is necessary. The final run is ascending. On Darwin, a canonical relative path determines its URI; equal paths are refused within and between runs. Selection and plan identity use native filters and the v1 identity envelope. The full denominator includes unselected regulars; pricing uses the selected plan members and their actual roles/capped sizes.
+
+Sort grants accumulate only from committed fresh claims. Before I/O, a scratch write is charged `8*(length+1)+1024`, and a scratch read `2*(length+1)+512`. Admission also charges relative-record processing and expanded identity processing. The paid scan needed again at source freeze is reserved before returning the root and must consume exactly that quote. `NativeOrder` in the authenticated frozen manifest records logical staging debit, reserved allowance, encoded page bytes written/read at staging, and the repeated scan's byte extent. These are **not** physical device I/O or peak RSS. Scratch objects can remain on refusal; they are not resume permissions and still consume store quota.
+
+A staged root alone never authorizes a peer. Where the existing paged range manifest, freeze quote and deadline admit the plan (3–512 ranges, 16 KiB reference index and existing acquisition ceiling), the `FREEZING` CAS prepays all source reads. A second authenticated forward scan repeats plan identity, selection, pricing and source debit while building frozen pages. Only a fully sealed manifest makes the first frozen range available. `READY_NEXT_RANGE` names the committed head; each fresh consumer uses its own paid frozen-page evidence. A changed source fails verification, not re-baselining. Where staging succeeds but the existing range route cannot service the plan, the diagnostic is `NATIVE_PLAN_STAGED_NO_RANGE_AUTHORITY`; a denominator without a staged plan still reports `MEMBERSHIP_VERIFIED_NATIVE_PLAN_UNAVAILABLE`.
+
+Sorting and freezing remain aggregate work under their original deadlines, not separately advertised resumable preparations. The frozen source page-reference index and terminal verification/seal still have their existing limits. Large **segment count** alone is distinct from large **priced range count**. No new inventory completion follows merely from either a denominator or a staged plan.
 
 ## Reproduce offline on Darwin
 
 ```
 GOPROXY=off GOTOOLCHAIN=local go test ./internal/applicationinventory -run '^(TestOrdinaryFolderStreamScale|TestKilledFolderStreamClaim)$' -count=1 -v
 GOPROXY=off GOTOOLCHAIN=local go test ./internal/scopejob -run 'Test(DisjointFolderBatchFunding|OrderedPageFunding)' -count=1
-GOPROXY=off GOTOOLCHAIN=local go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestFirstFolderPublicOwnerLink$' -count=1
+GOPROXY=off GOTOOLCHAIN=local go test ./internal/inventorysuccessor -run '^TestNativeRunOrderOracle$' -count=1
+GOPROXY=off GOTOOLCHAIN=local go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^Test(LargeOrderedBareCommand|LargeOrderedBareDrift|FirstFolderPublicOwnerLink)$' -count=1
 ```
 
 The scale test creates 105,000 Go files plus `go.mod` and uses an independent native-directory-order walker. Absolute digest values depend on the fresh metadata. Test-only oracle memory is not a production bound. Negative arms create fresh owners, never replay or modify historical evidence. The kill test kills a disposable child after the durable owner claim and checks the reopened store cannot reissue it. No real provider is needed.

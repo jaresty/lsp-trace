@@ -247,6 +247,10 @@ func TestOrdinaryFolderStreamScale(t *testing.T) {
 			if !errors.As(e, &got) {
 				t.Fatalf("not verified: %v", e)
 			}
+			if got.NativePlan == nil {
+				t.Fatal("large verifier failed to seal native sorted runs")
+			}
+			t.Logf("native staged: %+v", *got.NativePlan)
 			if got.Regular != uint64(len(oracle)) || got.Ordered != fmt.Sprintf("%x", den) || got.Pages <= 820 {
 				t.Fatalf("membership got=%+v want=%x", got, den)
 			}
