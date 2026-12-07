@@ -17,6 +17,7 @@ type preparationSlot struct {
 }
 type folderPreparation struct {
 	Captured, Paid uint64
+	RangePackets   uint64 `json:",omitempty"`
 	Next           int
 	Slots          []preparationSlot
 	Pins           dw.HostPinsV2
@@ -53,7 +54,7 @@ func (h durableInventoryHead) preparationValid() bool {
 	if h.Status == "CLAIMED" {
 		packets++
 	}
-	return h.Packets == packets
+	return h.Packets >= p.RangePackets && h.Packets-p.RangePackets == packets
 }
 
 func (s DurableStore) startFolderPreparation(ctx context.Context, h durableInventoryHead, v durableInventoryState, q Request, p *folderPreparation, b *sc.CallerBudgetV3) (DurableTask, error) {

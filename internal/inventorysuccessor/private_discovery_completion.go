@@ -13,11 +13,40 @@ import (
 // DiscoveryCompletion is evidence only: no session, owner or execution methods.
 // The private record is allocated only after exact OBSERVED readback in Complete.
 type DiscoveryCompletion struct{ record *completionRecord }
+type RangeCapture struct {
+	Ref         publication.StoredObject
+	Used        uint64
+	Observation string
+	Members     string
+}
+
+func (c DiscoveryCompletion) PartitionRun() string {
+	if c.record == nil || c.record.coverage == nil {
+		return ""
+	}
+	return c.record.coverage.Run
+}
+func (c DiscoveryCompletion) CaptureBounds() (count int, last RangeCapture, observationBytes uint64) {
+	if c.record == nil || len(c.record.captured) == 0 {
+		return
+	}
+	count = len(c.record.captured)
+	return count, c.record.captured[count-1], c.record.observationBytes
+}
+func (c DiscoveryCompletion) CapturedRanges() []RangeCapture {
+	if c.record == nil {
+		return nil
+	}
+	return append([]RangeCapture(nil), c.record.captured...)
+}
+
 type completionRecord struct {
-	identity       string
-	coverage       *pa.Coverage
-	controllerHead string
-	charge         [14]uint64
+	observationBytes uint64
+	captured         []RangeCapture
+	identity         string
+	coverage         *pa.Coverage
+	controllerHead   string
+	charge           [14]uint64
 }
 
 // PartitionController returns a readback only after the admitted controller completes.

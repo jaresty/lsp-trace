@@ -95,11 +95,15 @@ func priceFolderRanges(plan censussourceplan.Plan, sizes map[string]uint32, elig
 }
 func (p FolderPartitionsV2) Count() int { return len(p.plan.Partitions) }
 
+// The live operation is retained only for the first controller kernel. Captured
+// partitions retain no method, document or source authorities.
+
+type RangeCaptureFunc func(context.Context, int, string, string, string, sessionruntime.PrivateDiscoveryOwnedMethods) (RangeCapture, error)
 type PartitionExecutionV2 struct {
-	Ordinal     int
-	Files       []censusacquisition.SourceFile
-	Operation   PrivateDiscoveryOperationV2
-	Unavailable []PartitionDefinitionGap
+	captured                RangeCapture
+	observation, completion string
+	Ordinal                 int
+	operation               PrivateDiscoveryOperationV2
 }
 
 type PartitionDefinitionGap struct {
@@ -107,7 +111,10 @@ type PartitionDefinitionGap struct {
 	Position lsp.Position
 }
 
-func (p FolderPartitionsV2) Execute(ctx context.Context, proof publication.BoundFileCommit, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) ([]PartitionExecutionV2, error) {
+func (p FolderPartitionsV2) Execute(ctx context.Context, proof publication.BoundFileCommit, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc) ([]PartitionExecutionV2, error) {
+	if transfer == nil {
+		return nil, ErrDiscoveryProvenance
+	}
 	r, key, b, a, e := proof.Take(ctx)
 	if e != nil || p.Count() < 2 || r != p.root || !bytes.Equal(b, p.before) || key != "inventory-run-"+p.run+".json" || construct == nil || discover == nil {
 		return nil, ErrPrivateDiscoveryOperationV2
@@ -167,7 +174,40 @@ func (p FolderPartitionsV2) Execute(ctx context.Context, proof publication.Bound
 		if e != nil {
 			return done, e
 		}
-		done = append(done, PartitionExecutionV2{part.Ordinal, part.Members, op, gaps})
+		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}
+		{
+			var leads []string
+			owner := op.OwnedMethods()
+			if owner.HasFolderMixed() {
+				ids, _, ok := owner.FolderSelections()
+				if !ok {
+					return done, ErrDiscoveryProvenance
+				}
+				for _, id := range ids {
+					leads = append(leads, PartitionLeadID(part.Ordinal, id))
+				}
+			}
+			identity, _ := json.Marshal(leads)
+			sourceCtx, cancel := context.WithDeadline(ctx, op.state.binding.Deadline)
+			receipt, err := transfer(sourceCtx, part.Ordinal, p.run, p.plan.Identity, d.observation, op.OwnedMethods())
+			cancel()
+			if err != nil {
+				return done, err
+			}
+			if !receipt.Ref.Valid() {
+				return done, ErrDiscoveryProvenance
+			}
+			d.captured = receipt
+			d.captured.Members = cat.NativeDigestV3(identity)
+			op.state.mu.Lock()
+			op.state.observation = sessionruntime.PrivateDiscoveryObservation{CleanupJoined: true}
+			op.state.construction = sessionruntime.PrivateDiscoveryConstruction{}
+			op.state.mu.Unlock()
+			if part.Ordinal != 0 {
+				d.operation = PrivateDiscoveryOperationV2{}
+			}
+		}
+		done = append(done, d)
 	}
 	return done, nil
 }

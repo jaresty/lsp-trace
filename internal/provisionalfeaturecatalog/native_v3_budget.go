@@ -19,6 +19,8 @@ type CallerBudgetV3 struct {
 	semantic     time.Duration
 	exhausted    bool
 	dataOnly     bool
+	record       func(context.Context, uint64, uint64) error
+	recordCost   uint64
 }
 
 func NewCallerBudgetV3(deadline time.Time, bytes uint64) (*CallerBudgetV3, error) {
@@ -55,6 +57,18 @@ func NewReservedCompletionStep(deadline time.Time, amount, prior uint64, semanti
 	b.semantic = semantic
 	return b, nil
 }
+
+// NewRecordedCompletionStep records each cumulative debit before releasing it
+// to a data-only consumer. The writer has a fixed, included control cost and
+// cannot grant any credit by returning success.
+func NewRecordedCompletionStep(deadline time.Time, amount, prior, cost uint64, record func(context.Context, uint64, uint64) error) (*CallerBudgetV3, error) {
+	b, e := NewReservedCompletionStep(deadline, amount, prior, 0)
+	if e != nil || record == nil || cost == 0 || cost > amount {
+		return nil, ErrCallerBudgetV3
+	}
+	b.record, b.recordCost, b.dataOnly = record, cost, true
+	return b, nil
+}
 func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b == nil || ctx == nil {
 		return ErrCallerBudgetV3
@@ -64,6 +78,17 @@ func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b.exhausted || ctx.Err() != nil || !time.Now().Before(b.deadline) || bytes == 0 || bytes > b.limit-b.spent {
 		b.exhausted = true
 		return ErrCallerBudgetV3
+	}
+	if b.record != nil {
+		if b.recordCost > b.limit-b.spent-bytes {
+			b.exhausted = true
+			return ErrCallerBudgetV3
+		}
+		bytes += b.recordCost
+		if e := b.record(ctx, b.spent, b.spent+bytes); e != nil {
+			b.exhausted = true
+			return e
+		}
 	}
 	b.spent += bytes
 	return nil

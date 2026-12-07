@@ -1,0 +1,245 @@
+//go:build darwin || linux
+
+package applicationinventory
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	is "lsp-trace/internal/inventorysuccessor"
+	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
+	pa "lsp-trace/internal/partitionaccounting"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
+	"time"
+)
+
+// One transfer per completed frozen range. The absence-CAS claim is permanent:
+// failure to publish or read back its receipt does not authorize another take.
+type FolderRangeCapture struct {
+	previous               publication.StoredObject
+	Root                   *publication.Root
+	Deadline               time.Time
+	ByteLimit, PacketLimit uint64
+	used                   uint64
+	next                   int
+	run, plan              string
+}
+type rangeSlot struct {
+	Lead, Unavailable string
+	Source            publication.StoredObject
+}
+type rangeReceipt struct {
+	Run, Plan, Observation string
+	Members                string
+	Ordinal                int
+	ByteLimit, PacketLimit uint64
+	Before, Used, Forecast uint64
+	OwnerDeadline          int64
+	Status                 string
+	Previous, Receipt      publication.StoredObject
+	Deadline               int64
+	Slots                  []rangeSlot
+}
+
+var ErrRangeSealSpent = errors.New("range membership seal spent; successor unconfirmed")
+var ErrRangeCaptureSpent = errors.New("range transfer claimed; successor unconfirmed")
+
+func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
+	var zero is.RangeCapture
+	if ctx == nil || c.Root == nil || !validDurableID(run) || plan == "" || obs == "" || ordinal != c.next || ordinal > 0 && (run != c.run || plan != c.plan) || ctx.Err() != nil || !time.Now().Before(c.Deadline) {
+		return zero, ErrDurableInventory
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return zero, ErrDurableInventory
+	}
+	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
+	defer cancel()
+	var ids []string
+	var n uint64
+	if owner.HasFolderMixed() {
+		ids, n, ok = owner.FolderSelections()
+		if !ok || n > 8<<20 || len(ids) > 100 {
+			return zero, ErrDurableInventory
+		}
+	}
+	// OpenMixedFolderBatch reserves 16n; each take reserves 4n. Allow a
+	// bounded further 4n per target for encoding and retaining the staged
+	// object. The stager enforces both of its actual reservations inside this
+	// claim; an oversized object cannot escape the paid slice.
+	control := uint64(32768 + 8192*len(ids))
+	amount := control + n*(16+8*uint64(len(ids)))
+	if amount > durableRunLimit {
+		return zero, capacityRefusal(CapacityBytes, "bytes", 0, amount, durableRunLimit)
+	}
+	limit := c.ByteLimit
+	if limit == 0 {
+		limit = ^uint64(0) / 32
+	}
+	if c.used <= limit && amount > limit-c.used {
+		return zero, capacityRefusal(CapacityBytes, "bytes", c.used, amount, limit)
+	}
+	if c.used > limit {
+		return zero, ErrDurableInventory
+	}
+	if c.PacketLimit != 0 && uint64(ordinal) >= c.PacketLimit {
+		return zero, capacityRefusal(CapacityPackets, "packets", uint64(ordinal), 1, c.PacketLimit)
+	}
+	var leads []string
+	for _, id := range ids {
+		leads = append(leads, is.PartitionLeadID(ordinal, id))
+	}
+	identity, _ := json.Marshal(leads)
+	rec, claim, name, e := c.beginRange(ctx, ordinal, run, plan, obs, amount, n*(16+5*uint64(len(ids))), dl, cat.NativeDigestV3(identity))
+	if e != nil {
+		return zero, e
+	}
+	b, e := cat.NewReservedCompletionStep(dl, amount, c.used, 0)
+	if e != nil || b.Reserve(ctx, control) != nil {
+		return zero, ErrRangeCaptureSpent
+	}
+	if len(ids) > 0 {
+		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
+		if e != nil {
+			return zero, errors.Join(ErrRangeCaptureSpent, e)
+		}
+		for _, target := range ids {
+			v := rangeSlot{Lead: is.PartitionLeadID(ordinal, target), Unavailable: batch.Unavailable(target)}
+			if v.Unavailable == "" {
+				v.Source, e = sc.StageMixedFolderInput(ctx, c.Root, run, v.Lead, target, batch, b)
+				if e != nil {
+					return zero, errors.Join(ErrRangeCaptureSpent, e)
+				}
+			}
+			rec.Slots = append(rec.Slots, v)
+		}
+	}
+	raw, e := json.Marshal(rec)
+	if e != nil || len(raw) > 16384 {
+		return zero, ErrRangeCaptureSpent
+	}
+	ref, e := publication.StoreObject(c.Root, "folder-range-receipt-", raw)
+	if e != nil {
+		return zero, errors.Join(ErrRangeCaptureSpent, e)
+	}
+	got, e := publication.ReadObject(c.Root, "folder-range-receipt-", ref)
+	if e != nil || !bytes.Equal(got, raw) || ctx.Err() != nil {
+		return zero, ErrRangeCaptureSpent
+	}
+	// Publish the receipt pointer into the unique ordinal claim only after
+	// verifying its immutable source manifest. A lost process cannot replay it.
+	rec.Slots = nil
+	rec.Receipt = ref
+	rec.Status = "CAPTURED"
+	sealed, _ := json.Marshal(rec)
+	if _, e = publication.CommitBoundFile(ctx, c.Root, name, claim, sealed); e != nil {
+		return zero, errors.Join(ErrRangeCaptureSpent, e)
+	}
+	c.previous = ref
+	c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
+	return is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}, nil
+}
+
+func claimRange(ctx context.Context, root *publication.Root, name string, claim []byte) error {
+	verify := func(got []byte) error {
+		if !bytes.Equal(got, claim) {
+			return ErrDurableInventory
+		}
+		return nil
+	}
+	cr, e := publication.CompareAndReplaceBoundFile(ctx, root, name, publication.BoundFilePredecessor{Absent: true, Selector: name}, claim, verify)
+	if e != nil || cr == nil || !cr.Committed || cr.Outcome != publication.CASOutcomeCommitted || cr.VerificationStatus != "VERIFIED" || cr.DirectorySyncStatus != publication.DirectorySyncComplete || cr.CloseStatus != publication.CloseComplete {
+		return errors.Join(ErrRangeCaptureSpent, e)
+	}
+	return nil
+}
+
+// A failed seal never loses preceding range debits or in-flight seal work. No
+// source object is opened and no semantic task is issued by this ledger.
+func (s DurableStore) rangeSealBudget(ctx context.Context, deadline time.Time, run string, last is.RangeCapture, limit uint64) (*cat.CallerBudgetV3, error) {
+	name := "folder-range-seal-" + run
+	var old []byte
+	record := func(ctx context.Context, prior, used uint64) error {
+		raw, e := json.Marshal(struct {
+			Last        publication.StoredObject
+			Prior, Used uint64
+			Deadline    int64
+		}{last.Ref, prior, used, deadline.UnixNano()})
+		if e != nil || len(raw) > 512 {
+			return ErrDurableInventory
+		}
+		if old == nil {
+			e = claimRange(ctx, s.Root, name, raw)
+		} else {
+			_, e = publication.CommitBoundFile(ctx, s.Root, name, old, raw)
+		}
+		if e == nil {
+			old = raw
+		}
+		return e
+	}
+	return cat.NewRecordedCompletionStep(deadline, limit, last.Used, 32*512, record)
+}
+
+func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) (rangeReceipt, []byte, string, error) {
+	rec := rangeReceipt{Run: run, Plan: plan, Observation: obs, Ordinal: ordinal, Members: members, ByteLimit: c.ByteLimit, PacketLimit: c.PacketLimit, Previous: c.previous, Status: "CLAIMED", OwnerDeadline: dl.UnixNano(), Forecast: forecast, Before: c.used, Used: c.used + amount, Deadline: c.Deadline.UnixNano()}
+	claim, _ := json.Marshal(rec)
+	name := fmt.Sprintf("folder-range-%s-%06d", run, ordinal)
+	if e := claimRange(ctx, c.Root, name, claim); e != nil {
+		return rec, nil, "", e
+	}
+	return rec, claim, name, nil
+}
+
+func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *pa.Coverage, ranges []is.RangeCapture, runDeadline time.Time, b *cat.CallerBudgetV3) ([]rangeSlot, uint64, error) {
+	var slots []rangeSlot
+	var forecastRange uint64
+	if len(ranges) > 0 {
+
+		if acct == nil || len(acct.Ranges) != len(ranges) || len(q.Manifest.Leads) != 0 {
+			return nil, 0, ErrDurableInventory
+		}
+		var previous uint64
+		var prefix publication.StoredObject
+		for i, r := range ranges {
+			if !r.Ref.Valid() || r.Ref.Bytes > 16384 || b.Reserve(ctx, 32*uint64(r.Ref.Bytes)+4096) != nil {
+				return nil, 0, ErrDurableInventory
+			}
+			raw, e := publication.ReadObject(s.Root, "folder-range-receipt-", r.Ref)
+			var rec rangeReceipt
+			if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != acct.Run || rec.Plan != acct.Plan || rec.Ordinal != i || rec.Members != r.Members || rec.ByteLimit != q.BudgetBytes || rec.PacketLimit != q.CompletionPacketLimit || rec.Status != "CLAIMED" || rec.Receipt != (publication.StoredObject{}) || rec.Observation != r.Observation || rec.Before != previous || rec.Used != r.Used || rec.Used <= previous || rec.Previous != prefix || rec.OwnerDeadline <= 0 || rec.Deadline != runDeadline.UnixNano() {
+				return nil, 0, ErrDurableInventory
+			}
+			var ids []string
+			for _, slot := range rec.Slots {
+				ids = append(ids, slot.Lead)
+			}
+			membership, _ := json.Marshal(ids)
+			if cat.NativeDigestV3(membership) != r.Members {
+				return nil, 0, ErrDurableInventory
+			}
+			committed := rec
+			committed.Slots = nil
+			committed.Receipt = r.Ref
+			committed.Status = "CAPTURED"
+			want, _ := json.Marshal(committed)
+			got, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, fmt.Sprintf("folder-range-%s-%06d", acct.Run, i), int64(len(want)))
+			if e != nil || !bytes.Equal(want, got) {
+				return nil, 0, ErrDurableInventory
+			}
+			prefix = r.Ref
+			forecastRange += rec.Forecast
+			previous = r.Used
+			for _, slot := range rec.Slots {
+				q.Manifest.Leads = append(q.Manifest.Leads, Lead{ID: slot.Lead, Provenance: fmt.Sprintf("selected by frozen range %d", i)})
+				slots = append(slots, slot)
+			}
+		}
+		q.MaxNativeAttempts = len(slots)
+	}
+	return slots, forecastRange, nil
+}

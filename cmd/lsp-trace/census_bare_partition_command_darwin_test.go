@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
-	"lsp-trace/internal/censusresult"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +26,11 @@ func TestExplicit64PacketBareCommand(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-packets-capped")
 }
 func TestCorruptProposalView(t *testing.T) { runMixedRelationshipFixture(t, "process-corrupt-view") }
+func TestInterruptedCapturedPrefix(t *testing.T) {
+	t.Setenv("PINNED_PREP_PATH", "range-capture")
+	t.Setenv("PINNED_PREP_CONTROL", "interrupt-capture")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
 func TestPreparationPacketRefusal(t *testing.T) {
 	t.Setenv("PINNED_PREP_CONTROL", "packets")
 	runMixedRelationshipFixture(t, "process-prep35")
@@ -68,6 +73,19 @@ func TestPartitionCommandPeer(t *testing.T) {
 	dir := os.Getenv("PARTITION_COMMAND_PEER_LOG")
 	if dir == "" {
 		t.Skip()
+	}
+	if os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
+		entries, e := os.ReadDir(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if len(entries) == 1 {
+			if e = os.WriteFile(filepath.Join(dir, "second-range"), []byte("started"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}
 	}
 	ws, e := os.Getwd()
 	if e != nil {
@@ -121,11 +139,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if mode == "process-prep35" {
 		switch os.Getenv("PINNED_PREP_CONTROL") {
 		case "handoff":
-			args = append(args, "--completion-packet-limit", "36")
+			args = append(args, "--completion-packet-limit", "43")
 		case "packets":
-			args = append(args, "--completion-packet-limit", "1")
+			args = append(args, "--completion-packet-limit", "8")
 		case "bytes":
-			args = append(args, "--completion-byte-limit", "70000000")
+			args = append(args, "--completion-byte-limit", "106000000")
 		}
 	}
 	cmd := exec.CommandContext(ctx, exe, append(args, ws)...)
@@ -140,6 +158,52 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
 	cmd.Stderr = &diag
+	if mode == "process-prep35" && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
+		var output bytes.Buffer
+		cmd.Stdout = &output
+		if e := cmd.Start(); e != nil {
+			t.Fatal(e)
+		}
+		for {
+			if _, e := os.Stat(filepath.Join(logDir, "second-range")); e == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				_ = cmd.Wait()
+				t.Fatal("second range never started")
+			case <-time.After(time.Millisecond * 10):
+			}
+		}
+		if e = cmd.Process.Kill(); e != nil {
+			t.Fatal(e)
+		}
+		e = cmd.Wait()
+		x, ok := e.(*exec.ExitError)
+		if !ok || x.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || output.Len() != 0 {
+			t.Fatal("unexpected start result", e, output.String())
+		}
+		var own struct{ RunID, Store string }
+		if e = json.NewDecoder(strings.NewReader(diag.String())).Decode(&own); e != nil {
+			t.Fatal(e)
+		}
+		dir := filepath.Join(own.Store, "durable")
+		first, e := os.ReadFile(filepath.Join(dir, "folder-range-"+own.RunID+"-000000"))
+		var rec struct {
+			Status string
+			Used   uint64
+		}
+		if e != nil || json.Unmarshal(first, &rec) != nil || rec.Status != "CAPTURED" || rec.Used == 0 {
+			t.Fatal("missing actual paid prefix", e)
+		}
+		for _, pattern := range []string{"folder-range-" + own.RunID + "-000001", "folder-range-seal-*", "inventory-run-*", "inventory-output-*"} {
+			paths, e := filepath.Glob(filepath.Join(dir, pattern))
+			if e != nil || len(paths) > 0 {
+				t.Fatal("prefix exposed successor", paths, e)
+			}
+		}
+		return
+	}
 	raw, e := cmd.Output()
 	if mode == "process-capped" {
 		var owner struct{ RunID, Store string }
@@ -148,9 +212,30 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if e == nil || len(raw) != 0 || dec.Decode(&owner) != nil || owner.RunID == "" || dec.Decode(&payload) != nil {
 			t.Fatal("expected pre-task capacity refusal", e, string(raw), diag.String())
 		}
-		d, err := censusresult.DecodeCapacityDiagnostic(bytes.TrimSpace(payload))
-		if err != nil || d.Reason != "CAPACITY_BYTES" || d.Metrics == nil || d.Metrics.Limit != 10000000 || d.Metrics.Protected <= d.Metrics.Available || d.Metrics.Spent == 0 || d.Action != "STOP" {
+		var d struct {
+			Operation, Status, Action, Reason, RunID string
+			Ordinal                                  int
+			Metrics                                  *ai.CapacityMetrics
+		}
+		err := json.Unmarshal(payload, &d)
+		if err != nil || d.Operation != "range_capture" || d.Status != "NOT_CLAIMED" || d.Ordinal != 1 || d.RunID != owner.RunID || d.Reason != "CAPACITY_BYTES" || d.Metrics == nil || d.Metrics.Limit != 10000000 || d.Metrics.Protected <= d.Metrics.Available || d.Metrics.Spent == 0 || d.Action != "STOP" {
 			t.Fatal("not an explicit byte deficit", string(payload), err)
+		}
+		// The preceding range is durable; the refused range must not have a claim.
+		for i := 0; i < 2; i++ {
+			path := filepath.Join(owner.Store, "durable", fmt.Sprintf("folder-range-%s-%06d", owner.RunID, i))
+			b, e := os.ReadFile(path)
+			if i == 0 {
+				var rec struct {
+					Status string
+					Used   uint64
+				}
+				if e != nil || json.Unmarshal(b, &rec) != nil || rec.Status != "CAPTURED" || rec.Used != d.Metrics.Spent {
+					t.Fatal("missing paid prefix", e)
+				}
+			} else if !os.IsNotExist(e) {
+				t.Fatal("refusal wrote claim", e)
+			}
 		}
 		for _, pattern := range []string{"inventory-run-*", "inventory-accepted-*", "inventory-output-*"} {
 			matches, err := filepath.Glob(filepath.Join(owner.Store, "durable", pattern))
@@ -256,6 +341,44 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	if mode == "process-prep35" {
+		var first ai.DurableTask
+		if json.Unmarshal(raw, &first) != nil || first.Packets != uint64(ranges) {
+			t.Fatal("missing paid range packets", first.Packets)
+		}
+		dir := filepath.Join(home, "Library/Application Support/lsp-trace/census/durable-quota-v1/durable")
+		var used uint64
+		var last struct {
+			ID    string
+			Bytes int
+		}
+		for i := 0; i < ranges; i++ {
+			content, e := os.ReadFile(filepath.Join(dir, fmt.Sprintf("folder-range-%s-%06d", first.RunID, i)))
+			var row struct {
+				Before, Used            uint64
+				Status                  string
+				Ordinal                 int
+				Deadline, OwnerDeadline int64
+				Previous, Receipt       struct {
+					ID    string
+					Bytes int
+				}
+			}
+			if e != nil || json.Unmarshal(content, &row) != nil || row.Status != "CAPTURED" || row.Ordinal != i || row.Previous != last || row.Before != used || row.Used <= used || row.Used-used > 64<<20 || row.Deadline != first.RunDeadlineUnixNano || row.OwnerDeadline <= 0 {
+				t.Fatal("bad range custody", i, e)
+			}
+			used, last = row.Used, row.Receipt
+		}
+		content, e := os.ReadFile(filepath.Join(dir, "folder-range-seal-"+first.RunID))
+		var journal struct {
+			Used uint64
+			Last struct {
+				ID    string
+				Bytes int
+			}
+		}
+		if e != nil || json.Unmarshal(content, &journal) != nil || journal.Last != last || journal.Used != first.Used || first.Used <= used || first.Work != first.Used*32 {
+			t.Fatal("first task did not inherit paid seal", e, journal.Used, first.Used)
+		}
 		if e := os.RemoveAll(ws); e != nil {
 			t.Fatal(e)
 		}

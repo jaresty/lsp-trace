@@ -81,9 +81,18 @@ using the same store after a lost reply. A stale task cannot advance the run.
 A pre-claim byte or packet refusal leaves the head unchanged; a claim without
 its accepted successor stays spent and is not a retry grant.
 
-Start transfers live owner custody once. Preparation uses retained source and
-trace, not another workspace or server read. The first delivery and subsequent
-semantic tasks retain the run deadline and preparation spend. The 64 MiB step
-bound and optional cumulative byte and packet ceilings still apply. Initial
-capture of all frozen inputs, the final preparation handoff, global review and
-publication remain separately bounded; this is not unlimited folder support.
+Start transfers source custody **one frozen range at a time**, before starting
+the next range. A successful transfer consumes one packet and its reserved
+logical bytes, binds retained source and attributed trace to the ordered
+selection and observed range, and releases the live source owner. A `CAPTURED`
+range is not a semantic task or a complete inventory. If Start is interrupted,
+a paid prefix remains in the store; it cannot authorize reopening the workspace
+or replaying a claimed transfer.
+
+After all ranges finish, the controller verifies their order, observation,
+selection, source receipts, and cumulative charges before issuing the first
+task. The membership seal records its own reservations before use. Preparation
+and later tasks inherit that spend and the original deadline. The 64 MiB step
+bound and optional cumulative byte and packet ceilings still apply. The seal,
+preparation handoff, proposal-to-review handoff, and final publication each
+remain bounded; successful capture does not imply any of those will fit.

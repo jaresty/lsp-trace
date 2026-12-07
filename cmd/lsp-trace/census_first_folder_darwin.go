@@ -27,6 +27,16 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 		if p.Count() > 1 {
 			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
 
+			if !o.TimeoutExplicit {
+				o.Timeout = 180 * time.Second
+			}
+			o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
+			captureRoot, err := s.Root.OpenPrivateChild("durable", true)
+			if err != nil {
+				return true, writeCensusFailure(diag, censusStageAssembly, false, err)
+			}
+			defer captureRoot.Close()
+			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
 			done, e := p.Execute(ctx, proof, func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
 				c, e := construct(ai.InventoryNativeBatchV1{RunID: st.RunID, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
 				if e != nil {
@@ -40,8 +50,15 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				return c, nil
 			}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 				return censusScopedMixedDiscovery(o, files, true)
-			})
+			}, capture.Transfer)
 			if e != nil {
+				if errors.Is(e, ai.ErrRangeCaptureSpent) {
+					_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": st.RunID, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
+					return true, 1
+				}
+				if writeRangeCapacityFailure(diag, st.RunID, len(done), e) {
+					return true, 1
+				}
 				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
 				if !known {
 					return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
@@ -58,6 +75,10 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			child, cancel := context.WithDeadline(ctx, end)
 			defer cancel()
 			if e := partitionController(child, o, s, st.RunID, p, done, out); e != nil {
+				if errors.Is(e, ai.ErrRangeSealSpent) {
+					_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": st.RunID, "Operation": "range_membership_seal", "Status": "UNCERTAIN_SPENT", "Action": "OBSERVE_CURRENT_TASK"})
+					return true, 1
+				}
 				var quote *ai.CompletionQuoteRefusal
 				if errors.As(e, &quote) {
 					_ = json.NewEncoder(diag).Encode(struct {

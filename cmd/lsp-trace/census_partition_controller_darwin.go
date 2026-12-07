@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
+
 	"io"
 	"time"
 
@@ -13,9 +13,8 @@ import (
 	"lsp-trace/internal/publication"
 )
 
-// Keep original range capabilities and their selected roots live until the
-// single review controller consumes the combined admitted leads. Never reuse
-// an original from a different range to stand in for an unavailable transfer.
+// The global controller seals complete membership; source custody has already
+// been transferred by each range and is never reconstructed here.
 func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, out io.Writer) error {
 	var e error
 	o.durablePublicRoot = s.Directory
@@ -30,19 +29,8 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 	if !o.TimeoutExplicit {
 		o.Timeout = 180 * time.Second
 	}
-	o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
-	var leads []ai.Lead
-	for i, part := range done {
-		op := part.Operation
-		if owner := op.OwnedMethods(); owner.HasFolderMixed() {
-			ids, _, ok := owner.FolderSelections()
-			if !ok {
-				return is.ErrDiscoveryProvenance
-			}
-			for _, id := range ids {
-				leads = append(leads, ai.Lead{ID: is.PartitionLeadID(i, id), Provenance: fmt.Sprintf("selected by frozen range %d", i)})
-			}
-		}
+	if o.durableDeadline.IsZero() {
+		o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
 	}
 	// The partition callback transfers custody into one durable head; it does not
 	// execute the fixed-plan application protocol or reserve semantic calls.
@@ -60,7 +48,7 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 	var response bytes.Buffer
 	var issued ai.DurableTask
 	e = p.WithController(ctx, root, done, bounds, func(producer is.DiscoveryProducer, proof is.DiscoveryCompletion, coverage []string) error {
-		return startFolderInventoryWithCoverage(ctx, o, nil, nil, leads, &response, producer, proof, &issued, coverage)
+		return startFolderInventoryWithCoverage(ctx, o, nil, nil, nil, &response, producer, proof, &issued, coverage)
 	})
 	if e = errors.Join(e, root.Close()); e != nil {
 		return e

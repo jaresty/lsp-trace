@@ -31,6 +31,9 @@ func numberedFolder(arm string) (sources, roots int) {
 	case "fifteen":
 		return 51, 15
 	case "prep35":
+		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
+			return 98, 45
+		}
 		return 98, 35
 	case "aggregate":
 		return 98, 33
@@ -45,6 +48,9 @@ func selectedNumberedSource(arm string, k int) bool {
 		return false
 	}
 	if strings.TrimPrefix(arm, "process-") == "prep35" {
+		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
+			return k%16 < 7 || k == 7
+		}
 		return k%16 < 5 || (k%16 == 5 && k < 48)
 	}
 	if strings.TrimPrefix(arm, "process-") == "aggregate" {
@@ -182,6 +188,11 @@ func TestMixedRelationshipResponses(t *testing.T) {
 		t.Run(v, func(t *testing.T) { runMixedRelationshipFixture(t, v) })
 	}
 }
+func TestPinnedRangeCaptureProposalBoundary(t *testing.T) {
+	t.Setenv("PINNED_CAPTURE_BARRIER", "proposal")
+	t.Setenv("PINNED_PREP_PATH", "range-capture")
+	runMixedRelationshipFixture(t, "process-prep35")
+}
 func TestPinnedRangeCapture35(t *testing.T) {
 	t.Setenv("PINNED_PREP_PATH", "range-capture")
 	runMixedRelationshipFixture(t, "process-prep35")
@@ -245,6 +256,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		want := "d962a6bde28033615383f56d76827dab70aedd634c7e0d37be4c7be992e371e0"
 		if os.Getenv("PINNED_PREP_PATH") == "range-capture" {
 			want = "c32de2d57b649389b063d354a1fff267d2593d10100c8f731006a3d49145115f"
+		}
+		if os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" {
+			want = "f5960e87d9f61ec5587c072fb42bcb5bca76ddc9e33983f45fe6357575e9d37d"
 		}
 		if digest != want {
 			t.Fatal("pinned input changed", digest)

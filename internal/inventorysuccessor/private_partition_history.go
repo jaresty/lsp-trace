@@ -24,7 +24,12 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	if e != nil || json.Unmarshal(raw, &c) != nil || c.Schema != "lsp-trace.first-folder-partition-cursor.v2" || c.Run != run || c.Phase != "DONE" || c.Denominator != den || c.Next != c.Spent || c.Next != c.Limit || c.Next < 2 || c.Next > 512 /* at most 32 KiB of frozen descriptors, each costing at least 64 bytes */ || c.Charged != c.Ceiling {
 		return false
 	}
-	var ids []string
+	durable, e := r.OpenPrivateChild("durable", false)
+	if e != nil {
+		return false
+	}
+	defer durable.Close()
+	var ids []sealedPartitionRange
 	for i := uint64(0); i < c.Next; i++ {
 		child, e := r.OpenPrivateChild(fmt.Sprintf("partition-%s-%06d", run, i), false)
 		if e != nil {
@@ -35,10 +40,20 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		if e != nil || closeErr != nil {
 			return false
 		}
-		ids = append(ids, hashLabelV2(string(b)))
+		observation := hashLabelV2(string(b))
+		record, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, durable, fmt.Sprintf("folder-range-%s-%06d", run, i), 2048)
+		var rec struct {
+			Status, Run, Plan, Observation, Members string
+			Ordinal                                 uint64
+			Receipt                                 publication.StoredObject
+		}
+		if e != nil || json.Unmarshal(record, &rec) != nil || rec.Status != "CAPTURED" || rec.Run != run || rec.Plan != c.Plan || rec.Ordinal != i || rec.Observation != observation || !rec.Receipt.Valid() || !hashV2(rec.Members) {
+			return false
+		}
+		ids = append(ids, sealedPartitionRange{observation, rec.Receipt, rec.Members})
 	}
 	b, _ := json.Marshal(ids)
-	if producer != hashLabelV2("complete-folder-partitions.v2/"+string(b)) {
+	if producer != hashLabelV2("complete-captured-folder-partitions.v1/"+string(b)) {
 		return false
 	}
 	work, e := r.OpenPrivateChild("first-folder-"+run, false)
@@ -55,4 +70,10 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	e = (&kernelV2{root: ctrl}).read(ctx, recordSelectorV2(headsNamespaceV2, controller), &h, &verificationBudgetV2{1, headLimitV2, 1})
 	attempt := hashLabelV2(partitionHandoffDomain + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/0", run, c.Plan)))
 	return charge[9] == 0 && e == nil && validateResourceHeadV2(h) == nil && h.Identity == controller && h.Attempt == attempt && h.Job.SourceAuthorization == den && h.Event == "OBSERVE" && h.Disposition == "OBSERVED" && h.Charged.vector() == charge
+}
+
+type sealedPartitionRange struct {
+	Observation string
+	Receipt     publication.StoredObject
+	Members     string
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+
 	"path/filepath"
 	"strings"
 	"time"
@@ -455,12 +456,12 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 		return DurableTask{}, e
 	}
 	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed...)
-	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || (task.Phase == "GroupDecision" || task.Phase == "PrepareInputs") && proof.PartitionAccounting() != nil) && task.Status == "PENDING" && (task.Role == "interpreter" || task.Role == "controller" && task.Phase == "PrepareInputs") {
+	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || (task.Phase == "GroupDecision" || task.Phase == "PrepareInputs") && proof.PartitionRun() != "") && task.Status == "PENDING" && (task.Role == "interpreter" || task.Role == "controller" && task.Phase == "PrepareInputs") {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err
 }
-func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion, mixed ...sessionruntime.PrivateDiscoveryOwnedMethods) (DurableTask, error) {
+func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion, mixed ...sessionruntime.PrivateDiscoveryOwnedMethods) (result DurableTask, err error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
 		return bad(ErrDurableInventory)
@@ -471,17 +472,46 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if q.BudgetBytes == 0 && !q.IncrementalFolder {
 		q.BudgetBytes = durableRunLimit
 	}
+	count, last, observationBytes := proof.CaptureBounds()
+	var ranges []is.RangeCapture
+	prior := last.Used
 	prepLimit := q.BudgetBytes
 	if q.IncrementalFolder {
-		if completion == "" || len(mixed) == 0 || q.BudgetBytes > ^uint64(0)/32 {
+		if completion == "" || len(mixed) == 0 && count == 0 || q.BudgetBytes > ^uint64(0)/32 {
 			return bad(ErrDurableInventory)
 		}
 		prepLimit = durableRunLimit
 		if q.BudgetBytes != 0 {
-			prepLimit = min(prepLimit, q.BudgetBytes)
+			if prior >= q.BudgetBytes {
+				return bad(ErrDurableInventory)
+			}
+			prepLimit = min(prepLimit, q.BudgetBytes-prior)
 		}
 	}
-	b, e := sc.NewCallerBudgetV3(runDeadline, prepLimit)
+	var b *cat.CallerBudgetV3
+	var e error
+	if count > 0 {
+		acct := proof.PartitionRun()
+		if !validDurableID(acct) {
+			return bad(ErrDurableInventory)
+		}
+		b, e = s.rangeSealBudget(ctx, runDeadline, acct, last, prepLimit)
+		if e == nil {
+			// Pay before copying receipt descriptors or building the global coverage
+			// projection. Both are bounded by the authenticated observation bytes.
+			e = b.Reserve(ctx, 4*observationBytes+uint64(count)*256+4096)
+			if e == nil {
+				ranges = proof.CapturedRanges()
+				defer func() {
+					if err != nil {
+						err = errors.Join(ErrRangeSealSpent, err)
+					}
+				}()
+			}
+		}
+	} else {
+		b, e = sc.NewCallerBudgetV3(runDeadline, prepLimit)
+	}
 	if e != nil {
 		return bad(e)
 	}
@@ -493,6 +523,10 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 	}
+	slots, forecastRange, e := s.sealRangeManifest(ctx, &q, out.PartitionAccounting, ranges, runDeadline, b)
+	if e != nil {
+		return bad(e)
+	}
 	out.ReviewMode = q.ReviewMode
 	out, n, e := admitInventoryManifest(ctx, q, b, out)
 	if e != nil {
@@ -501,6 +535,9 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	run, e := newDurableID()
 	if e != nil {
 		return bad(e)
+	}
+	if len(ranges) > 0 {
+		run = out.PartitionAccounting.Run
 	}
 	v := durableInventoryState{Schema: "lsp-trace.inventory-state.v1", RunID: run, Interpreter: q.Interpreter, Reviewer: q.ReviewerIdentity, Policy: policy, Report: out, Prepared: make([]publication.StoredObject, len(out.Census)), Descriptions: []publication.StoredObject{}, ManifestCost: n}
 	if q.ResponseLimits == (dw.SuppliedResponseLimits{}) {
@@ -515,23 +552,17 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		target string
 	}
 	selections := make(map[string]folderSelection)
-	var forecast uint64
+
 	var prep *folderPreparation
 	offset := 0
-	for ordinal, owner := range mixed {
+	for _, owner := range mixed {
 		if !owner.HasFolderMixed() {
 			continue
 		}
-		ids, n, ok := owner.FolderSelections()
+		ids, _, ok := owner.FolderSelections()
 		if !ok || len(ids) > len(out.Census)-offset {
 			return bad(ErrDurableInventory)
 		}
-		// A routing estimate using the same frozen selection quote as the live
-		// transfer. This is not funding; both paths must pay their own work.
-		if n > 8<<20 || len(ids) > 100 {
-			return bad(ErrDurableInventory)
-		}
-		forecast += n * (16 + 5*uint64(len(ids)))
 		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
 		if e != nil {
 			return bad(e)
@@ -539,7 +570,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		for _, id := range ids {
 			lead := id
 			if out.PartitionAccounting != nil {
-				lead = is.PartitionLeadID(ordinal, id)
+				return bad(ErrDurableInventory)
 			}
 			if out.Census[offset].ID != lead {
 				return bad(ErrDurableInventory)
@@ -548,11 +579,14 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			selections[lead] = folderSelection{batch, id}
 		}
 	}
-	if q.IncrementalFolder && out.PartitionAccounting != nil && forecast >= durableRunLimit {
+	if q.IncrementalFolder && out.PartitionAccounting != nil && len(slots) > 0 && forecastRange >= durableRunLimit {
 		if e = b.Reserve(ctx, uint64(len(v.Prepared))*128+4096); e != nil {
 			return bad(e)
 		}
 		prep = &folderPreparation{Pins: q.Pins, Limits: q.ResponseLimits, Slots: make([]preparationSlot, len(v.Prepared))}
+	}
+	if len(ranges) > 0 {
+		offset = len(slots)
 	}
 	if offset > 0 && offset != len(out.Census) {
 		return bad(ErrDurableInventory)
@@ -565,19 +599,36 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 		v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_FAILED", "CALLER_PREPARER_REFUSED"}
+		if len(ranges) > 0 {
+			slot := slots[i]
+			if slot.Lead != l.ID {
+				return bad(ErrDurableInventory)
+			}
+			if slot.Unavailable != "" {
+				v.Report.Dispositions[i] = Disposition{l.ID, "UNAVAILABLE", slot.Unavailable}
+				recordInventoryStage(&v.Report, "native_preparation", false)
+				continue
+			}
+			if !slot.Source.Valid() {
+				return bad(ErrDurableInventory)
+			}
+			if prep != nil {
+				prep.Slots[i] = preparationSlot{Lead: l.ID, Source: slot.Source}
+				v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_PENDING", "FROZEN_SOURCE"}
+				continue
+			}
+			v.Prepared[i], sealPayloads[i], e = sc.PrepareStagedFolderInput(ctx, s.Root, slot.Source, run, l.ID, q.Interpreter, q.Pins, q.ResponseLimits, b)
+			if e != nil {
+				return bad(e)
+			}
+			recordInventoryStage(&v.Report, "native_preparation", true)
+			v.Report.Dispositions[i] = Disposition{l.ID, "PREPARED", "DESCRIBE_PENDING"}
+			continue
+		}
 		if sel, ok := selections[l.ID]; ok {
 			if reason := sel.batch.Unavailable(sel.target); reason != "" {
 				v.Report.Dispositions[i] = Disposition{l.ID, "UNAVAILABLE", reason}
 				recordInventoryStage(&v.Report, "native_preparation", false)
-				continue
-			}
-			if prep != nil {
-				ref, err := sc.StageMixedFolderInput(ctx, s.Root, run, l.ID, sel.target, sel.batch, b)
-				if err != nil {
-					return bad(err)
-				}
-				prep.Slots[i] = preparationSlot{Lead: l.ID, Source: ref}
-				v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_PENDING", "FROZEN_SOURCE"}
 				continue
 			}
 			v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, sel.target, sel.batch, q.Interpreter, q.Pins, q.ResponseLimits, b)
@@ -628,6 +679,10 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	}
 	window = min(window, 30*time.Second, 120*time.Second/time.Duration(len(v.Prepared)+2))
 	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: time.Now().UTC().UnixNano(), RunDeadline: runDeadline.UnixNano(), Window: int64(window), Phase: "Describe"}
+	h.Packets = uint64(len(ranges))
+	if prep != nil {
+		prep.RangePackets = h.Packets
+	}
 	if completion != "" {
 		h.Schema = discoveryInventoryHeadVersion
 		h.DiscoveryCompletion = completion
@@ -675,6 +730,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if e == nil && h.Schema == discoveryInventoryHeadVersion {
 		e = h.Completion.fundDiscoveryProjection(h.incremental())
 	}
+	h.Completion.PreparationPackets = h.Packets
 	h.Completion.PreparationUsed = h.Used
 	if e == nil {
 		h.SuccessorReserve, h.SuccessorPackets, e = successorEscrow(h)

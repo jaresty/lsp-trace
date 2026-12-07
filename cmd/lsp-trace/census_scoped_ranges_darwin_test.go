@@ -365,14 +365,14 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				return
 			}
 		}
-		if variant == "packets-capped" && prior.Sequence == 26 {
+		if variant == "packets-capped" && prior.Sequence == 25 || variant == "prep35" && os.Getenv("PINNED_CAPTURE_BARRIER") == "proposal" && phase == "GroupDecision" {
 			out, e := attempt("submit", answer, 0)
 			if e == nil || len(out) != 0 {
 				t.Fatal("expected explicit lifetime refusal")
 			}
 			obs := call("current_task", nil, 0)
 			var spent ai.DurableTask
-			if json.Unmarshal(obs, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || spent.Packets != 52 || spent.Used <= prior.Used || spent.RunDeadlineUnixNano != prior.RunDeadlineUnixNano {
+			if json.Unmarshal(obs, &spent) != nil || spent.Status != "UNCERTAIN_SPENT" || spent.TaskID != prior.TaskID || (variant == "packets-capped" && spent.Packets != 57 || variant == "prep35" && spent.Packets != prior.Packets+pages+1) || spent.Used <= prior.Used || spent.RunDeadlineUnixNano != prior.RunDeadlineUnixNano {
 				t.Fatal("wrong permanent claim", spent)
 			}
 			for _, op := range []string{"result", "submit"} {
@@ -383,7 +383,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			if !bytes.Equal(obs, call("current_task", nil, 0)) {
 				t.Fatal("changed spent head")
 			}
-			t.Logf("explicit packet ceiling stopped Describe %d at %d charged packets", prior.Sequence, spent.Packets)
+			t.Logf("%s submit stopped at sequence %d with %d charged packets", phase, prior.Sequence, spent.Packets)
 			return
 		}
 		if variant == "heavy-capped" {
