@@ -26,6 +26,11 @@ func TestExplicit64PacketBareCommand(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-packets-capped")
 }
 func TestCorruptProposalView(t *testing.T) { runMixedRelationshipFixture(t, "process-corrupt-view") }
+func TestSparse600InterruptedClaimStatus(t *testing.T) {
+	t.Setenv(enumFixture, "sparse600")
+	t.Setenv("PINNED_PREP_CONTROL", "interrupt-capture")
+	runMixedRelationshipFixture(t, "process-sparse600")
+}
 func TestInterruptedCapturedPrefix(t *testing.T) {
 	t.Setenv("PINNED_PREP_PATH", "range-capture")
 	t.Setenv("PINNED_PREP_CONTROL", "interrupt-capture")
@@ -177,7 +182,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	var diag strings.Builder
 	cmd.Stderr = &diag
-	if mode == "process-prep35" && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
+	if (mode == "process-prep35" || mode == "process-sparse600") && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
 		var output bytes.Buffer
 		cmd.Stdout = &output
 		if e := cmd.Start(); e != nil {
@@ -202,7 +207,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if !ok || x.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || output.Len() != 0 {
 			t.Fatal("unexpected start result", e, output.String())
 		}
-		var own struct{ RunID, Store string }
+		var own struct {
+			RunID, Store    string
+			StatusOperation []string
+		}
 		if e = json.NewDecoder(strings.NewReader(diag.String())).Decode(&own); e != nil {
 			t.Fatal(e)
 		}
@@ -220,6 +228,29 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if e != nil || len(paths) > 0 {
 				t.Fatal("prefix exposed successor", paths, e)
 			}
+		}
+		if mode == "process-sparse600" {
+			if len(own.StatusOperation) != 7 || own.StatusOperation[0] != "lsp-trace" || own.StatusOperation[3] != "status" {
+				t.Fatal("missing advertised status", own.StatusOperation)
+			}
+			status := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+			status.Env = cmd.Env
+			b, e := status.Output()
+			if e != nil {
+				t.Fatal("fresh advertised status", e)
+			}
+			var view struct {
+				RunID, Status, Capability, TaskID string
+				Operations                        map[string][]string
+				Enumeration                       struct {
+					Closed, InventoryPublished bool
+					Counts                     struct{ Regular int }
+				}
+			}
+			if json.Unmarshal(b, &view) != nil || view.RunID != own.RunID || view.Status != "PARTIAL_UNCERTAIN" || view.Capability != "SPENT_OR_IN_PROGRESS_NO_REPLAY" || view.TaskID != "" || !view.Enumeration.Closed || view.Enumeration.InventoryPublished || view.Enumeration.Counts.Regular != 600 || len(view.Operations) != 1 || !slices.Equal(view.Operations["status"], own.StatusOperation) {
+				t.Fatal("unexpected authority after interrupted claim", string(b))
+			}
+			t.Log("600 regular files, range 0 CAPTURED, second peer started; fresh-process status-only, no task or published result")
 		}
 		return
 	}
