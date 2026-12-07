@@ -65,7 +65,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if err != nil {
 					return true, 1
 				}
-				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts)
+				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts, o.durableDeadline, min(o.RequestTimeout, 15*time.Second))
 				if err != nil {
 					return true, writeClaimedFolderFailure(diag, st.RunID, "begin_source_preparation")
 				}
@@ -386,7 +386,7 @@ func consumePreparedOrdinal(ctx context.Context, s ai.DurableStore, run, head st
 	}
 	o.durableDeadline = end
 	mk, svc := folderRangeCallbacks(o, run, construct, end)
-	h, ready, e := owner.Execute(ctx, mk, svc)
+	h, ready, e := owner.Execute(mk, svc)
 	if e != nil {
 		return fail(e)
 	}

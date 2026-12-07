@@ -44,13 +44,27 @@ type durableInventoryState struct {
 	ManifestCost                         uint64
 }
 type nativePrepHead struct {
-	Options  json.RawMessage `json:",omitempty"`
-	Plan     is.StagedNativePlan
-	Cursor   is.NativePrepCursor
-	Deadline int64
-	Debit    uint64
-	Stage    string
+	Options json.RawMessage `json:",omitempty"`
+	Plan    is.StagedNativePlan
+	Cursor  is.NativePrepCursor
+	// Deadline is absolute. Legacy heads retain their original, shorter deadline.
+	Deadline             int64
+	InitialClaimDeadline int64         `json:",omitempty"`
+	OperationWindow      time.Duration `json:",omitempty"`
+	Debit                uint64
+	Stage                string
 }
+
+func (x nativePrepHead) validDeadlines() bool {
+	if x.Deadline <= 0 {
+		return false
+	}
+	if x.InitialClaimDeadline == 0 && x.OperationWindow == 0 {
+		return true
+	} // legacy: no independent grant
+	return x.InitialClaimDeadline > 0 && x.Deadline >= x.InitialClaimDeadline && x.Deadline-x.InitialClaimDeadline <= int64(180*time.Second) && x.OperationWindow > 0 && x.OperationWindow <= 15*time.Second
+}
+
 type durableInventoryHead struct {
 	PreparedPeer                                         *is.PreparedPeerHead           `json:",omitempty"`
 	NativePrep                                           *nativePrepHead                `json:",omitempty"`

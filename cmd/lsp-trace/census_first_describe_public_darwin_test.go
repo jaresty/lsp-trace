@@ -37,6 +37,46 @@ func TestFirstDescribeProcess(t *testing.T) {
 	}
 	args := os.Args[split+1:]
 	if mode == "consumer" {
+		if cut := os.Getenv("CENSUS_PREPARED_CUT"); cut != "" && len(args) == 7 && args[2] == "prepared-range" {
+			root, dir, err := openSelectedCensusStore("", args[6])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			s := ai.DurableStore{Root: root, Directory: dir}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if cut == "kill-before" {
+				if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+					t.Fatal(err)
+				}
+				select {}
+			}
+			if cut == "cancel-before" {
+				cancel()
+			}
+			o, err := s.ClaimPreparedOrdinal(ctx, args[3], args[4])
+			if cut == "cancel-before" {
+				if err == nil {
+					t.Fatal("canceled claim")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cut == "cuts" {
+				if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+					t.Fatal(err)
+				}
+				select {}
+			}
+			cancel()
+			if _, _, err = o.Execute(nil, nil); err != context.Canceled {
+				t.Fatal("lost cancellation", err)
+			}
+			return
+		}
 		if os.Getenv("CENSUS_TEST_DROP_VERIFY_CLAIM") == "1" && len(args) == 7 && args[2] == "verify-ranges" {
 			root, dir, e := openSelectedCensusStore("", args[6])
 			if e != nil {

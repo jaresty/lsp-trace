@@ -14,6 +14,8 @@ import (
 )
 
 type PreparedOrdinal struct {
+	caller  context.Context
+	end     time.Time
 	witness *is.PreparedWitness
 	taken   *atomic.Bool
 	store   DurableStore
@@ -32,7 +34,9 @@ func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string
 		return nil, preparedShortfall("prepared-range admission", charge, h.acquisitionRemaining())
 	}
 	x := h.NativePrep
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, x.Deadline))
+	caller := ctx
+	end := x.operationEnd(ctx, time.Now())
+	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	q := is.PreparedPeerHead{}
 	if h.PreparedPeer != nil {
@@ -87,19 +91,22 @@ func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string
 		}
 		a = after
 	}
-	return &PreparedOrdinal{witness: witness, taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
+	return &PreparedOrdinal{caller: caller, end: end, witness: witness, taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
 }
 func (o *PreparedOrdinal) Options() ([]byte, time.Time) {
-	return append([]byte(nil), o.h.NativePrep.Options...), time.Unix(0, o.h.NativePrep.Deadline)
+	return append([]byte(nil), o.h.NativePrep.Options...), o.end
 }
-func (o *PreparedOrdinal) Execute(ctx context.Context, makeRange func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) (string, bool, error) {
+func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) (string, bool, error) {
 	if o == nil || o.taken == nil || !o.taken.CompareAndSwap(false, true) {
 		return "", false, ErrDurableInventory
 	}
 	h, s := o.h, o.store
 	x, q := h.NativePrep, h.PreparedPeer
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, x.Deadline))
+	ctx, cancel := context.WithDeadline(o.caller, o.end)
 	defer cancel()
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
 	var lim struct{ CompletionByteLimit, CompletionPacketLimit uint64 }
 	if json.Unmarshal(x.Options, &lim) != nil {
 		return "", false, ErrDurableInventory

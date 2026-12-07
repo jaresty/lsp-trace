@@ -463,6 +463,21 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 		u, d, _, _, _ := read()
 		if os.Getenv("LSP_TRACE_FULL_PREP") != "" {
+			var issued struct {
+				Content struct {
+					NativePrep struct{ InitialClaimDeadline int64 }
+				}
+			}
+			b, err := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
+			if err != nil || json.Unmarshal(b, &issued) != nil {
+				t.Fatal("missing creation head", err)
+			}
+			initial := issued.Content.NativePrep.InitialClaimDeadline
+			if initial <= 0 || initial >= d {
+				t.Fatal("missing distinct request and job deadlines", initial, d)
+			}
+			time.Sleep(max(0, time.Until(time.Unix(0, initial))) + time.Millisecond)
+			t.Logf("original claim expired=%d before fresh command; immutable job expiry=%d", initial, d)
 			names := make([]string, 0, len(files))
 			for n := range files {
 				names = append(names, n)
@@ -608,15 +623,52 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				if ord == 0 {
 					switch os.Getenv("LSP_TRACE_513_FAULT") {
+					case "cuts", "cancel-after":
+						for _, cut := range []string{"cancel-before", "kill-before", os.Getenv("LSP_TRACE_513_FAULT")} {
+							c := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, argv[1:]...)...)
+							c.Env = append(slices.Clone(cmd.Env), "CENSUS_PREPARED_CUT="+cut)
+							out, err := c.CombinedOutput()
+							if cut == "kill-before" || cut == "cuts" {
+								if err == nil || c.ProcessState == nil || c.ProcessState.String() != "signal: killed" {
+									t.Fatal(cut, err, string(out))
+								}
+							} else if err != nil {
+								t.Fatal(cut, err, string(out))
+							}
+							h := readPrice()
+							if cut == "cancel-before" || cut == "kill-before" {
+								if h.Used != before.Used {
+									t.Fatal("charge before claim", cut)
+								}
+								continue
+							}
+							if !h.PreparedPeer.Spent || h.Used <= before.Used {
+								t.Fatal("missing spent claim", cut)
+							}
+							if _, e := run(argv); e == nil || readPrice().Used != h.Used {
+								t.Fatal("spent replay", cut)
+							}
+						}
+						peers, err := os.ReadDir(starts)
+						if err != nil || len(peers) != 0 {
+							t.Fatal("cut started peer", err)
+						}
+						return
 					case "expired":
 						time.Sleep(max(0, time.Until(time.Unix(0, d))) + time.Millisecond)
-						if _, err := run(argv); err == nil || readPrice().Used != before.Used {
+						// A fresh caller, not an expired fixture watchdog, must receive the refusal.
+						fresh, stop := context.WithTimeout(context.Background(), 15*time.Second)
+						defer stop()
+						c := exec.CommandContext(fresh, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, argv[1:]...)...)
+						c.Env = cmd.Env
+						if _, err := c.CombinedOutput(); err == nil || fresh.Err() != nil || readPrice().Used != before.Used {
 							t.Fatal("expired lookup accepted or charged")
 						}
 						peers, _ := os.ReadDir(starts)
 						if len(peers) != 0 {
 							t.Fatal("expired peer")
 						}
+						t.Logf("expired exact head refused: unchanged Used=%d; zero peer starts", before.Used)
 						return
 					}
 				}
