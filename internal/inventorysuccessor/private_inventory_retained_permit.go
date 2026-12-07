@@ -46,6 +46,7 @@ type retainedProgressV1 struct {
 const InventoryFirstUnitV1 = "lsp-trace.ordinary-first-retained-unit.v1"
 
 type retainedConfigV1 struct {
+	AcquisitionLifetime           *uint64 `json:",omitempty"`
 	EnumerationRequireGoRoot      bool    `json:",omitempty"`
 	EnumerationLifetime           *uint64 `json:",omitempty"`
 	AcquisitionBytesExplicit      bool    `json:",omitempty"`
@@ -68,7 +69,8 @@ type retainedConfigV1 struct {
 	}
 }
 type retainedEnumerationV1 struct {
-	ReadbackReserved                 uint64 `json:",omitempty"`
+	AcquisitionLifetime              *uint64 `json:",omitempty"`
+	ReadbackReserved                 uint64  `json:",omitempty"`
 	Policy                           string
 	Config                           publication.StoredObject
 	Claims, Batches                  int
@@ -98,6 +100,9 @@ func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV
 		if !ok || l.DefaultUnit != InventoryFirstUnitV1 || c.Schema != InventoryRetainedConfigVersionV1 || !scopejob.InventorySplitLedger(c.ResourcePolicy) || c.LinuxPolicy != nil || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair {
 			return false
 		}
+	}
+	if !reflect.DeepEqual(c.AcquisitionLifetime, en.AcquisitionLifetime) || c.AcquisitionLifetime != nil && (c.ResourcePolicy != scopejob.InventoryReadbackFunding || *c.AcquisitionLifetime > ^uint64(0)/32) {
+		return false
 	}
 	if configBytes < 1 || configBytes > 65536 || c.Enumeration == nil || en.Policy != c.ResourcePolicy || en.Claims < 1 || en.Claims > scopejob.InventoryClaimBound(c.ResourcePolicy) {
 		return false

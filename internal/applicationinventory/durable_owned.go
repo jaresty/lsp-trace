@@ -31,6 +31,7 @@ const ownedSealCost uint64 = 2 << 20
 // provisional admitted-evidence byte ceiling, not a physical directory quota
 // (orphans and semantic objects are excluded). It cannot enlarge logical work.
 type OwnedInventoryConfig struct {
+	AcquisitionLifetime                                   *uint64                        `json:",omitempty"`
 	LinuxPolicy                                           *is.InventoryLinuxConfigV1     `json:",omitempty"`
 	SemanticPolicy                                        *cat.InventorySemanticPolicyV1 `json:",omitempty"`
 	Schema                                                string
@@ -54,7 +55,13 @@ type OwnedInventoryConfig struct {
 
 func (st InventoryJobStatus) HasLiveFolderIndex() bool { return st.folderIndex != nil }
 
+// AcquisitionFundingStatus separates logical byte ledgers; nil lifetime balances mean no lifetime cap.
+type AcquisitionFundingStatus struct {
+	OperationLimitBytes, CumulativeAcquisitionBytes, EnumerationBytes uint64
+	LifetimeLimitBytes, LifetimeRemainingBytes                        *uint64
+}
 type InventoryJobStatus struct {
+	AcquisitionFunding                            *AcquisitionFundingStatus `json:",omitempty"`
 	folderIndex                                   *is.FolderMembershipIndex
 	FirstFolderLink                               *FirstFolderLink          `json:",omitempty"`
 	RetainedInput                                 *is.RetainedPreparerClaim `json:",omitempty"`
@@ -137,6 +144,9 @@ func ownedConfigValid(c OwnedInventoryConfig) bool {
 	return ownedConfigValidWithFolderTraversal(c, false)
 }
 func ownedConfigValidWithFolderTraversal(c OwnedInventoryConfig, folderTraversal bool) bool {
+	if c.AcquisitionLifetime != nil && (c.ResourcePolicy != scopejob.InventoryReadbackFunding || c.AcquisitionBytesExplicit || c.Schema != retainedAcquisitionConfigVersion || *c.AcquisitionLifetime > ^uint64(0)/32) {
+		return false
+	}
 	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy || scopejob.InventorySplitLedger(c.ResourcePolicy)) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
 		return false
 	}
@@ -276,7 +286,7 @@ func ownedHeadValid(h durableInventoryHead) bool {
 func (s DurableStore) ownedConfig(h durableInventoryHead) (OwnedInventoryConfig, error) {
 	var c OwnedInventoryConfig
 	raw, e := publication.ReadObject(s.Root, "inventory-owned-config-", h.State)
-	if e != nil || strictInventory(raw, &c) != nil || !ownedConfigValid(c) || c.BudgetBytes != h.Limit {
+	if e != nil || strictInventory(raw, &c) != nil || !ownedConfigValid(c) || c.BudgetBytes != h.Limit || h.Enumeration != nil && !reflect.DeepEqual(c.AcquisitionLifetime, h.Enumeration.AcquisitionLifetime) {
 		return c, ErrDurableInventory
 	}
 	return c, nil
@@ -369,6 +379,19 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 	}
 	if h.Enumeration != nil {
 		result.Schema = "lsp-trace.inventory-job-status.v2"
+		if cap := h.Enumeration.AcquisitionLifetime; cap != nil {
+			a := h.acquisitionUsed()
+			if !h.acquisitionFunded() {
+				return InventoryJobStatus{}, ErrDurableInventory
+			}
+			f := &AcquisitionFundingStatus{OperationLimitBytes: h.Limit, CumulativeAcquisitionBytes: a, EnumerationBytes: h.Used - a}
+			if *cap != 0 {
+				remaining := *cap - a
+				f.LifetimeLimitBytes = cap
+				f.LifetimeRemainingBytes = &remaining
+			}
+			result.AcquisitionFunding = f
+		}
 		var enumeration InventoryEnumerationStatus
 		enumeration, err = s.inspectEnumerationForStatus(ctx, h, started, index)
 		if err != nil {

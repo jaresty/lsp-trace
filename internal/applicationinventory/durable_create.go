@@ -230,7 +230,7 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	h.Phase = "Collecting"
 	if c.Enumeration != nil {
 		h.Phase = "Enumerating"
-		h.Enumeration = &ownedEnumeration{Policy: c.ResourcePolicy, Config: h.State}
+		h.Enumeration = &ownedEnumeration{AcquisitionLifetime: c.AcquisitionLifetime, Policy: c.ResourcePolicy, Config: h.State}
 	}
 	h.Status = "READY"
 	h.TaskID = ""

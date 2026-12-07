@@ -150,6 +150,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		// Validate the underlying frozen traversal separately from the funding version.
 		c.ResourcePolicy = enumerationPolicy(*c.Enumeration)
 		c.EnumerationLifetime = nil
+		c.AcquisitionLifetime = nil
 		c.AcquisitionBytesExplicit = false
 	} else if c.EnumerationLifetime != nil || c.AcquisitionBytesExplicit {
 		return false
@@ -167,7 +168,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.FolderIndexBytes != 0 && (h.Phase != "FirstFolderPartitionsV2" || h.Enumeration == nil || !scopejob.ExtensionTraversal(h.Enumeration.Policy) || h.Enumeration.MetadataBytes != h.FolderIndexBytes) {
 		return false
 	}
-	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
+	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (!h.acquisitionFunded() || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
 	if q := h.PreparedPeer; q != nil {

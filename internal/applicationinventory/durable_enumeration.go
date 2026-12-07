@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -41,7 +42,8 @@ const enumerationFixed = 4 * (scopejob.HeadBytes + scopejob.StopBytes)
 const enumerationMaxBatches = int(durableRunLimit / scopejob.BatchBytes)
 
 type ownedEnumeration struct {
-	ReadbackReserved                 uint64 `json:",omitempty"`
+	AcquisitionLifetime              *uint64 `json:",omitempty"`
+	ReadbackReserved                 uint64  `json:",omitempty"`
 	Policy                           string
 	Config                           publication.StoredObject
 	Claims, Batches                  int
@@ -154,8 +156,11 @@ func (s DurableStore) enumerationConfig(ctx context.Context, h durableInventoryH
 		return c, ErrDurableInventory
 	}
 	ref := h.Enumeration.Config
+	if h.Enumeration.Policy == scopejob.InventoryReadbackFunding && (!ref.Valid() || ref != h.State || ref.Bytes > ownedConfigMaxBytes) {
+		return c, ErrDurableInventory
+	}
 	raw, err := publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, "inventory-owned-config-"+ref.ID+".json", int64(ref.Bytes))
-	if err != nil || len(raw) != ref.Bytes || cat.NativeDigestV3(raw) != "sha256:"+ref.ID || strictInventory(raw, &c) != nil || !ownedConfigValid(c) || c.Enumeration == nil || c.ResourcePolicy != h.Enumeration.Policy || c.BudgetBytes != h.Limit {
+	if err != nil || len(raw) != ref.Bytes || cat.NativeDigestV3(raw) != "sha256:"+ref.ID || strictInventory(raw, &c) != nil || !ownedConfigValid(c) || c.Enumeration == nil || c.ResourcePolicy != h.Enumeration.Policy || !reflect.DeepEqual(c.AcquisitionLifetime, h.Enumeration.AcquisitionLifetime) || c.BudgetBytes != h.Limit {
 		return c, ErrDurableInventory
 	}
 	return c, nil

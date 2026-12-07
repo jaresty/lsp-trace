@@ -32,6 +32,18 @@ func TestOrdinaryAcquisitionAllowancePresence(t *testing.T) {
 	}
 }
 
+func TestOrdinaryAcquisitionLifetimeSyntax(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		ok    bool
+	}{{[]string{"--acquisition-byte-limit=67108864"}, true}, {[]string{"--acquisition-byte-limit=0"}, false}, {[]string{"--acquisition-byte-limit=18446744073709551615"}, false}, {[]string{"--acquisition-byte-limit=1", "--acquisition-byte-limit=2"}, false}, {[]string{"--acquisition-bytes=67108864", "--acquisition-byte-limit=67108864"}, false}} {
+		o, e := parseCensusCLIOptions(append([]string{"census", "."}, tc.flags...))
+		if (e == nil) != tc.ok || e == nil && (o.AcquisitionBytesExplicit || o.AcquisitionLifetimeLimit != 64<<20) {
+			t.Fatal(tc, o.AcquisitionLifetimeLimit, e)
+		}
+	}
+}
+
 func TestExplicitDefaultBatchControls(t *testing.T) {
 	for _, tc := range []struct {
 		flag         string

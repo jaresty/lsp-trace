@@ -89,14 +89,15 @@ func (p inventoryParentViewV1) acquisitionUsed() uint64 {
 	return scopejob.InventoryAcquisitionUsed(p.scopePolicy, p.State.Bytes, p.scopeClaims, p.Used)
 }
 func (p inventoryParentViewV1) acquisitionRemaining() uint64 {
-	a := p.acquisitionUsed()
-	if a > p.Limit {
-		return 0
-	}
-	return p.Limit - a
+	n, _ := p.acquisitionBalance(0)
+	return n
+}
+func (p inventoryParentViewV1) acquisitionBalance(paid uint64) (uint64, bool) {
+	return scopejob.AcquisitionBalance(p.Limit, p.acquisitionLifetime, p.Used, p.acquisitionUsed(), paid)
 }
 
 type inventoryParentViewV1 struct {
+	acquisitionLifetime                  *uint64
 	scopePolicy                          string
 	scopeClaims                          int
 	MixedAdmission                       *MixedAdmissionCursor  `json:",omitempty"`
@@ -153,7 +154,9 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 			}
 			h.scopePolicy = e.Policy
 			h.scopeClaims = e.Claims
-			if h.Limit > 1<<40 || h.acquisitionUsed() > h.Limit || h.Work != 32*h.Used {
+			h.acquisitionLifetime = e.AcquisitionLifetime
+			_, funded := h.acquisitionBalance(0)
+			if e.AcquisitionLifetime != nil && e.Policy != scopejob.InventoryReadbackFunding || h.Limit > 1<<40 || !funded || h.Work != 32*h.Used {
 				return h, nil, ErrPrivateDiscoveryOperationV2
 			}
 		}

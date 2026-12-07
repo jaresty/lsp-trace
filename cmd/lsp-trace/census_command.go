@@ -58,6 +58,7 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
+	AcquisitionLifetimeLimit                                                         uint64 `json:",omitempty"`
 	CompletionPacketLimit, CompletionByteLimit                                       uint64
 	StorageBytes                                                                     uint64
 	AcquisitionBytesExplicit, AcquisitionBatchesExplicit, AcquisitionQueriesExplicit bool
@@ -111,6 +112,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.StringVar(&o.InventoryReviewer, "reviewer", "reviewer", "distinct declared semantic reviewer identity (not authentication)")
 	fs.DurationVar(&o.SemanticWindow, "semantic-window", 10*time.Minute, "new-job finite response lease; four stages, no overall expiry")
 	fs.Uint64Var(&o.CompletionPacketLimit, "completion-packet-limit", 0, "optional cumulative packet ceiling for ordinary first-folder completion")
+	fs.Uint64Var(&o.AcquisitionLifetimeLimit, "acquisition-byte-limit", 0, "optional cumulative logical acquisition byte limit for ordinary first-folder operations (default: 64 MiB per operation, no lifetime cap)")
 	fs.Uint64Var(&o.CompletionByteLimit, "completion-byte-limit", 0, "optional cumulative logical byte ceiling for ordinary first-folder completion")
 	fs.Uint64Var(&o.StorageBytes, "storage-bytes", publication.DefaultStorageBytes, "new shared-store content-length capacity; immutable; not allocated filesystem blocks")
 	fs.Uint64Var(&o.AcquisitionBytes, "acquisition-bytes", 64<<20, "explicit finite logical H allowance; not storage capacity")
@@ -251,6 +253,9 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	o.FolderInvocation = !legacy && !o.Help
 	if censusFlagPresent(clean, "completion-packet-limit") && (!o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.CompletionPacketLimit == 0) {
 		return o, errors.New("invalid ordinary completion packet limit")
+	}
+	if censusFlagPresent(clean, "acquisition-byte-limit") && (censusNamedFlagCount(clean, "acquisition-byte-limit") != 1 || !o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.AcquisitionBytesExplicit || o.AcquisitionLifetimeLimit == 0 || o.AcquisitionLifetimeLimit > ^uint64(0)/32) {
+		return o, errors.New("invalid ordinary acquisition lifetime byte limit")
 	}
 	if censusFlagPresent(clean, "completion-byte-limit") && (!o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.CompletionByteLimit == 0 || o.CompletionByteLimit > ^uint64(0)/32) {
 		return o, errors.New("invalid ordinary completion byte limit")

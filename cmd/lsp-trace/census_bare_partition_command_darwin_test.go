@@ -235,6 +235,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
 
+	lifetime := os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_LIFETIME") == "1"
+	if lifetime {
+		args = append(args, "--acquisition-byte-limit", "67108864")
+	}
 	if mode == "process-capped" {
 		args = append(args, "--completion-byte-limit", "10000000")
 	}
@@ -421,8 +425,8 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	raw, e := cmd.Output()
 	if os.Getenv("CENSUS_513") != "" {
 		var v struct {
-			Status     string
-			Operations map[string][]string
+			Status, Head string
+			Operations   map[string][]string
 		}
 		if e != nil || json.Unmarshal(raw, &v) != nil || v.Status != "READY_PREPARE_SOURCE_PAGE" {
 			t.Fatalf("begin prep %v %s %s", e, raw, diag.String())
@@ -457,7 +461,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			return h.Content.Used, x.Deadline, x.Cursor.Rows, x.Cursor.Tail, x.Cursor.Next
 		}
 		run := func(a []string) ([]byte, error) {
-			c := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, a[1:]...)...)
+			caller, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			defer stop()
+			c := exec.CommandContext(caller, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, a[1:]...)...)
 			c.Env = cmd.Env
 			return c.CombinedOutput()
 		}
@@ -611,6 +617,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				return h.Content
 			}
+			crossedOnCapture := false
 			for ord := 0; ord < 513; ord++ {
 				before := readPrice()
 				bound, ok := before.NativePrep.Cursor.LookupQuote(uint64(ord))
@@ -622,6 +629,27 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					t.Fatal("no exact peer operation", v)
 				}
 				if ord == 0 {
+					// The projected lifetime is not authority: require the original config even on reopen.
+					path := filepath.Join(adv[7], "inventory-owned-config-"+before.Enumeration.Config.ID+".json")
+					original, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var policy struct{ AcquisitionLifetime *uint64 }
+					if json.Unmarshal(original, &policy) != nil || policy.AcquisitionLifetime == nil || lifetime && *policy.AcquisitionLifetime != 64<<20 || !lifetime && *policy.AcquisitionLifetime != 0 {
+						t.Fatal("wrong creation policy", policy)
+					}
+					corrupt := bytes.Clone(original)
+					corrupt[0] ^= 1
+					if err = os.WriteFile(path, corrupt, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if _, e := run(argv); e == nil || readPrice().Used != before.Used {
+						t.Fatal("corrupt authority accepted or charged")
+					}
+					if err = os.WriteFile(path, original, 0600); err != nil {
+						t.Fatal(err)
+					}
 					switch os.Getenv("LSP_TRACE_513_FAULT") {
 					case "cuts", "cancel-after":
 						for _, cut := range []string{"cancel-before", "kill-before", os.Getenv("LSP_TRACE_513_FAULT")} {
@@ -718,7 +746,15 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if e != nil && ord >= 2 {
 					h := readPrice()
 					acq := scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
-					left := h.Limit - acq
+					left := h.Limit
+					if lifetime {
+						if acq > left {
+							t.Fatal("lifetime overspend")
+						}
+						left -= acq
+					} else if !crossedOnCapture {
+						t.Fatal("no committed capture above old cumulative boundary", acq, string(raw))
+					}
 					var source uint64
 					for _, name := range names[ord*16 : min((ord+1)*16, len(names))] {
 						source += 4 * uint64(len(files[name])+1)
@@ -728,7 +764,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						t.Fatal("unexplained refusal", string(raw), h.PreparedPeer, remaining, left)
 					}
 					peers, _ := os.ReadDir(starts)
-					t.Logf("stop ordinal=%d completed=%d peer starts=%d remaining=%v acquisition used=%d free=%d spent=%t ledger=%+v", ord, ord, len(peers), remaining, acq, left, h.PreparedPeer.Spent, h.PreparedPeer.Price)
+					t.Logf("stop ordinal=%d completed=%d peer starts=%d remaining=%v acquisition cumulative=%d next-operation ceiling or tighter lifetime allowance=%d spent=%t ledger=%+v", ord, ord, len(peers), remaining, acq, left, h.PreparedPeer.Spent, h.PreparedPeer.Price)
 					return
 				}
 				peers, pe := os.ReadDir(starts)
@@ -758,7 +794,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if er != nil || json.Unmarshal(bp, &prefix) != nil || prefix.Ordinal != ord || prefix.Captured.Used <= prefix.Before.Used {
 					t.Fatal("missing capture receipt", er)
 				}
-				t.Logf("serviced ordinal=%d grant=%d Used=%d capture=%d inlineEmpty=%t acquisitionFree=%d status=%s remaining=%v", ord, grant, used, prefix.Captured.Used-prefix.Before.Used, prefix.Captured.InlineEmpty, post.Limit-scopejob.InventoryAcquisitionUsed(post.Enumeration.Policy, post.Enumeration.Config.Bytes, post.Enumeration.Claims, used), v.Status, time.Until(time.Unix(0, d)))
+				acq := scopejob.InventoryAcquisitionUsed(post.Enumeration.Policy, post.Enumeration.Config.Bytes, post.Enumeration.Claims, used)
+				crossedOnCapture = crossedOnCapture || acq > 64<<20
+				t.Logf("serviced ordinal=%d operationDebit=%d aggregateUsed=%d acquisitionCumulative=%d captureDebit=%d status=%s jobRemaining=%v", ord, grant, used, acq, prefix.Captured.Used-prefix.Before.Used, v.Status, time.Until(time.Unix(0, d)))
 				if _, e = run(argv); e == nil {
 					t.Fatal("peer replay")
 				}
@@ -766,8 +804,25 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					if ord < 1 {
 						t.Fatal("second service missing")
 					}
-					h := readPrice()
-					t.Logf("stopped after %d, free=%d remaining=%v", ord+1, h.Limit-scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used), time.Until(time.Unix(0, d)))
+					if lifetime {
+						read, ok := post.NativePrep.Cursor.LookupQuote(uint64(ord + 1))
+						next := is.LookupHeadControl + read
+						if !ok || acq > 64<<20 || next > 64<<20 || next <= 64<<20-acq {
+							t.Fatal("not a lifetime-only refusal", acq, next)
+						}
+						wouldBe := censusOwnerArgv(argv[7], "prepared-range", argv[4], v.Head)
+						if _, e := run(wouldBe); e == nil || readPrice().Used != used {
+							t.Fatal("lifetime exhausted head accepted or charged")
+						}
+						after, err := os.ReadDir(starts)
+						if err != nil || len(after) != len(peers) {
+							t.Fatal("lifetime refusal started peer", err)
+						}
+						t.Logf("next lookup=%d lifetime remaining=%d", next, 64<<20-acq)
+					} else if acq <= 64<<20 {
+						t.Fatal("stopped before crossing former acquisition cap", acq)
+					}
+					t.Logf("stopped after %d captures, %d peer starts, cumulative acquisition=%d, job remaining=%v", ord+1, len(peers), acq, time.Until(time.Unix(0, d)))
 					return
 				}
 			}

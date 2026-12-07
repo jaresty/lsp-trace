@@ -50,7 +50,15 @@ func servicePrepared(ctx context.Context, proof publication.BoundFileCommit, wit
 		if witness == nil || witness.root != r || !bytes.Equal(witness.after, b) {
 			return zero, bad
 		}
-		expect, charge, ok := prev.ServiceClaim(witness.source, old.acquisitionRemaining())
+		lookup, ok := x.Cursor.LookupQuote(prev.Next)
+		if !ok {
+			return zero, bad
+		}
+		remaining, funded := old.acquisitionBalance(lookup + LookupHeadControl)
+		if !funded {
+			return zero, bad
+		}
+		expect, charge, ok := prev.ServiceClaim(witness.source, remaining)
 		if !ok || !reflect.DeepEqual(expect, q) {
 			return zero, bad
 		}

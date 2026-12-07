@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"lsp-trace/internal/scopejob"
 
 	"path/filepath"
 	"strings"
@@ -206,6 +207,12 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 	if ownedPhase(h) {
 		if h.RunID != run || !ownedHeadValid(h) {
 			return h, nil, ErrDurableInventory
+		}
+		// Never accept a substituted or stripped acquisition lifetime on reopen.
+		if h.Enumeration != nil && h.Enumeration.Policy == scopejob.InventoryReadbackFunding && h.Phase == "FirstFolderPartitionsV2" {
+			if _, err := s.enumerationConfig(ctx, h); err != nil {
+				return h, nil, err
+			}
 		}
 		return h, raw, nil
 	}

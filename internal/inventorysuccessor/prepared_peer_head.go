@@ -72,7 +72,7 @@ func (q PreparedPeerHead) LookupClaim(x NativePrepCursor, remaining uint64) (Pre
 	}
 	read, ok := x.LookupQuote(q.Next)
 	charge := read + LookupHeadControl
-	if !ok || q.Spent || charge > remaining {
+	if !ok || q.Spent || charge > remaining || charge > ^uint64(0)-q.Debit || read > ^uint64(0)-v.Reads {
 		return PreparedPeerHead{}, 0, false
 	}
 	v.Reads += read
@@ -83,11 +83,11 @@ func (q PreparedPeerHead) LookupClaim(x NativePrepCursor, remaining uint64) (Pre
 	return q, charge, true
 }
 func (q PreparedPeerHead) ServiceClaim(source, remaining uint64) (PreparedPeerHead, uint64, bool) {
-	if !q.Spent || q.Price == nil || !q.Price.Looking || source == 0 || source > 1<<40 {
+	if !q.Spent || q.Price == nil || !q.Price.Looking || source == 0 || source > 1<<40 || q.Prefix.Bytes < 0 || q.Prefix.Bytes > 4<<10 {
 		return PreparedPeerHead{}, 0, false
 	}
 	charge := RangeServiceControl(q.Prefix.Bytes) + source
-	if charge > remaining {
+	if charge > remaining || charge > ^uint64(0)-q.Debit || source > ^uint64(0)-q.Price.Source || uint64(q.Prefix.Bytes) > ^uint64(0)-q.Price.PriorPrefix {
 		return PreparedPeerHead{}, 0, false
 	}
 	v := *q.Price

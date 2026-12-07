@@ -95,9 +95,10 @@ func (e *censusRetainedAcquireError) Error() string {
 func (e *censusRetainedAcquireError) Unwrap() error { return e.cause }
 
 type censusOwnerView struct {
-	FirstFolderLink                                              *ai.FirstFolderLink        `json:",omitempty"`
-	FirstFolderClaim                                             *is.InventoryNativeClaimV1 `json:",omitempty"`
-	RetainedInput                                                *is.RetainedPreparerClaim  `json:",omitempty"`
+	AcquisitionFunding                                           *ai.AcquisitionFundingStatus `json:",omitempty"`
+	FirstFolderLink                                              *ai.FirstFolderLink          `json:",omitempty"`
+	FirstFolderClaim                                             *is.InventoryNativeClaimV1   `json:",omitempty"`
+	RetainedInput                                                *is.RetainedPreparerClaim    `json:",omitempty"`
 	StoragePolicy                                                string
 	Storage                                                      *publication.StorageStatus `json:",omitempty"`
 	Schema, Store, RunID, Head, TaskID, Phase, Status, JobExpiry string
@@ -124,6 +125,7 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 	run := st.RunID
 	var e error
 	v := censusOwnerView{Schema: "lsp-trace.census-owner.v1", Store: s.Directory, RunID: st.RunID, Head: st.Head, TaskID: st.TaskID, Phase: st.Phase, Status: st.Status, JobExpiry: st.JobExpiry, Used: st.Used, Limit: st.Limit, Packets: st.Packets, Admissions: st.Admissions, Enumeration: st.Enumeration, Capability: "UNSUPPORTED_SCOPE_OR_PROFILE", Qualification: censusOwnerQualification, Operations: map[string][]string{"status": censusOwnerArgv(s.Directory, "status", run)}}
+	v.AcquisitionFunding = st.AcquisitionFunding
 	v.NextOperationBudget = st.NextOperationBudget
 	v.Acquisition = st.Acquisition
 	v.RetainedInput = st.RetainedInput
@@ -432,9 +434,13 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
 		config, e = ai.BindFolderEnumerationFunding(config, enumeration.Budget)
+		config.AcquisitionLifetime = &o.AcquisitionLifetimeLimit
 		if e != nil {
 			return fail(e)
 		}
+	}
+	if o.AcquisitionLifetimeLimit != 0 && config.AcquisitionLifetime == nil {
+		return fail(errors.New("acquisition-byte-limit requires ordinary first-folder funding"))
 	}
 	if (o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0) && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
 		return fail(errors.New("completion limit requires the first-folder completion route"))
@@ -478,6 +484,9 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 			if selected, code := firstFolderStart(ctx, o, s, st, construct, out, diagnostic); selected {
 				return code
 			}
+		}
+		if o.AcquisitionLifetimeLimit != 0 {
+			return fail(errors.New("acquisition-byte-limit cannot authorize an alternate acquisition route"))
 		}
 		if o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0 {
 			return fail(errors.New("completion limit requires the first-folder completion route"))

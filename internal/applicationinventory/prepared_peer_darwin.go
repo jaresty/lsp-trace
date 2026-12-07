@@ -70,11 +70,15 @@ func (s DurableStore) ClaimPreparedOrdinal(ctx context.Context, run, head string
 		if e != nil {
 			return nil, e
 		}
-		next, charge, ok := q.ServiceClaim(witness.SourceQuote(), h.acquisitionRemaining())
+		remaining, funded := h.acquisitionBalance(debit)
+		if !funded {
+			return nil, ErrDurableInventory
+		}
+		next, charge, ok := q.ServiceClaim(witness.SourceQuote(), remaining)
 		if !ok {
 			required := is.RangeServiceControl(q.Prefix.Bytes) + witness.SourceQuote()
-			if required > h.acquisitionRemaining() {
-				return nil, preparedShortfall("prepared-range-service (lookup spent)", required, h.acquisitionRemaining())
+			if required > remaining {
+				return nil, preparedShortfall("prepared-range-service (lookup spent)", required, remaining)
 			}
 			return nil, ErrDurableInventory
 		}

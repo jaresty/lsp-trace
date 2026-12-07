@@ -20,11 +20,19 @@ func (h durableInventoryHead) acquisitionUsed() uint64 {
 	return scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
 }
 func (h durableInventoryHead) acquisitionRemaining() uint64 {
-	a := h.acquisitionUsed()
-	if a > h.Limit {
-		return 0
+	n, _ := h.acquisitionBalance(0)
+	return n
+}
+func (h durableInventoryHead) acquisitionFunded() bool { _, ok := h.acquisitionBalance(0); return ok }
+func (h durableInventoryHead) acquisitionBalance(paid uint64) (uint64, bool) {
+	var cap *uint64
+	if h.Enumeration != nil {
+		cap = h.Enumeration.AcquisitionLifetime
+		if cap != nil && h.Enumeration.Policy != scopejob.InventoryReadbackFunding {
+			return 0, false
+		}
 	}
-	return h.Limit - a
+	return scopejob.AcquisitionBalance(h.Limit, cap, h.Used, h.acquisitionUsed(), paid)
 }
 
 // OrdinaryEnumerationFunding binds the new policy only at ordinary creation.
