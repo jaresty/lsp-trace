@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,14 +105,43 @@ func TestLocalFolderAcquisitionFreshBoundAdmission(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatal("ASSERT_FOLDER_FIXED_CEILING: rejection had accounting effects", err)
 	}
+	ctx := context.Background()
+	if err = publication.ConfigureStorage(ctx, root, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	before, err := publication.ReadStorageStatus(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	op, err := OpenLocalFolderDiscoveryV1(context.Background(), root, b, attempt)
 	if err != nil {
 		t.Fatal(err)
 	}
+	after, err := publication.ReadStorageStatus(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("local folder initialization plus reservation: storage reservations=%d retired=%d", after.Reservations-before.Reservations, after.RetirementReservedBytes-before.RetirementReservedBytes)
 	owner := op.state.owner
 	pending, err := owner.k.reopen(context.Background(), owner.job, owner.limits)
 	if err != nil || pending.Disposition != "PENDING" || pending.Windows != 1 || pending.Charged.ProviderRequests != 128 {
 		t.Fatal("ASSERT_FOLDER_SEPARATE_RESERVATION: missing exact pending charge", err)
+	}
+	// These are identical READY bytes under two independent selectors. The
+	// verifier requires both: one as the predecessor of PENDING and one as
+	// the stable anti-reinitialization marker. A missing copy is not deduced
+	// from the other in this protocol version.
+	for _, sel := range []string{initialSelectorV2(owner.job), recordSelectorV2(headsNamespaceV2, pending.Previous)} {
+		name := filepath.Join(path, sel)
+		if err = os.Rename(name, name+".withheld"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = owner.k.reopen(ctx, owner.job, owner.limits); err == nil {
+			t.Fatal("reconstructed missing READY evidence", sel)
+		}
+		if err = os.Rename(name+".withheld", name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	starts := 0
 	c.NewStarter = func() (sessionruntime.Starter, error) {

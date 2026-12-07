@@ -304,3 +304,35 @@ the test's bare subprocess (exclusive create). `go tool trace -d=parsed` exposes
 paired monotonic regions for READY initialization, provisioning/reservation, peer
 startup/readiness, service, completion, transfer, complete handoff, and fresh quota
 scans. No handoff region means the stage was not reached, not that it took zero time.
+
+### Empty transfers and the READY boundary
+
+For an already serviced range with no selected inputs to take, the ordinal's
+absence-CAS now records the original debit and `CAPTURED` together. Its inline
+receipt commits to the actual observation, membership, predecessor, ordinal,
+limits and deadlines. `EMPTY_RECEIPT` is its canonical digest preimage, not a
+prior journal event. There is no source-staging effect between a claim and this
+commit. A missing, modified, multiply linked or noncanonical ordinal cannot
+stand for an empty receipt. A lost reply grants no retry. Nonempty transfers
+retain a pre-staging `CLAIMED` record, immutable slot receipt and exact-predecessor
+replacement. Range completion, grant consumption, peer service and the final
+membership seal remain separate for both paths.
+
+Isolated empty transfer, same quota-backed fixture: six storage reservations and
+18 fresh scans on b9f4de9fc; two reservations and six scans with the single
+absence-CAS (including its lock). Its logical debit is still 32,768 bytes. This
+removes mutations, not quota checks on remaining mutations. No active reader's
+retirement debt is adjusted.
+
+The first remaining setup contract is independently reopenable READY. The current
+initializer stores the authorization, creates a stable no-replace initialization
+marker, publishes the immutable READY head, and selects READY by absence-CAS.
+Reserve requires a verified selected READY predecessor, stores the exact tranche
+and PENDING head, then replaces the selector. The current chain verifier reads
+both the digest-addressed READY predecessor and the stable marker. Deleting either
+makes reopening PENDING fail, even though their contents were identical. Reusing
+a process-local DTO for one would weaken missing-record detection. A future local
+protocol could make the first selected state PENDING, but must specify how a
+single-use authorization/marker survives crash or missing-selector cases, how
+readers verify lineage and remaining debt, and how old chains stay verifiable.
+That is a versioned custody decision, not an optimization applied here.

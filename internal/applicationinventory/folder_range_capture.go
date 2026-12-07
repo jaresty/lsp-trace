@@ -33,6 +33,7 @@ type rangeSlot struct {
 	Source            publication.StoredObject
 }
 type rangeReceipt struct {
+	InlineEmpty            bool `json:",omitempty"`
 	Run, Plan, Observation string
 	Members                string
 	Ordinal                int
@@ -94,6 +95,33 @@ func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, pla
 		leads = append(leads, is.PartitionLeadID(ordinal, id))
 	}
 	identity, _ := json.Marshal(leads)
+	if len(ids) == 0 {
+		// No source take or semantic operation is authorized by this transition.
+		// Validate the quote, then persist its debit and terminal receipt together.
+		if c.used > ^uint64(0)/32-amount || !time.Now().Before(dl) || time.Until(dl) > 180*time.Second {
+			return zero, ErrDurableInventory
+		}
+		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3(identity))
+		rec.InlineEmpty = true
+		rec.Status = "EMPTY_RECEIPT"
+		preimage, _ := json.Marshal(rec)
+		ref := publication.StoredObject{ID: cat.NativeDigestV3(preimage)[7:], Bytes: len(preimage)}
+		rec.Status = "CAPTURED"
+		rec.Receipt = ref
+		raw, _ := json.Marshal(rec)
+		if !ref.Valid() || len(raw) > 2048 {
+			return zero, ErrDurableInventory
+		}
+		if err := claimRange(ctx, c.Root, fmt.Sprintf("folder-range-%s-%06d", run, ordinal), raw); err != nil {
+			return zero, err
+		}
+		if ctx.Err() != nil {
+			return zero, errors.Join(ErrRangeCaptureSpent, ctx.Err())
+		}
+		c.previous = ref
+		c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
+		return is.RangeCapture{InlineEmpty: true, Ref: ref, Used: c.used, Observation: obs}, nil
+	}
 	rec, claim, name, e := c.beginRange(ctx, ordinal, run, plan, obs, amount, n*(16+5*uint64(len(ids))), dl, cat.NativeDigestV3(identity))
 	if e != nil {
 		return zero, e
@@ -185,8 +213,11 @@ func (s DurableStore) rangeSealBudget(ctx context.Context, deadline time.Time, r
 	return cat.NewRecordedCompletionStep(deadline, limit, last.Used, sealRecordCost, record)
 }
 
+func (c *FolderRangeCapture) rangeRecord(ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) rangeReceipt {
+	return rangeReceipt{Run: run, Plan: plan, Observation: obs, Ordinal: ordinal, Members: members, ByteLimit: c.ByteLimit, PacketLimit: c.PacketLimit, Previous: c.previous, Status: "CLAIMED", OwnerDeadline: dl.UnixNano(), Forecast: forecast, Before: c.used, Used: c.used + amount, Deadline: c.Deadline.UnixNano()}
+}
 func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) (rangeReceipt, []byte, string, error) {
-	rec := rangeReceipt{Run: run, Plan: plan, Observation: obs, Ordinal: ordinal, Members: members, ByteLimit: c.ByteLimit, PacketLimit: c.PacketLimit, Previous: c.previous, Status: "CLAIMED", OwnerDeadline: dl.UnixNano(), Forecast: forecast, Before: c.used, Used: c.used + amount, Deadline: c.Deadline.UnixNano()}
+	rec := c.rangeRecord(ordinal, run, plan, obs, amount, forecast, dl, members)
 	claim, _ := json.Marshal(rec)
 	name := fmt.Sprintf("folder-range-%s-%06d", run, ordinal)
 	if e := claimRange(ctx, c.Root, name, claim); e != nil {
@@ -195,6 +226,30 @@ func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, p
 	return rec, claim, name, nil
 }
 
+// The inline ordinal is the only stored copy. The live ref commits all fields
+// in its canonical preimage; never infer an empty receipt from a missing file.
+func readCaptureReceipt(ctx context.Context, root *publication.Root, run string, i int, r is.RangeCapture) ([]byte, error) {
+	if !r.InlineEmpty {
+		return publication.ReadObject(root, "folder-range-receipt-", r.Ref)
+	}
+	name := fmt.Sprintf("folder-range-%s-%06d", run, i)
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, name, 2048)
+	var rec rangeReceipt
+	if e != nil || json.Unmarshal(raw, &rec) != nil || !rec.InlineEmpty || rec.Status != "CAPTURED" || rec.Receipt != r.Ref || rec.Slots != nil || rec.Run != run || rec.Ordinal != i || rec.Members != cat.NativeDigestV3([]byte("null")) {
+		return nil, ErrDurableInventory
+	}
+	canonical, _ := json.Marshal(rec)
+	if !bytes.Equal(canonical, raw) {
+		return nil, ErrDurableInventory
+	}
+	rec.Receipt = publication.StoredObject{}
+	rec.Status = "EMPTY_RECEIPT"
+	b, _ := json.Marshal(rec)
+	if len(b) != r.Ref.Bytes || cat.NativeDigestV3(b) != "sha256:"+r.Ref.ID {
+		return nil, ErrDurableInventory
+	}
+	return b, nil
+}
 func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *pa.Coverage, ranges []is.RangeCapture, runDeadline time.Time, b *cat.CallerBudgetV3) ([]rangeSlot, uint64, error) {
 	var slots []rangeSlot
 	var forecastRange uint64
@@ -209,9 +264,13 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 			if !r.Ref.Valid() || r.Ref.Bytes > 16384 || b.Reserve(ctx, 32*uint64(r.Ref.Bytes)+4096) != nil {
 				return nil, 0, ErrDurableInventory
 			}
-			raw, e := publication.ReadObject(s.Root, "folder-range-receipt-", r.Ref)
+			raw, e := readCaptureReceipt(ctx, s.Root, acct.Run, i, r)
 			var rec rangeReceipt
-			if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != acct.Run || rec.Plan != acct.Plan || rec.Ordinal != i || rec.Members != r.Members || rec.ByteLimit != q.BudgetBytes || rec.PacketLimit != q.CompletionPacketLimit || rec.Status != "CLAIMED" || rec.Receipt != (publication.StoredObject{}) || rec.Observation != r.Observation || rec.Before != previous || rec.Used != r.Used || rec.Used <= previous || rec.Previous != prefix || rec.OwnerDeadline <= 0 || rec.Deadline != runDeadline.UnixNano() {
+			status := "CLAIMED"
+			if r.InlineEmpty {
+				status = "EMPTY_RECEIPT"
+			}
+			if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != acct.Run || rec.Plan != acct.Plan || rec.Ordinal != i || rec.Members != r.Members || rec.ByteLimit != q.BudgetBytes || rec.PacketLimit != q.CompletionPacketLimit || rec.InlineEmpty != r.InlineEmpty || rec.Status != status || rec.Receipt != (publication.StoredObject{}) || rec.Observation != r.Observation || rec.Before != previous || rec.Used != r.Used || rec.Used <= previous || rec.Previous != prefix || rec.OwnerDeadline <= 0 || rec.Deadline != runDeadline.UnixNano() {
 				return nil, 0, ErrDurableInventory
 			}
 			var ids []string

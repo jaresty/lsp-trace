@@ -14,6 +14,7 @@ import (
 // The private record is allocated only after exact OBSERVED readback in Complete.
 type DiscoveryCompletion struct{ record *completionRecord }
 type RangeCapture struct {
+	InlineEmpty bool `json:",omitempty"`
 	Ref         publication.StoredObject
 	Used        uint64
 	Observation string

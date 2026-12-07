@@ -54,6 +54,7 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 func TestPinnedPreparation35(t *testing.T)        { runMixedRelationshipFixture(t, "process-prep35") }
 func TestAggregateBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-aggregate") }
 func TestAbove64PacketBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-packets") }
+func TestEmptyTransferBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-sparse48") }
 func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
@@ -512,6 +513,9 @@ func interruptPartialSubmit(t *testing.T, exe string, argv []string) {
 	fds := []unix.PollFd{{Fd: int32(r.Fd()), Events: unix.POLLIN}}
 	for {
 		ready, e := unix.Poll(fds, 0)
+		if e == unix.EINTR && ctx.Err() == nil {
+			continue
+		}
 		if e != nil || ctx.Err() != nil {
 			t.Fatal("partial input not consumed", e, ctx.Err())
 		}
