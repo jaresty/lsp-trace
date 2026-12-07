@@ -27,7 +27,7 @@ import (
 
 func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [][]folderInventoryReply, raw []byte, variant string) {
 	t.Helper()
-	sources, roots := numberedFolder(variant)
+	_, roots := numberedFolder(variant)
 	peer := map[string]int{}
 	for i, rows := range issued {
 		seen := map[string]bool{}
@@ -106,9 +106,14 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		}
 		return b
 	}
+	type step struct {
+		Phase, TaskID, InputDigest string
+		Sequence                   int
+	}
+	var observedSteps []step
 	seen := map[string]bool{}
 	n := 2
-	if variant == "" || strings.HasPrefix(variant, "heavy") {
+	if variant == "" || variant == "corrupt-view" || strings.HasPrefix(variant, "heavy") {
 		n = 4
 	}
 	if roots > 0 {
@@ -142,6 +147,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				break
 			}
 		}
+		if phase != "Describe" {
+			observedSteps = append(observedSteps, step{phase, task.TaskID, cat.NativeDigestV3(data), task.Sequence})
+			if variant == "aggregate" {
+				t.Logf("%s actual catalog: %d bytes in %d pages", phase, len(data), pages)
+			}
+		}
 		answer := []byte(task.Contract.Example)
 		if strings.HasPrefix(variant, "heavy") && phase == "Describe" {
 			var adapter struct{ Text string }
@@ -169,7 +180,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 			if roots > 0 {
 				var k int
-				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= sources {
+				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || !selectedNumberedSource(variant, k) {
 					t.Fatal("unexpected selected file", file)
 				}
 				r = (k + 1) / 16
@@ -195,6 +206,18 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				decision.Groups[0].Label = "reviewed"
 				decision.Reason = "separate review"
 			}
+			if variant == "aggregate" {
+				if pages < 2 {
+					t.Fatal("expected paged catalog")
+				}
+				members := []string{}
+				for i, ev := range c.Evidence {
+					if phase != "Reviewer" || i != 1 {
+						members = append(members, ev.ID)
+					}
+				}
+				decision.Groups[0].Members = members
+			}
 			answer, _ = json.Marshal(decision)
 		}
 		prior := task
@@ -218,6 +241,35 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			prefix, e := attempt("result", nil, 0)
 			if e == nil || len(prefix) != 0 {
 				t.Fatal("published Describe prefix")
+			}
+		}
+		if phase == "Reviewer" && (variant == "aggregate" || variant == "corrupt-view") {
+			path := filepath.Join(home, "Library", "Application Support", "lsp-trace", "census", "*", "durable", "inventory-proposal-view-*.json")
+			views, err := filepath.Glob(path)
+			if err != nil || len(views) != 1 {
+				t.Fatal("expected one committed proposal projection", views, err)
+			}
+			b, e := os.ReadFile(views[0])
+			if e != nil {
+				t.Fatal(e)
+			}
+			t.Logf("retained proposal projection: %d bytes", len(b))
+			if variant == "corrupt-view" {
+				b[0] ^= 1
+				if err := os.WriteFile(views[0], b, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if out, e := attempt("submit", answer, 0); e == nil || len(out) != 0 {
+					t.Fatal("corrupt projection published")
+				}
+				var spent ai.DurableTask
+				if json.Unmarshal(call("current_task", nil, 0), &spent) != nil || spent.TaskID != prior.TaskID || spent.Status != "UNCERTAIN_SPENT" || spent.Used <= prior.Used {
+					t.Fatal("missing permanent claim")
+				}
+				if out, e := attempt("result", nil, 0); e == nil || len(out) != 0 {
+					t.Fatal("partial inventory exposed")
+				}
+				return
 			}
 		}
 		if variant == "packets-capped" && prior.Sequence == 26 {
@@ -294,9 +346,6 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if variant == "heavy-capped" {
 		t.Fatal("explicit limit failed to stop completion")
 	}
-	if variant == "heavy" && task.Used <= 64<<20 {
-		t.Fatal("did not cross one step cumulatively", task.Used)
-	}
 	if variant == "packets" && task.Packets <= 64 {
 		t.Fatalf("only %d packets", task.Packets)
 	}
@@ -307,16 +356,25 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if json.Unmarshal(call("result", nil, 0), &result) != nil {
 		t.Fatal("no result")
 	}
-	if variant == "packets" {
+	if variant == "packets" || variant == "heavy" {
 		var observed ai.DurableTask
 		if json.Unmarshal(call("current_task", nil, 0), &observed) != nil || observed.TaskID != task.TaskID || observed.Packets != task.Packets+1 {
 			t.Fatal("incorrect result charge", observed.Packets)
 		}
-		t.Logf("verified result at %d packets", observed.Packets)
+		if variant == "heavy" && observed.Used <= 64<<20 {
+			t.Fatal("did not cross step cumulatively", observed.Used)
+		}
+		t.Logf("verified result at %d packets, %d bytes", observed.Packets, observed.Used)
 	}
 	b, e := os.ReadFile(result.InventoryPath)
 	if e != nil {
 		t.Fatal(e)
+	}
+	if variant == "aggregate" {
+		var d struct{ DecisionSteps []step }
+		if json.Unmarshal(b, &d) != nil || !slices.Equal(d.DecisionSteps, observedSteps) {
+			t.Fatal("exported steps did not match public task IDs and page bytes", d.DecisionSteps, observedSteps)
+		}
 	}
 	path := filepath.Join(t.TempDir(), "inventory.json")
 	if e = os.WriteFile(path, b, 0600); e != nil {
@@ -348,13 +406,24 @@ func TestScopedMixedCopy(t *testing.T) {
 	var d struct {
 		Status, Completeness, ProposalRevision, ReviewedRevision string
 		EvidenceIDs                                              map[string]string
-		Groups                                                   []struct{ Name string }
-		Accepted                                                 bool
-		Authority                                                int
-		PartitionAccounting                                      pa.Coverage
-		Explanation                                              struct {
-			Items          map[string]struct{ File string }
-			ProposedGroups []struct{ Name string }
+		DecisionSteps                                            []struct {
+			Phase, TaskID, InputDigest string
+			Sequence                   int
+		}
+		Groups []struct {
+			Name    string
+			Members []struct{ Anchor, File, Evidence string }
+		}
+		Accepted            bool
+		Authority           int
+		PartitionAccounting pa.Coverage
+		Explanation         struct {
+			Items                  map[string]struct{ File string }
+			AffectedProposalGroups []string
+			ProposedGroups         []struct {
+				Name    string
+				Members []string
+			}
 		}
 		MixedTraces map[string]struct {
 			Target, Node, LeadID string
@@ -386,6 +455,24 @@ func TestScopedMixedCopy(t *testing.T) {
 	}
 	if d.ProposalRevision == "" || d.ReviewedRevision == d.ProposalRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposed" {
 		t.Fatal("lost review lineage")
+	}
+	if os.Getenv("SCOPED_ARM") == "aggregate" {
+		if len(d.DecisionSteps) != 2 || d.DecisionSteps[0].Phase != "GroupDecision" || d.DecisionSteps[1].Phase != "Reviewer" || d.DecisionSteps[0].Sequence != n+1 || d.DecisionSteps[1].Sequence != n+2 || !slices.Equal(d.Explanation.AffectedProposalGroups, []string{"local"}) || len(d.Groups[0].Members) != n-1 || len(d.Explanation.ProposedGroups[0].Members) != n {
+			t.Fatal("missing global decision history")
+		}
+		seen := map[string]bool{}
+		for _, m := range d.Groups[0].Members {
+			if seen[m.Anchor] || m.Anchor == "item-2" || m.Evidence == "" || m.Evidence != d.EvidenceIDs[m.Anchor] || m.File != d.Explanation.Items[m.Anchor].File {
+				t.Fatal("changed reviewed membership", m)
+			}
+			seen[m.Anchor] = true
+		}
+		for _, a := range d.Explanation.ProposedGroups[0].Members {
+			if _, ok := d.EvidenceIDs[a]; !ok || seen["p/"+a] {
+				t.Fatal("wrong proposal member", a)
+			}
+			seen["p/"+a] = true
+		}
 	}
 	names := []string{"checkout.go", "go.mod"}
 	for i := 0; i < 14; i++ {
@@ -435,9 +522,15 @@ func TestScopedMixedCopy(t *testing.T) {
 			if d.Completeness != "UNKNOWN" || len(d.EvidenceIDs) != n || d.EvidenceIDs[a] == "" || len(d.Explanation.Items) != n {
 				t.Fatal("missing reviewed evidence", a)
 			}
+			if arm == "aggregate" && f == "s000.go" {
+				if tr.LeadID != "range-000000-root" || len(tr.Contributions) != 1 || tr.Contributions[0].Kind != "CALLS" || len(tr.Predecessors) != 1 || len(tr.Predecessors[0].RequestIDs) != 1 || tr.Predecessors[0].Range.Start.Character != 26 || tr.Predecessors[0].Range.End.Character != 31 || len(tr.Outgoing) != 2 || tr.Outgoing[0].RequestID != tr.Predecessors[0].RequestIDs[0] || len(tr.SharedPartitionArcs) != 1 || tr.SharedPartitionArcs[0].Weight != 1 {
+					t.Fatal("wrong retained call", tr)
+				}
+				continue
+			}
 			if roots > 0 {
 				var k int
-				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || k%16 >= 4 || k >= sources || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
+				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || !selectedNumberedSource(arm, k) || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
 					t.Fatal("wrong copied trace", f, tr)
 				}
 				continue

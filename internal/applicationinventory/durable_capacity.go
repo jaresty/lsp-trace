@@ -37,11 +37,14 @@ type durableCompletionPlan struct {
 const overStepQuote = durableRunLimit + 1
 
 func (p *durableCompletionPlan) fundDiscoveryProjection(incremental bool) error {
+	return p.fundDiscoveryView(incremental, p.ProposedUpper, 0)
+}
+func (p *durableCompletionPlan) fundDiscoveryView(incremental bool, proposalUpper int, reopen uint64) error {
 	n := len(p.Stages)
-	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || p.PortableDiscovery {
+	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || proposalUpper < 1 || proposalUpper > 8<<20 || p.PortableDiscovery {
 		return ErrDurableInventory
 	}
-	review, ok := capacitySum(p.Stages[n-2], discoveryProjectionCost(p.ProposedUpper, p.ProposedUpper), 4*localInventoryBytes)
+	review, ok := capacitySum(p.Stages[n-2], discoveryProjectionCost(proposalUpper, p.ProposedUpper), reopen, 4*localInventoryBytes)
 	if !ok {
 		if !incremental {
 			return ErrDurableInventory

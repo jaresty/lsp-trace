@@ -29,10 +29,22 @@ func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
 	case "fifteen":
 		return 51, 15
+	case "aggregate":
+		return 98, 33
 	case "packets", "packets-capped":
 		return 98, 26
 	}
 	return 0, 0
+}
+func selectedNumberedSource(arm string, k int) bool {
+	sources, _ := numberedFolder(arm)
+	if k < 0 || k >= sources {
+		return false
+	}
+	if strings.TrimPrefix(arm, "process-") == "aggregate" {
+		return k%16 < 5 || k == 5
+	}
+	return k%16 < 4
 }
 func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, variant string) *folderInventoryWire {
 	uri := func(n string) string { return (&url.URL{Scheme: "file", Path: filepath.Join(ws, n)}).String() }
@@ -104,9 +116,12 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				}
 				var k int
 				_, err := fmt.Sscanf(filepath.Base(u), "s%03d.go", &k)
-				ok := err == nil && k%16 < 4 && k < sources
+				ok := err == nil && selectedNumberedSource(variant, k)
 				item := folderInventoryItem(u, "price")
 				item.Name = fmt.Sprintf("f%04d", k)
+				if variant == "aggregate" && k == 0 {
+					item.Range.End.Character = 34
+				}
 				switch m.Method {
 				case "textDocument/documentSymbol":
 					v = []any{}
@@ -120,6 +135,12 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 					v = []any{}
+					if variant == "aggregate" && ok && k == 0 && m.Method == "callHierarchy/outgoingCalls" {
+						peer := folderInventoryItem(uri("s001.go"), "price")
+						peer.Name = "f0001"
+						site := lsp.Range{Start: lsp.Position{Line: 1, Character: 26}, End: lsp.Position{Line: 1, Character: 31}}
+						v = []lsp.CallHierarchyOutgoingCall{{To: peer, FromRanges: []lsp.Range{site}}}
+					}
 				}
 			}
 			raw, e := json.Marshal(v)
@@ -177,8 +198,11 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		files = map[string]string{"go.mod": files["go.mod"]}
 		for i := 0; i < sources; i++ {
 			body := "package checkout\n"
-			if i%16 < 4 {
+			if selectedNumberedSource(variant, i) {
 				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)
+			}
+			if variant == "process-aggregate" && i == 0 {
+				body = "package checkout\nfunc f0000() int { return f0001() }\n"
 			}
 			files[fmt.Sprintf("s%03d.go", i)] = body
 		}

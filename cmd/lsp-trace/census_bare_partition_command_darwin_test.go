@@ -23,6 +23,8 @@ import (
 func TestExplicit64PacketBareCommand(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-packets-capped")
 }
+func TestCorruptProposalView(t *testing.T)        { runMixedRelationshipFixture(t, "process-corrupt-view") }
+func TestAggregateBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-aggregate") }
 func TestAbove64PacketBareCommand(t *testing.T)   { runMixedRelationshipFixture(t, "process-packets") }
 func TestFifteenBareCommand(t *testing.T)         { runMixedRelationshipFixture(t, "process-fifteen") }
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
@@ -204,6 +206,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	if mode == "process-limit-progress" {
 		variant = "heavy-capped"
+	}
+	if mode == "process-corrupt-view" {
+		variant = "corrupt-view"
 	}
 	if mode == "process-heavy" {
 		variant = "heavy"

@@ -91,8 +91,20 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	if e != nil || len(next.Stages) != len(p.Stages) {
 		return p, 0, 0, ErrDurableInventory
 	}
+	var projectionWrite uint64
 	if p.PortableDiscovery {
-		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryProjection(h.incremental()) != nil {
+		proposalUpper := next.ProposedUpper
+		var reopen uint64
+		if h.incremental() && h.Phase == "GroupDecision" {
+			var valid bool
+			proposalUpper, valid = decisionViewUpper(answerBytes)
+			if !valid {
+				return p, 0, 0, ErrDurableInventory
+			}
+			projectionWrite = decisionViewWrite(proposalUpper)
+			reopen = decisionViewRead(proposalUpper)
+		}
+		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryView(h.incremental(), proposalUpper, reopen) != nil {
 			return p, 0, 0, ErrDurableInventory
 		}
 	}
@@ -139,7 +151,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 			return p, 0, 0, e
 		}
 	}
-	allocation, ok := capacitySum(next.Stages[h.CompletionCursor], build)
+	allocation, ok := capacitySum(next.Stages[h.CompletionCursor], build, projectionWrite)
 	if !ok {
 		return p, 0, 0, ErrDurableInventory
 	}

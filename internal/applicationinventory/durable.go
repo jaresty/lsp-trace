@@ -39,6 +39,7 @@ type durableInventoryState struct {
 	Prepared, Descriptions               []publication.StoredObject
 	PreparedAdmissions                   []publication.StoredObject `json:",omitempty"`
 	Base, Proposed, Corrected            publication.StoredObject
+	ProposalView                         *storedProposalView `json:",omitempty"`
 	ManifestCost                         uint64
 }
 type durableInventoryHead struct {
@@ -894,6 +895,12 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			return bad(e)
 		}
 		if !review {
+			if h.incremental() && h.Completion.PortableDiscovery {
+				v.ProposalView, e = s.retainProposalView(ctx, b, h, stored, next, len(answer))
+				if e != nil {
+					return bad(e)
+				}
+			}
 			v.Proposed = stored
 			h.Phase = "Reviewer"
 		} else {
@@ -921,7 +928,11 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			report.CallerBytes = h.Used
 			var inventory []byte
 			if h.Completion.PortableDiscovery {
-				inventory, e = projectDiscoveryInventory(ctx, b, report, run, proposedRaw, finalRaw)
+				if h.incremental() {
+					inventory, e = s.projectFromProposalView(ctx, b, h, v, report, finalRaw)
+				} else {
+					inventory, e = projectDiscoveryInventory(ctx, b, report, run, proposedRaw, finalRaw)
+				}
 				if e != nil {
 					return bad(e)
 				}

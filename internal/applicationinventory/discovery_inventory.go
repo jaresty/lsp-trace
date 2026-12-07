@@ -21,6 +21,7 @@ type discoveryGroup struct {
 	Members               []discoveryMember
 }
 type discoveryInventory struct {
+	DecisionSteps                                                   []decisionStep             `json:",omitempty"`
 	MixedTraces                                                     map[string]json.RawMessage `json:",omitempty"`
 	PartitionAccounting                                             *pa.Coverage               `json:",omitempty"`
 	Schema, RunID, Status, Completeness, Feature, Consumer, Absence string
@@ -73,12 +74,19 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 	if e := b.Reserve(ctx, discoveryProjectionCost(len(proposal), len(review))); e != nil {
 		return nil, e
 	}
-	var p, c cat.NativeCatalogWireV3
-	if cat.DecodeNativeV3(proposal, &p) != nil || cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
+	var p cat.NativeCatalogWireV3
+	if cat.DecodeNativeV3(proposal, &p) != nil {
+		return nil, ErrDurableInventory
+	}
+	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil)
+}
+func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep) ([]byte, error) {
+	var c cat.NativeCatalogWireV3
+	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
 		return nil, ErrDurableInventory
 	}
 	d := discoveryInventory{
-		Schema: "lsp-trace.ordinary-discovery-inventory.v1", RunID: run, Status: c.Status, Completeness: c.Completeness,
+		DecisionSteps: steps, Schema: "lsp-trace.ordinary-discovery-inventory.v1", RunID: run, Status: c.Status, Completeness: c.Completeness,
 		Feature: c.Feature, Consumer: c.Consumer, Absence: c.Absence, Authority: c.Authority, Accepted: c.Accepted,
 		ReviewMode: c.ReviewMode, ReviewIdentity: c.ReviewIdentity, ProposalRevision: p.Revision, ReviewedRevision: c.Revision,
 		PartitionAccounting: r.PartitionAccounting, UntouchedGaps: r.UntouchedGaps, Dispositions: r.Dispositions, Groups: []discoveryGroup{}, EvidenceIDs: map[string]string{},

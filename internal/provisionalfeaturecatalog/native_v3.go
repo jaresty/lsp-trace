@@ -239,6 +239,40 @@ func (c NativeCatalogV3) Bytes(ctx context.Context) ([]byte, error) {
 	}
 	return append([]byte(nil), c.state.raw...), nil
 }
+
+// ProposalProjectionV3 is display data only, never a catalog or a review permit.
+// It is encoded from the sealed successor, after sorting and admission of all groups.
+type ProposalProjectionV3 struct {
+	Revision, Predecessor, Actor, Reason string
+	Groups                               []NativeGroupV3
+}
+
+func (c NativeCatalogV3) ProposalProjectionBytes(ctx context.Context, upper int) ([]byte, error) {
+	if c.state == nil || c.state.corrected || c.state.wire.Predecessor == "" || upper < 1 || upper > 8<<20 || c.state.budget.Reserve(ctx, uint64(upper)*4+4096) != nil {
+		return nil, ErrNativeCatalogV3
+	}
+	w := &c.state.wire
+	// Check the bound without allocating or visiting evidence. Valid groups are
+	// disjoint and nonempty; this walk touches only group/member descriptors.
+	size := 128 + 6*(len(w.Revision)+len(w.Predecessor)+len(w.Actor)+len(w.Reason))
+	for _, g := range w.Groups {
+		size += 64 + 6*(len(g.ID)+len(g.Label)+len(g.Reason))
+		for _, id := range g.Members {
+			size += 3 + 6*len(id)
+		}
+		if size > upper {
+			return nil, ErrNativeCatalogV3
+		}
+	}
+	if size > upper {
+		return nil, ErrNativeCatalogV3
+	}
+	raw, e := json.Marshal(ProposalProjectionV3{w.Revision, w.Predecessor, w.Actor, w.Reason, w.Groups})
+	if e != nil || len(raw) > upper {
+		return nil, ErrNativeCatalogV3
+	}
+	return raw, nil
+}
 func (c NativeCatalogV3) MembershipCounts() (int, int) {
 	if c.state == nil {
 		return 0, 0
