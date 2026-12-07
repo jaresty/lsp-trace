@@ -28,6 +28,8 @@ import (
 // The numbered-folder arms differ only in the number of distinct source roots.
 func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
+	case "nine":
+		return 8, 4
 	case "fifteen":
 		return 51, 15
 	case "prep35":

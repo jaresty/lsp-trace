@@ -20,6 +20,10 @@ import (
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBareNineFilePaidReplay(t *testing.T) {
+	t.Setenv(enumFixture, "history-pass")
+	runMixedRelationshipFixture(t, "process-nine")
+}
 func TestBarePartitionPassWindow(t *testing.T) {
 	t.Setenv(enumFixture, "history-pass")
 	runMixedRelationshipFixture(t, "process")
@@ -113,10 +117,16 @@ func trackEnumerationBoundaryFiles(t *testing.T, ws string, files map[string]str
 		}
 		return strings.Fields(string(b))
 	}
-	git("add", "--", "checkout.go", "go.mod")
+	trackedFile, otherFile := "checkout.go", "price.go"
+	if _, ok := files["s000.go"]; ok {
+		trackedFile, otherFile = "s000.go", "s001.go"
+	}
+	git("add", "--", trackedFile, "go.mod")
 	tracked := git("ls-files", "--cached", "--", ".")
 	other := git("ls-files", "--others", "--exclude-standard", "--", ".")
-	if !slices.Equal(tracked, []string{"checkout.go", "go.mod"}) || !slices.Contains(other, "price.go") || len(tracked)+len(other) != len(files) {
+	wantTracked := []string{trackedFile, "go.mod"}
+	slices.Sort(wantTracked)
+	if !slices.Equal(tracked, wantTracked) || !slices.Contains(other, otherFile) || len(tracked)+len(other) != len(files) {
 		t.Fatal("invalid tracked/untracked fixture", tracked, other)
 	}
 	for _, name := range append(tracked, other...) {

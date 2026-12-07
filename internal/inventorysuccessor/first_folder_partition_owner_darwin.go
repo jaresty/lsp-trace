@@ -148,7 +148,7 @@ func (p *FolderPartitionsV2) Execute(ctx context.Context, proof publication.Boun
 	}
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, debit-InventoryNativeControlBytesV1)
-		if err != nil || verified.Count() < 2 {
+		if err != nil || verified.Count() == 0 {
 			return nil, ErrPrivateDiscoveryOperationV2
 		}
 		*p = verified

@@ -2,6 +2,7 @@ package applicationinventory
 
 import (
 	"context"
+	"errors"
 	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
@@ -9,6 +10,8 @@ import (
 	"lsp-trace/sessionruntime"
 	"time"
 )
+
+var ErrFolderClaimUnconfirmed = errors.New("partition owner CAS unconfirmed")
 
 // FirstFolderPartitionOwnerV2 consumes the ordinary READY owner before any
 // independent range can be claimed. Older configurations are not upgraded.
@@ -56,7 +59,10 @@ func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expe
 		return p, proof, e
 	}
 	proof, e = publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(run), b, raw)
-	return p, proof, e
+	if e != nil {
+		return p, proof, errors.Join(ErrFolderClaimUnconfirmed, e)
+	}
+	return p, proof, nil
 }
 
 func (s DurableStore) FirstFolderPreview(ctx context.Context, run, expected string) (is.FirstFolderPlan, error) {

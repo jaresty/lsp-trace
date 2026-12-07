@@ -15,7 +15,7 @@ import (
 // The receipt is derived from each committed observation and matched against
 // both the verified full plan and its live operation. A prefix cannot issue it.
 func (p FolderPartitionsV2) WithController(ctx context.Context, root *publication.Root, done []PartitionExecutionV2, bounds [14]uint64, fn func(DiscoveryProducer, DiscoveryCompletion, []string) error) error {
-	if len(done) != p.Count() || len(done) < 2 || fn == nil {
+	if len(done) != p.Count() || len(done) == 0 || fn == nil {
 		return ErrDiscoveryProvenance
 	}
 	account := pa.Coverage{Run: p.run, Plan: p.plan.Identity, Denominator: p.den}

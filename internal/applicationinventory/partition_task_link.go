@@ -38,7 +38,11 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 }
 func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventoryHead) bool {
 	l := h.FirstFolderLink
-	if l == nil || h.Enumeration == nil || !retainedAcquisitionHeadValid(h) || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge) {
+	if l == nil || h.Enumeration == nil || !retainedAcquisitionHeadValid(h) {
+		return false
+	}
+	debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
+	if !ok || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge, debit > is.InventoryNativeControlBytesV1) {
 		return false
 	}
 	r, e := s.Root.OpenPrivateChild("durable", false)

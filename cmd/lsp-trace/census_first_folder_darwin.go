@@ -22,7 +22,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 	if st.Enumeration != nil && st.Enumeration.Counts.Regular > 8 && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
 		p, proof, e := s.FirstFolderPartitionOwnerV2(ctx, st.RunID, st.Head)
 		if e != nil {
-			return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
+			return true, writeFolderClaimFailure(diag, st.RunID, e)
 		}
 		if p.Count() > 1 || p.NeedsClaimedReplay() {
 			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
@@ -33,7 +33,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
 			captureRoot, err := s.Root.OpenPrivateChild("durable", true)
 			if err != nil {
-				return true, writeCensusFailure(diag, censusStageAssembly, false, err)
+				return true, writeClaimedFolderFailure(diag, st.RunID, "open_range_capture")
 			}
 			defer captureRoot.Close()
 			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
@@ -61,7 +61,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				}
 				refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
 				if !known {
-					return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
+					return true, writeClaimedFolderFailure(diag, st.RunID, "range_acquisition")
 				}
 				// Only report validated bounded diagnostics. A partial partition does
 				// not contribute a completion or a published evidence denominator.
@@ -103,7 +103,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if writeCensusCapacityFailure(diag, e) {
 					return true, 1
 				}
-				return true, writeCensusFailure(diag, censusStageAssembly, true, e)
+				return true, writeClaimedFolderFailure(diag, st.RunID, "range_controller")
 			}
 			return true, 0
 		}
@@ -172,4 +172,20 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 		return true, fail(censusStageAssembly, e)
 	}
 	return true, 0
+}
+
+// This caller has a committed partition-owner claim; rerunning Start cannot
+// recover its execution authority, even when no provider was reached.
+func writeClaimedFolderFailure(w io.Writer, run, operation string) int {
+	_ = json.NewEncoder(w).Encode(map[string]any{"schema_version": "lsp-trace.folder-claimed-refusal.v1", "RunID": run, "Operation": operation, "Status": "CLAIMED_OUTCOME_UNCONFIRMED", "Action": "OBSERVE_OWNER_STATUS", "retry": false})
+	return 1
+}
+
+func writeFolderClaimFailure(w io.Writer, run string, err error) int {
+	status, action := "NOT_CLAIMED_BY_INVOCATION", "STOP"
+	if errors.Is(err, ai.ErrFolderClaimUnconfirmed) {
+		status, action = "CLAIM_UNCONFIRMED", "OBSERVE_OWNER_STATUS"
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"schema_version": "lsp-trace.folder-claim-refusal.v1", "RunID": run, "Operation": "partition_owner_claim", "Status": status, "Action": action, "retry": false})
+	return 1
 }

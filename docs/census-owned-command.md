@@ -193,5 +193,13 @@ from its remaining acquisition account. The supplemental reservation is itself
 bounded by one segment lane. Each input read is limited by the smaller of
 4 MiB and the remaining authenticated length. A failed claimed replay cannot
 retry from READY, and no range starts before verification of the last segment,
-EOF, membership, work and total length. This is bounded replay, not an index
-or a promise of arbitrary history size.
+EOF, membership, work and total length. A verified plan can have one range:
+the same consumed claim drives that one range and its controller; it does not
+fall back to another preview or reserve a second owner. A multi-range plan must
+finish all of its ranges. On an unconfirmed owner CAS or a postclaim failure,
+inspect owner status rather than retrying the spent operation.
+
+This is a routing change, not an index: both full-history passes remain priced.
+A future index would need to bind each ordered membership delta to its source
+segment and predecessor before closure, then bind the final count, EOF and index
+digest to the same owner. A cached list of filenames is not that proof.
