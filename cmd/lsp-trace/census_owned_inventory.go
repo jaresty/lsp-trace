@@ -139,7 +139,7 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 	if st.Phase == "FirstFolderPartitionsV2" {
 		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
 		v.Qualification = "Partition reservation is not authority to replay or evidence of publication."
-		if s.TwoRangeReady(ctx, run, st.Head) {
+		if s.FolderRangeReady(ctx, run, st.Head) {
 			v.Status = "READY_NEXT_RANGE"
 			v.Capability = "EXACT_NEXT_RANGE"
 			v.Operations["next-range"] = censusOwnerArgv(s.Directory, "next-range", run, st.Head)

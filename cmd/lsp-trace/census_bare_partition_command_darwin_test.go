@@ -61,6 +61,14 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 func TestPinnedPreparation35(t *testing.T)      { runMixedRelationshipFixture(t, "process-prep35") }
 func TestAggregateBareCommand(t *testing.T)     { runMixedRelationshipFixture(t, "process-aggregate") }
 func TestAbove64PacketBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-packets") }
+func TestIntermediateCaptureTamper(t *testing.T) {
+	t.Setenv("CENSUS_TEST_INTERMEDIATE_TAMPER", "receipt")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
+func TestIntermediatePageTamper(t *testing.T) {
+	t.Setenv("CENSUS_TEST_INTERMEDIATE_TAMPER", "page")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
 func TestEmptyTransferBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-sparse48") }
 func TestFifteenBareCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process-fifteen") }
 func TestBarePartitionExpired(t *testing.T) {
@@ -180,6 +188,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	watchdog := 30 * time.Second
+	if mode == "process-sparse600" {
+		watchdog = 200 * time.Second
+	}
 	if os.Getenv("CENSUS_TEST_BETWEEN_RANGES") == "expired" {
 		watchdog = 195 * time.Second
 	}
@@ -228,6 +239,16 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	var diag strings.Builder
 	cmd.Stderr = &diag
 	if (mode == "process-prep35" || mode == "process-sparse600") && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
+		initial, e := cmd.Output()
+		var y struct{ Operations map[string][]string }
+		if e != nil || json.Unmarshal(initial, &y) != nil || len(y.Operations["next-range"]) != 8 {
+			t.Fatal("missing first capture continuation", e, string(initial))
+		}
+		adv := y.Operations["next-range"]
+		env := cmd.Env
+		cmd = exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, adv[1:]...)...)
+		cmd.Env = env
+		cmd.Stderr = &diag
 		var output bytes.Buffer
 		cmd.Stdout = &output
 		if e := cmd.Start(); e != nil {
@@ -319,7 +340,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if count() != 1 {
 			t.Fatal("Start did not yield after exactly one serviced range")
 		}
-		if mode == "process" {
+		if mode == "process" && os.Getenv(enumFixture) == "" {
 			peerLogs, err := os.ReadDir(logDir)
 			if err != nil || len(peerLogs) != 1 {
 				t.Fatal("first peer failed to service")
@@ -443,18 +464,84 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			t.Log(cut, "refused before second peer; restored input cannot retry")
 			return
 		}
-		raw, e = runNext()
-		if (e != nil && mode != "process-capped" && mode != "process-packets-capped") || count() != 2 {
-			t.Fatal("fresh second range", e, count(), diag.String())
+		claimed := map[string]bool{}
+		for serviced := 2; ; serviced++ {
+			if claimed[next[5]] {
+				t.Fatal("duplicate successor", next)
+			}
+			claimed[next[5]] = true
+			raw, e = runNext()
+			if count() != serviced || (e != nil && mode != "process-capped" && mode != "process-packets-capped" && mode != "process-prep35") {
+				t.Fatal("next-range", serviced, e, count(), diag.String())
+			}
+			var v struct {
+				Status     string
+				Operations map[string][]string
+			}
+			if e != nil || json.Unmarshal(raw, &v) != nil || v.Status != "READY_NEXT_RANGE" {
+				break
+			}
+			adv := v.Operations["next-range"]
+			if len(adv) != 8 || adv[4] != next[4] || adv[7] != next[7] || adv[3] != "next-range" {
+				t.Fatal("bad next command", adv)
+			}
+			if serviced == 2 {
+				if _, err := runNext(); err == nil || count() != 2 {
+					t.Fatal("intermediate predecessor replay")
+				}
+			}
+			next = adv
+			if cut := os.Getenv("CENSUS_TEST_INTERMEDIATE_TAMPER"); cut != "" && serviced == 2 {
+				path := filepath.Join(next[7], "durable", "folder-range-"+next[4]+"-000001")
+				if cut == "page" {
+					paths, err := filepath.Glob(filepath.Join(next[7], "folder-frozen-page-*.json"))
+					if err != nil || len(paths) != 3 {
+						t.Fatal("expected three source pages", paths)
+					}
+					path = ""
+					for _, f := range paths {
+						b, e := os.ReadFile(f)
+						var page struct{ Ordinal int }
+						if e != nil || json.Unmarshal(b, &page) != nil {
+							t.Fatal(e)
+						}
+						if page.Ordinal == 2 {
+							path = f
+							break
+						}
+					}
+				}
+				orig, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(path, []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = runNext(); err == nil || count() != 2 {
+					t.Fatal("tamper admitted third peer")
+				}
+				if err = os.WriteFile(path, orig, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = runNext(); err == nil || count() != 2 {
+					t.Fatal("restoration revived spent third claim")
+				}
+				return
+			}
 		}
-		if _, err := runNext(); err == nil || count() != 2 {
-			t.Fatal("stale next-range replay", err, count())
+		if mode == "process-sparse48" && len(claimed) != 2 || mode == "process-sparse600" && len(claimed) != 37 {
+			t.Fatal("wrong fresh consumer count", len(claimed))
 		}
-		t.Log("bare Start yielded after one peer; fresh next-range completed second; stale command refused without a third peer")
+		n := count()
+		if _, err := runNext(); err == nil || count() != n {
+			t.Fatal("stale command replayed")
+		}
+		t.Logf("Start one peer, %d fresh ordinal consumers, %d total peer starts", len(claimed), n)
 	} else if mode == "process-sparse600" && os.Getenv("CENSUS_REQUIRE_SPARSE600_RESUME") == "1" {
 		n, _ := os.ReadDir(starts)
 		t.Fatalf("strict resumable Start: wanted READY_NEXT_RANGE after one peer, got status=%q peers=%d err=%v", yielded.Status, len(n), e)
-	} else if mode == "process" {
+	} else if mode == "process" && os.Getenv(enumFixture) == "" || mode == "process-sparse48" {
 		t.Fatal("bare two-range start did not yield", e, string(raw), diag.String())
 	}
 	if verifyEnumerationBoundary(t, ws, files, raw, e, diag.String(), logDir) {

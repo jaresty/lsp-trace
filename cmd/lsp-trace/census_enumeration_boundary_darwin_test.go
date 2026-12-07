@@ -328,12 +328,18 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 		}
 		base, ok := is.IndexedOwnerDebit(en.Policy, en.Claims, en.ReadbackReserved, uint64(metadata))
 		debit, ok := h.IndexWindows.AddPageDebit(base, ok)
-		if !ok || scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used) != debit {
+		freeze := uint64(4<<20) + 36*(1<<20)
+		for _, body := range files {
+			freeze += 4 * uint64(len(body)+1)
+		}
+		if !ok || scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used) != debit+freeze {
 			t.Fatal("uncharged pages")
 		}
+		t.Logf("freeze debit=%d, total acquisition debit=%d", freeze, debit+freeze)
 		t.Logf("complete plan: 600 files, four fixture symbols, %d ranges; page debit=%d cursor next=%d spent=%d", c.Limit, h.IndexWindows.PageControl, c.Next, c.Spent)
 		var captured uint64
-		var ownerDeadline, durableDeadline int64
+		var deadlines [38]int64
+		var durableDeadline int64
 		for i := uint64(0); i < c.Limit; i++ {
 			name := filepath.Join(owner.Store, "durable", fmt.Sprintf("folder-range-%s-%06d", owner.RunID, i))
 			b, err := os.ReadFile(name)
@@ -349,9 +355,10 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 				t.Fatal("bad range record", i, err)
 			}
 			if i == 0 {
-				ownerDeadline, durableDeadline = row.OwnerDeadline, row.Deadline
+				durableDeadline = row.Deadline
 			}
-			if row.OwnerDeadline != ownerDeadline || row.Deadline != durableDeadline {
+			deadlines[i] = row.OwnerDeadline
+			if row.OwnerDeadline > durableDeadline || row.Deadline != durableDeadline {
 				t.Fatal("deadline changed", i)
 			}
 			if row.Status == "CAPTURED" {
@@ -402,6 +409,7 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 			sel := read("inventory-successor/heads/private/v2/current/*.json")
 			obs := read("observation.json")
 			var grant struct {
+				At                 int64
 				Schema, Attempt    string
 				Authorization, Job []byte
 				Binding            struct {
@@ -418,7 +426,7 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 				Ordinal    int
 				Completion string
 			}
-			if json.Unmarshal(g, &grant) != nil || json.Unmarshal(grant.Authorization, &auth) != nil || json.Unmarshal(sel, &head) != nil || json.Unmarshal(obs, &observation) != nil || !bytes.Equal(auth.Ceiling, grant.Tranche) || len(auth.Ceiling) == 0 || !json.Valid(grant.Job) || grant.Schema != "lsp-trace.partition-original-grant.v1" || grant.Binding.Deadline.UnixNano() != ownerDeadline || grant.Binding.DenominatorDigest != c.Denominator || head.Schema != "lsp-trace.partition-selected.v1" || head.Disposition != "OBSERVED" || head.Grant != fmt.Sprintf("sha256:%x", sha256.Sum256(g)) || observation.Ordinal != i || observation.Completion != fmt.Sprintf("sha256:%x", sha256.Sum256(sel)) {
+			if json.Unmarshal(g, &grant) != nil || json.Unmarshal(grant.Authorization, &auth) != nil || json.Unmarshal(sel, &head) != nil || json.Unmarshal(obs, &observation) != nil || !bytes.Equal(auth.Ceiling, grant.Tranche) || len(auth.Ceiling) == 0 || !json.Valid(grant.Job) || grant.Schema != "lsp-trace.partition-original-grant.v1" || grant.Binding.Deadline.UnixNano() != deadlines[i] || deadlines[i] <= grant.At || deadlines[i]-grant.At > int64(15*time.Second) || grant.Binding.DenominatorDigest != c.Denominator || head.Schema != "lsp-trace.partition-selected.v1" || head.Disposition != "OBSERVED" || head.Grant != fmt.Sprintf("sha256:%x", sha256.Sum256(g)) || observation.Ordinal != i || observation.Completion != fmt.Sprintf("sha256:%x", sha256.Sum256(sel)) {
 				t.Fatal("unbound first-PENDING observation", i)
 			}
 		}
@@ -457,6 +465,12 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 			}
 		}
 		spent := scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used)
+		if cursor.Limit >= 2 {
+			want += 4<<20 + (cursor.Limit-2)*(1<<20)
+			for _, body := range files {
+				want += 4 * uint64(len(body)+1)
+			}
+		}
 		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryReadbackFunding || !ok || spent != want || h.Work != 32*h.Used {
 			t.Fatal("wrong charged replay", metadata, spent, h.Work)
 		}

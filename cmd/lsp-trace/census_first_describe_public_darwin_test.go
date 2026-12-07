@@ -36,7 +36,14 @@ func TestFirstDescribeProcess(t *testing.T) {
 	}
 	args := os.Args[split+1:]
 	if mode == "consumer" {
-		if path := os.Getenv("CENSUS_TEST_RANGE_TRACE"); path != "" && len(args) == 2 && args[0] == "census" {
+		path := ""
+		if len(args) == 2 && args[0] == "census" {
+			path = os.Getenv("CENSUS_TEST_RANGE_TRACE")
+		}
+		if dir := os.Getenv("CENSUS_TEST_RESUME_TRACE_DIR"); dir != "" && len(args) == 7 && args[2] == "next-range" {
+			path = filepath.Join(dir, fmt.Sprintf("%d.trace", os.Getpid()))
+		}
+		if path != "" {
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err != nil {
 				t.Fatal(err)

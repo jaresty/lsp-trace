@@ -1,0 +1,44 @@
+package applicationinventory
+
+import (
+	"context"
+	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/publication"
+	"time"
+)
+
+// An additional byte debit from the existing acquisition balance. The bounded
+// subprotocol binds one frozen manifest and one exact ordinal per claim; it does
+// not change the enumeration, capture, task or provider packet ceilings.
+// The on-disk field name TwoRange and NEXT_1/SPENT_1 are the legacy two-range
+// encoding. Paged chains require a positive Next and NEXT/SPENT instead.
+type twoRangeHead struct {
+	Next             int `json:",omitempty"`
+	Stage            string
+	Debit            uint64
+	Deadline         int64
+	Snapshot, Prefix publication.StoredObject
+}
+
+func (x twoRangeHead) valid() bool {
+	if x.Debit < 4<<20 || x.Debit > 64<<20 || x.Deadline <= 0 {
+		return false
+	}
+	if x.Next < 0 || x.Next >= 512 {
+		return false
+	}
+	switch x.Stage {
+	case "FREEZING":
+		return x.Next == 0 && x.Snapshot == (publication.StoredObject{}) && x.Prefix == (publication.StoredObject{})
+	case "NEXT_1", "SPENT_1", "NEXT", "SPENT":
+		if (x.Next == 0) != (x.Stage == "NEXT_1" || x.Stage == "SPENT_1") {
+			return false
+		}
+		return x.Snapshot.Valid() && x.Snapshot.Bytes <= 128<<10 && x.Prefix.Valid() && x.Prefix.Bytes <= 16384
+	}
+	return false
+}
+func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string) bool {
+	h, b, e := s.headContext(ctx, run)
+	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+}

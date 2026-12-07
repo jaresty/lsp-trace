@@ -225,7 +225,7 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if e != nil {
 		return nil, e
 	}
-	if freeze != nil && p.Count() == 2 {
+	if freeze != nil && p.Count() >= 2 {
 		if err := freeze(p); err != nil {
 			return nil, err
 		}

@@ -37,7 +37,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			}
 			defer captureRoot.Close()
 			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
-			var freezer *ai.TwoRangeFreezer
+			var freezer *ai.RangeYieldOwner
 			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
 			done, e := p.ExecuteStart(ctx, proof, makeRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
 				raw, err := json.Marshal(o)
@@ -188,12 +188,15 @@ func writeRangeContinuation(out io.Writer, dir, run, head string) int {
 	return 0
 }
 func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out, diag io.Writer, fail func(error) int) int {
+	began := time.Now()
+	ctx, stop := context.WithDeadline(ctx, began.Add(15*time.Second))
+	defer stop()
 	root, e := s.Root.OpenPrivateChild("durable", false)
 	if e != nil {
 		return fail(e)
 	}
 	defer root.Close()
-	m, x, c, proof, e := s.ClaimSecondRange(ctx, run, head, root)
+	m, x, c, proof, e := s.ClaimNextRange(ctx, run, head, root)
 	if e != nil {
 		return fail(e)
 	}
@@ -202,14 +205,24 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		return fail(ai.ErrDurableInventory)
 	}
 	o.durableDeadline = time.Unix(0, m.Deadline)
-	end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
+	end := began.Add(min(o.RequestTimeout, 15*time.Second))
 	end = minTimeForFolder(end, o.durableDeadline)
 	op, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	mk, service := folderRangeCallbacks(o, run, construct, end)
-	p, done, e := m.Snapshot.Resume(op, s.Root, x, proof, mk, service, c.Transfer)
+	p, done, e := m.Snapshot.Resume(op, s.Root, x, proof, m.CommittedBytes(), mk, service, c.Transfer)
 	if e != nil {
-		return folderAcquisitionFailure(diag, run, p, len(done), e)
+		return folderAcquisitionFailure(diag, run, p, int(p.ConfirmedProgress().Captured), e)
+	}
+	if f := m.Intermediate(); f != nil {
+		if len(done) != 1 {
+			return fail(ai.ErrDurableInventory)
+		}
+		head, e := f.Yield(op, p, done[0], c)
+		if e != nil {
+			return fail(e)
+		}
+		return writeRangeContinuation(out, s.Directory, run, head)
 	}
 	if e = partitionController(op, o, s, run, p, done, out); e != nil {
 		return folderSealFailure(diag, run, p, e)
