@@ -69,6 +69,29 @@ func TestFirstDescribeProcess(t *testing.T) {
 	if starts != 1 {
 		t.Fatal("provider starts", starts)
 	}
+	if code == 0 && mode == "candidate" && os.Getenv("DURABLE_INVENTORY_MODE") == "" {
+		counts := map[string]int{}
+		seen := map[string]bool{}
+		for _, r := range wire.snapshot() {
+			switch r.method {
+			case "textDocument/definition", "textDocument/references", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls":
+				key := r.method + string(r.params)
+				if seen[key] {
+					t.Fatal("duplicate peer request", r.method)
+				}
+				seen[key] = true
+				counts[r.method]++
+			}
+		}
+		if len(counts) != 4 {
+			t.Fatal(counts)
+		}
+		for method, n := range counts {
+			if n != 2 {
+				t.Fatal(method, n)
+			}
+		}
+	}
 	os.Exit(code)
 }
 
@@ -170,12 +193,13 @@ func TestFirstDescribePublic(t *testing.T) {
 			if err := json.Unmarshal(page.Data, &evidence); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "mixed" {
+			{
 				if evidence.Schema != "lsp-trace.mixed-folder-describe.v1" || evidence.RunID != task.RunID || evidence.Unit.Body != "func Checkout() int { return price() }" {
 					t.Fatal("wrong mixed Describe input", evidence)
 				}
 				t.Logf("fresh advertised mixed Describe read: %d bytes", page.Total)
-			} else if len(task.Artifacts) != 1 || page.Offset != 0 || page.RunID != task.RunID || page.TaskID != task.TaskID || page.ArtifactID != "input" || page.Total != task.Artifacts[0].Bytes || page.Total != len(page.Data) || evidence.RunID != task.RunID || evidence.Schema != "lsp-trace.inventory-evidence.v1" || evidence.Unit.Body != "func Checkout() int { return price() }" || filepath.Base(evidence.Unit.URI) != "checkout.go" || evidence.Accounting.Event != "OBSERVE" || evidence.Accounting.Disposition != "OBSERVED" {
+			}
+			if len(task.Artifacts) != 1 || page.Offset != 0 || page.RunID != task.RunID || page.TaskID != task.TaskID || page.ArtifactID != "input" || page.Total != task.Artifacts[0].Bytes || page.Total != len(page.Data) || evidence.RunID != task.RunID || filepath.Base(evidence.Unit.URI) != "checkout.go" {
 				t.Fatalf("fresh read: bytes=%d total=%d unit=%+v accounting=%+v", len(page.Data), page.Total, evidence.Unit, evidence.Accounting)
 			}
 			t.Logf("first.public.pending: Describe/PENDING/interpreter; fresh current_task and read: %d bytes", page.Total)
@@ -188,7 +212,30 @@ func TestFirstDescribePublic(t *testing.T) {
 				phases = phases[1:]
 				nEvidence = 1
 			}
+			traces := map[string]json.RawMessage{}
 			for _, phase := range phases {
+				if phase == "Describe" {
+					var input struct {
+						LeadID string
+						Trace  json.RawMessage
+						Unit   struct{ URI, Body string }
+					}
+					if json.Unmarshal(page.Data, &input) != nil {
+						t.Fatal("invalid selected input")
+					}
+					var trace struct {
+						Target, Node         string
+						DocumentSymbolWireID int64
+					}
+					if json.Unmarshal(input.Trace, &trace) != nil || trace.Target != input.LeadID || trace.Node == "" || trace.DocumentSymbolWireID <= 0 {
+						t.Fatal("wrong selected identity", trace)
+					}
+					file := filepath.Base(input.Unit.URI)
+					if _, dup := traces[file]; dup || map[string]string{"checkout.go": "func Checkout() int { return price() }", "price.go": "func price() int { return 7 "}[file] != input.Unit.Body {
+						t.Fatal("wrong selected source", file)
+					}
+					traces[file] = input.Trace
+				}
 				if task.Phase != phase || task.Status != "PENDING" {
 					t.Fatal("unexpected task", task.Phase, task.Status)
 				}
@@ -235,7 +282,7 @@ func TestFirstDescribePublic(t *testing.T) {
 				verifyMixedDelivery(t, result.InventoryPath, workspace, privateHome)
 				return
 			}
-			predecessor, revision, member := checkStandaloneDelivery(t, result.InventoryPath, workspace, privateHome)
+			predecessor, revision, member := checkStandaloneDelivery(t, result.InventoryPath, workspace, privateHome, traces)
 			if revision != corrected.Revision || predecessor != corrected.Predecessor || len(corrected.Groups) != 1 || len(corrected.Groups[0].Members) != 1 || member != corrected.Groups[0].Members[0] {
 				t.Fatal("standalone review lineage differed from public reviewed catalog")
 			}

@@ -487,6 +487,22 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		return bad(ErrDurableInventory)
 	}
 	sealPayloads := make([]uint64, len(v.Prepared))
+	var batch *sc.MixedFolderBatch
+	if len(mixed) == 1 && mixed[0].HasFolderMixed() {
+		ids, _, ok := mixed[0].FolderSelections()
+		if !ok || len(ids) != len(out.Census) {
+			return bad(ErrDurableInventory)
+		}
+		for i, id := range ids {
+			if out.Census[i].ID != id {
+				return bad(ErrDurableInventory)
+			}
+		}
+		batch, e = sc.OpenMixedFolderBatch(ctx, mixed[0], b)
+		if e != nil {
+			return bad(e)
+		}
+	}
 	for i, l := range out.Census {
 		if i >= q.MaxNativeAttempts {
 			break
@@ -495,19 +511,19 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 		v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_FAILED", "CALLER_PREPARER_REFUSED"}
-		if len(mixed) == 1 {
-			if sel, _, ok := mixed[0].SingleFolderSelection(); ok {
-				if len(out.Census) != 1 || sel != l.ID {
-					return bad(ErrDurableInventory)
-				}
-				v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, mixed[0], q.Interpreter, q.Pins, q.ResponseLimits, b)
-				if e != nil {
-					return bad(e)
-				}
-				recordInventoryStage(&v.Report, "native_preparation", true)
-				v.Report.Dispositions[i] = Disposition{l.ID, "PREPARED", "DESCRIBE_PENDING"}
+		if batch != nil {
+			if reason := batch.Unavailable(l.ID); reason != "" {
+				v.Report.Dispositions[i] = Disposition{l.ID, "UNAVAILABLE", reason}
+				recordInventoryStage(&v.Report, "native_preparation", false)
 				continue
 			}
+			v.Prepared[i], sealPayloads[i], e = sc.RetainMixedFolderDescribe(ctx, s.Root, run, l.ID, batch, q.Interpreter, q.Pins, q.ResponseLimits, b)
+			if e != nil {
+				return bad(e)
+			}
+			recordInventoryStage(&v.Report, "native_preparation", true)
+			v.Report.Dispositions[i] = Disposition{l.ID, "PREPARED", "DESCRIBE_PENDING"}
+			continue
 		}
 		native, e := q.Preparer(ctx, l)
 		if e != nil || ctx.Err() != nil {
@@ -554,6 +570,9 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		h.DiscoveryCompletion = completion
 	}
 	if v.Cursor == len(v.Prepared) {
+		if batch != nil {
+			return bad(ErrDurableInventory)
+		}
 		h.Phase = "GroupDecision"
 		v.Base, e = s.base(ctx, &v, b)
 		if e != nil {

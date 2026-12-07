@@ -87,18 +87,24 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 	return nil
 }
 
-// SingleFolderSelection reports the frozen identity and a conservative read/copy
+// HasFolderMixed remains true after consumption or expiry. Never route a spent
+// mixed owner into native preparation. The released state is immutable here.
+func (o PrivateDiscoveryOwnedMethods) HasFolderMixed() bool {
+	return o.state != nil && o.state.mixedStarted
+}
+
+// FolderSelections reports the frozen identity and a conservative read/copy
 // quote only. It cannot transfer the selection or reconstruct a released owner.
-func (o PrivateDiscoveryOwnedMethods) SingleFolderSelection() (string, uint64, bool) {
+func (o PrivateDiscoveryOwnedMethods) FolderSelections() ([]string, uint64, bool) {
 	if o.state == nil {
-		return "", 0, false
+		return nil, 0, false
 	}
 	s := o.state
 	s.nativeMu.Lock()
 	defer s.nativeMu.Unlock()
 	r := s.mixed
-	if r == nil || len(r.Targets) != 1 || !time.Now().Before(s.deadline) {
-		return "", 0, false
+	if r == nil || len(r.Targets) == 0 || !time.Now().Before(s.deadline) {
+		return nil, 0, false
 	}
 	n := uint64(r.Usage.EvidenceBytes) + uint64(len(r.Requests)+len(r.Graph.Nodes)+len(r.EdgeObservations)+len(r.References)+len(r.Definitions))*4096 + 65536
 	for _, p := range s.pairs {
@@ -107,7 +113,11 @@ func (o PrivateDiscoveryOwnedMethods) SingleFolderSelection() (string, uint64, b
 	for _, v := range s.sources {
 		n += uint64(len(v.Content) + len(v.Params))
 	}
-	return r.Request.Root.ID, n, true
+	ids := make([]string, len(r.Targets))
+	for i, t := range r.Targets {
+		ids[i] = t.Requested.ID
+	}
+	return ids, n, true
 }
 func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, bool) {
 	if o.state == nil {

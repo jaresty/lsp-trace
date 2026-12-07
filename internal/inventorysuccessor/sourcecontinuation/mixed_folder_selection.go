@@ -10,6 +10,8 @@ import (
 	qt "lsp-trace/internal/adr0011querytarget"
 	"lsp-trace/internal/describerequest"
 	dw "lsp-trace/internal/describeworker"
+	"lsp-trace/internal/graph"
+	"lsp-trace/internal/graphkernel"
 	"lsp-trace/internal/programc"
 	"lsp-trace/internal/publication"
 	rg "lsp-trace/internal/referencegrouping"
@@ -36,12 +38,12 @@ type mixedFolderEvidence struct {
 	Trace                              json.RawMessage
 }
 
-func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run, lead string, owner sessionruntime.PrivateDiscoveryOwnedMethods, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
+func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run, lead string, batch *MixedFolderBatch, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
 	bad := func(e error) (publication.StoredObject, uint64, error) { return publication.StoredObject{}, 0, e }
 	if !durableID(run) || !smallSelectedV3(lead) || !smallSelectedV3(interpreter) || !limits.Valid() {
 		return bad(ErrSelectedConsumerV3)
 	}
-	sel, e := PrepareMixedFolderSelection(ctx, owner, lead, b)
+	sel, e := batch.take(ctx, lead, b)
 	if e != nil {
 		return bad(e)
 	}
@@ -74,18 +76,60 @@ func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run,
 func (v MixedFolderSelection) Unit() tp.PrivateSourceUnit      { return v.unit }
 func (v MixedFolderSelection) Request() describerequest.Record { return v.request }
 func (v MixedFolderSelection) Trace() []byte                   { return bytes.Clone(v.trace) }
-func PrepareMixedFolderSelection(ctx context.Context, owner sessionruntime.PrivateDiscoveryOwnedMethods, target string, b *CallerBudgetV3) (MixedFolderSelection, error) {
+
+// MixedFolderBatch owns one partition of the shared acquisition. Each frozen target can be consumed at most once.
+type MixedFolderBatch struct {
+	owner     sessionruntime.PrivateDiscoveryOwnedMethods
+	w         programc.FolderMixedWitness
+	remaining map[string]int
+	quote     uint64
+}
+
+func OpenMixedFolderBatch(ctx context.Context, owner sessionruntime.PrivateDiscoveryOwnedMethods, b *CallerBudgetV3) (*MixedFolderBatch, error) {
+	ids, n, ok := owner.FolderSelections()
+	if !ok || n > 8<<20 || b.Reserve(ctx, n*16) != nil {
+		return nil, ErrSelectedConsumerV3
+	}
+	w, e := programc.PartitionFolderMixed(owner, 1)
+	if e != nil {
+		return nil, e
+	}
+	x := &MixedFolderBatch{owner, w, make(map[string]int, len(ids)), n}
+	for i, id := range ids {
+		if _, dup := x.remaining[id]; dup {
+			return nil, ErrSelectedConsumerV3
+		}
+		x.remaining[id] = i
+	}
+	return x, nil
+}
+
+// Unavailable reports a recorded resolution or admission refusal, never an inferred empty task.
+func (x *MixedFolderBatch) Unavailable(id string) string {
+	i, ok := x.remaining[id]
+	if !ok {
+		return ""
+	}
+	t := x.w.Source.Targets[i]
+	if t.Admission != acquisition.Admitted {
+		return string(t.Admission)
+	}
+	if t.Resolution.Identity == nil || t.Resolution.Position == nil {
+		return string(t.Resolution.Status)
+	}
+	return ""
+}
+func (x *MixedFolderBatch) take(ctx context.Context, target string, b *CallerBudgetV3) (MixedFolderSelection, error) {
 	var zero MixedFolderSelection
-	id, n, ok := owner.SingleFolderSelection()
-	if !ok || id != target || ctx == nil || ctx.Err() != nil || b == nil || n > 8<<20 || b.Reserve(ctx, n*16) != nil {
+	i, ok := x.remaining[target]
+	if !ok || b.Reserve(ctx, x.quote*4) != nil {
 		return zero, ErrSelectedConsumerV3
 	}
-	w, err := programc.PartitionFolderMixed(owner, 1)
-	if err != nil {
-		return zero, err
-	}
-	r := w.Source
-	t := r.Targets[0]
+	delete(x.remaining, target)
+	owner, w := x.owner, &x.w
+	r := &w.Source
+	t := r.Targets[i]
+	var err error
 	if t.Admission != acquisition.Admitted || t.Resolution.Identity == nil || t.Resolution.Position == nil || t.Requested.ID != target {
 		return zero, ErrSelectedConsumerV3
 	}
@@ -151,13 +195,63 @@ func PrepareMixedFolderSelection(ctx context.Context, owner sessionruntime.Priva
 	if err != nil {
 		return zero, err
 	}
+	// Attribute occurrences through actual per-root method requests, including cached memberships.
+	requests := map[string]bool{}
+	for _, direction := range []acquisition.DirectionResult{t.Outgoing, t.Incoming} {
+		for _, exp := range direction.Expansions {
+			for _, m := range exp.Methods {
+				if m.RequestID != "" {
+					requests[m.RequestID] = true
+				}
+			}
+		}
+	}
+	var rows []rg.PairContribution
+	var preds []programc.FolderOccurrencePredecessor
+	for i, p := range w.Predecessors {
+		var ids []string
+		for _, id := range p.RequestIDs {
+			if requests[id] {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			p.RequestIDs = ids
+			rows = append(rows, w.Contributions[i])
+			preds = append(preds, p)
+		}
+	}
+	// Unbound locations are observations, not numerical contributions. Keep their
+	// ordinals and ranges without publishing an absolute source URI.
+	type referenceGap struct {
+		RequestID, TargetNodeID, SourceURIHash, Reason string
+		Ordinal                                        int
+		Range                                          graph.Range
+		BindingRequests                                []string
+	}
+	var gaps []referenceGap
+	for _, ref := range r.References {
+		if requests[ref.RequestID] && ref.BoundSourceNodeID == "" {
+			gaps = append(gaps, referenceGap{ref.RequestID, ref.TargetNodeID, fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(ref.SourceURI))), ref.Gap, ref.Ordinal, ref.SourceRange, ref.BindingRequests})
+		}
+	}
+	var defs []acquisition.DefinitionGap
+	for _, g := range r.DefinitionGaps {
+		if requests[g.RequestID] {
+			defs = append(defs, g)
+		}
+	}
 	trace, err := json.Marshal(struct {
-		Target, Node         string
-		DocumentSymbolWireID int64
-		Contributions        []rg.PairContribution
-		Predecessors         []programc.FolderOccurrencePredecessor
-		Outgoing, Incoming   []acquisition.Expansion
-	}{target, node.ID, wireID, w.Contributions, w.Predecessors, t.Outgoing.Expansions, t.Incoming.Expansions})
+		Target, Node                   string
+		DocumentSymbolWireID           int64
+		Contributions                  []rg.PairContribution
+		Predecessors                   []programc.FolderOccurrencePredecessor
+		Outgoing, Incoming             []acquisition.Expansion
+		OutgoingStatus, IncomingStatus acquisition.ExpansionStatus
+		SharedPartitionArcs            []graphkernel.Arc
+		ReferenceGaps                  []referenceGap
+		DefinitionGaps                 []acquisition.DefinitionGap
+	}{target, node.ID, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
 	if err != nil || len(trace) > 1<<20 {
 		return zero, ErrSelectedConsumerV3
 	}

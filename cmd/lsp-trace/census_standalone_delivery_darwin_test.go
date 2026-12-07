@@ -5,12 +5,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/graphkernel"
+	"lsp-trace/internal/programc"
+	rg "lsp-trace/internal/referencegrouping"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
-func checkStandaloneDelivery(t *testing.T, path, workspace, home string) (string, string, string) {
+func checkStandaloneDelivery(t *testing.T, path, workspace, home string, traces map[string]json.RawMessage) (string, string, string) {
 	t.Helper()
 	st, e := os.Lstat(path)
 	if e != nil || filepath.Base(path) != "inventory.json" || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
@@ -45,6 +50,7 @@ func checkStandaloneDelivery(t *testing.T, path, workspace, home string) (string
 			Name    string
 			Members []struct{ Anchor, File, Evidence string }
 		}
+		MixedTraces   map[string]json.RawMessage
 		EvidenceIDs   map[string]string
 		Dispositions  []struct{ Status string }
 		UntouchedGaps []string
@@ -63,6 +69,52 @@ func checkStandaloneDelivery(t *testing.T, path, workspace, home string) (string
 	}
 	if e = json.Unmarshal(b, &d); e != nil {
 		t.Fatal(e)
+	}
+	if len(d.MixedTraces) != 2 {
+		t.Fatal("missing root traces")
+	}
+	for anchor, trace := range d.MixedTraces {
+		if !bytes.Equal(trace, traces[d.Explanation.Items[anchor].File]) {
+			t.Fatal("misattributed portable trace", anchor)
+		}
+	}
+	type rootTrace struct {
+		Node, Target        string
+		Outgoing, Incoming  []acquisition.Expansion
+		Contributions       []rg.PairContribution
+		Predecessors        []programc.FolderOccurrencePredecessor
+		SharedPartitionArcs []graphkernel.Arc
+		ReferenceGaps       []struct {
+			RequestID, Reason string
+			Ordinal           int
+		}
+	}
+	roots := map[string]rootTrace{}
+	for anchor, raw := range d.MixedTraces {
+		var v rootTrace
+		if json.Unmarshal(raw, &v) != nil || len(v.Contributions) != 1 || len(v.Predecessors) != 1 || len(v.SharedPartitionArcs) != 1 || len(v.Incoming) != 2 {
+			t.Fatal("invalid root trace", anchor, v)
+		}
+		roots[d.Explanation.Items[anchor].File] = v
+	}
+	a, broot := roots["checkout.go"], roots["price.go"]
+	if a.Target == broot.Target || a.Node == broot.Node || len(a.Outgoing) != 2 || len(broot.Outgoing) != 1 {
+		t.Fatal("wrong root memberships")
+	}
+	shared := broot.Outgoing[0]
+	if shared.Status != acquisition.SuccessEmpty || shared.NodeID != broot.Node || shared.Depth != 0 || a.Outgoing[1].Depth != 1 || a.Outgoing[1].RequestID != shared.RequestID || !a.Outgoing[1].Cached || !slices.Equal(a.Outgoing[1].Methods, shared.Methods) {
+		t.Fatal("lost shared empty expansion")
+	}
+	incoming := broot.Incoming[0].RequestID
+	if incoming == "" || incoming != a.Incoming[0].RequestID || !slices.Equal(a.Predecessors[0].RequestIDs, []string{a.Outgoing[0].RequestID, incoming}) || !slices.Equal(broot.Predecessors[0].RequestIDs, []string{incoming}) {
+		t.Fatal("wrong per-root predecessor attribution")
+	}
+	arc := graphkernel.Arc{From: a.Node, To: broot.Node, Weight: 1}
+	if a.SharedPartitionArcs[0] != arc || broot.SharedPartitionArcs[0] != arc || a.Contributions[0].OccurrenceIdentity != broot.Contributions[0].OccurrenceIdentity || a.Predecessors[0].Range != broot.Predecessors[0].Range {
+		t.Fatal("shared occurrence multiplied or lost")
+	}
+	if len(a.ReferenceGaps) == 0 || !slices.Equal(a.ReferenceGaps, broot.ReferenceGaps) || a.ReferenceGaps[0].Reason == "" {
+		t.Fatal("missing shared reference gap")
 	}
 	if d.Status != "PROVISIONAL" || d.Completeness != "UNKNOWN" || d.Accepted == nil || *d.Accepted || d.Authority == nil || *d.Authority != 0 || d.ReviewMode != "SAME_THREAD" || d.ReviewIdentity != "NOT_AUTHENTICATED" || d.ProposalRevision == "" || d.ReviewedRevision == "" || d.ProposalRevision == d.ReviewedRevision || len(d.Groups) != 1 || d.Groups[0].Name != "reviewed label" || len(d.Explanation.ProposedGroups) != 1 || d.Explanation.ProposedGroups[0].Name != "proposal label" || len(d.UntouchedGaps) == 0 || len(d.Explanation.Items) != 2 || bytes.Contains(b, []byte(workspace)) || bytes.Contains(b, []byte("file://")) {
 		t.Fatal("incomplete standalone review", string(b))

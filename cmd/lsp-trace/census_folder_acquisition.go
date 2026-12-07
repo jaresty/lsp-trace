@@ -185,11 +185,15 @@ func executeFirstFolder(ctx context.Context, o censusCLIOptions, files []censusa
 		return errors.Join(err, root.Close())
 	}
 	if o.FolderInvocation {
-		sel, _, ok := op.OwnedMethods().SingleFolderSelection()
+		sel, _, ok := op.OwnedMethods().FolderSelections()
 		if !ok {
-			return fail(censusStageAssembly, errors.New("one frozen mixed selection required"))
+			return fail(censusStageAssembly, errors.New("frozen mixed selections required"))
 		}
-		err = consume(nil, nil, []ai.Lead{{ID: sel, Provenance: "selected by the completed single-window mixed acquisition; no completeness or semantic acceptance"}})
+		leads := make([]ai.Lead, len(sel))
+		for i, id := range sel {
+			leads[i] = ai.Lead{ID: id, Provenance: "selected by the completed single-window mixed acquisition; no completeness or semantic acceptance"}
+		}
+		err = consume(nil, nil, leads)
 	} else {
 		err = withCensusFolderRetained(ctx, o, op, natives, consume)
 	}
