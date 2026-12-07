@@ -21,6 +21,86 @@ type folderSliceExchange struct {
 	source         *DocumentSupply
 }
 
+func (s *PrivateDiscoverySession) FolderAcquisitionContext() acquisition.AcquisitionContext {
+	c := s.client
+	return acquisition.AcquisitionContext{ID: c.id, SessionID: c.id, Generation: c.generation, PositionEncoding: c.metadata.PositionEncoding}
+}
+
+// FolderDiscoveryPrepare selects roots without eagerly issuing either CALLS direction.
+func (s *PrivateDiscoverySession) FolderDiscoveryPrepare(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
+	raw, e := json.Marshal(p)
+	if e != nil {
+		return nil, e
+	}
+	r, e := s.folderSliceExchange(ctx, acquisition.WireRequest{Context: s.FolderAcquisitionContext(), Method: "textDocument/prepareCallHierarchy", Params: raw, MaxBytes: 65536, MaxMessages: 4})
+	if e != nil {
+		return nil, e
+	}
+	var items []lsp.CallHierarchyItem
+	e = json.Unmarshal(r, &items)
+	return items, e
+}
+
+// RunFolderMixed retains the coordinator result by transfer, not reconstruction.
+// The result is released once, only through the completed discovery owner.
+func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate) error {
+	w := s.client.w
+	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || q.Context != s.FolderAcquisitionContext() || acquisition.ValidateRequest(q) != nil {
+		return ErrPrivateDiscovery
+	}
+	w.mu.Lock()
+	o := w.ownedMethods
+	if w.failed || w.ownedReleased || o == nil || o.mixedStarted {
+		w.mu.Unlock()
+		return ErrPrivateDiscovery
+	}
+	depths := w.folderDepths
+	valid := func(t acquisition.Target) bool {
+		return depths.Enabled && depths.Down == t.DownDepth && depths.Up == t.UpDepth
+	}
+	if !valid(q.Root) {
+		w.mu.Unlock()
+		return ErrPrivateDiscovery
+	}
+	for _, t := range q.RequiredTargets {
+		if !valid(t) {
+			w.mu.Unlock()
+			return ErrPrivateDiscovery
+		}
+	}
+	o.mixedStarted = true
+	ok := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, uint64(q.Limits.MaxEvidenceBytes)}, privateDiscoveryCharge{&w.remaining.Work, uint64(q.Limits.MaxPathWork)})
+	w.mu.Unlock()
+	if !ok {
+		return ErrPrivateDiscovery
+	}
+	r, e := acquisition.AcquireDefinitionProbePrivate(ctx, s.FolderSliceClient(), q, probe)
+	if e != nil {
+		return e
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.failed || w.ownedReleased || ctx.Err() != nil {
+		return ErrPrivateDiscovery
+	}
+	o.mixed = &r
+	return nil
+}
+func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, bool) {
+	if o.state == nil {
+		return acquisition.Result{}, false
+	}
+	s := o.state
+	s.nativeMu.Lock()
+	defer s.nativeMu.Unlock()
+	if s.mixed == nil || !time.Now().Before(s.deadline) {
+		return acquisition.Result{}, false
+	}
+	r := s.mixed
+	s.mixed = nil
+	return *r, true
+}
+
 // FolderSliceClient uses the coordinator's typed codec; no raw transport or manager is exported.
 func (s *PrivateDiscoverySession) FolderSliceClient() acquisition.Client {
 	return acquisition.WithDocumentSupply(acquisition.NewWireClient(s.folderSliceExchange), s.folderRetainedSupply)
@@ -156,6 +236,39 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acq
 		w.mu.Unlock()
 		return nil, ErrPrivateDiscovery
 	}
+	// Reuse only an original from this current supplied member. A location must
+	// first pass the same source check as a fresh guarded prepare.
+	if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
+		var d DocumentSupply
+		if q.Method != "textDocument/prepareCallHierarchy" || json.Unmarshal(supply.Observation, &d) != nil || d.URI != uri || d.SessionID != c.id || d.Generation != c.generation || d.DocumentVersion != src.DocumentVersion || !bytes.Equal(d.Content, src.Content) {
+			w.mu.Unlock()
+			return nil, ErrPrivateDiscovery
+		}
+	}
+	var prior json.RawMessage
+	if q.Method == "textDocument/prepareCallHierarchy" {
+		for _, x := range owned.sliceExchanges {
+			if x.method == q.Method && x.source == src && bytes.Equal(x.params, q.Params) {
+				prior = x.result
+				break
+			}
+		}
+	} else if q.Method == "textDocument/documentSymbol" {
+		for _, x := range owned.pairs {
+			if x.Method == q.Method && x.Source != nil && x.Source.URI == uri && x.Source.Version == src.DocumentVersion && bytes.Equal(x.Params, q.Params) {
+				prior = x.Result
+				break
+			}
+		}
+	}
+	if prior != nil {
+		ok := len(prior) <= q.MaxBytes && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(len(prior)) + 1})
+		w.mu.Unlock()
+		if !ok {
+			return nil, ErrPrivateDiscovery
+		}
+		return prior, nil
+	}
 	maxBytes := min(uint64(q.MaxBytes), w.limits.FrameBytes, w.remaining.ResponseBytes)
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
@@ -166,12 +279,8 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acq
 	}
 	// RoundTrip quotes Requests on this exact window before writing and matches the reply to the request key.
 	req := RoundTripRequest{SessionID: c.id, Generation: c.generation, Deadline: c.deadline, Method: q.Method, Params: q.Params, MaxBytes: int64(maxBytes), MaxMessages: int(maxMessages)}
-	if supply, ok := acquisition.DefinitionPrepareSource(ctx); ok {
-		var d DocumentSupply
-		if q.Method != "textDocument/prepareCallHierarchy" || json.Unmarshal(supply.Observation, &d) != nil || d.URI != uri || d.SessionID != c.id || d.Generation != c.generation || d.DocumentVersion != src.DocumentVersion || !bytes.Equal(d.Content, src.Content) {
-			return nil, ErrPrivateDiscovery
-		}
-		req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: d.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content))}
+	if q.Method == "textDocument/prepareCallHierarchy" {
+		req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: src.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content))}
 	}
 	r := c.m.RoundTrip(ctx, req)
 	if r.Failure != "" || r.ServerError != nil || r.Key.ID == 0 || r.Key.Generation != c.generation || len(r.Result) == 0 {

@@ -35,7 +35,12 @@ func (l PrivateDiscoveryLimits) Valid() bool {
 		l.FrameBytes > 0 && l.FrameBytes <= 4<<20 && l.HeaderBytes > 0 && l.HeaderBytes <= 16<<10
 }
 
+type FolderMixedDepths struct {
+	Enabled  bool
+	Down, Up int
+}
 type PrivateDiscoveryConstruction struct {
+	FolderDepths   FolderMixedDepths
 	FrozenReadCaps [16]uint32 // zero preserves the legacy full-size per-read bound
 	// OrdinaryLinuxPolicy is a new, explicit logical policy binding. Zero retains
 	// legacy semantics; nonzero must be matched by a successor committed permit.
@@ -72,6 +77,7 @@ type PrivateDiscoveryObservation struct {
 
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
+	folderDepths      FolderMixedDepths
 	readCaps          map[string]uint32
 	ownedMethods      *privateDiscoveryOwnedMethods
 	ownedReleased     bool
@@ -529,7 +535,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	w := &privateDiscoveryWindow{ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy}
+	w := &privateDiscoveryWindow{folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy}
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {
 			continue

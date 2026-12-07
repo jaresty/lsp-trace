@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"lsp-trace/internal/acquisition"
 	"sync"
 	"time"
 )
@@ -18,6 +19,8 @@ import (
 // The accounting owner imposes its additional Complete/readback barrier.
 type PrivateDiscoveryOwnedMethods struct{ state *privateDiscoveryOwnedMethods }
 type privateDiscoveryOwnedMethods struct {
+	mixedStarted         bool
+	mixed                *acquisition.Result
 	sliceExchanges       []folderSliceExchange
 	nativeMu             sync.Mutex
 	nativeTaken          [128]bool
@@ -169,6 +172,7 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 		}
 	}
 	v := &privateDiscoveryOwnedMethods{sliceExchanges: append([]folderSliceExchange(nil), w.ownedMethods.sliceExchanges...), selectionPartial: w.ownedMethods.selectionPartial, selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
+	v.mixed, w.ownedMethods.mixed = w.ownedMethods.mixed, nil
 	for uri, s := range w.ownedMethods.sources {
 		v.sources[uri] = s
 	}

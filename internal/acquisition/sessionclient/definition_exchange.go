@@ -24,9 +24,9 @@ func CanonicalDefinitionProbePrivate(rt Runtime) acquisition.DefinitionProbePriv
 
 // AcquireFolderMixed runs only inside the caller's existing discovery window. No
 // new session, discovery pass, graph projection, or publication is performed.
-func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, q acquisition.Request) (acquisition.Result, error) {
+func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, q acquisition.Request) error {
 	if s == nil {
-		return acquisition.Result{}, errors.New("existing discovery session required")
+		return errors.New("existing discovery session required")
 	}
 	probe := canonicalLocationProbe(func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
 		p, e := s.FolderLocation(ctx, ac, source, method, pos, int(b), m)
@@ -39,7 +39,7 @@ func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoveryS
 		}
 		return p, locations, nil
 	})
-	return acquisition.AcquireDefinitionProbePrivate(ctx, s.FolderSliceClient(), q, probe)
+	return s.RunFolderMixed(ctx, q, probe)
 }
 
 func canonicalLocationProbe(observe func(context.Context, acquisition.AcquisitionContext, sessionruntime.OwnedDocumentBinding, string, lsp.Position, int64, int) (sessionruntime.OwnedMethodPair, mr.Result, error)) acquisition.DefinitionProbePrivate {

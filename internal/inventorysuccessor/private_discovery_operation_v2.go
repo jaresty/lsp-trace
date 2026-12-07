@@ -184,6 +184,7 @@ func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryCon
 		return "", ""
 	}
 	r, e := json.Marshal(struct {
+		FolderDepths                           sessionruntime.FolderMixedDepths `json:",omitzero"`
 		Workspace, ProfileKey, Language, Alias string
 		Process                                any
 		Providers                              []string
@@ -193,7 +194,7 @@ func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryCon
 		CapturePartitionCalls                  bool                                 `json:",omitempty"`
 		CaptureOwnedMethods                    bool                                 `json:",omitempty"`
 		CaptureCallDirections                  sessionruntime.PrivateCallDirections `json:",omitempty"`
-	}{c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.FrozenReadCaps, c.OrdinaryLinuxPolicy, c.CapturePartitionCalls, c.CaptureOwnedMethods, c.CaptureCallDirections})
+	}{c.FolderDepths, c.Start.Profile.Workspace().String(), c.Start.Profile.SessionKey().String(), c.Start.LanguageID, c.Start.BootstrapAlias, c.Start.Process, c.Start.RelationProviders, c.Start.Deadline, c.FrozenReadCaps, c.OrdinaryLinuxPolicy, c.CapturePartitionCalls, c.CaptureOwnedMethods, c.CaptureCallDirections})
 	if e != nil || len(r) > 4<<20 {
 		return "", ""
 	}
