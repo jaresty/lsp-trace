@@ -27,6 +27,7 @@ func (s DurableStore) IndexedFolderOwner(ctx context.Context, st InventoryJobSta
 	return s.partitionOwner(ctx, st.RunID, st.Head, st.folderIndex)
 }
 func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, index *is.FolderMembershipIndex) (p is.FolderPartitionsV2, proof publication.BoundFileCommit, err error) {
+	began := time.Now()
 	h, b, e := s.headContext(ctx, run)
 	if e != nil || cat.NativeDigestV3(b) != expected {
 		return p, proof, ErrDurableInventory
@@ -62,7 +63,11 @@ func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, 
 		return p, proof, ErrDurableInventory
 	}
 	if index != nil {
-		p = is.PendingIndexedFolder(s.Root, run, b, index)
+		end := began.Add(cfg.OperationWindow)
+		if d, ok := ctx.Deadline(); ok && d.Before(end) {
+			end = d
+		}
+		p = is.PendingIndexedFolder(s.Root, run, b, index, end)
 	} else if debit > is.InventoryNativeControlBytesV1 {
 		p = is.PendingPartitionReplay(s.Root, run, b)
 	} else {

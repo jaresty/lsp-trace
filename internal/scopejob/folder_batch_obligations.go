@@ -15,6 +15,19 @@ func FolderBatchObligations() FolderBatchAllocation {
 	return FolderBatchAllocation{2*ClaimBytes - 1, 2*ClaimBytes - 1, SegmentBytes, SegmentBytes, SegmentBytes + 1, SegmentBytes + 1, ReadbackBytesPerClaim}
 }
 
+// OrderedPageControl partitions the progress-head control reservation at fresh
+// claim time, not the integrity-read lane. Progress CAS (<=16 KiB x 32)
+// retains over 2 MiB; the content and publication passes are unchanged.
+const OrderedPageControl = uint64(2 << 20)
+
+func ReserveOrderedFolderPage(available uint64) (progress, control uint64, ok bool) {
+	q, ok := ReserveFolderBatch(available)
+	if !ok || q.ProgressHead < OrderedPageControl+32*16384 {
+		return 0, 0, false
+	}
+	return q.ProgressHead - OrderedPageControl, OrderedPageControl, true
+}
+
 // Total is used only on the fixed canonical quote, not caller input.
 func (q FolderBatchAllocation) Total() uint64 {
 	return q.ClaimHead + q.ProgressHead + q.Encode + q.StageWrite + q.StageRead + q.InstalledRead + q.IntegrityRead

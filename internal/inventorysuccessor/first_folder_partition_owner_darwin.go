@@ -12,12 +12,14 @@ import (
 	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 	"runtime/trace"
+	"time"
 )
 
 func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return p.progress }
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	claimDeadline            time.Time
 	windowBase, windowTotal  int
 	auditRoot                string
 	digests                  map[string][32]byte
@@ -41,10 +43,20 @@ func PreviewFolderPartitionsV2(ctx context.Context, r *publication.Root, run str
 func PendingPartitionReplay(r *publication.Root, run string, before []byte) FolderPartitionsV2 {
 	return FolderPartitionsV2{pending: true, root: r, run: run, before: bytes.Clone(before)}
 }
-func PendingIndexedFolder(r *publication.Root, run string, b []byte, x *FolderMembershipIndex) FolderPartitionsV2 {
+func PendingIndexedFolder(r *publication.Root, run string, b []byte, x *FolderMembershipIndex, deadline time.Time) FolderPartitionsV2 {
 	p := PendingPartitionReplay(r, run, b)
 	p.index = x
+	if x.stream {
+		p.claimDeadline = deadline
+	}
 	return p
+}
+
+// RestrictVerificationDeadline can only shorten the live paged claim.
+func (p *FolderPartitionsV2) RestrictVerificationDeadline(end time.Time) {
+	if !p.claimDeadline.IsZero() && !end.IsZero() && end.Before(p.claimDeadline) {
+		p.claimDeadline = end
+	}
 }
 func (p FolderPartitionsV2) NeedsClaimedReplay() bool { return p.pending }
 func previewFolderPartitions(ctx context.Context, r *publication.Root, run string, before []byte, extra uint64, index *FolderMembershipIndex) (FolderPartitionsV2, error) {
@@ -79,6 +91,11 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 		var en retainedEnumerationV1
 		if !inventoryRetainedConfigMatchesHeadV1(h.Schema, cfg) || cfg.Scope != cfg.Enumeration.Workspace || cfg.BudgetBytes != h.Limit || retainedDecodeContextV1(ctx, fields["Enumeration"], &en, true) != nil || en.Config != h.State || !retainedEnumerationFundingValid(cfg, en, len(raw)) {
 			return FolderPartitionsV2{}, bad
+		}
+		if index.stream {
+			// Verification yields a sealed denominator, not a native source plan.
+			// Never pass a large denominator into the aggregate legacy collector.
+			return FolderPartitionsV2{}, index.verifyStream(ctx, r, *cfg.Enumeration, en, run)
 		}
 		projection, readBytes, e = index.verifyPages(ctx, r, *cfg.Enumeration, en, run, nil, collect)
 	} else {
@@ -172,6 +189,11 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if transfer == nil {
 		return nil, ErrDiscoveryProvenance
 	}
+	if !p.claimDeadline.IsZero() && ctx != nil {
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, p.claimDeadline)
+		defer stop()
+	}
 	r, key, b, a, e := proof.Take(ctx)
 	if e != nil || (!p.pending && p.Count() < 2) || r != p.root || !bytes.Equal(b, p.before) || key != "inventory-run-"+p.run+".json" || construct == nil || discover == nil {
 		return nil, ErrPrivateDiscoveryOperationV2
@@ -215,6 +237,9 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	}
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
+		if d, ok := err.(*VerifiedFolderDenominator); ok && d.Pages == planned.Count && d.PeakPageBytes == planned.Peak && d.LogicalBytes == planned.OrderedReadback {
+			return nil, d
+		}
 		if err != nil || verified.Count() == 0 || verified.windows != planned.Count || verified.peak != planned.Peak {
 			return nil, ErrPrivateDiscoveryOperationV2
 		}

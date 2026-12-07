@@ -285,6 +285,9 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			}
 			return finish("BUDGET_EXHAUSTED")
 		}
+		if index != nil && c.ResourcePolicy == scopejob.InventoryReadbackFunding && !index.ReserveFreshPage(nextUsed-h.Used) {
+			return failure(ErrDurableInventory)
+		}
 		if err := check("before-claim"); err != nil {
 			return failure(err)
 		}

@@ -39,6 +39,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
 			var freezer *ai.RangeYieldOwner
 			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
+			p.RestrictVerificationDeadline(minTimeForFolder(end, o.durableDeadline))
 			done, e := p.ExecuteStart(ctx, proof, makeRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
 				raw, err := json.Marshal(o)
 				if err != nil {
@@ -241,6 +242,11 @@ func minTimeForFolder(a, b time.Time) time.Time {
 }
 
 func folderAcquisitionFailure(diag io.Writer, run string, p is.FolderPartitionsV2, n int, e error) int {
+	var denominator *is.VerifiedFolderDenominator
+	if errors.As(e, &denominator) && denominator.Run == run {
+		_ = json.NewEncoder(diag).Encode(map[string]any{"schema_version": "lsp-trace.folder-denominator.v1", "RunID": run, "Status": "MEMBERSHIP_VERIFIED_NATIVE_PLAN_UNAVAILABLE", "OrderedMembershipDigest": denominator.Ordered, "SegmentTail": denominator.Tail, "RegularFiles": denominator.Regular, "Pages": denominator.Pages, "retry": false})
+		return 1
+	}
 	if errors.Is(e, ai.ErrRangeCaptureSpent) {
 		_ = json.NewEncoder(diag).Encode(map[string]any{"ConfirmedProgress": p.ConfirmedProgress(), "retry": false, "RunID": run, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
 		return 1

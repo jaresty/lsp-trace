@@ -28,6 +28,10 @@ type FolderMembershipIndex struct {
 	windows, peak             uint64
 	c                         scopejob.Config
 	dfs                       scopejob.EnumerationReplay
+	stream                    bool
+	segments, prepaid         int
+	pagePeak, orderedDebit    uint64
+	pageShort                 bool
 	chain                     []segmentWitness
 	paged                     bool
 	compact, expanded         uint64
@@ -49,6 +53,17 @@ func NewPolicyFolderMembershipIndex(run string, c scopejob.Config, policy string
 	return &FolderMembershipIndex{run: run, policy: policy, c: cc, space: newFolderControlBudget().descriptor}, nil
 }
 
+// ReserveFreshPage runs before the durable claim CAS. Failure of that CAS
+// discards this live owner; status/reopen cannot reconstruct its schedule.
+func (x *FolderMembershipIndex) ReserveFreshPage(available uint64) bool {
+	_, _, ok := scopejob.ReserveOrderedFolderPage(available)
+	if !ok || x.policy != scopejob.InventoryReadbackFunding || x.prepaid != x.segments || x.failed || x.done {
+		return false
+	}
+	x.prepaid++
+	return true
+}
+
 // EncodeBatch is the only producer. It validates the actual cursor batch and
 // encodes it once. The owner publishes those same bytes and commits the returned
 // digest only after verified publication. There is no caller-supplied row list.
@@ -67,7 +82,7 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		Index                   int
 		Steps                   uint64
 		Batch                   scopejob.EnumerationBatch
-	}{scopejob.InventorySegmentSchema(x.policy, true), x.run, x.last, len(x.chain), steps, batch}
+	}{scopejob.InventorySegmentSchema(x.policy, true), x.run, x.last, x.segments, steps, batch}
 	w, ok := scopejob.InventoryEnumerationWork(x.policy, x.c, s.Steps)
 	if !ok || w > x.c.Budget.Work-x.work {
 		return nil, "", bad
@@ -78,7 +93,14 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 	if x.policy == scopejob.InventoryReadbackFunding && x.space < 40 {
 		x.dropCache()
 	}
-	if !takeControl(&x.space, 1, 40) {
+	if x.policy == scopejob.InventoryReadbackFunding && x.space < 40 {
+		if x.prepaid != x.segments+1 {
+			return nil, "", bad
+		}
+		x.stream = true
+		x.chain = nil
+	}
+	if !x.stream && !takeControl(&x.space, 1, 40) {
 		return nil, "", bad
 	}
 	raw, err = json.Marshal(s)
@@ -86,7 +108,12 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		return nil, "", bad
 	}
 	digest := sha256.Sum256(raw)
-	x.chain = append(x.chain, segmentWitness{digest, uint64(len(raw))})
+	if !x.stream {
+		x.chain = append(x.chain, segmentWitness{digest, uint64(len(raw))})
+	}
+	x.segments++
+	x.pagePeak = max(x.pagePeak, uint64(len(raw)))
+	pageCost := 4 * uint64(len(raw))
 	x.last = fmt.Sprintf("%x", digest)
 	x.steps += s.Steps
 	x.work += w
@@ -108,6 +135,10 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		// in the live index. Full descriptors pay their separate consumer lane.
 		cost := uint64(64 + len(r.Path) + len(r.Role) + len(r.LanguageID))
 		if x.policy == scopejob.InventoryReadbackFunding {
+			pageCost += 16 * cost
+			if x.stream {
+				continue
+			}
 			full := filepath.Join(x.c.Workspace, r.Path)
 			uri := (&url.URL{Scheme: "file", Path: full}).String()
 			x.expanded += uint64(64 + len(full) + len(uri) + len(r.Role) + len(r.LanguageID))
@@ -124,6 +155,20 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 		x.compact += cost
 		x.files = append(x.files, FrozenFolderFileV1{Size: r.Size, Segment: s.Index, Record: j, Path: r.Path, Language: r.LanguageID, Role: r.Role})
 	}
+	// The retained readback escrow is per claim. Never use a short page's
+	// unused balance to admit a more expensive sibling.
+	x.orderedDebit += pageCost
+	if pageCost > scopejob.OrderedPageControl {
+		x.pageShort = true
+	}
+	if x.prepaid == x.segments && x.paged && !x.stream && x.policy == scopejob.InventoryReadbackFunding {
+		base, ok := IndexedOwnerDebit(x.policy, x.segments, uint64(x.segments)*scopejob.ReadbackBytesPerClaim, x.total)
+		p := IntegrityWindowPlan{PageControl: x.pageCharge()}
+		if _, fits := p.AddPageDebit(base, ok); !fits {
+			x.stream = true
+			x.chain = nil
+		}
+	}
 	return raw, x.last, nil
 }
 
@@ -137,7 +182,7 @@ func (x *FolderMembershipIndex) dropCache() {
 }
 func (x *FolderMembershipIndex) pageCharge() uint64 { return 4*x.total + 16*x.expanded }
 func (x *FolderMembershipIndex) Closure(run, last string, n int, steps, work, total uint64) (scopejob.Counts, bool) {
-	if x == nil || x.failed || !x.done || run != x.run || last != x.last || len(x.chain) != n || total != x.total || steps != x.steps || work != x.work {
+	if x == nil || x.failed || !x.done || run != x.run || last != x.last || x.segments != n || total != x.total || steps != x.steps || work != x.work {
 		return scopejob.Counts{}, false
 	}
 	return x.dfs.Counts(), true

@@ -13,11 +13,15 @@ import (
 
 // The persisted claim describes the complete schedule, not completed work.
 type IntegrityWindowPlan struct {
-	Count, Peak uint64
-	PageControl uint64 `json:",omitempty"`
+	Count, Peak     uint64
+	PageControl     uint64 `json:",omitempty"`
+	OrderedReadback uint64 `json:",omitempty"` // control reserved by fresh page claims; excludes content escrow
 }
 
 func (p IntegrityWindowPlan) Valid(total uint64, claims int) bool {
+	if p.OrderedReadback != 0 && (claims <= 0 || p.Count != uint64(claims) || p.PageControl != 0 || p.OrderedReadback/4 < total || (p.OrderedReadback-1)/scopejob.OrderedPageControl >= uint64(claims)) {
+		return false
+	}
 	return claims > 0 && p.Count > 0 && p.Count <= uint64(claims) && p.Count >= (uint64(claims)+63)/64 && p.Peak > 0 && p.Peak <= scopejob.SegmentBytes && p.Peak <= total && p.Count >= (total-1)/p.Peak+1
 }
 func nextWindow(chain []segmentWitness, start int) (int, uint64) {
@@ -39,6 +43,10 @@ func nextWindow(chain []segmentWitness, start int) (int, uint64) {
 func (x *FolderMembershipIndex) WindowPlan() (p IntegrityWindowPlan, ok bool) {
 	if x == nil || x.failed || !x.done || x.policy != scopejob.InventoryReadbackFunding {
 		return
+	}
+	if x.stream {
+		p.Count, p.Peak, p.OrderedReadback = uint64(x.segments), x.pagePeak, x.orderedDebit
+		return p, x.prepaid == x.segments && !x.pageShort && p.Valid(x.total, x.segments)
 	}
 	if x.paged {
 		p.PageControl = x.pageCharge()
