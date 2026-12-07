@@ -172,7 +172,11 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 			h.FirstFolderLink = nil
 			h.Status = "CLAIMED"
 		}
-		if h.Status != "CLAIMED" || !validDurableID(h.TaskID) || h.Packets == 0 || h.Used < is.InventoryNativeControlBytesV1 {
+		if h.Enumeration == nil {
+			return false
+		}
+		debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
+		if !ok || h.Status != "CLAIMED" || !validDurableID(h.TaskID) || h.Packets == 0 || h.Used < debit {
 			return false
 		}
 		pred := h.TaskID
@@ -180,7 +184,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		h.TaskID = ""
 		h.Phase = "ReadyForAcquisition"
 		h.Packets--
-		h.Used -= is.InventoryNativeControlBytesV1
+		h.Used -= debit
 		h.Work = h.Used * 32
 		b, e := encodeInventoryHead(h)
 		return e == nil && cat.NativeDigestV3(b) == "sha256:"+pred && retainedAcquisitionHeadValid(h)

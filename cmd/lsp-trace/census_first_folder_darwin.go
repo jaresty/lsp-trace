@@ -24,7 +24,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 		if e != nil {
 			return true, writeCensusFailure(diag, censusStageAcquisition, true, e)
 		}
-		if p.Count() > 1 {
+		if p.Count() > 1 || p.NeedsClaimedReplay() {
 			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
 
 			if !o.TimeoutExplicit {

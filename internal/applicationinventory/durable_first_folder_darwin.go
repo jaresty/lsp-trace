@@ -24,18 +24,29 @@ func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expe
 	if cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PartitionCursorV2 {
 		return p, proof, nil
 	}
-	p, e = is.PreviewFolderPartitionsV2(ctx, s.Root, run, b)
-	if e != nil || p.Count() < 2 {
-		return p, proof, e
+	if h.Enumeration == nil {
+		return p, proof, ErrDurableInventory
 	}
-	if h.acquisitionRemaining() < is.InventoryNativeControlBytesV1 || !h.folderPacketAvailable(false) {
+	debit, ok := is.FolderPartitionDebit(h.Enumeration.Policy, h.Enumeration.MetadataBytes)
+	if !ok {
+		return p, proof, ErrDurableInventory
+	}
+	if debit > is.InventoryNativeControlBytesV1 {
+		p = is.PendingPartitionReplay(s.Root, run, b)
+	} else {
+		p, e = is.PreviewFolderPartitionsV2(ctx, s.Root, run, b)
+		if e != nil || p.Count() < 2 {
+			return p, proof, e
+		}
+	}
+	if h.acquisitionRemaining() < debit || !h.folderPacketAvailable(false) {
 		return p, proof, ErrDurableInventory
 	}
 	h.Phase = "FirstFolderPartitionsV2"
 	h.Status = "CLAIMED"
 	h.TaskID = expected[7:]
 	h.Packets++
-	h.Used += is.InventoryNativeControlBytesV1
+	h.Used += debit
 	h.Work = h.Used * 32
 	if !retainedAcquisitionHeadValid(h) {
 		return p, proof, ErrDurableInventory

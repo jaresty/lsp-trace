@@ -14,10 +14,16 @@ import (
 	"testing"
 
 	ai "lsp-trace/internal/applicationinventory"
+	is "lsp-trace/internal/inventorysuccessor"
+	"lsp-trace/internal/scopejob"
 )
 
 const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
 
+func TestBarePartitionPassWindow(t *testing.T) {
+	t.Setenv(enumFixture, "history-pass")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBarePartitionHistoryReplay(t *testing.T) {
 	t.Setenv(enumFixture, "history-partition")
 	runMixedRelationshipFixture(t, "process")
@@ -204,8 +210,10 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 		Content struct {
 			RunID, Status string
 			Packets       int
+			Used, Work    uint64
 			Enumeration   struct {
-				Last                                  string
+				Last, Policy                          string
+				Config                                struct{ Bytes int }
 				Closed                                bool
 				Claims, Batches, Steps, MetadataBytes int
 			}
@@ -222,6 +230,15 @@ func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte
 	if cmdErr != nil || json.Unmarshal(raw, &task) != nil || task.Phase != "Describe" || h.Status != "LINKED" || h.RunID != owner.RunID || !en.Closed || en.Last != prev || en.Claims != claims || en.Batches != claims || en.Steps != 128*claims || en.MetadataBytes != metadata || h.Packets != 2+2*claims+2 || h.FirstFolderLink == nil || h.FirstFolderLink.RunID != task.RunID || h.FirstFolderLink.TaskID != task.TaskID {
 		t.Log(diag)
 		t.Fatalf("no exact frozen owner-to-Describe handoff: %v phase=%s status=%s packets=%d", cmdErr, task.Phase, h.Status, h.Packets)
+	}
+	if arm == "history-pass" {
+		const lane = 6 * (4 << 20)
+		extra := 2*uint64(metadata) - lane
+		spent := scopejob.InventoryAcquisitionUsed(en.Policy, en.Config.Bytes, en.Claims, h.Used)
+		if uint64(metadata) <= lane/2 || en.Policy != scopejob.InventoryExtensionFunding || spent != is.InventoryNativeControlBytesV1+extra || h.Work != 32*h.Used {
+			t.Fatal("wrong charged replay", metadata, spent, h.Work)
+		}
+		t.Logf("acquisition debit=%d supplemental replay=%d", spent, extra)
 	}
 	return arm != "partition" && arm != "history-partition" && arm != "history-pass"
 }

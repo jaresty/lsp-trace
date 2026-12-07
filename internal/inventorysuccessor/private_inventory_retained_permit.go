@@ -136,6 +136,7 @@ type FrozenFolderFileV1 struct {
 }
 
 type folderReplayEnvelope struct {
+	supplement    uint64
 	partitioned   bool // explicitly versioned v2 preview only; v1 limits unchanged
 	files         []FrozenFolderFileV1
 	budget        *folderControlBudget
@@ -158,8 +159,11 @@ func VerifyFrozenFolderProjectionV1(ctx context.Context, root *publication.Root,
 	return verifyFolderProjection(ctx, root, run, rawHead, false)
 }
 func verifyFolderProjection(ctx context.Context, root *publication.Root, run string, rawHead []byte, partitioned bool) (FrozenFolderProjectionV1, error) {
+	return fundedFolderProjection(ctx, root, run, rawHead, partitioned, 0)
+}
+func fundedFolderProjection(ctx context.Context, root *publication.Root, run string, rawHead []byte, partitioned bool, supplement uint64) (FrozenFolderProjectionV1, error) {
 	budget := newFolderControlBudget()
-	envelope := folderReplayEnvelope{budget: &budget, partitioned: partitioned}
+	envelope := folderReplayEnvelope{budget: &budget, partitioned: partitioned, supplement: supplement}
 	members, err := replayRetainedMembersV1(ctx, root, run, rawHead, &envelope)
 	if err != nil {
 		return FrozenFolderProjectionV1{}, err
@@ -203,7 +207,19 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	}
 	segmentLimit := scopejob.SegmentBytes
 	if envelope != nil {
-		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes && en.Policy != scopejob.InventoryExtensionFunding || en.Batches != 1 && !scopejob.FolderTraversalPolicy(en.Policy)) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
+		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes && en.Policy != scopejob.InventoryExtensionFunding || en.Batches != 1 && !scopejob.FolderTraversalPolicy(en.Policy)) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) {
+			return bad()
+		}
+		first := min(en.MetadataBytes, envelope.budget.segment/2)
+		if !takeControl(&envelope.budget.segment, 2, first) {
+			return bad()
+		}
+		if rest := en.MetadataBytes - first; rest != 0 {
+			if !envelope.partitioned || en.Policy != scopejob.InventoryExtensionFunding || !takeControl(&envelope.supplement, 2, rest) {
+				return bad()
+			}
+		}
+		if envelope.supplement != 0 {
 			return bad()
 		}
 		segmentLimit = min(en.MetadataBytes, scopejob.SegmentBytes)

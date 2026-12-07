@@ -160,7 +160,9 @@ all its own references; consumers may choose to load it entirely.
 
 ### Enumeration claims are not files or acquisition ranges
 
-Fresh ordinary first-folder owners use enumeration resource policy v5. One
+Fresh ordinary first-folder owners use enumeration resource policy v6. A frozen
+set of literal extension rules prices one suffix scan and bounded rule comparisons;
+policies containing general globs retain the earlier selection-work quote. One
 claim pays for at most 128 traversal steps (root, directory entry, or
 end-of-directory), not 128 selected files. Acquisition ranges are selected
 only after the observed denominator closes. Creation uses one packet, closure
@@ -183,3 +185,13 @@ changing filesystem or an attestation of source bytes. Single-window and
 partitioned acquisition still have independent budgets; closure replay,
 metadata projection, provider acquisition and whole-catalog decisions remain
 bounded. Enumeration funding is not semantic-task or completion funding.
+
+For a partitioned v6 replay over 12 MiB of closed metadata, the ordinary
+24 MiB segment lane does not cover both passes. Before projecting any members,
+the READY owner claims the ordinary control debit plus the exact shortfall
+from its remaining acquisition account. The supplemental reservation is itself
+bounded by one segment lane. Each input read is limited by the smaller of
+4 MiB and the remaining authenticated length. A failed claimed replay cannot
+retry from READY, and no range starts before verification of the last segment,
+EOF, membership, work and total length. This is bounded replay, not an index
+or a promise of arbitrary history size.
