@@ -147,7 +147,7 @@ func inventoryParentDecodeContextV1(ctx context.Context, raw []byte) (inventoryP
 		if retainedDecodeContextV1(ctx, fields["Enumeration"], &e, true) != nil {
 			return h, nil, ErrPrivateDiscoveryOperationV2
 		}
-		if e.Policy == scopejob.InventorySplitFunding {
+		if scopejob.InventorySplitLedger(e.Policy) {
 			if e.Config != h.State {
 				return h, nil, ErrPrivateDiscoveryOperationV2
 			}

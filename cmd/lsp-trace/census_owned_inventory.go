@@ -408,6 +408,10 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	if l := config.AcquisitionLimits; l != nil && l.DefaultUnit == is.InventoryFirstUnitV1 && !o.SemanticFlagsExplicit && config.EnumerationRequireGoRoot && len(l.LanguageRoutes) == 0 && l.Provider == nil {
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
+		config, e = ai.BindFolderEnumerationFunding(config, enumeration.Budget)
+		if e != nil {
+			return fail(e)
+		}
 	}
 	if (o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0) && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
 		return fail(errors.New("completion limit requires the first-folder completion route"))

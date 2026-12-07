@@ -86,9 +86,12 @@ type retainedEnumeratedMemberV1 struct {
 }
 
 func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV1, configBytes int) bool {
+	if c.ResourcePolicy == scopejob.InventoryFolderFunding && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !c.EnumerationRequireGoRoot) {
+		return false
+	}
 	if l := c.AcquisitionLimits; l != nil && l.DefaultUnit != "" {
 		h, v, ok := InventoryRetainedBatchQuoteV1(1)
-		if !ok || l.DefaultUnit != InventoryFirstUnitV1 || c.Schema != InventoryRetainedConfigVersionV1 || c.ResourcePolicy != scopejob.InventorySplitFunding || c.LinuxPolicy != nil || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair {
+		if !ok || l.DefaultUnit != InventoryFirstUnitV1 || c.Schema != InventoryRetainedConfigVersionV1 || !scopejob.InventorySplitLedger(c.ResourcePolicy) || c.LinuxPolicy != nil || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair {
 			return false
 		}
 	}
@@ -96,10 +99,10 @@ func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV
 		return false
 	}
 	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
-	if c.ResourcePolicy != scopejob.InventorySplitFunding && base > c.BudgetBytes || 2+2*uint64(en.Claims) > min(uint64(64), c.Enumeration.Budget.Packets) {
+	if !scopejob.InventorySplitLedger(c.ResourcePolicy) && base > c.BudgetBytes || !scopejob.InventoryClaimsFit(c.ResourcePolicy, c.Enumeration.Budget, en.Claims) {
 		return false
 	}
-	if c.ResourcePolicy != scopejob.InventoryOperationFunding && c.ResourcePolicy != scopejob.InventorySplitFunding {
+	if c.ResourcePolicy != scopejob.InventoryOperationFunding && !scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		return !c.AcquisitionBytesExplicit && c.EnumerationLifetime == nil && base <= 64<<20
 	}
 	return c.Enumeration.Selection != nil && (c.EnumerationLifetime == nil || *c.EnumerationLifetime == c.Enumeration.Budget.LogicalBytes && base <= *c.EnumerationLifetime)
@@ -200,7 +203,7 @@ func replayRetainedMembersV1(ctx context.Context, root *publication.Root, run st
 	}
 	segmentLimit := scopejob.SegmentBytes
 	if envelope != nil {
-		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
+		if en.MetadataBytes == 0 || !envelope.partitioned && (en.MetadataBytes > scopejob.SegmentBytes || en.Batches != 1 && en.Policy != scopejob.InventoryFolderFunding) || envelope.partitioned && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.PartitionCursorV2) || !takeControl(&envelope.budget.segment, 2, en.MetadataBytes) {
 			return bad()
 		}
 		segmentLimit = min(en.MetadataBytes, scopejob.SegmentBytes)
@@ -413,7 +416,7 @@ func inventoryRetainedNativePermitV1(ctx context.Context, root *publication.Root
 // validation. Relative history charges cannot establish the creation/enumeration
 // baseline. No IO, authority creation, new currency, or additional allowance.
 func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1, en retainedEnumerationV1, c retainedConfigV1, configBytes int) bool {
-	if (c.ResourcePolicy == scopejob.InventoryOperationFunding || c.ResourcePolicy == scopejob.InventorySplitFunding) && (p.acquisitionUsed() > p.Limit || p.Limit > 1<<40 || p.Work != 32*p.Used) {
+	if (c.ResourcePolicy == scopejob.InventoryOperationFunding || scopejob.InventorySplitLedger(c.ResourcePolicy)) && (p.acquisitionUsed() > p.Limit || p.Limit > 1<<40 || p.Work != 32*p.Used) {
 		return false
 	}
 	if p.Schema == InventoryLinuxHeadVersionV1 {
@@ -451,7 +454,7 @@ func retainedAbsolutePredecessorV1(p inventoryParentViewV1, a retainedProgressV1
 	}
 	base := uint64(32*(65536+16384)+32768) + 8*uint64(configBytes) + 4*(scopejob.HeadBytes+scopejob.StopBytes) + uint64(en.Claims)*scopejob.BatchBytes
 	chargeBase := base
-	if c.ResourcePolicy == scopejob.InventorySplitFunding {
+	if scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		if p.scopePolicy != en.Policy || p.scopeClaims != en.Claims {
 			return false
 		}

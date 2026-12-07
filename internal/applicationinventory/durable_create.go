@@ -88,7 +88,7 @@ func ownedConfigReference(raw []byte) publication.StoredObject {
 }
 func creationFunded(c OwnedInventoryConfig, quote uint64) bool {
 	limit := c.BudgetBytes
-	if c.ResourcePolicy == splitFundingPolicy {
+	if scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		limit = ^uint64(0) / 32
 		if c.EnumerationLifetime != nil {
 			limit = *c.EnumerationLifetime

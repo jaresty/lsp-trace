@@ -6,10 +6,58 @@ const InventoryOperationFunding = "lsp-trace.inventory-enumeration-resource.v3"
 
 const InventorySplitFunding = "lsp-trace.inventory-enumeration-resource.v4"
 
+// Fresh first-folder owners keep cumulative enumeration receipts separate from
+// acquisition admission. The actual traversal budget remains immutable.
+const InventoryFolderFunding = "lsp-trace.inventory-enumeration-resource.v5"
+
+func InventorySplitLedger(p string) bool {
+	return p == InventorySplitFunding || p == InventoryFolderFunding
+}
+func InventoryPacketLimit(p string, b Budget) uint64 {
+	if p == InventoryFolderFunding {
+		return b.Packets
+	}
+	return min(uint64(64), b.Packets)
+}
+
+// Admit the next bounded forward window against the stored cumulative limit.
+func InventoryEnumerationPacketAdmission(policy string, b Budget, spent, need uint64) bool {
+	limit := InventoryPacketLimit(policy, b)
+	return need > 0 && need <= 64 && spent <= limit && need <= limit-spent
+}
+
+// Validate a persisted count against its actual immutable config before any
+// claim-sized IO loop. The structural bound alone is never a funding grant.
+func InventoryClaimsFit(policy string, b Budget, claims int) bool {
+	if claims < 0 || claims > InventoryClaimBound(policy) || b.Steps == 0 || uint64(claims) > (b.Steps-1)/BatchSteps+1 {
+		return false
+	}
+	if claims == 0 {
+		return b.Packets >= 1
+	}
+	return 2+2*uint64(claims) <= InventoryPacketLimit(policy, b)
+}
+
+// The first-folder owner has just two transitions outside enumeration: claim
+// the discovery owner, then link its verified completion. No new packet pool.
+func InventoryFolderPacketAvailable(policy string, claims int, total uint64, link bool) bool {
+	if policy != InventoryFolderFunding {
+		return total < 64
+	}
+	if claims < 1 || claims > InventoryClaimBound(policy) {
+		return false
+	}
+	expected := uint64(2) + 2*uint64(claims)
+	if link {
+		expected++
+	}
+	return total == expected
+}
+
 // InventoryAcquisitionUsed resolves the acquisition-side spend from an aggregate.
 // Invalid inputs return the maximum value so a bounded grant always refuses.
 func InventoryAcquisitionUsed(policy string, configBytes, claims int, used uint64) uint64 {
-	if policy != InventorySplitFunding {
+	if !InventorySplitLedger(policy) {
 		return used
 	}
 	if configBytes < 1 || configBytes > 65536 || claims < 0 || claims > InventoryClaimBound(policy) || used > ^uint64(0)/32 {
@@ -26,6 +74,8 @@ func InventoryAcquisitionUsed(policy string, configBytes, claims int, used uint6
 }
 func InventoryClaimBound(policy string) int {
 	switch policy {
+	case InventoryFolderFunding:
+		return int((1 << 30) / BatchSteps) // canonical traversal step maximum, not a grant
 	case InventoryOperationFunding, InventorySplitFunding:
 		return (64 - 2) / 2 // creation + fixed closure + two packets per claim
 	case "lsp-trace.inventory-enumeration-resource.v1", "lsp-trace.inventory-enumeration-resource.v2":
@@ -36,6 +86,8 @@ func InventoryClaimBound(policy string) int {
 }
 func InventorySegmentSchema(policy string, selected bool) string {
 	switch {
+	case selected && policy == InventoryFolderFunding:
+		return "lsp-trace.inventory-scope-segment.v5"
 	case selected && policy == InventorySplitFunding:
 		return "lsp-trace.inventory-scope-segment.v4"
 	case selected && policy == InventoryOperationFunding:

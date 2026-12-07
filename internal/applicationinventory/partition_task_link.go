@@ -21,7 +21,7 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 		return ErrDurableInventory
 	}
 	h, b, e := s.headContext(ctx, run)
-	if e != nil || h.Status != "CLAIMED" || h.Phase != "FirstFolderPartitionsV2" || h.Packets >= 64 {
+	if e != nil || h.Status != "CLAIMED" || h.Phase != "FirstFolderPartitionsV2" || !h.folderPacketAvailable(true) {
 		return ErrDurableInventory
 	}
 	link := f.link

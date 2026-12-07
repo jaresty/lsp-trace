@@ -248,6 +248,8 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		t.Fatal(e)
 	}
 	ws := folderInventoryTemp(t)
+	ws = enumerationBoundaryWorkspace(t, ws)
+
 	if os.Getenv("PINNED_SEAL_SHORT") != "" {
 		ws = "/private/tmp/census-seal-short"
 		if os.Getenv("PINNED_SEAL_SHORT") == "boundary" {
@@ -309,11 +311,15 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		}
 		t.Log("frozen file map SHA256", digest)
 	}
+	setEnumerationBoundaryFiles(files)
+
 	for k, v := range files {
 		if e := os.WriteFile(filepath.Join(ws, k), []byte(v), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
+	trackEnumerationBoundaryFiles(t, ws, files)
+
 	if strings.HasPrefix(variant, "process") {
 		verifyBareCommand(t, ws, home, bin, files, variant)
 		return

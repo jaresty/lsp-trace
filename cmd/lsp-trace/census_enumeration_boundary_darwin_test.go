@@ -1,0 +1,194 @@
+//go:build darwin && lsp_trace_controlled_describe_fixture
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	ai "lsp-trace/internal/applicationinventory"
+)
+
+const enumFixture = "CENSUS_TEST_ENUMERATION_BOUNDARY"
+
+func TestBareSingleEnumerationClaim32(t *testing.T) {
+	t.Setenv(enumFixture, "single")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBareEnumerationClaim32(t *testing.T) {
+	t.Setenv(enumFixture, "partition")
+	runMixedRelationshipFixture(t, "process")
+}
+func TestBareEnumerationExact31(t *testing.T) {
+	t.Setenv(enumFixture, "exact31")
+	runMixedRelationshipFixture(t, "process")
+}
+
+// A root entry, a root EOF, a step per regular file, and two per empty
+// directory. 31*128 = 3968. The Git directory sits outside the scope.
+func enumerationBoundaryWorkspace(t *testing.T, parent string) string {
+	t.Helper()
+	arm := os.Getenv(enumFixture)
+	if arm == "" {
+		return parent
+	}
+	ws := filepath.Join(parent, "scope")
+	if e := os.Mkdir(ws, 0700); e != nil {
+		t.Fatal(e)
+	}
+	dirs := 1975
+	if arm == "single" {
+		dirs = 1982
+	} else if arm == "exact31" {
+		dirs = 1981
+	}
+	for i := 0; i < dirs; i++ {
+		if e := os.Mkdir(filepath.Join(ws, fmt.Sprintf("d%04d", i)), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if out, e := exec.Command("/usr/bin/git", "-C", parent, "init", "-q").CombinedOutput(); e != nil {
+		t.Fatal(string(out), e)
+	}
+	return ws
+}
+func setEnumerationBoundaryFiles(files map[string]string) {
+	switch os.Getenv(enumFixture) {
+	case "single", "exact31":
+		for k := range files {
+			if strings.HasPrefix(k, "member") {
+				delete(files, k)
+			}
+		}
+		if os.Getenv(enumFixture) == "exact31" {
+			files["notes.txt"] = "not source\n"
+		}
+	}
+}
+func trackEnumerationBoundaryFiles(t *testing.T, ws string, files map[string]string) {
+	t.Helper()
+	if os.Getenv(enumFixture) == "" {
+		return
+	}
+	git := func(args ...string) []string {
+		t.Helper()
+		b, e := exec.Command("/usr/bin/git", append([]string{"-C", ws}, args...)...).CombinedOutput()
+		if e != nil {
+			t.Fatal(e, string(b))
+		}
+		return strings.Fields(string(b))
+	}
+	git("add", "--", "checkout.go", "go.mod")
+	tracked := git("ls-files", "--cached", "--", ".")
+	other := git("ls-files", "--others", "--exclude-standard", "--", ".")
+	if !slices.Equal(tracked, []string{"checkout.go", "go.mod"}) || !slices.Contains(other, "price.go") || len(tracked)+len(other) != len(files) {
+		t.Fatal("invalid tracked/untracked fixture", tracked, other)
+	}
+	for _, name := range append(tracked, other...) {
+		if _, ok := files[name]; !ok {
+			t.Fatal("unexpected Git path", name)
+		}
+	}
+}
+
+// Use only the bare command's emitted owner and its immutable records; file
+// counts alone cannot distinguish the incomplete final-EOF case.
+func verifyEnumerationBoundary(t *testing.T, files map[string]string, raw []byte, cmdErr error, diag, peerLog string) bool {
+	t.Helper()
+	arm := os.Getenv(enumFixture)
+	if arm == "" {
+		return false
+	}
+	var owner struct{ RunID, Store string }
+	if e := json.NewDecoder(strings.NewReader(diag)).Decode(&owner); e != nil {
+		t.Fatal(e, diag)
+	}
+	paths, e := filepath.Glob(filepath.Join(owner.Store, "inventory-scope-"+owner.RunID, "segment-*.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	seen := map[string]int{}
+	done := false
+	prev := ""
+	var metadata int
+	for i, path := range paths {
+		b, e := os.ReadFile(path)
+		var seg struct {
+			RunID, Previous string
+			Index, Steps    int
+			Batch           struct {
+				Done    bool
+				Records []struct{ Kind, Path, Role string }
+			}
+		}
+		if e != nil || json.Unmarshal(b, &seg) != nil || seg.RunID != owner.RunID || seg.Index != i || seg.Previous != prev || seg.Steps != 128 || done {
+			t.Fatal("broken segment chain", i)
+		}
+		metadata += len(b)
+		prev = fmt.Sprintf("%x", sha256.Sum256(b))
+		done = seg.Batch.Done
+		for _, r := range seg.Batch.Records {
+			if r.Kind == "REGULAR_FILE" {
+				want := "NOT_SOURCE"
+				if strings.HasSuffix(r.Path, ".go") {
+					want = "SUPPORTED_UNACQUIRED"
+				}
+				if r.Role != want {
+					t.Fatal("wrong selection", r.Path, r.Role)
+				}
+				seen[r.Path]++
+			}
+		}
+	}
+	t.Logf("owner segments=%d closed=%v observed regular files=%d", len(paths), done, len(seen))
+	claims := 32
+	if arm == "exact31" {
+		claims = 31
+	}
+	if len(paths) != claims || !done || len(seen) != len(files) {
+		var v censusOwnerView
+		entries, err := os.ReadDir(peerLog)
+		if json.Unmarshal(raw, &v) == nil && v.Enumeration != nil {
+			t.Logf("public owner phase=%s reason=%s packets=%d unknown=%v denominator_complete=%v provider_peers=%d", v.Phase, v.Enumeration.Reason, v.Packets, v.Enumeration.UnknownRemainder, v.Enumeration.DenominatorComplete, len(entries))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal("incomplete frozen coverage", diag)
+	}
+	for k := range files {
+		if seen[k] != 1 {
+			t.Fatal("missing or duplicate", k)
+		}
+	}
+	var head struct {
+		Content struct {
+			RunID, Status string
+			Packets       int
+			Enumeration   struct {
+				Last                                  string
+				Closed                                bool
+				Claims, Batches, Steps, MetadataBytes int
+			}
+			FirstFolderLink *ai.FirstFolderLink
+		}
+	}
+	buf, e := os.ReadFile(filepath.Join(owner.Store, "inventory-run-"+owner.RunID+".json"))
+	if e != nil || json.Unmarshal(buf, &head) != nil {
+		t.Fatal("owner head read", e)
+	}
+	h := head.Content
+	en := h.Enumeration
+	var task ai.DurableTask
+	if cmdErr != nil || json.Unmarshal(raw, &task) != nil || task.Phase != "Describe" || h.Status != "LINKED" || h.RunID != owner.RunID || !en.Closed || en.Last != prev || en.Claims != claims || en.Batches != claims || en.Steps != 128*claims || en.MetadataBytes != metadata || h.Packets != 2+2*claims+2 || h.FirstFolderLink == nil || h.FirstFolderLink.RunID != task.RunID || h.FirstFolderLink.TaskID != task.TaskID {
+		t.Fatalf("no exact frozen owner-to-Describe handoff: %v phase=%s status=%s packets=%d", cmdErr, task.Phase, h.Status, h.Packets)
+	}
+	return arm != "partition"
+}

@@ -5,6 +5,7 @@ import (
 	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 	"time"
 )
@@ -27,7 +28,7 @@ func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expe
 	if e != nil || p.Count() < 2 {
 		return p, proof, e
 	}
-	if h.acquisitionRemaining() < is.InventoryNativeControlBytesV1 || h.Packets >= 64 {
+	if h.acquisitionRemaining() < is.InventoryNativeControlBytesV1 || !h.folderPacketAvailable(false) {
 		return p, proof, ErrDurableInventory
 	}
 	h.Phase = "FirstFolderPartitionsV2"
@@ -49,7 +50,7 @@ func (s DurableStore) FirstFolderPartitionOwnerV2(ctx context.Context, run, expe
 
 func (s DurableStore) FirstFolderPreview(ctx context.Context, run, expected string) (is.FirstFolderPlan, error) {
 	h, b, e := s.headContext(ctx, run)
-	if e != nil || cat.NativeDigestV3(b) != expected || h.Acquisition != nil || h.Enumeration == nil || h.Enumeration.Batches != 1 {
+	if e != nil || cat.NativeDigestV3(b) != expected || h.Acquisition != nil || h.Enumeration == nil || h.Enumeration.Batches != 1 && h.Enumeration.Policy != scopejob.InventoryFolderFunding {
 		return is.FirstFolderPlan{}, ErrDurableInventory
 	}
 	return is.PreviewFirstFolder(ctx, s.Root, run, b)
@@ -57,7 +58,7 @@ func (s DurableStore) FirstFolderPreview(ctx context.Context, run, expected stri
 func (s DurableStore) ReserveFirstFolder(ctx context.Context, run, expected string, p is.FirstFolderPlan, c sessionruntime.PrivateDiscoveryConstruction) (is.FirstFolderPermit, error) {
 	bad := func() (is.FirstFolderPermit, error) { return is.FirstFolderPermit{}, ErrDurableInventory }
 	h, old, e := s.headContext(ctx, run)
-	if e != nil || cat.NativeDigestV3(old) != expected || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || h.Native != nil || h.Acquisition != nil || h.Packets >= 64 {
+	if e != nil || cat.NativeDigestV3(old) != expected || h.Status != "READY" || h.Phase != "ReadyForAcquisition" || h.Native != nil || h.Acquisition != nil || !h.folderPacketAvailable(false) {
 		return bad()
 	}
 	claim, e := p.Claim(c)
@@ -111,7 +112,7 @@ func (s DurableStore) LinkFirstFolder(ctx context.Context, permit is.FirstFolder
 		return ErrDurableInventory
 	}
 	h, b, e := s.headContext(ctx, run)
-	if e != nil || cat.NativeDigestV3(b) != expected || h.Status != "CLAIMED" || h.Packets >= 64 {
+	if e != nil || cat.NativeDigestV3(b) != expected || h.Status != "CLAIMED" || !h.folderPacketAvailable(true) {
 		return ErrDurableInventory
 	}
 	link := issued.link

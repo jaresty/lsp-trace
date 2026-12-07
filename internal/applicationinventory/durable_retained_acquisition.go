@@ -115,7 +115,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	}
 	if l := c.AcquisitionLimits; l.DefaultUnit != "" {
 		h, v, ok := is.InventoryRetainedBatchQuoteV1(1)
-		if !ok || l.DefaultUnit != is.InventoryFirstUnitV1 || c.ResourcePolicy != splitFundingPolicy || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair || c.LinuxPolicy != nil {
+		if !ok || l.DefaultUnit != is.InventoryFirstUnitV1 || !scopejob.InventorySplitLedger(c.ResourcePolicy) || c.AcquisitionBytesExplicit || c.BudgetBytes != 64<<20 || h > c.BudgetBytes || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != v || l.PrepareFirst || l.SelectMixedPair || c.LinuxPolicy != nil {
 			return false
 		}
 	}
@@ -139,8 +139,12 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		}
 		c.MaxAdmissions = 1 /* underlying metadata-only enumeration contract */
 	}
-	if c.ResourcePolicy == operationFundingPolicy || c.ResourcePolicy == splitFundingPolicy {
+	folderTraversal := c.ResourcePolicy == scopejob.InventoryFolderFunding
+	if c.ResourcePolicy == operationFundingPolicy || scopejob.InventorySplitLedger(c.ResourcePolicy) {
 		if c.Enumeration.Selection == nil || c.EnumerationLifetime != nil && (*c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes) {
+			return false
+		}
+		if folderTraversal && (!c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2) {
 			return false
 		}
 		// Validate the underlying frozen traversal separately from the funding version.
@@ -152,11 +156,11 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	}
 	c.Schema, c.AcquisitionLimits = ownedConfigVersion, nil
 	c.BudgetBytes = c.Enumeration.Budget.LogicalBytes
-	return ownedConfigValid(c)
+	return ownedConfigValidWithFolderTraversal(c, folderTraversal)
 }
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
-	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || h.Enumeration.Policy == splitFundingPolicy) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
+	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (h.acquisitionUsed() > h.Limit || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
 	if h.Phase == "FirstFolderPartitionsV2" {

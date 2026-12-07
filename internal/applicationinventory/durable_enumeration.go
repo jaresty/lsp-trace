@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	dw "lsp-trace/internal/describeworker"
@@ -113,12 +114,12 @@ func enumerationHeadValid(h durableInventoryHead) bool {
 		return false
 	}
 	maxClaims := scopejob.InventoryClaimBound(e.Policy)
-	if e.Policy == operationFundingPolicy || e.Policy == splitFundingPolicy {
+	if e.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(e.Policy) {
 		if h.Used > ^uint64(0)/32 || h.Work != h.Used*32 {
 			return false
 		}
 	}
-	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy && e.Policy != splitFundingPolicy) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
+	if (e.Policy != enumerationResourcePolicy && e.Policy != selectionResourcePolicy && e.Policy != operationFundingPolicy && !scopejob.InventorySplitLedger(e.Policy)) || !e.Config.Valid() || e.Config.Bytes > ownedConfigMaxBytes || e.Claims < 0 || e.Claims > maxClaims || e.Batches < 0 || e.Batches > e.Claims || e.Claims-e.Batches > 1 || e.Steps > uint64(e.Claims)*scopejob.BatchSteps || e.MetadataBytes > uint64(e.Batches)*scopejob.SegmentBytes || (e.Batches == 0) != (e.Last == "") || e.Batches > 0 && !validDurableID(e.Last) {
 		return false
 	}
 	if e.Claims > 0 && h.Used < ownedCreateMinimum+enumerationFixed+uint64(e.Claims)*scopejob.BatchBytes {
@@ -239,7 +240,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		n := min(scopejob.BatchSteps, ec.Budget.Steps-h.Enumeration.Steps)
 		work, ok := scopejob.EnumerationWork(ec, n)
 		lifetime := h.Limit
-		if c.ResourcePolicy == splitFundingPolicy {
+		if scopejob.InventorySplitLedger(c.ResourcePolicy) {
 			lifetime = ^uint64(0) / 32
 		}
 		if c.EnumerationLifetime != nil {
@@ -250,7 +251,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		if h.Enumeration.Claims == 0 {
 			packets++ // closure is prepaid, not a fresh grant at finish
 		}
-		if n == 0 || !ok || work > ec.Budget.Work-h.Enumeration.PolicyWork || !funded || nextUsed > ^uint64(0)/32 || h.Packets > min(uint64(64), ec.Budget.Packets) || packets > min(uint64(64), ec.Budget.Packets)-h.Packets || scopejob.SegmentBytes > ec.Budget.RetainedBytes-h.Enumeration.MetadataBytes {
+		if n == 0 || !ok || work > ec.Budget.Work-h.Enumeration.PolicyWork || !funded || nextUsed > ^uint64(0)/32 || !scopejob.InventoryEnumerationPacketAdmission(c.ResourcePolicy, ec.Budget, h.Packets, packets) || scopejob.SegmentBytes > ec.Budget.RetainedBytes-h.Enumeration.MetadataBytes {
 			// Before the first claim there is no paid closure allowance: a clean refusal
 			// has no source effects. Later exhaustion uses the first claim's fixed reserve.
 			if h.Enumeration.Claims == 0 {
@@ -403,6 +404,9 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 	op, cancel := context.WithDeadline(ctx, started.Add(c.OperationWindow))
 	defer cancel()
 	e := h.Enumeration
+	if !scopejob.InventoryClaimsFit(c.ResourcePolicy, ec.Budget, e.Claims) {
+		return out, ErrDurableInventory
+	}
 	var replay scopejob.EnumerationReplay
 	firstLanguage := ""
 	mixed := false
@@ -492,14 +496,20 @@ func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInvento
 			if op.Err() != nil {
 				return op.Err()
 			}
-			for i := 0; i < e.Batches; i++ {
-				if name == fmt.Sprintf("segment-%08d.json", i) {
-					found++
-					return nil
+			// Names are unique within the pinned directory. Each canonical
+			// ordinal must occur exactly once; do not compare against every
+			// earlier ordinal for every name (quadratic in the claim count).
+			if len(name) == len("segment-00000000.json") {
+				i, err := strconv.Atoi(name[8:16])
+				if err == nil && i >= 0 && name == fmt.Sprintf("segment-%08d.json", i) {
+					if i < e.Batches {
+						found++
+						return nil
+					}
+					if i == e.Batches && h.Status == "CLAIMED" && e.Claims > e.Batches {
+						return nil
+					}
 				}
-			}
-			if h.Status == "CLAIMED" && e.Claims > e.Batches && name == fmt.Sprintf("segment-%08d.json", e.Batches) {
-				return nil
 			}
 			return ErrDurableInventory
 		})

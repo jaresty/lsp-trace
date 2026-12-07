@@ -131,7 +131,10 @@ func validInventoryDeadlines(h durableInventoryHead) bool {
 	return h.RunDeadline > h.Issued && h.RunDeadline-h.Issued <= int64(180*time.Second) && h.Deadline <= h.RunDeadline && h.AcceptanceDeadline <= h.RunDeadline
 }
 func ownedConfigValid(c OwnedInventoryConfig) bool {
-	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy || c.ResourcePolicy == splitFundingPolicy) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
+	return ownedConfigValidWithFolderTraversal(c, false)
+}
+func ownedConfigValidWithFolderTraversal(c OwnedInventoryConfig, folderTraversal bool) bool {
+	if (c.AcquisitionBytesExplicit || c.ResourcePolicy == operationFundingPolicy || scopejob.InventorySplitLedger(c.ResourcePolicy)) && (c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
 		return false
 	}
 	if c.EnumerationLifetime != nil && (c.Enumeration == nil || *c.EnumerationLifetime == 0 || *c.EnumerationLifetime != c.Enumeration.Budget.LogicalBytes || c.Schema != ownedConfigVersion && c.Schema != retainedAcquisitionConfigVersion && c.Schema != is.InventoryLinuxConfigVersionV1) {
@@ -180,7 +183,7 @@ func ownedConfigValid(c OwnedInventoryConfig) bool {
 	}
 	if c.Enumeration != nil {
 		canonical, err := scopejob.Canonical(*c.Enumeration)
-		if err != nil || !reflect.DeepEqual(canonical, *c.Enumeration) || c.ResourcePolicy != enumerationPolicy(*c.Enumeration) || c.Enumeration.JobDeadline != nil || c.Enumeration.Budget.OperationTimeout > 30*time.Second || c.Enumeration.Budget.LogicalBytes != c.BudgetBytes || c.Enumeration.Budget.Packets > 64 {
+		if err != nil || !reflect.DeepEqual(canonical, *c.Enumeration) || c.ResourcePolicy != enumerationPolicy(*c.Enumeration) || c.Enumeration.JobDeadline != nil || c.Enumeration.Budget.OperationTimeout > 30*time.Second || c.Enumeration.Budget.LogicalBytes != c.BudgetBytes || (!folderTraversal && c.Enumeration.Budget.Packets > 64) {
 			return false
 		}
 		if _, ok := scopejob.EnumerationWork(*c.Enumeration, min(scopejob.BatchSteps, c.Enumeration.Budget.Steps)); !ok || c.Enumeration.Budget.Packets < 4 || c.Enumeration.Budget.RetainedBytes < scopejob.SegmentBytes || c.OperationWindow != c.Enumeration.Budget.OperationTimeout {

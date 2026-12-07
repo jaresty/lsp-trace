@@ -8,6 +8,7 @@ import (
 	"lsp-trace/internal/censussourceplan"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 	"reflect"
 	"slices"
@@ -51,7 +52,7 @@ func PreviewFirstFolder(ctx context.Context, r *publication.Root, run string, pr
 	}
 	l := cfg.AcquisitionLimits
 	hq, cap, ok := InventoryRetainedBatchQuoteV1(1)
-	if !ok || !l.FirstFolder || !cfg.EnumerationRequireGoRoot || len(l.Provider) != 0 || len(l.LanguageRoutes) != 0 || cfg.LinuxPolicy != nil || cfg.BudgetBytes != 64<<20 || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != cap || hq > h.acquisitionRemaining() || l.SelectMixedPair || l.PrepareFirst || h.Packets > 62 {
+	if !ok || !l.FirstFolder || !cfg.EnumerationRequireGoRoot || len(l.Provider) != 0 || len(l.LanguageRoutes) != 0 || cfg.LinuxPolicy != nil || cfg.BudgetBytes != 64<<20 || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != cap || hq > h.acquisitionRemaining() || l.SelectMixedPair || l.PrepareFirst || (en.Policy != scopejob.InventoryFolderFunding && h.Packets > 62) || !scopejob.InventoryFolderPacketAvailable(en.Policy, en.Claims, h.Packets, false) {
 		return bad()
 	}
 	for i, n := range NewInventoryNativeProfileV1().Allocation {

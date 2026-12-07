@@ -157,3 +157,29 @@ are still whole semantic catalog revisions. Catalog decode, commitment joins,
 coverage and membership indexes, the other publication artifacts and their
 readbacks are not constant-memory operations. The standalone file contains
 all its own references; consumers may choose to load it entirely.
+
+### Enumeration claims are not files or acquisition ranges
+
+Fresh ordinary first-folder owners use enumeration resource policy v5. One
+claim pays for at most 128 traversal steps (root, directory entry, or
+end-of-directory), not 128 selected files. Acquisition ranges are selected
+only after the observed denominator closes. Creation uses one packet, closure
+is reserved once, and every claim costs two more packets and the same 24 MiB
+logical batch quote. The pristine owner keeps the canonical traversal's
+cumulative packet budget rather than conflating it with the 64-packet
+forward window. Work, retained metadata, explicit enumeration funding,
+storage and deadlines still apply. First-folder claim and link each charge
+one further packet to the same owner; neither is another enumeration grant.
+Other resource policies retain their own ceilings.
+
+One invocation advances a live directory cursor and commits each ordered
+segment to the same hash-linked owner. An interrupted claim is spent, not
+permission to reopen or skip ahead in a mutable workspace. A budget-stopped
+prefix stays incomplete even when all regular files happen to be in it.
+Subsequent planning uses verified segments, not a directory rescan or Git's
+index: tracked and untracked files are subject to the same selection rules.
+This freezes **observed metadata**, not an atomic snapshot of a concurrently
+changing filesystem or an attestation of source bytes. Single-window and
+partitioned acquisition still have independent budgets; closure replay,
+metadata projection, provider acquisition and whole-catalog decisions remain
+bounded. Enumeration funding is not semantic-task or completion funding.
