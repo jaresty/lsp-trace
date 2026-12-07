@@ -80,7 +80,12 @@ func canonicalURI(raw string) bool {
 	return u.String() == raw
 }
 
+type retainedSupply struct {
+	supply Supply
+	record string
+}
 type runner struct {
+	sourceBindings  map[string]retainedSupply
 	definitionProbe DefinitionProbePrivate
 	ctx             context.Context
 	client          Client
@@ -98,6 +103,7 @@ type neighbor struct {
 	edge graph.Edge
 }
 type queryResult struct {
+	methods           []MethodOutcome
 	status            ExpansionStatus
 	reason, requestID string
 	neighbors         []neighbor
@@ -395,6 +401,15 @@ func recordResolution(rec *RequestRecord) Resolution {
 	}
 	return Resolution{Status: status, Reason: rec.Reason}
 }
+func (c *runner) retainSupply(s Supply, id string) {
+	c.result.Supplies = append(c.result.Supplies, s)
+	if len(s.Observation) > 0 {
+		if c.sourceBindings == nil {
+			c.sourceBindings = make(map[string]retainedSupply)
+		}
+		c.sourceBindings[s.URI] = retainedSupply{s, id}
+	}
+}
 func (c *runner) resolve(t Target) Resolution {
 	raw, _ := json.Marshal(t.Locator)
 	key := string(raw)
@@ -409,7 +424,10 @@ func (c *runner) resolve(t Target) Resolution {
 	defer func() { c.resolutions[key] = r }()
 	add := func(rec *RequestRecord) { r.RequestIDs = append(r.RequestIDs, rec.ID) }
 	failure := func(rec *RequestRecord) { ids := r.RequestIDs; r = recordResolution(rec); r.RequestIDs = ids }
-	if supplier, ok := c.client.(DocumentSupplier); ok {
+	if prior, ok := c.sourceBindings[t.Locator.URI]; t.definitionLocation && ok {
+		binding = prior.supply
+		r.RequestIDs = append(r.RequestIDs, prior.record)
+	} else if supplier, ok := c.client.(DocumentSupplier); ok {
 		v, rec := c.invoke(t.ID, "source/prepareDocument", "", t.Locator, func(ctx context.Context) (any, error) {
 			if t.definitionLocation {
 				ctx = context.WithValue(ctx, definitionSupplyKey{}, true)
@@ -428,7 +446,7 @@ func (c *runner) resolve(t Target) Resolution {
 			r.Reason = "SUPPLY_URI_MISMATCH"
 			return r
 		}
-		c.result.Supplies = append(c.result.Supplies, supply)
+		c.retainSupply(supply, rec.ID)
 	}
 	var symbol *lsp.DocumentSymbol
 	position := lsp.Position{}
@@ -793,7 +811,7 @@ func observedParams(method string, p lsp.PrepareCallHierarchyParams) any {
 
 // locationNeighbors records source-bound observations. Only independently
 // resolved targets enter the queue; reference occurrences survive refusal.
-func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.CallHierarchyItem) []neighbor {
+func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.CallHierarchyItem) ([]neighbor, MethodOutcome) {
 	var neighbors []neighbor
 
 	relation := "textDocument/definition"
@@ -802,14 +820,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 	}
 	p := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: item.URI}, Position: item.SelectionRange.Start}
 	// A CALLS endpoint may have a live server identity but no document supply yet.
-	var source Supply
-	for i := len(c.result.Supplies) - 1; i >= 0; i-- {
-		s := c.result.Supplies[i]
-		if s.URI == item.URI && len(s.Observation) > 0 {
-			source = s
-			break
-		}
-	}
+	source := c.sourceBindings[item.URI].supply
 	if source.URI == "" && canonicalURI(item.URI) && c.result.Request.queryAllowedPrivate(item.URI) {
 		if supplier, ok := c.client.(DocumentSupplier); ok {
 			l := Locator{URI: item.URI, Line: &p.Position.Line, Character: &p.Position.Character}
@@ -820,7 +831,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 				s := v.(Supply)
 				if s.URI == item.URI && len(s.Observation) > 0 {
 					source = s
-					c.result.Supplies = append(c.result.Supplies, s)
+					c.retainSupply(s, r.ID)
 				}
 			}
 		}
@@ -877,7 +888,38 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 			neighbors = append(neighbors, neighbor{item: *match})
 		}
 	}
-	return neighbors
+	facet := MethodOutcome{relation, record.ID, requestStatus(record), record.Reason}
+	if record.Outcome == "SUCCESS" && len(value.(DefinitionObservation).Locations.Items) > 0 {
+		facet.Status = SuccessNonempty
+	}
+	if record.Outcome == "FAILED" && (source.URI == "" || strings.Contains(record.Reason, "DOCUMENT_SUPPLY_UNAVAILABLE")) {
+		facet.Status = Unavailable
+	}
+	if record.Outcome == "FAILED" {
+		switch record.Reason {
+		case "LOCATION_CAPABILITY_UNAVAILABLE":
+			facet.Status = Unsupported
+		case "LOCATION_EVIDENCE_BUDGET":
+			facet.Status = BudgetBlocked
+		case "LOCATION_SOURCE_UNAVAILABLE":
+			facet.Status = Unavailable
+		}
+	}
+	return neighbors, facet
+}
+func requestStatus(rec *RequestRecord) ExpansionStatus {
+	switch rec.Outcome {
+	case "BUDGET_BLOCKED", "CAPTURE_INCOMPLETE":
+		return BudgetBlocked
+	case "UNSUPPORTED":
+		return Unsupported
+	case "FAILED", "CAPTURE_FAILED":
+		return Failed
+	case "SUCCESS":
+		return SuccessEmpty
+	default:
+		return Failed
+	}
 }
 func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 	if c.replay != nil {
@@ -892,8 +934,9 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 	}
 	item := c.items[id]
 	var locationNeighbors []neighbor
+	var facet MethodOutcome
 	if c.result.Policy == definitionProbePolicy {
-		locationNeighbors = c.locationNeighbors(target, id, d, item)
+		locationNeighbors, facet = c.locationNeighbors(target, id, d, item)
 	}
 	method := "callHierarchy/incomingCalls"
 	if d == Outgoing {
@@ -916,16 +959,7 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 		return calls, e
 	})
 	q := queryResult{requestID: rec.ID, reason: rec.Reason}
-	switch rec.Outcome {
-	case "BUDGET_BLOCKED", "CAPTURE_INCOMPLETE":
-		q.status = BudgetBlocked
-	case "UNSUPPORTED":
-		q.status = Unsupported
-	case "FAILED", "CAPTURE_FAILED":
-		q.status = Failed
-	default:
-		q.status = SuccessEmpty
-	}
+	q.status = requestStatus(rec)
 	if rec.Outcome == "SUCCESS" {
 		candidates := []neighbor{}
 		if d == Outgoing {
@@ -967,8 +1001,9 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 		}
 	}
 	q.neighbors = append(q.neighbors, locationNeighbors...)
-	if q.status == SuccessEmpty && len(locationNeighbors) > 0 {
-		q.status = SuccessNonempty
+	if facet.Method != "" {
+		q.methods = []MethodOutcome{facet, {method, rec.ID, q.status, q.reason}}
+		q.status = aggregate([]Expansion{{Status: facet.Status}, {Status: q.status}})
 	}
 	c.queries[key] = q
 	return q, false
@@ -1053,6 +1088,7 @@ func (c *runner) traverse(d Direction) {
 				out.FrontierIDs = append(out.FrontierIDs, q.id)
 			} else {
 				observed, cached := c.query(t.Requested.ID, q.id, d)
+				e.Methods = observed.methods
 				e.Status = observed.status
 				e.RequestID = observed.requestID
 				e.Cached = cached

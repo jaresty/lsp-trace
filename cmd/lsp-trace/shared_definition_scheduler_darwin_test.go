@@ -21,7 +21,7 @@ func TestSliceDefinitionScheduler(t *testing.T) {
 	for _, tc := range []struct {
 		d   int
 		arm string
-	}{{0, "definition-call"}, {1, "definition-call"}, {2, "definition-call"}, {2, "definition-missing"}, {2, "definition-ambiguous"}, {0, "reference-siblings"}, {1, "reference-siblings"}, {2, "reference-siblings"}, {2, "reference-gap"}, {2, "reference-short"}} {
+	}{{0, "definition-call"}, {1, "definition-call"}, {2, "definition-call"}, {2, "definition-missing"}, {2, "definition-ambiguous"}, {0, "reference-siblings"}, {1, "reference-siblings"}, {2, "reference-siblings"}, {2, "reference-gap"}, {2, "reference-short"}, {1, "reference-malformed"}, {1, "reference-self"}, {1, "reference-malformed-sibling"}} {
 		d, arm := tc.d, tc.arm
 		t.Run(fmt.Sprintf("%s/%d", arm, d), func(t *testing.T) {
 			cfg := newInitializedRunnerTestConfig(t, 5*time.Second)
@@ -39,7 +39,7 @@ func TestSliceDefinitionScheduler(t *testing.T) {
 			code := runInitializedAcquisitionSession(cfg, func(ctx context.Context, s initializedAcquisitionSession) int {
 				r := s.(*initializedAcquisitionRuntime)
 				down, up := d, 0
-				if arm == "reference-siblings" || arm == "reference-gap" || arm == "reference-short" {
+				if arm == "reference-siblings" || arm == "reference-gap" || arm == "reference-short" || arm == "reference-malformed" || arm == "reference-self" || arm == "reference-malformed-sibling" {
 					down, up = 0, d
 				}
 				manifest := fmt.Sprintf(`{"session_id":%q,"generation":%d,"seed_manifest":{"schema_version":"lsp-trace.seed-manifest.v2","coordinate_convention":"zero-based-session","root":{"id":"root","locator":{"uri":%q,"line":1,"character":5,"language_id":"go"},"down_depth":%d,"up_depth":%d},"required_targets":[]}}`, r.SessionID(), r.Generation(), uri("A"), down, up)
@@ -102,6 +102,33 @@ func TestSliceDefinitionScheduler(t *testing.T) {
 					}
 				}
 				t.Fatal("reference never considered")
+			}
+			if arm == "reference-malformed" || arm == "reference-malformed-sibling" {
+				x := g.Targets[0].Incoming
+				f := x.Expansions[0].Methods
+				wantCall := acquisition.SuccessEmpty
+				if arm == "reference-malformed-sibling" {
+					wantCall = acquisition.SuccessNonempty
+					if len(g.Graph.Edges) != 1 {
+						t.Fatal("lost CALLS edge")
+					}
+				}
+				if len(x.SuccessfulEmptyIDs) != 0 || x.Expansions[0].Status != acquisition.Partial || len(f) != 2 || f[0].Status != acquisition.Failed || f[1].Status != wantCall || counts["textDocument/references:A"] != 1 || counts["callHierarchy/incomingCalls:A"] != 1 {
+					t.Fatalf("false empty: %+v", x)
+				}
+				return
+			}
+			if arm == "reference-self" {
+				supplies := 0
+				for _, r := range g.Requests {
+					if r.Method == "source/prepareDocument" && r.Attempted {
+						supplies++
+					}
+				}
+				if len(g.References) != 1 || g.References[0].Gap != "" || g.References[0].BoundSourceNodeID != g.References[0].TargetNodeID || supplies != 1 || counts["textDocument/prepareCallHierarchy:A"] != 2 {
+					t.Fatalf("self binding %+v supply attempts=%d peer=%v", g.References, supplies, counts)
+				}
+				return
 			}
 			if arm == "reference-gap" {
 				if len(g.References) != 1 || g.References[0].SourceURI != uri("B") || g.References[0].Gap != "PREPARE_RETURNED_NO_ITEM" || g.References[0].BoundSourceNodeID != "" || counts["textDocument/references:B"] != 0 {

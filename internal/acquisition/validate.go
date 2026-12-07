@@ -103,7 +103,13 @@ func validateResultForPolicy(r Result, policy string) error {
 	pathNodes, pathEdges := PathInput(r.Graph, r.Request.Context.ID)
 	_ = pathNodes
 	work := 0
-	complete := true
+	complete := len(r.DefinitionGaps) == 0
+	for _, ref := range r.References {
+		if ref.Gap != "" {
+			complete = false
+			break
+		}
+	}
 	for i, t := range r.Targets {
 		if !reflect.DeepEqual(t.Requested, wanted[i]) {
 			return errors.New("target request substitution")
@@ -187,30 +193,29 @@ func validateResultForPolicy(r Result, policy string) error {
 				if !ok || rec.NodeID != e.NodeID || rec.Method != method {
 					return errors.New("expansion request mismatch")
 				}
+				if policy == definitionProbePolicy && !(e.Cached && e.Status == BudgetBlocked && len(e.Methods) == 0) {
+					locationMethod := "textDocument/definition"
+					if d.direction == IncomingDirection {
+						locationMethod = "textDocument/references"
+					}
+					if len(e.Methods) != 2 {
+						return errors.New("missing method outcomes")
+					}
+					loc, call := e.Methods[0], e.Methods[1]
+					lr, ok := records[loc.RequestID]
+					if !ok || lr.NodeID != e.NodeID || lr.Method != locationMethod || loc.Method != lr.Method || loc.Reason != lr.Reason || call.RequestID != rec.ID || call.Method != method || aggregate([]Expansion{{Status: loc.Status}, {Status: call.Status}}) != e.Status {
+						return errors.New("method outcome mismatch")
+					}
+					// The per-method CALLS contract below must not be checked against the combined result.
+					e.Status = call.Status
+				}
 				if (e.Status == SuccessEmpty || e.Status == SuccessNonempty || e.Status == Partial) && rec.Outcome != "SUCCESS" {
 					return errors.New("failed request is not successful expansion")
 				}
 				switch e.Status {
 				case SuccessEmpty, SuccessNonempty, Partial:
 					var calls []json.RawMessage
-					hasDefinition := false
-					if policy == definitionProbePolicy && d.direction == IncomingDirection {
-						for _, ref := range r.References {
-							if ref.TargetNodeID == e.NodeID && ref.BoundSourceNodeID != "" {
-								hasDefinition = true
-								break
-							}
-						}
-					}
-					if policy == definitionProbePolicy && d.direction == Outgoing {
-						for _, o := range r.Definitions {
-							if o.SourceNodeID == e.NodeID {
-								hasDefinition = true
-								break
-							}
-						}
-					}
-					if json.Unmarshal(rec.Response, &calls) != nil || (e.Status == SuccessEmpty && (len(calls) != 0 || hasDefinition)) || (e.Status != SuccessEmpty && len(calls) == 0 && !hasDefinition) {
+					if json.Unmarshal(rec.Response, &calls) != nil || (e.Status == SuccessEmpty && len(calls) != 0) || (e.Status != SuccessEmpty && len(calls) == 0) {
 						return errors.New("expansion empty/nonempty mismatch")
 					}
 				case Failed:

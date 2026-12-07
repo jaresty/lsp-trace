@@ -19,12 +19,12 @@ func CanonicalDefinitionProbePrivate(rt Runtime) acquisition.DefinitionProbePriv
 	return func(ctx context.Context, ac acquisition.AcquisitionContext, s acquisition.Supply, method string, pos lsp.Position, capBytes, capMessages int) (acquisition.DefinitionObservation, error) {
 		var d sessionruntime.DocumentSupply
 		if json.Unmarshal(s.Observation, &d) != nil || d.URI != s.URI || d.SessionID != ac.SessionID || d.Generation != ac.Generation || d.Classification != "LSP_SUPPLIED" {
-			return acquisition.DefinitionObservation{}, errors.New("invalid retained definition query supply")
+			return acquisition.DefinitionObservation{}, errors.New("LOCATION_SOURCE_UNAVAILABLE")
 		}
 		source := sessionruntime.OwnedDocumentBinding{URI: d.URI, Version: d.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(d.Content))} // Reserve headroom for both canonical base64 encodings and keyed metadata before the effect.
 		wire := (capBytes - 8192 - 8*len(d.URI)) / 4
 		if wire < 1 {
-			return acquisition.DefinitionObservation{}, errors.New("definition evidence capacity unavailable")
+			return acquisition.DefinitionObservation{}, errors.New("LOCATION_EVIDENCE_BUDGET")
 		}
 		p, locations, e := observeLocations(ctx, rt, ac, source, method, pos, int64(min(wire, 1<<20)), min(capMessages, 64))
 		if e != nil {
@@ -70,6 +70,12 @@ func observeLocations(ctx context.Context, rt Runtime, ac acquisition.Acquisitio
 	}
 	req := transport.Request{SessionID: ac.SessionID, Generation: ac.Generation, Method: method, Params: params, Deadline: deadline, MaxBytes: maxBytes, MaxMessages: maxMessages, CaptureOwnedMethodPair: true, ExpectedOwnedDocument: &source}
 	observed := transport.New(managed).Execute(ctx, req)
+	if observed.Outcome() == transport.OutcomeUnsupportedCapability {
+		return zero, mr.Result{}, errors.New("LOCATION_CAPABILITY_UNAVAILABLE")
+	}
+	if observed.FailureText() == string(sessionruntime.DocumentSupplyUnavailable) {
+		return zero, mr.Result{}, errors.New("LOCATION_SOURCE_UNAVAILABLE")
+	}
 	p, ok := observed.OwnedPair()
 	if !ok || p.Source == nil || *p.Source != source {
 		return zero, mr.Result{}, fmt.Errorf("source-bound definition exchange unavailable: %s %s", observed.Outcome(), observed.FailureText())

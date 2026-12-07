@@ -84,7 +84,7 @@ func TestSharedDepthStdioPeer(t *testing.T) {
 						}
 					}
 				case "callHierarchy/incomingCalls":
-					if arm == "reference-siblings" && (name == "A" || name == "B") {
+					if (arm == "reference-siblings" || arm == "reference-malformed-sibling") && (name == "A" || name == "B") {
 						from := "C"
 						if name == "B" {
 							from = "D"
@@ -106,6 +106,14 @@ func TestSharedDepthStdioPeer(t *testing.T) {
 						v = []lsp.CallHierarchyOutgoingCall{{To: mk(to), FromRanges: []lsp.Range{{Start: lsp.Position{Line: 1, Character: 10}, End: lsp.Position{Line: 1, Character: 11}}}}}
 					}
 				case "textDocument/definition", "textDocument/references":
+					if q.Method == "textDocument/references" && name == "A" {
+						switch arm {
+						case "reference-malformed", "reference-malformed-sibling":
+							v = []any{false}
+						case "reference-self":
+							v = []any{map[string]any{"uri": x.URI, "range": x.SelectionRange}}
+						}
+					}
 					if p.Position == x.SelectionRange.Start && (name == "A" || name == "B") && ((q.Method == "textDocument/definition" && (arm == "definition" || arm == "mixed" && name == "B" || (arm == "definition-call" || arm == "siblings" || arm == "definition-missing" || arm == "definition-ambiguous") && name == "A")) || (q.Method == "textDocument/references" && (arm == "reference" || arm == "unbound" || (arm == "reference-siblings" || arm == "reference-gap") && name == "A"))) {
 						next := mk(string(name[0] + 1))
 						hit := map[string]any{"uri": next.URI, "range": next.SelectionRange}

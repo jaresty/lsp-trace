@@ -51,6 +51,7 @@ const (
 	SuccessNonempty        ExpansionStatus = "SUCCESS_NONEMPTY"
 	Partial                ExpansionStatus = "PARTIAL"
 	Frontier               ExpansionStatus = "FRONTIER"
+	Unavailable            ExpansionStatus = "UNAVAILABLE"
 	Failed                 ExpansionStatus = "FAILED"
 	Unsupported            ExpansionStatus = "UNSUPPORTED"
 	BudgetBlocked          ExpansionStatus = "BUDGET_BLOCKED"
@@ -159,7 +160,14 @@ type Resolution struct {
 	Position   *lsp.Position          `json:"position,omitempty"`
 	RequestIDs []string               `json:"request_ids"`
 }
+type MethodOutcome struct {
+	Method    string          `json:"method"`
+	RequestID string          `json:"request_id"`
+	Status    ExpansionStatus `json:"status"`
+	Reason    string          `json:"reason,omitempty"`
+}
 type Expansion struct {
+	Methods   []MethodOutcome `json:"methods,omitempty"`
 	NodeID    string          `json:"node_id"`
 	Depth     int             `json:"depth"`
 	Status    ExpansionStatus `json:"status"`
