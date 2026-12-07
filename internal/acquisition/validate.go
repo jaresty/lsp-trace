@@ -14,10 +14,12 @@ import (
 // ValidateResult checks the native graph and coordinator foreign keys separately.
 // It establishes consistency, not independent authentication of client claims.
 func ValidateResult(r Result) error {
+	if r.Request.Mode == Slice && r.Policy == MixedRelationPolicy {
+		return validateResultForPolicy(r, definitionProbePolicy)
+	}
 	return validateResultForPolicy(r, Policy)
 }
 
-// Public validation never opts in to the unfinished qualification policy.
 func validateResultForPolicy(r Result, policy string) error {
 	if err := ValidateRequest(r.Request); err != nil {
 		return err

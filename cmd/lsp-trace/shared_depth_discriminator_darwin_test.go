@@ -240,6 +240,24 @@ func TestSharedDepthActualCallers(t *testing.T) {
 						t.Fatal(e)
 					}
 					g := v.Acquisition
+					if g.Policy != "SLICE_MIXED_RELATION_LAYERS_V1" {
+						t.Fatalf("public result lacks mixed acquisition policy: %s", g.Policy)
+					}
+					if depth > 0 {
+						switch arm {
+						case "definition", "definition-call", "siblings":
+							if len(g.Definitions) == 0 {
+								t.Fatal("definition predecessor missing from public artifact")
+							}
+						case "reference", "unbound":
+							if len(g.References) == 0 || g.References[0].SourceURI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, "B.go")}).String() || g.References[0].TargetNodeID != g.Targets[0].Resolution.Identity.ID {
+								t.Fatalf("missing reverse reference occurrence: %+v", g.References)
+							}
+							if arm == "unbound" && (g.References[0].BoundSourceNodeID != "" || g.References[0].Gap != "DOCUMENT_SYMBOL_ABSENT") {
+								t.Fatalf("false binding for missing declaration: %+v", g.References[0])
+							}
+						}
+					}
 					if len(g.Targets) != 1 || g.Request.Root.Locator.URI != (&url.URL{Scheme: "file", Path: filepath.Join(ws, "A.go")}).String() {
 						t.Fatal("single A membership unavailable")
 					}

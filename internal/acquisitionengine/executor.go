@@ -420,6 +420,10 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if wantsLegacy && in.SeedManifest.Expansion.TopmostSiblings {
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", in.OutputVersion))
 	}
+	mixedPublic := e != nil && op.Name == SliceV3 && route != "private-census-batch" && e.scopedSelection == nil && !e.definitionQualification
+	if mixedPublic && (grouped || wantsV5 || wantsV4 || capability != nil) {
+		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("requested output or source capability has no qualified mixed-relation projection"))
+	}
 	req, err := in.SeedManifest.Request(op.Name)
 	if err != nil {
 		return fail(operation.FailureInvalidInput, err)
@@ -572,7 +576,11 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		return operation.Result{Artifact: raw}, nil
 	}
 	if e.scopedSelection == nil {
-		result, err = acquisition.Acquire(ctx, client, req)
+		if mixedPublic {
+			result, err = acquisition.AcquireDefinitionProbePrivate(ctx, client, req, sessionclient.CanonicalDefinitionProbePrivate(e.runtime))
+		} else {
+			result, err = acquisition.Acquire(ctx, client, req)
+		}
 	}
 	if err != nil {
 		return fail("OUTPUT_VALIDATION_FAILED", err)

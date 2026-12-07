@@ -152,7 +152,8 @@ func AcquireDefinitionProbePrivate(parent context.Context, client Client, reques
 	return acquire(parent, client, request, probe)
 }
 
-const definitionProbePolicy = "PRIVATE_SLICE_DEFINITION_OBSERVATION_V1"
+const MixedRelationPolicy = "SLICE_MIXED_RELATION_LAYERS_V1"
+const definitionProbePolicy = MixedRelationPolicy
 
 func acquire(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
 	if parent == nil || client == nil {
@@ -416,6 +417,10 @@ func (c *runner) resolve(t Target) Resolution {
 	if t.definitionLocation {
 		key = "definition:" + key
 	}
+	if t.referenceSelection != nil {
+		encoded, _ := json.Marshal(t.referenceSelection)
+		key = "reference:" + string(encoded) + key
+	}
 	var binding Supply
 	if r, ok := c.resolutions[key]; ok {
 		return r
@@ -450,7 +455,7 @@ func (c *runner) resolve(t Target) Resolution {
 	}
 	var symbol *lsp.DocumentSymbol
 	position := lsp.Position{}
-	if t.Locator.Symbol != "" {
+	if t.Locator.Symbol != "" || t.referenceSelection != nil {
 		params := lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}}
 		v, rec := c.invoke(t.ID, "textDocument/documentSymbol", "", params, func(ctx context.Context) (any, error) { return c.client.DocumentSymbols(ctx, params) })
 		add(rec)
@@ -464,7 +469,7 @@ func (c *runner) resolve(t Target) Resolution {
 		for len(stack) > 0 {
 			s := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if s.Name == t.Locator.Symbol {
+			if (t.referenceSelection == nil && s.Name == t.Locator.Symbol) || (t.referenceSelection != nil && !s.Flat && s.SelectionRange == *t.referenceSelection) {
 				matches = append(matches, s)
 			}
 			stack = append(stack, s.Children...)
@@ -490,7 +495,7 @@ func (c *runner) resolve(t Target) Resolution {
 	}
 	for delta := uint32(0); delta < MaxPrepareProbes; delta++ {
 		if delta > 0 {
-			if symbol == nil || position.Character == ^uint32(0) {
+			if symbol == nil || t.referenceSelection != nil || position.Character == ^uint32(0) {
 				break
 			}
 			position.Character++
@@ -865,7 +870,11 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 				continue
 			}
 			pos := loc.Range.Start
-			resolution := c.resolve(Target{ID: target, definitionLocation: true, Locator: Locator{URI: loc.URI, Line: &pos.Line, Character: &pos.Character}})
+			bindingTarget := Target{ID: target, definitionLocation: true, Locator: Locator{URI: loc.URI, Line: &pos.Line, Character: &pos.Character}}
+			if ref != nil {
+				bindingTarget.referenceSelection = &lsp.Range{Start: lsp.Position(loc.Range.Start), End: lsp.Position(loc.Range.End)}
+			}
+			resolution := c.resolve(bindingTarget)
 			match := resolution.Prepared
 			if resolution.Status != Resolved || match == nil {
 				gap(resolution.Reason, resolution.RequestIDs)

@@ -69,6 +69,7 @@ type Locator struct {
 }
 type Target struct {
 	definitionLocation bool
+	referenceSelection *lsp.Range
 	ID                 string  `json:"id"`
 	Locator            Locator `json:"locator"`
 	DownDepth          int     `json:"down_depth"`
