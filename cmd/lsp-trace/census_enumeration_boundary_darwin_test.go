@@ -384,44 +384,42 @@ func verifyEnumerationBoundary(t *testing.T, ws string, files map[string]string,
 			}
 			return true
 		}
-		if os.Getenv("CENSUS_VERIFY_FIRST_PENDING") == "1" {
-			for i := range 38 {
-				base := filepath.Join(owner.Store, fmt.Sprintf("partition-%s-%06d", owner.RunID, i))
-				read := func(pattern string) []byte {
-					t.Helper()
-					paths, e := filepath.Glob(filepath.Join(base, pattern))
-					if e != nil || len(paths) != 1 {
-						t.Fatal("missing unique partition record", i, pattern)
-					}
-					b, e := os.ReadFile(paths[0])
-					if e != nil {
-						t.Fatal(e)
-					}
-					return b
+		for i := range 38 {
+			base := filepath.Join(owner.Store, fmt.Sprintf("partition-%s-%06d", owner.RunID, i))
+			read := func(pattern string) []byte {
+				t.Helper()
+				paths, e := filepath.Glob(filepath.Join(base, pattern))
+				if e != nil || len(paths) != 1 {
+					t.Fatal("missing unique partition record", i, pattern)
 				}
-				g := read("inventory-successor/heads/private/v2/initial/*.json")
-				sel := read("inventory-successor/heads/private/v2/current/*.json")
-				obs := read("observation.json")
-				var grant struct {
-					Schema, Attempt    string
-					Authorization, Job []byte
-					Binding            struct {
-						Deadline          time.Time
-						DenominatorDigest string
-					}
-					Tranche json.RawMessage
+				b, e := os.ReadFile(paths[0])
+				if e != nil {
+					t.Fatal(e)
 				}
-				var auth struct {
-					Ceiling json.RawMessage `json:"currency_ceiling"`
+				return b
+			}
+			g := read("inventory-successor/heads/private/v2/initial/*.json")
+			sel := read("inventory-successor/heads/private/v2/current/*.json")
+			obs := read("observation.json")
+			var grant struct {
+				Schema, Attempt    string
+				Authorization, Job []byte
+				Binding            struct {
+					Deadline          time.Time
+					DenominatorDigest string
 				}
-				var head struct{ Schema, Disposition, Grant, Previous string }
-				var observation struct {
-					Ordinal    int
-					Completion string
-				}
-				if json.Unmarshal(g, &grant) != nil || json.Unmarshal(grant.Authorization, &auth) != nil || json.Unmarshal(sel, &head) != nil || json.Unmarshal(obs, &observation) != nil || !bytes.Equal(auth.Ceiling, grant.Tranche) || len(auth.Ceiling) == 0 || !json.Valid(grant.Job) || grant.Schema != "lsp-trace.partition-original-grant.v1" || grant.Binding.Deadline.UnixNano() != ownerDeadline || grant.Binding.DenominatorDigest != c.Denominator || head.Schema != "lsp-trace.partition-selected.v1" || head.Disposition != "OBSERVED" || head.Grant != fmt.Sprintf("sha256:%x", sha256.Sum256(g)) || observation.Ordinal != i || observation.Completion != fmt.Sprintf("sha256:%x", sha256.Sum256(sel)) {
-					t.Fatal("unbound first-PENDING observation", i)
-				}
+				Tranche json.RawMessage
+			}
+			var auth struct {
+				Ceiling json.RawMessage `json:"currency_ceiling"`
+			}
+			var head struct{ Schema, Disposition, Grant, Previous string }
+			var observation struct {
+				Ordinal    int
+				Completion string
+			}
+			if json.Unmarshal(g, &grant) != nil || json.Unmarshal(grant.Authorization, &auth) != nil || json.Unmarshal(sel, &head) != nil || json.Unmarshal(obs, &observation) != nil || !bytes.Equal(auth.Ceiling, grant.Tranche) || len(auth.Ceiling) == 0 || !json.Valid(grant.Job) || grant.Schema != "lsp-trace.partition-original-grant.v1" || grant.Binding.Deadline.UnixNano() != ownerDeadline || grant.Binding.DenominatorDigest != c.Denominator || head.Schema != "lsp-trace.partition-selected.v1" || head.Disposition != "OBSERVED" || head.Grant != fmt.Sprintf("sha256:%x", sha256.Sum256(g)) || observation.Ordinal != i || observation.Completion != fmt.Sprintf("sha256:%x", sha256.Sum256(sel)) {
+				t.Fatal("unbound first-PENDING observation", i)
 			}
 		}
 		if captured != 38 || c.Next != 38 || c.Spent != 38 {
