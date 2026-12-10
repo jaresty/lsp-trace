@@ -28,6 +28,10 @@ func (s *PrivateDiscoverySession) FolderAcquisitionContext() acquisition.Acquisi
 
 // FolderDiscoveryPrepare selects roots without eagerly issuing either CALLS direction.
 func (s *PrivateDiscoverySession) FolderDiscoveryPrepare(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
+	return s.folderDiscoveryPrepare(ctx, p, decodeFolderPrepare)
+}
+
+func (s *PrivateDiscoverySession) folderDiscoveryPrepare(ctx context.Context, p lsp.PrepareCallHierarchyParams, decode func(json.RawMessage) ([]lsp.CallHierarchyItem, error)) ([]lsp.CallHierarchyItem, error) {
 	raw, e := json.Marshal(p)
 	if e != nil {
 		return nil, e
@@ -36,8 +40,12 @@ func (s *PrivateDiscoverySession) FolderDiscoveryPrepare(ctx context.Context, p 
 	if e != nil {
 		return nil, e
 	}
+	return decode(r)
+}
+
+func decodeFolderPrepare(r json.RawMessage) ([]lsp.CallHierarchyItem, error) {
 	var items []lsp.CallHierarchyItem
-	e = json.Unmarshal(r, &items)
+	e := json.Unmarshal(r, &items)
 	return items, e
 }
 

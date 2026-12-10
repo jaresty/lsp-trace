@@ -179,9 +179,14 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 		q := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.URI}}
 		r := lsp.Range{End: lsp.Position{Character: 1}}
 		want := []lsp.CallHierarchyItem{{Name: "M", Kind: 12, URI: f.URI, Range: r, SelectionRange: r}}
-		var results [2][]lsp.CallHierarchyItem
+		decodes := 0
+		decode := func(raw json.RawMessage) ([]lsp.CallHierarchyItem, error) {
+			decodes++
+			return decodeFolderPrepare(raw)
+		}
+		var results [3][]lsp.CallHierarchyItem
 		for i := range results {
-			items, err := s.FolderDiscoveryPrepare(ctx, q)
+			items, err := s.folderDiscoveryPrepare(ctx, q, decode)
 			if err != nil {
 				return fmt.Errorf("prepare %d: %w", i+1, err)
 			}
@@ -198,14 +203,46 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 				return fmt.Errorf("after prepare %d: events=%v raw entries=%d", i+1, events, entries)
 			}
 		}
-		results[0][0].Name = "changed"
-		if !reflect.DeepEqual(results[1], want) {
-			return fmt.Errorf("mutating first result changed second: %#v", results[1])
+		if decodes != len(results) {
+			return fmt.Errorf("decoder entries=%d; want %d", decodes, len(results))
+		}
+		for i := range results {
+			results[i][0].Name = fmt.Sprint(i)
+		}
+		for i, items := range results {
+			if items[0].Name != fmt.Sprint(i) {
+				return fmt.Errorf("result %d aliases another result: %q", i, items[0].Name)
+			}
+		}
+		w := s.client.w
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !bytes.Equal(w.ownedMethods.sliceExchanges[0].result, p.originals[0].result) {
+			return fmt.Errorf("cached raw differs from peer reply after mutation")
 		}
 		return nil
 	})
 	if err != nil || o.Failed || !o.CleanupJoined {
 		t.Fatalf("prepare window: err=%v failed=%v joined=%v", err, o.Failed, o.CleanupJoined)
+	}
+}
+
+func TestDecodeFolderPrepareMatchesUnmarshal(t *testing.T) {
+	for name, raw := range map[string]string{
+		"null": "null", "empty": "[]", "duplicate": `[{"name":"first","name":"last"}]`,
+		"malformed": `[{`, "trailing": `[] null`,
+		"partial": `[{"name":"first"},{"kind":"wrong","name":"second"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want []lsp.CallHierarchyItem
+			wantErr := json.Unmarshal([]byte(raw), &want)
+			got, err := decodeFolderPrepare(json.RawMessage(raw))
+			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(err, wantErr) {
+				t.Fatalf("got (%#v, %v); want (%#v, %v)", got, err, want, wantErr)
+			}
+		})
 	}
 }
 
