@@ -2013,8 +2013,8 @@ func verifyStrict513Export(t *testing.T, exe string, env, terminal []string, han
 	retain("owner-before.json", before)
 	prepared, err := invoke(prepare, nil)
 	var task ai.DurableTask
-	if err != nil || json.Unmarshal(prepared, &task) != nil || task.RunID == "" || task.TaskID == "" || task.Phase != "Describe" || task.Status != "PENDING" {
-		t.Fatal("prepare-describe did not yield pending Describe", err, string(prepared))
+	if err != nil || json.Unmarshal(prepared, &task) != nil || task.RunID == "" || task.TaskID == "" || (task.Phase != "Describe" && task.Phase != "PrepareInputs") || task.Status != "PENDING" {
+		t.Fatal("prepare-describe did not yield pending first task", err, string(prepared))
 	}
 	retain("prepared-task.json", prepared)
 	type link struct{ RunID, TaskID string }
@@ -2047,7 +2047,11 @@ func verifyStrict513Export(t *testing.T, exe string, env, terminal []string, han
 		}
 	}
 	checkPeers()
-	verifyScopedRanges(t, "", "", files, nil, prepared, "strict-export", advertisedExportRun{store, dest, invoke})
+	describe, err := strictPendingDescribe(prepared, task.RunID, store, invoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyScopedRanges(t, "", "", files, nil, describe, "strict-export", advertisedExportRun{store, dest, invoke})
 	checkPeers()
 	last, err := os.ReadFile(ownerPath)
 	if err != nil || !bytes.Equal(after, last) {
@@ -2056,6 +2060,37 @@ func verifyStrict513Export(t *testing.T, exe string, env, terminal []string, han
 	retain("owner-final.json", last)
 	if err := provenance.Sync(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func strictPendingDescribe(raw []byte, run, store string, invoke func([]string, []byte) ([]byte, error)) ([]byte, error) {
+	var prior *ai.DurableTask
+	seen := map[string]bool{}
+	for {
+		var task ai.DurableTask
+		if err := json.Unmarshal(raw, &task); err != nil {
+			return nil, err
+		}
+		if task.Schema != "lsp-trace.durable-inventory-task.v1" || task.Contract.Version != "lsp-trace.census-task-contract.v1" || task.RunID == "" || task.RunID != run || task.TaskID == "" || seen[task.TaskID] || task.Status != "PENDING" {
+			return nil, fmt.Errorf("unexpected pending task %s/%s", task.Phase, task.TaskID)
+		}
+		if prior != nil && (task.PreviousTaskID != prior.TaskID || task.Used <= prior.Used || task.Work != 32*task.Used || task.Packets != prior.Packets+1 || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano || task.Phase == "PrepareInputs" && task.Sequence != prior.Sequence+1) {
+			return nil, fmt.Errorf("no preparation progress from %s to %s", prior.TaskID, task.TaskID)
+		}
+		if task.Phase == "Describe" {
+			return raw, nil
+		}
+		argv := task.Contract.Operations["prepare"]
+		if task.Phase != "PrepareInputs" || len(task.Contract.Operations) != 2 || !slices.Equal(task.Contract.Operations["current_task"], []string{"lsp-trace", "census", "durable", "task", run, "--publication-root", store}) || !slices.Equal(argv, []string{"lsp-trace", "census", "durable", "prepare", run, task.TaskID, "--publication-root", store}) {
+			return nil, fmt.Errorf("unexpected prepare contract for %s/%s", task.Phase, task.TaskID)
+		}
+		seen[task.TaskID] = true
+		prior = &task
+		var err error
+		raw, err = invoke(argv, nil)
+		if err != nil {
+			return nil, fmt.Errorf("prepare %s: %w", task.TaskID, err)
+		}
 	}
 }
 
