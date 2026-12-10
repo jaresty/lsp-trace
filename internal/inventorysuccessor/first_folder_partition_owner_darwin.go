@@ -19,12 +19,14 @@ func (p FolderPartitionsV2) ConfirmedProgress() ConfirmedRangeProgress { return 
 
 // FolderPartitionsV2 is a frozen projection, not a spendable permit.
 type FolderPartitionsV2 struct {
+	preparedExpiry           *int64 // set only by the paid terminal service
 	native                   *StagedNativePlan
 	claimDeadline            time.Time
 	windowBase, windowTotal  int
 	auditRoot                string
 	digests                  map[string][32]byte
 	progress                 ConfirmedRangeProgress
+	cursorCompletionCaller   context.Context
 	index                    *FolderMembershipIndex
 	readBytes, windows, peak uint64
 	pending                  bool
@@ -239,12 +241,12 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if p.pending {
 		verified, err := previewFolderPartitions(ctx, r, p.run, b, extra, p.index)
 		if d, ok := err.(*VerifiedFolderDenominator); ok && d.Pages == planned.Count && d.PeakPageBytes == planned.Peak && d.LogicalBytes == planned.OrderedReadback {
-			if freeze != nil && d.NativePlan != nil && d.NativePlan.Ranges > 512 && ctx.Err() == nil {
+			if freeze != nil && d.NativePlan != nil && d.NativePlan.Ranges > PreparedRouteThreshold() && ctx.Err() == nil {
 				d.prepPlan = *d.NativePlan
 				d.prepHead = cat.NativeDigestV3(a)
 				d.prepDeadline = p.claimDeadline.UnixNano()
 			}
-			if freeze == nil || d.NativePlan == nil || d.NativePlan.Ranges < 3 || d.NativePlan.Ranges > 512 {
+			if freeze == nil || d.NativePlan == nil || d.NativePlan.Ranges < 3 || d.NativePlan.Ranges > PreparedRouteThreshold() {
 				return nil, d
 			}
 			p.native = d.NativePlan
@@ -316,6 +318,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			return done, e
 		}
 		p.progress.Spent = q.state.Spent
+		q.completionCaller = p.cursorCompletionCaller
 		var op PrivateDiscoveryOperationV2
 		var gaps []PartitionDefinitionGap
 		capture := func(uri string, pos lsp.Position) error {

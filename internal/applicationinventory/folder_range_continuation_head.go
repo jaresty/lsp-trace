@@ -54,7 +54,7 @@ func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string
 
 func (s DurableStore) NativePrepReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
-	return e == nil && h.NativePrep != nil && h.NativePrep.Stage == "READY" && time.Now().UnixNano() < h.NativePrep.Deadline && cat.NativeDigestV3(b) == expected
+	return e == nil && h.NativePrep != nil && h.NativePrep.Stage == "READY" && h.NativePrep.liveAt(time.Now()) && cat.NativeDigestV3(b) == expected
 }
 
 func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected string) bool {
@@ -64,9 +64,13 @@ func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected strin
 
 // Terminal verification is a separate protocol: never claim the final ordinal
 // here. Neither a prepared nor captured prefix can publish inventory.
+func (x nativePrepHead) liveAt(now time.Time) bool {
+	return x.validDeadlines() && (x.OperationOnly || now.UnixNano() < x.Deadline)
+}
+
 func (h durableInventoryHead) preparedOrdinalQuote() (uint64, bool) {
 	x := h.NativePrep
-	if x == nil || x.Stage != "PREPARED" || len(x.Options) == 0 || x.Plan.PrepPageBound == 0 || time.Now().UnixNano() >= x.Deadline {
+	if x == nil || x.Stage != "PREPARED" || len(x.Options) == 0 || x.Plan.PrepPageBound == 0 || !x.liveAt(time.Now()) {
 		return 0, false
 	}
 	var n uint64

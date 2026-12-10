@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/publication"
+	"time"
 )
 
 type PreparedIndex struct {
-	Plan     StagedNativePlan
-	Cursor   NativePrepCursor
-	Stage    string
-	Deadline int64
+	Plan                  StagedNativePlan
+	Cursor                NativePrepCursor
+	Stage                 string
+	Deadline              int64
+	PreparedDirectCleanup bool
+	OperationOnly         bool
+	OperationWindow       time.Duration
 }
 type PreparedMember struct {
 	Ordinal  uint64 `json:",omitempty"`

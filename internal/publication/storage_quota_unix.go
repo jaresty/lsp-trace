@@ -93,7 +93,7 @@ func storageEncode(s *storageReservationState) error {
 	}
 	return errors.Join(e, s.file.Sync())
 }
-func storageOpen(ctx context.Context, path string) (*storageReservationState, error) {
+func storageOpen(ctx context.Context, path string, wait ...time.Duration) (*storageReservationState, error) {
 	root, e := OpenRoot(path)
 	if e != nil {
 		return nil, e
@@ -113,8 +113,22 @@ func storageOpen(ctx context.Context, path string) (*storageReservationState, er
 		s.close()
 		return nil, ErrStorageIntegrity
 	}
-	if e = storageLock(ctx, s.file); e != nil {
+	lockCtx := ctx
+	cancel := func() {}
+	if len(wait) == 1 && wait[0] > 0 && ctx != nil {
+		lockCtx, cancel = context.WithTimeoutCause(ctx, wait[0], ErrBoundFileQuotaBusy)
+	}
+	e = storageLock(lockCtx, s.file)
+	var cause error
+	if lockCtx != nil {
+		cause = context.Cause(lockCtx)
+	}
+	cancel()
+	if e != nil {
 		s.close()
+		if cause == ErrBoundFileQuotaBusy && ctx.Err() == nil && errors.Is(e, context.DeadlineExceeded) {
+			return nil, ErrBoundFileQuotaBusy
+		}
 		return nil, e
 	}
 	s.record, e = storageDecode(s.file)
@@ -337,6 +351,10 @@ func ConfigureStorage(ctx context.Context, root *Root, limit uint64) error {
 	return errors.Join(e, se)
 }
 func ReserveStorage(ctx context.Context, root *Root, upper uint64) (*StorageReservation, error) {
+	return reserveStorage(ctx, root, upper, preparationQuotaLockWait(ctx))
+}
+
+func reserveStorage(ctx context.Context, root *Root, upper uint64, lockWait time.Duration) (*StorageReservation, error) {
 	p, e := storageFind(root)
 	if e != nil {
 		return nil, e
@@ -344,7 +362,7 @@ func ReserveStorage(ctx context.Context, root *Root, upper uint64) (*StorageRese
 	if p == "" {
 		return &StorageReservation{}, nil
 	}
-	s, e := storageOpen(ctx, p)
+	s, e := storageOpen(ctx, p, lockWait)
 	if e != nil {
 		return nil, e
 	}

@@ -60,12 +60,16 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				}
 				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
 			}
-			if d, ok := e.(*is.VerifiedFolderDenominator); ok && d.NativePlan != nil && d.NativePlan.Ranges > 512 {
+			if d, ok := e.(*is.VerifiedFolderDenominator); ok && d.NativePlan != nil && d.NativePlan.Ranges > is.PreparedRouteThreshold() {
 				opts, err := json.Marshal(o)
 				if err != nil {
 					return true, 1
 				}
-				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts, o.durableDeadline, min(o.RequestTimeout, 15*time.Second))
+				expiry := o.durableDeadline
+				if !o.TimeoutExplicit {
+					expiry = time.Time{}
+				}
+				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts, expiry, min(o.RequestTimeout, 15*time.Second))
 				if err != nil {
 					return true, writeClaimedFolderFailure(diag, st.RunID, "begin_source_preparation")
 				}
@@ -392,6 +396,9 @@ func consumePreparedOrdinal(ctx context.Context, s ai.DurableStore, run, head st
 	}
 	if ready {
 		return writePreparedOrdinal(out, s.Directory, run, h)
+	}
+	if action := s.PreparedTerminalAction(ctx, run, h); action != "" {
+		return writePreparedTerminal(out, s.Directory, run, h, action)
 	}
 	if json.NewEncoder(out).Encode(struct {
 		RunID, Head, Status string

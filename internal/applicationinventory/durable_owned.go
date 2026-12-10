@@ -31,6 +31,7 @@ const ownedSealCost uint64 = 2 << 20
 // provisional admitted-evidence byte ceiling, not a physical directory quota
 // (orphans and semantic objects are excluded). It cannot enlarge logical work.
 type OwnedInventoryConfig struct {
+	PreparedOperationOnly                                 bool                           `json:",omitempty"`
 	AcquisitionLifetime                                   *uint64                        `json:",omitempty"`
 	LinuxPolicy                                           *is.InventoryLinuxConfigV1     `json:",omitempty"`
 	SemanticPolicy                                        *cat.InventorySemanticPolicyV1 `json:",omitempty"`
@@ -144,6 +145,9 @@ func ownedConfigValid(c OwnedInventoryConfig) bool {
 	return ownedConfigValidWithFolderTraversal(c, false)
 }
 func ownedConfigValidWithFolderTraversal(c OwnedInventoryConfig, folderTraversal bool) bool {
+	if c.PreparedOperationOnly && c.AcquisitionLifetime == nil {
+		return false
+	}
 	if c.AcquisitionLifetime != nil && (c.ResourcePolicy != scopejob.InventoryReadbackFunding || c.AcquisitionBytesExplicit || c.Schema != retainedAcquisitionConfigVersion || *c.AcquisitionLifetime > ^uint64(0)/32) {
 		return false
 	}

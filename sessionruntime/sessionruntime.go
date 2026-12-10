@@ -3796,6 +3796,11 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 	shutdownComplete := shutdown.acknowledged && (shutdown.exitNotified || cleanExit)
 	observed := session.LifecycleCompletion{ShutdownComplete: shutdownComplete, UnsafeIOAbsent: resources.Kind == managedprocess.ResourcesClosed, TerminateSucceeded: death, DeathObserved: death, NoContainedSurvivors: death, StderrDrainComplete: true, Reaped: death, InitializationPending: true}
 	privateJoined := true
+	if discovery, ok := privateDiscoveryBase(child); ok && discovery.preparedDirect != nil {
+		observed.NoContainedSurvivors = false
+		observed.PreparedDirectStop = !operation.Restart && discovery.cleanupJoined()
+		observed.StderrDrainComplete = teardown.Death.StderrDelivery.Err == nil
+	}
 	privateChild, privateWindow := child.(*privateProviderWindowChild)
 	if privateWindow {
 		privateJoined = privateChild.cleanupJoined()

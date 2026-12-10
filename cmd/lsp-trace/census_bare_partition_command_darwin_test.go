@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -75,6 +76,14 @@ func TestIntermediatePageTamper(t *testing.T) {
 func TestLargeOrderedBareDrift(t *testing.T) {
 	t.Setenv("CENSUS_TEST_ORDERED_SCALE", "1")
 	t.Setenv("CENSUS_TEST_ORDERED_DRIFT", "1")
+	runMixedRelationshipFixture(t, "process-sparse48")
+}
+func TestDenseReferenceLauncherExport(t *testing.T) {
+	t.Setenv("CENSUS_DENSE_REFERENCE_PEER", "1")
+	t.Setenv(freshTerminalFixture, "1")
+	if got := is.PreparedRouteThreshold(); got != 3 {
+		t.Fatalf("expected four-range fixture threshold, got %d", got)
+	}
 	runMixedRelationshipFixture(t, "process-sparse48")
 }
 func TestPublic513Preparation(t *testing.T) {
@@ -136,6 +145,19 @@ type peerRequest struct {
 	Params     json.RawMessage
 }
 
+func TestPreparedDirectTwoRanges(t *testing.T) {
+	t.Setenv(freshTerminalFixture, "1")
+	if is.PreparedRouteThreshold() != 3 {
+		t.Skip("requires lsp_trace_fast_terminal")
+	}
+	for _, mode := range []string{"success", "capture-fail", "cleanup-fail"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_DIRECT_TWO", mode)
+			runMixedRelationshipFixture(t, "process-sparse48")
+		})
+	}
+}
+
 func TestPartitionCommandPeer(t *testing.T) {
 	dir := os.Getenv("PARTITION_COMMAND_PEER_LOG")
 	if dir == "" {
@@ -192,10 +214,30 @@ func TestPartitionCommandPeer(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(dir, fmt.Sprint(os.Getpid())), raw, 0600); e != nil {
 		t.Fatal(e)
 	}
+	if os.Getenv("CENSUS_TEST_DIRECT_TWO") == "cleanup-fail" {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) == 2 {
+			time.Sleep(5 * time.Second) // natural cleanup must not complete
+		}
+	}
 	os.Exit(0)
 }
 func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]string, mode string) {
 	t.Helper()
+	freshTerminal := os.Getenv(freshTerminalFixture) == "1"
+	if !freshTerminal && os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_FAULT") == "" && os.Getenv("LSP_TRACE_513_DRIFT") == "" && os.Getenv("CENSUS_TEST_DIRECT_TWO") == "" && os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR") == "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") == "" {
+		base := os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS")
+		if info, err := os.Stat(base); !filepath.IsAbs(base) || err != nil || !info.IsDir() {
+			t.Fatal("set CENSUS_STRICT_EXPORT_ARTIFACTS to an existing absolute artifact parent")
+		}
+	}
+	expectedRanges := 513
+	if freshTerminal {
+		expectedRanges = 4
+	}
 	exe, e := os.Executable()
 	if e != nil {
 		t.Fatal(e)
@@ -235,6 +277,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
 
+	if os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_FAULT") == "expired" && os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR") == "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") == "" {
+		args = append(args, "--timeout", "45s")
+	}
+	if freshTerminal && os.Getenv(freshTerminalFault) == "explicit-expiry" {
+		args = append(args, "--timeout", "45s")
+	}
 	creator := exe
 	old := os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR")
 	legacy := os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") != ""
@@ -285,7 +333,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	cmd.Env = append(os.Environ(), "PARTITION_COMMAND_PEER_LOG="+logDir, "PARTITION_PEER_START_LOG="+starts, "PARTITION_PEER_DATA="+variant, "CENSUS_FIRST_DESCRIBE_CHILD=consumer")
 	supplyDir := t.TempDir()
 	seenPeer := map[string]bool{}
-	scale := os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1"
+	scale := freshTerminal || os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1"
 	if scale {
 		cmd.Env = append(cmd.Env, "CENSUS_TEST_SUPPLY_HASH_DIR="+supplyDir)
 	}
@@ -349,6 +397,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	var diag strings.Builder
 	cmd.Stderr = &diag
+	if t.Name() == "TestDenseReferenceLauncherExport" {
+		cmd.Stderr = io.MultiWriter(&diag, os.Stderr)
+	}
 	if (mode == "process-prep35" || mode == "process-sparse600") && os.Getenv("PINNED_PREP_CONTROL") == "interrupt-capture" {
 		initial, e := cmd.Output()
 		var y struct{ Operations map[string][]string }
@@ -432,7 +483,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
-	if os.Getenv("CENSUS_513") != "" {
+	if freshTerminal || os.Getenv("CENSUS_513") != "" {
 		var v struct {
 			Status, Head string
 			Operations   map[string][]string
@@ -463,24 +514,37 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 			}
 			b, e := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
-			if e != nil || json.Unmarshal(b, &h) != nil || h.Content.NativePrep.Plan.Ranges != 513 {
+			if e != nil || json.Unmarshal(b, &h) != nil || h.Content.NativePrep.Plan.Ranges != expectedRanges {
 				t.Fatal("bad head", e)
 			}
 			x := h.Content.NativePrep
 			return h.Content.Used, x.Deadline, x.Cursor.Rows, x.Cursor.Tail, x.Cursor.Next
 		}
 		run := func(a []string) ([]byte, error) {
-			caller, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			caller, stop := context.WithTimeout(context.Background(), fixtureRangeEmergencyWatchdog)
 			defer stop()
 			c := exec.CommandContext(caller, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, a[1:]...)...)
 			c.Env = cmd.Env
-			return c.CombinedOutput()
+			if freshTerminal {
+				c.Env = append(append([]string(nil), c.Env...), freshTerminalFault+"="+os.Getenv(freshTerminalFault))
+				c.WaitDelay = 2 * time.Second
+			}
+			return runFixtureChild(caller, c, t.Logf)
 		}
 		u, d, _, _, _ := read()
-		if os.Getenv("LSP_TRACE_FULL_PREP") != "" {
+		remainingJob := func() string {
+			if d == 0 {
+				return "none"
+			}
+			return time.Until(time.Unix(0, d)).String()
+		}
+		if freshTerminal || os.Getenv("LSP_TRACE_FULL_PREP") != "" {
 			var issued struct {
 				Content struct {
-					NativePrep struct{ InitialClaimDeadline int64 }
+					NativePrep struct {
+						InitialClaimDeadline int64
+						OperationOnly        bool
+					}
 				}
 			}
 			b, err := os.ReadFile(filepath.Join(adv[7], "inventory-run-"+adv[4]+".json"))
@@ -488,16 +552,38 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				t.Fatal("missing creation head", err)
 			}
 			initial := issued.Content.NativePrep.InitialClaimDeadline
-			if initial <= 0 || initial >= d {
+			if initial <= 0 || issued.Content.NativePrep.OperationOnly != (d == 0) || d != 0 && initial >= d {
 				t.Fatal("missing distinct request and job deadlines", initial, d)
 			}
-			time.Sleep(max(0, time.Until(time.Unix(0, initial))) + time.Millisecond)
-			t.Logf("original claim expired=%d before fresh command; immutable job expiry=%d", initial, d)
+			if !freshTerminal {
+				waitUntil := time.Unix(0, initial)
+				if d == 0 && os.Getenv("LSP_TRACE_513_FAULT") == "" && os.Getenv("LSP_TRACE_513_DRIFT") == "" {
+					waitUntil = waitUntil.Add(180 * time.Second)
+				}
+				time.Sleep(max(0, time.Until(waitUntil)) + time.Millisecond)
+				t.Logf("original claim expired=%d before fresh command; immutable job expiry=%d", initial, d)
+			}
 			names := make([]string, 0, len(files))
 			for n := range files {
 				names = append(names, n)
 			}
 			slices.Sort(names)
+			if t.Name() == "TestDenseReferenceLauncherExport" {
+				if len(names) != 50 || expectedRanges != 4 {
+					t.Fatal("expected 50 members and four ranges", len(names), expectedRanges)
+				}
+				counts := [4]int{}
+				for index, name := range names {
+					var k int
+					if _, err := fmt.Sscanf(name, "s%03d.go", &k); err == nil && selectedNumberedSource(mode, k) {
+						counts[index/16]++
+						t.Logf("dense root index=%d ordinal=%d file=%s", index, index/16, name)
+					}
+				}
+				if counts != [4]int{2, 2, 2, 2} {
+					t.Fatal("wrong distributed roots", counts)
+				}
+			}
 			start := time.Now()
 			for i := 0; i < 66; i++ {
 				adv = v.Operations["prepare-source-page"]
@@ -535,7 +621,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					}
 					acq := scopejob.InventoryAcquisitionUsed(h.Content.Enumeration.Policy, h.Content.Enumeration.Config.Bytes, h.Content.Enumeration.Claims, h.Content.Used)
 					t.Logf("refused head %+v acquisition used %d / %d", h.Content, acq, h.Content.Limit)
-					t.Fatalf("source-page %d refused: rows=%d cumulative=%d remaining=%v elapsed=%v %v %s", i, rows, u2, time.Until(time.Unix(0, d)), time.Since(start), e, b)
+					t.Fatalf("source-page %d refused: rows=%d cumulative=%d remaining=%v elapsed=%v %v %s", i, rows, u2, remainingJob(), time.Since(start), e, b)
 				}
 				if json.Unmarshal(b, &v) != nil {
 					t.Fatal(string(b))
@@ -604,7 +690,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				t.Fatal("premature peer")
 			}
 			t.Logf("oracle lookup debits (ordinals 0..3): %v", actualLookup)
-			t.Logf("complete %d identities, cumulative %d delta %d deadline remaining %v", rows, spent, spent-u, time.Until(time.Unix(0, d)))
+			t.Logf("complete %d identities, cumulative %d delta %d deadline remaining %v", rows, spent, spent-u, remainingJob())
 			if err := os.WriteFile(filepath.Join(ws, "000-late.go"), []byte("package late"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -627,7 +713,23 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				return h.Content
 			}
 			crossedOnCapture := false
-			for ord := 0; ord < 513; ord++ {
+			directMode := os.Getenv("CENSUS_TEST_DIRECT_TWO")
+			var directArtifacts string
+			if base := os.Getenv("CENSUS_DIRECT_ARTIFACTS"); directMode != "" && base != "" {
+				directArtifacts, e = os.MkdirTemp(base, "ordinary-cleanup-"+directMode+"-")
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Logf("artifacts: %s", directArtifacts)
+			}
+			retain := func(name string, data []byte) {
+				if directArtifacts != "" {
+					if err := os.WriteFile(filepath.Join(directArtifacts, name), data, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for ord := 0; ord < expectedRanges; ord++ {
 				before := readPrice()
 				bound, ok := before.NativePrep.Cursor.LookupQuote(uint64(ord))
 				if !ok || ord < len(actualLookup) && bound < actualLookup[ord] {
@@ -637,7 +739,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if len(argv) != 8 || argv[4] != adv[4] || argv[7] != adv[7] {
 					t.Fatal("no exact peer operation", v)
 				}
-				if ord == 0 {
+				if ord == 0 && directMode == "" && t.Name() != "TestDenseReferenceLauncherExport" {
 					// The projected lifetime is not authority: require the original config even on reopen.
 					path := filepath.Join(adv[7], "inventory-owned-config-"+before.Enumeration.Config.ID+".json")
 					original, err := os.ReadFile(path)
@@ -692,6 +794,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						}
 						return
 					case "expired":
+						if d <= 0 || time.Until(time.Unix(0, d)) <= 0 {
+							t.Fatal("no live explicit absolute job expiry", d)
+						}
 						time.Sleep(max(0, time.Until(time.Unix(0, d))) + time.Millisecond)
 						// A fresh caller, not an expired fixture watchdog, must receive the refusal.
 						fresh, stop := context.WithTimeout(context.Background(), 15*time.Second)
@@ -751,7 +856,52 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					t.Logf("fault %s spent ordinal 1 before second peer; restore/replay refused", fault)
 					return
 				}
+				capturePath := filepath.Join(argv[7], "durable", fmt.Sprintf("folder-range-%s-%06d", argv[4], ord))
+				if ord == 1 && directMode == "capture-fail" {
+					if e := os.WriteFile(capturePath, []byte("incomplete fixture claim"), 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
 				raw, e := run(argv)
+				if directMode != "" {
+					encoded, _ := json.Marshal(argv)
+					retain(fmt.Sprintf("%d-argv.json", ord), encoded)
+					retain(fmt.Sprintf("%d-response.json", ord), raw)
+					head, he := os.ReadFile(filepath.Join(argv[7], "inventory-run-"+argv[4]+".json"))
+					if he != nil {
+						t.Fatal(he)
+					}
+					retain(fmt.Sprintf("%d-owner.json", ord), head)
+					started, se := os.ReadDir(starts)
+					if se != nil || len(started) != ord+1 {
+						t.Fatalf("unexpected exact peer count: %d, %v", len(started), se)
+					}
+					var reaped []int
+					for _, process := range started {
+						pid, pe := strconv.Atoi(process.Name())
+						if pe != nil || pid <= 0 || !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+							t.Fatalf("direct child still present at return: %s", process.Name())
+						}
+						reaped = append(reaped, pid)
+					}
+					t.Logf("ordinal=%d direct child PIDs absent on return: %v", ord, reaped)
+				}
+				if ord == 1 && (directMode == "capture-fail" || directMode == "cleanup-fail") {
+					after := readPrice().PreparedPeer
+					peers, pe := os.ReadDir(starts)
+					if e == nil || pe != nil || len(peers) != 2 || !after.Spent || after.Next != 1 || after.Prefix != before.PreparedPeer.Prefix || bytes.Contains(raw, []byte("READY_PREPARED_RANGE")) {
+						t.Fatalf("%s authorized a successor: starts=%d head=%+v err=%v output=%s", directMode, len(peers), after, e, raw)
+					}
+					capture, ce := os.ReadFile(capturePath)
+					if directMode == "capture-fail" && (ce != nil || string(capture) != "incomplete fixture claim") || directMode == "cleanup-fail" && !os.IsNotExist(ce) {
+						t.Fatalf("%s yielded unexpected capture: %q %v", directMode, capture, ce)
+					}
+					if ce == nil {
+						retain("1-incomplete-capture", capture)
+					}
+					t.Logf("%s: ordinal 1 spent, prior prefix unchanged, two starts, no successor: %s", directMode, raw)
+					return
+				}
 				if e != nil && ord >= 2 {
 					h := readPrice()
 					acq := scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
@@ -769,6 +919,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						source += 4 * uint64(len(files[name])+1)
 					}
 					remaining := time.Until(time.Unix(0, d))
+					if d == 0 {
+						t.Fatalf("unexplained no-age operation refusal: %s", raw)
+					}
 					if remaining > 0 && (!h.PreparedPeer.Spent || h.PreparedPeer.Price == nil || !h.PreparedPeer.Price.Looking || left >= source+is.RangeServiceControl(h.PreparedPeer.Prefix.Bytes)) {
 						t.Fatal("unexplained refusal", string(raw), h.PreparedPeer, remaining, left)
 					}
@@ -778,7 +931,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				peers, pe := os.ReadDir(starts)
 				if e != nil || pe != nil || len(peers) != ord+1 || json.Unmarshal(raw, &v) != nil {
-					t.Fatalf("peer %d failed starts=%d remaining=%v %v %s", ord, len(peers), time.Until(time.Unix(0, d)), e, raw)
+					t.Fatalf("peer %d failed starts=%d remaining=%v %v %s", ord, len(peers), remainingJob(), e, raw)
 				}
 				checkSupply(ord)
 				used, dl, _, _, _ := read()
@@ -803,11 +956,107 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if er != nil || json.Unmarshal(bp, &prefix) != nil || prefix.Ordinal != ord || prefix.Captured.Used <= prefix.Before.Used {
 					t.Fatal("missing capture receipt", er)
 				}
+				if t.Name() == "TestDenseReferenceLauncherExport" && (prefix.Captured.InlineEmpty || !prefix.Captured.Ref.Valid()) {
+					t.Fatal("dense prefix missing genuine receipt", ord)
+				}
 				acq := scopejob.InventoryAcquisitionUsed(post.Enumeration.Policy, post.Enumeration.Config.Bytes, post.Enumeration.Claims, used)
 				crossedOnCapture = crossedOnCapture || acq > 64<<20
-				t.Logf("serviced ordinal=%d operationDebit=%d aggregateUsed=%d acquisitionCumulative=%d captureDebit=%d status=%s jobRemaining=%v", ord, grant, used, acq, prefix.Captured.Used-prefix.Before.Used, v.Status, time.Until(time.Unix(0, d)))
-				if _, e = run(argv); e == nil {
-					t.Fatal("peer replay")
+				t.Logf("serviced ordinal=%d operationDebit=%d aggregateUsed=%d acquisitionCumulative=%d captureDebit=%d status=%s jobRemaining=%v", ord, grant, used, acq, prefix.Captured.Used-prefix.Before.Used, v.Status, remainingJob())
+				if directMode != "" {
+					if v.Status != "READY_PREPARED_RANGE" || post.PreparedPeer.Next != uint64(ord+1) || post.PreparedPeer.Spent || !prefix.Captured.Ref.Valid() {
+						t.Fatalf("prepared successor lacks validated capture: %+v %+v", v, prefix)
+					}
+					if digest := fmt.Sprintf("%x", sha256.Sum256(bp)); digest != post.PreparedPeer.Prefix.ID {
+						t.Fatalf("immutable prefix digest = %s, want %s", digest, post.PreparedPeer.Prefix.ID)
+					}
+					record, re := os.ReadFile(capturePath)
+					if re != nil {
+						t.Fatal(re)
+					}
+					retain(fmt.Sprintf("%d-prefix.json", ord), bp)
+					retain(fmt.Sprintf("%d-capture.json", ord), record)
+					if !prefix.Captured.InlineEmpty {
+						ref := prefix.Captured.Ref
+						receipt, err := os.ReadFile(filepath.Join(argv[7], "durable", "folder-range-receipt-"+ref.ID+".json"))
+						if err != nil || len(receipt) != ref.Bytes || fmt.Sprintf("%x", sha256.Sum256(receipt)) != ref.ID {
+							t.Fatalf("invalid immutable receipt %s: %v", ref.ID, err)
+						}
+						retain(fmt.Sprintf("%d-receipt.json", ord), receipt)
+					}
+					if ord == 1 {
+						return
+					}
+					continue
+				}
+				if ord != 383 && t.Name() != "TestDenseReferenceLauncherExport" {
+					if _, e = run(argv); e == nil {
+						t.Fatal("peer replay")
+					}
+				}
+				if freshTerminal && ord == expectedRanges-2 {
+					var smallExport func([]string, []byte, []byte)
+					if t.Name() == "TestDenseReferenceLauncherExport" {
+						smallExport = func(step []string, handoff, capture []byte) {
+							verifyStrict513Export(t, exe, cmd.Env, step, handoff, capture, starts, files, 4)
+						}
+					}
+					verifyFreshTerminal(t, v.Operations, run, starts, checkSupply, smallExport)
+					return
+				}
+				if ord == 511 && !lifetime && d == 0 {
+					for windows := 0; ; windows++ {
+						step := v.Operations["verify-prepared"]
+						if len(step) == 0 {
+							if windows != 128 {
+								t.Fatal("missing paid prefix windows", windows, v)
+							}
+							break
+						}
+						if len(step) != 8 || windows >= 128 {
+							t.Fatal("invalid verification step", step)
+						}
+						body, err := run(step)
+						if err != nil {
+							t.Fatal("paid verification", windows, err, string(body))
+						}
+						v.Operations = nil
+						if json.Unmarshal(body, &v) != nil {
+							t.Fatal("bad verification output", string(body))
+						}
+						if _, err = run(step); err == nil {
+							t.Fatal("verification replay")
+						}
+					}
+					step := v.Operations["terminal-prepared"]
+					if len(step) != 8 {
+						t.Fatal("missing terminal authority", v)
+					}
+					body, err := run(step)
+					p, pe := os.ReadDir(starts)
+					if pe != nil || len(p) != 513 {
+						t.Fatalf("terminal peer count=%d err=%v response=%s", len(p), err, body)
+					}
+					checkSupply(512)
+					path := filepath.Join(step[7], "durable", "folder-range-"+step[4]+"-000512")
+					record, re := os.ReadFile(path)
+					var rec struct {
+						Status  string
+						Ordinal int
+						Receipt ref
+					}
+					if re != nil || json.Unmarshal(record, &rec) != nil || rec.Status != "CAPTURED" || rec.Ordinal != 512 || rec.Receipt.ID == "" {
+						t.Fatal("missing terminal receipt", re, string(record))
+					}
+					t.Logf("terminal supply %s sha256:%x; committed receipt %s", names[8192], sha256.Sum256([]byte(files[names[8192]])), rec.Receipt.ID)
+					if err != nil {
+						t.Fatal("terminal handoff", err, string(body))
+					}
+					if _, err = run(step); err == nil {
+						t.Fatal("terminal replay")
+					}
+					t.Logf("handoff: %s", body)
+					verifyStrict513Export(t, exe, cmd.Env, step, body, record, starts, files, 513)
+					return
 				}
 				if v.Status == "CAPTURED_PREFIX_NO_NEXT_AUTHORITY" {
 					if ord < 1 {
@@ -828,10 +1077,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 							t.Fatal("lifetime refusal started peer", err)
 						}
 						t.Logf("next lookup=%d lifetime remaining=%d", next, 64<<20-acq)
-					} else if acq <= 64<<20 {
-						t.Fatal("stopped before crossing former acquisition cap", acq)
+					} else if acq <= 64<<20 || d == 0 && ord != 511 {
+						t.Fatal("unexpected terminal prefix", ord, acq)
 					}
-					t.Logf("stopped after %d captures, %d peer starts, cumulative acquisition=%d, job remaining=%v", ord+1, len(peers), acq, time.Until(time.Unix(0, d)))
+					t.Logf("stopped after %d captures, %d peer starts, cumulative acquisition=%d, job remaining=%v", ord+1, len(peers), acq, remainingJob())
 					return
 				}
 			}
@@ -1051,6 +1300,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
 			child.Stderr = &diag
+			if t.Name() == "TestDenseReferenceLauncherExport" {
+				child.Stderr = io.MultiWriter(&diag, os.Stderr)
+			}
 			return child.Output()
 		}
 		status := yielded.Operations["status"]
@@ -1686,4 +1938,282 @@ func expectedAuditWindows(mode string) int {
 		return 10
 	}
 	return -1
+}
+
+// Keep the strict path on the exact same executable, consumer environment and store.
+func verifyStrict513Export(t *testing.T, exe string, env, terminal []string, handoff, capture []byte, starts string, files map[string]string, expectedPeers int) {
+	t.Helper()
+	base := os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS")
+	if !filepath.IsAbs(base) {
+		t.Fatal("set CENSUS_STRICT_EXPORT_ARTIFACTS to an absolute artifact parent outside fixture storage")
+	}
+	store, ownerRun := terminal[7], terminal[4]
+	dest, err := os.MkdirTemp(base, "strict513-export-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("strict export artifacts: %s", dest)
+	retain := func(name string, data []byte) {
+		if err := os.WriteFile(filepath.Join(dest, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retain("terminal-response.json", handoff)
+	retain("terminal-capture.json", capture)
+	envWire, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envDigest := fmt.Sprintf("%x", sha256.Sum256(envWire))
+	provenance, err := os.OpenFile(filepath.Join(dest, "subprocess.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provenance.Close()
+	encode := json.NewEncoder(provenance)
+	invoke := func(argv []string, input []byte) ([]byte, error) {
+		out, err, provenanceErr := launchStrictExportChild(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, argv[1:]...), env, input, envDigest, fixtureRangeEmergencyWatchdog, encode, t.Logf)
+		if provenanceErr != nil {
+			t.Fatal(provenanceErr)
+		}
+		if os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar" {
+			for _, prefix := range []string{"fixture prospective upper=", "fixture stage fit="} {
+				if bytes.HasPrefix(out, []byte(prefix)) {
+					line, remaining, ok := bytes.Cut(out, []byte("\n"))
+					if !ok {
+						t.Fatal("unterminated fixture diagnostic")
+					}
+					t.Logf("paid fixture diagnostic: %s", line)
+					if err := encode.Encode(map[string]any{"fixture_diagnostic": string(line), "argv": argv}); err != nil {
+						t.Fatal(err)
+					}
+					out = remaining
+				}
+			}
+		}
+		return out, err
+	}
+	var advertisement struct {
+		Head       string
+		Operations map[string][]string
+	}
+	prepare := []string(nil)
+	if json.Unmarshal(handoff, &advertisement) == nil {
+		prepare = advertisement.Operations["prepare-describe"]
+	}
+	ownerPath := filepath.Join(store, "inventory-run-"+ownerRun+".json")
+	before, err := os.ReadFile(ownerPath)
+	if err != nil || len(prepare) != 8 || prepare[3] != "prepare-describe" || prepare[4] != ownerRun || prepare[5] != advertisement.Head || prepare[6] != "--store" || prepare[7] != store || advertisement.Head != fmt.Sprintf("sha256:%x", sha256.Sum256(before)) {
+		t.Fatal("missing current advertised prepare-describe", prepare, err)
+	}
+	retain("owner-before.json", before)
+	prepared, err := invoke(prepare, nil)
+	var task ai.DurableTask
+	if err != nil || json.Unmarshal(prepared, &task) != nil || task.RunID == "" || task.TaskID == "" || task.Phase != "Describe" || task.Status != "PENDING" {
+		t.Fatal("prepare-describe did not yield pending Describe", err, string(prepared))
+	}
+	retain("prepared-task.json", prepared)
+	type link struct{ RunID, TaskID string }
+	var linked struct {
+		Content struct {
+			Status               string
+			TerminalHandoffSpent bool
+			FirstFolderLink      *link
+		}
+	}
+	after, err := os.ReadFile(ownerPath)
+	if err != nil || json.Unmarshal(after, &linked) != nil || linked.Content.Status != "LINKED" || !linked.Content.TerminalHandoffSpent || linked.Content.FirstFolderLink == nil || *linked.Content.FirstFolderLink != (link{task.RunID, task.TaskID}) {
+		t.Fatal("missing exact frozen first link", err)
+	}
+	retain("owner-linked.json", after)
+	accepted, err := filepath.Glob(filepath.Join(store, "durable", "inventory-accepted-*"))
+	accepted = slices.DeleteFunc(accepted, func(p string) bool { return strings.HasSuffix(p, ".receipt") })
+	if err != nil || len(accepted) != 1 || filepath.Base(accepted[0]) != "inventory-accepted-"+task.RunID+"-"+task.TaskID {
+		t.Fatal("expected precisely one first acceptance", accepted, err)
+	}
+	firstReceipt, err := os.ReadFile(accepted[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	retain("first-accepted.json", firstReceipt)
+	checkPeers := func() {
+		peers, err := os.ReadDir(starts)
+		if err != nil || len(peers) != expectedPeers {
+			t.Fatal("unexpected strict peer starts", len(peers), err)
+		}
+	}
+	checkPeers()
+	verifyScopedRanges(t, "", "", files, nil, prepared, "strict-export", advertisedExportRun{store, dest, invoke})
+	checkPeers()
+	last, err := os.ReadFile(ownerPath)
+	if err != nil || !bytes.Equal(after, last) {
+		t.Fatal("semantic driver mutated first owner link", err)
+	}
+	retain("owner-final.json", last)
+	if err := provenance.Sync(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// This parent-only backstop is deliberately not a CLI request or job deadline.
+const fixtureRangeEmergencyWatchdog = 90 * time.Second
+
+type fixtureChildObservation struct {
+	elapsed         time.Duration
+	err, contextErr error
+	process         string
+	pid, exit       *int
+	signal          string
+}
+
+func observeFixtureChild(ctx context.Context, cmd *exec.Cmd, started time.Time, err error) fixtureChildObservation {
+	r := fixtureChildObservation{elapsed: time.Since(started), err: err, contextErr: ctx.Err(), process: "not-started"}
+	if cmd.Process != nil {
+		pid := cmd.Process.Pid
+		r.pid = &pid
+	}
+	if ps := cmd.ProcessState; ps != nil {
+		exit := ps.ExitCode()
+		r.exit = &exit
+		r.process = fmt.Sprintf("exit=%d", exit)
+		if status, ok := ps.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			r.signal = status.Signal().String()
+			r.process = "signal=" + r.signal
+		}
+	}
+	return r
+}
+
+func (r fixtureChildObservation) report(logf func(string, ...any), out []byte) {
+	if r.err != nil {
+		logf("fixture child: elapsed=%s error=%v process=%s context=%v raw_output=%q", r.elapsed, r.err, r.process, r.contextErr, out)
+	}
+}
+
+func runFixtureChild(ctx context.Context, cmd *exec.Cmd, logf func(string, ...any)) ([]byte, error) {
+	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		started := time.Now()
+		err := cmd.Run()
+		out := stdout.Bytes()
+		if stderr.Len() != 0 {
+			logf("fixture child: stderr=%q", stderr.Bytes())
+		}
+		observeFixtureChild(ctx, cmd, started, err).report(logf, out)
+		return out, err
+	}
+	started := time.Now()
+	out, err := cmd.CombinedOutput()
+	observeFixtureChild(ctx, cmd, started, err).report(logf, out)
+	return out, err
+}
+
+func launchStrictExportChild(exe string, args, env []string, input []byte, envDigest string, watchdog time.Duration, encode *json.Encoder, logf func(string, ...any)) (out []byte, childErr, provenanceErr error) {
+	// Emergency backstop for the immediate subprocess only, not a CLI/job deadline or process-group kill.
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Env = env
+	cmd.Stdin = bytes.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	started := time.Now()
+	err := cmd.Run()
+	r := observeFixtureChild(ctx, cmd, started, err)
+	out = stdout.Bytes()
+	r.report(logf, out)
+	provenanceErr = encode.Encode(map[string]any{
+		"argv": cmd.Args, "pid": r.pid, "exit": r.exit, "signal": r.signal, "process": r.process,
+		"elapsed": r.elapsed.String(), "error": fmt.Sprint(r.err), "context_error": fmt.Sprint(r.contextErr),
+		"env_sha256": envDigest, "stdin_sha256": fmt.Sprintf("%x", sha256.Sum256(input)),
+		"stdout_sha256": fmt.Sprintf("%x", sha256.Sum256(out)), "stderr": stderr.String(),
+	})
+	if err != nil {
+		childErr = fmt.Errorf("%w: %s", err, stderr.String())
+	}
+	return out, childErr, provenanceErr
+}
+
+func TestStrictExportLauncher(t *testing.T) {
+	for _, tc := range []struct {
+		name, end, process, signal, contextErr string
+		limit                                  time.Duration
+		exit                                   int
+	}{
+		{"watchdog", "exec /bin/sleep 30", "signal=killed", "killed", "context deadline exceeded", 500 * time.Millisecond, -1},
+		{"live-exit", "exit 23", "exit=23", "", "<nil>", 5 * time.Second, 23},
+		{"start-failure", "", "not-started", "", "<nil>", 5 * time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := "/bin/sh"
+			args := []string{"-c", `IFS= read -r line; printf '%s|%s|%s' "$1" "$FIXTURE_VALUE" "$line"; printf 'separate stderr' >&2; ` + tc.end, "helper", "argument with spaces"}
+			env := []string{"FIXTURE_VALUE=only this environment"}
+			input := []byte("stdin with spaces\n")
+			envWire, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			envDigest := fmt.Sprintf("%x", sha256.Sum256(envWire))
+			wantOut, wantStderr := "argument with spaces|only this environment|stdin with spaces", "separate stderr"
+			if tc.name == "start-failure" {
+				exe = "/dev/null/not-a-program"
+				wantOut, wantStderr = "", ""
+			}
+			var row bytes.Buffer
+			var report string
+			out, childErr, provenanceErr := launchStrictExportChild(exe, args, env, input, envDigest, tc.limit, json.NewEncoder(&row), func(f string, a ...any) { report = fmt.Sprintf(f, a...) })
+			t.Logf("%s\nprovenance: %s", report, row.Bytes())
+			var got struct {
+				Argv                                    []string
+				PID, Exit                               *int
+				Process, Signal, Elapsed, Error, Stderr string
+				Context                                 string `json:"context_error"`
+				Env                                     string `json:"env_sha256"`
+				Stdin                                   string `json:"stdin_sha256"`
+				Stdout                                  string `json:"stdout_sha256"`
+			}
+			if err := json.Unmarshal(row.Bytes(), &got); provenanceErr != nil || err != nil || childErr == nil || bytes.Count(row.Bytes(), []byte{'\n'}) != 1 {
+				t.Fatalf("one provenance row even on failure: decode=%v child=%v provenance=%v", err, childErr, provenanceErr)
+			}
+			if !slices.Equal(got.Argv, append([]string{exe}, args...)) || got.Env != envDigest || got.Stdin != fmt.Sprintf("%x", sha256.Sum256(input)) || string(out) != wantOut || got.Stdout != fmt.Sprintf("%x", sha256.Sum256([]byte(wantOut))) || got.Stderr != wantStderr {
+				t.Errorf("exact inputs and split streams: stdout=%q row=%+v", out, got)
+			}
+			elapsed, err := time.ParseDuration(got.Elapsed)
+			if err != nil || elapsed <= 0 || got.Process != tc.process || got.Signal != tc.signal || got.Context != tc.contextErr || got.Error == "" || got.Error == "<nil>" || !strings.Contains(childErr.Error(), got.Error) || !strings.Contains(report, "elapsed="+got.Elapsed+" error="+got.Error+" process="+tc.process+" context="+tc.contextErr) {
+				t.Errorf("launcher failure attribution: child=%v report=%q row=%+v", childErr, report, got)
+			}
+			if tc.name == "start-failure" {
+				if got.PID != nil || got.Exit != nil {
+					t.Errorf("start failure has unavailable PID and exit: %+v", got)
+				}
+			} else if got.PID == nil || *got.PID <= 0 || got.Exit == nil || *got.Exit != tc.exit {
+				t.Errorf("started failure has PID and exit: %+v", got)
+			}
+		})
+	}
+}
+
+func TestFixtureChildFailureReport(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, process, context string
+		limit                          time.Duration
+	}{
+		{"silent-exit", "exit 23", "process=exit=23", "context=<nil>", 5 * time.Second},
+		{"command-context-deadline", "exec /bin/sleep 30", "process=signal=killed", "context=context deadline exceeded", 200 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(context.Background(), tc.limit)
+			defer stop()
+			var report string
+			out, err := runFixtureChild(ctx, exec.CommandContext(ctx, "/bin/sh", "-c", tc.script), func(f string, args ...any) { report = fmt.Sprintf(f, args...) })
+			t.Log(report)
+			for _, want := range []string{"elapsed=", "error=" + fmt.Sprint(err), tc.process, tc.context, `raw_output=""`} {
+				if err == nil || len(out) != 0 || !strings.Contains(report, want) {
+					t.Fatalf("child-report assertion failed: %q; report=%q out=%q err=%v", want, report, out, err)
+				}
+			}
+			t.Log("child-report assertion passed")
+		})
+	}
 }

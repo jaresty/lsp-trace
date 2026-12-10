@@ -52,7 +52,7 @@ func (s DurableStore) retainProposalView(ctx context.Context, b *sc.CallerBudget
 	}
 	return &storedProposalView{observedDecision(h), catalog, ref}, nil
 }
-func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerBudgetV3, h durableInventoryHead, v durableInventoryState, r Report, review []byte, stream *portableStream) ([]byte, error) {
+func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerBudgetV3, h durableInventoryHead, v durableInventoryState, r Report, review []byte, stream *portableStream, fixtureSizing ...int) ([]byte, error) {
 	p := v.ProposalView
 	maxView, _ := decisionViewUpper(65536)
 	proposalTask := h.PreviousTaskID
@@ -71,6 +71,26 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 		quote += streamProjectionQuote(stream.upper)
 		quote += normalizedDisplayQuote(uint64(len(v.Descriptions)))
 	}
+	upper := h.Completion.OrdinaryV1Upper
+	if len(fixtureSizing) == 1 {
+		upper = fixtureSizing[0]
+		if upper <= 0 {
+			return nil, ErrDurableInventory
+		}
+	}
+	if upper != 0 {
+		if stream == nil || !stream.ordinaryV1 || stream.upper != upper || stream.rawMax != h.Completion.fixtureRawMax() || h.Completion.CommitmentReview {
+			return nil, ErrDurableInventory
+		}
+		// Replace the aggregate v1 encoding allowance, retaining ordinary join
+		// costs. The publication reservation still covers actual file bytes.
+		var ok bool
+		quote, ok = capacitySum(quote-2*localInventoryBytes, ordinaryV1ProjectionQuote(upper))
+		if !ok {
+			return nil, ErrDurableInventory
+		}
+	}
+	println("projection reservation:", quote)
 	if e := b.Reserve(ctx, quote); e != nil {
 		return nil, e
 	}

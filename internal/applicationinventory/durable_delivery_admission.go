@@ -4,7 +4,10 @@ package applicationinventory
 
 import (
 	"context"
+	"fmt"
+	is "lsp-trace/internal/inventorysuccessor"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"os"
 	"strings"
 
 	"lsp-trace/internal/publication"
@@ -123,6 +126,23 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		next.Stages[idx] = n
 	}
 	next.CommitmentReview = p.CommitmentReview
+	next.OrdinaryV1Review = p.OrdinaryV1Review
+	if next.OrdinaryV1Review != nil {
+		next.ReviewerFundingFixture = p.ReviewerFundingFixture
+	}
+	ordinaryUpper := p.OrdinaryV1Upper
+	if arm := os.Getenv("V6_REVIEW_FUNDING_FIXTURE"); h.Phase == "GroupDecision" && h.incremental() && (os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "1" || os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar") && (arm == "exact" || arm == "short") {
+		// Keep the original fixture and admit only the exact-arm dense shape.
+		smallFixture := len(p.Inputs) == 4 && len(p.Stages) == 7
+		denseExactFixture := arm == "exact" && len(p.Inputs) == 8 && len(p.Stages) == 11
+		if is.PreparedRouteThreshold() != 3 || !(smallFixture || denseExactFixture) || (os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar" && !denseExactFixture) {
+			return p, 0, 0, ErrDurableInventory
+		}
+		ordinaryUpper = ordinaryV1SyntheticUpper
+	}
+	if ordinaryUpper != 0 && next.fundOrdinaryV1(ordinaryUpper) != nil {
+		return p, 0, 0, ErrDurableInventory
+	}
 	next.PreparationUsed = p.PreparationUsed
 	next.PreparationPackets = p.PreparationPackets
 	// Spent stages are never requoted/refunded. The current semantic stage keeps
@@ -195,30 +215,82 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	return next, delivery, packets + escrowPackets, nil
 }
 
-func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, old []byte, answerBytes int) (durableInventoryHead, []byte, uint64, error) {
+// Check only the decoded exact READY predecessor. No state, catalog, delivery
+// index or publication artifact is opened here. Result funding is independent
+// of successor input escrow. The original paid planner and CAS still run.
+func reviewerFundingFits(h durableInventoryHead) bool {
+	q := h.Completion.ReviewerFundingFixture
+	if h.Phase != "Reviewer" {
+		return true
+	}
+	if q == nil {
+		return h.Completion.OrdinaryV1Upper == 0
+	}
+	i := h.CompletionCursor
+	p := h.Completion.Stages
+	if i < 0 || len(p) < 2 || i != len(p)-2 || q.Reviewer == 0 || q.Result == 0 || q.Reviewer > p[i] || q.Result > p[i+1] {
+		return false
+	}
+	read, packets, ok := h.deliveryRemaining()
+	review, summed := capacitySum(p[i], read)
+	if !ok || !summed || review > h.StepByteLimit || p[i+1] > h.StepByteLimit || h.Work > h.workLimit() {
+		return false
+	}
+	left := min(h.remainingBytes(), (h.workLimit()-h.Work)/32)
+	return review <= left && p[i+1] <= left-review && packets <= ^uint64(0)-2 && h.packetAdmission(packets+2)
+}
+
+func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, old []byte, answerBytes int, sizingAllowance ...*int) (durableInventoryHead, []byte, uint64, error) {
+	logging := h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1"
+	diag := func(format string, args ...any) {
+		if logging {
+			fmt.Fprintf(os.Stderr, "dense-group-decision claimSubmit "+format+"\n", args...)
+		}
+	}
 	bad := func() (durableInventoryHead, []byte, uint64, error) { return h, nil, 0, ErrDurableInventory }
-	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || !h.completionValid() || s.accepted(h) != nil {
+	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || !h.completionValid() || !reviewerFundingFits(h) || s.accepted(h) != nil {
+		diag("first_return=initial_admission")
 		return bad()
 	}
 	original := h
 	baseAllocation := h.Completion.Stages[h.CompletionCursor]
 	// Fund sizing/array construction before doing it. A lost process here leaves
 	// the ordinary CLAIMED state and cannot renew this planning allowance.
-	var e error
-	h, old, e = s.reserve(ctx, h, old, baseAllocation, true, true)
-	if e != nil {
+	upper, sizing, quoteErr := fixtureSizingPrepay(h, answerBytes)
+	if quoteErr != nil {
+		diag("first_return=whole_sizing_quote err=%v", quoteErr)
 		return bad()
 	}
+	if len(sizingAllowance) == 1 {
+		*sizingAllowance[0] = upper
+	}
+	var e error
+	diag("reserve demand=%d available_bytes=%d work=%d work_limit=%d step_limit=%d", baseAllocation, h.remainingBytes(), h.Work, h.workLimit(), h.StepByteLimit)
+	h, old, e = s.reserveWithSizingPrepay(ctx, h, old, baseAllocation, true, true, sizing)
+	if e != nil {
+		diag("first_return=reserve err=%v", e)
+		return bad()
+	}
+	// Replan from the original cursor, using the paid current stage from
+	// the exact CAS. submitPlan preserves it and only adds successor build.
+	baseAllocation = h.Completion.Stages[original.CompletionCursor]
+	original.Completion.Stages = h.Completion.Stages
+	diag("reserve ok allocation=%d sizing_prepaid=%d", baseAllocation, sizing)
 	next, delivery, packets, e := submitPlan(original, answerBytes)
 	if e != nil {
+		diag("first_return=submitPlan answer_bytes=%d err=%v", answerBytes, e)
 		return bad()
 	}
+	diag("submitPlan ok delivery=%d packets=%d", delivery, packets)
 	currentRead, currentPackets, ok := h.deliveryRemaining()
 	if !ok {
+		diag("first_return=deliveryRemaining bytes=%d packets=%d", currentRead, currentPackets)
 		return bad()
 	}
+	diag("deliveryRemaining ok bytes=%d packets=%d", currentRead, currentPackets)
 	allocation := next.Stages[original.CompletionCursor]
 	if allocation < baseAllocation {
+		diag("first_return=allocation_underflow allocation=%d base=%d", allocation, baseAllocation)
 		return bad()
 	}
 	topup := allocation - baseAllocation
@@ -231,6 +303,8 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 	tail, ok := capacitySum(futureStages...)
 	required, sumOK := capacitySum(topup, currentRead, tail, delivery)
 
+	diag("arithmetic topup=%d current_read=%d tail=%d delivery=%d required=%d tail_ok=%t sum_ok=%t", topup, currentRead, tail, delivery, required, ok, sumOK)
+
 	if !sumOK && ok && original.incremental() && original.Completion.PortableDiscovery && original.Phase == "GroupDecision" {
 		// Materialize the complete proposal and its delivery index in this claim.
 		// The separately advertised activation must fit *together with* full review
@@ -238,7 +312,7 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 		_, cOK := capacitySum(allocation, currentRead) // include the base CAS already paid on this submit
 		current := topup + currentRead                 // only unpaid bytes against the lifetime ledger
 		future, fOK := capacitySum(tail, delivery, reviewActivationQuote)
-		if !fOK && cOK && tail != overStepQuote && next.BaseUpper >= 4096 {
+		if !fOK && cOK && next.OrdinaryV1Upper == 0 && tail != overStepQuote && next.BaseUpper >= 4096 {
 			// Only the unspent reviewer may switch reconciliation strategies. Preserve
 			// owner validation and publication; replace description reopens/copies and
 			// the redundant corrected catalog decode with exact commitment verification.
@@ -261,13 +335,33 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 			}
 		}
 		if !cOK || !fOK || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets+1) {
+			if logging {
+				diag("first_return=split_funding current_ok=%t future_ok=%t current=%d future=%d tail=%d delivery=%d activation=%d packet_demand=%d available_bytes=%d", cOK, fOK, current, future, tail, delivery, reviewActivationQuote, currentPackets+uint64(len(futureStages))+packets+1, h.remainingBytes())
+			}
 			return bad()
 		}
 		required = current + future
 		sumOK = true
 		h.splitReview = true
 	}
+	if logging {
+		diag("remaining demand=%d available_bytes=%d available_work_bytes=%d packet_demand=%d packets_spent=%d", required, h.remainingBytes(), (h.workLimit()-h.Work)/32, currentPackets+uint64(len(futureStages))+packets, h.Packets)
+	}
 	if !ok || !sumOK || required > h.remainingBytes() || required > (h.workLimit()-h.Work)/32 || !h.packetAdmission(currentPackets+uint64(len(futureStages))+packets) {
+		if logging {
+			reason := "remaining_packets"
+			switch {
+			case !ok:
+				reason = "tail_arithmetic"
+			case !sumOK:
+				reason = "required_arithmetic"
+			case required > h.remainingBytes():
+				reason = "remaining_bytes"
+			case required > (h.workLimit()-h.Work)/32:
+				reason = "remaining_work"
+			}
+			diag("first_return=%s", reason)
+		}
 		return bad()
 	}
 	h.Completion = next
@@ -280,6 +374,12 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 	h.Work = h.Used * 32
 	h.Packets += currentPackets
 	h.Status = "CLAIMED"
+	diag("final_reservation attempt allocation=%d topup=%d current_read=%d", allocation, topup, currentRead)
 	raw, e := s.change(ctx, old, h)
+	if e != nil {
+		diag("first_return=final_reservation err=%v", e)
+	} else {
+		diag("final_reservation ok")
+	}
 	return h, raw, allocation, e
 }

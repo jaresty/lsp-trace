@@ -73,6 +73,23 @@ func storageNamespaceExpected(path string) bool {
 	}
 	return true
 }
+
+type preparationQuotaLockWaitKey struct{}
+
+// WithPreparationQuotaLockWait scopes a fresh lock wait to each quota
+// acquisition. It does not set an operation, scan, or filesystem deadline.
+func WithPreparationQuotaLockWait(ctx context.Context, wait time.Duration) context.Context {
+	return context.WithValue(ctx, preparationQuotaLockWaitKey{}, wait)
+}
+
+func preparationQuotaLockWait(ctx context.Context) time.Duration {
+	if ctx == nil {
+		return 0
+	}
+	wait, _ := ctx.Value(preparationQuotaLockWaitKey{}).(time.Duration)
+	return wait
+}
+
 func reserveRootStorage(root *Root, upper uint64) (*StorageReservation, error) {
 	if root == nil {
 		return nil, ErrStorageIntegrity

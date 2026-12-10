@@ -14,6 +14,33 @@ import (
 )
 
 const partitionHandoffDomain = "partition-durable-handoff.v1/"
+const preparedDescribeOperationPolicy = "prepared-describe-existing-task-lease.v1"
+const preparedDescribeUntimedPolicy = "prepared-describe-untimed-one-shot.v1"
+
+// PreparedDescribeUntimedEnd distinguishes the persisted new policy from every
+// finite handoff and from the zero value of an owner with no handoff.
+const PreparedDescribeUntimedEnd int64 = -1
+
+func untimedPreparedDescribe(j jobV2) bool {
+	return j.PreparedDescribeTaskExpiry == 0 && j.Application == hashLabelV2(partitionHandoffDomain+"census") &&
+		j.Scope == hashLabelV2(partitionHandoffDomain+"one-existing-controller") &&
+		len(j.SemanticPolicies) == 1 && j.SemanticPolicies[0] == hashLabelV2(partitionHandoffDomain+preparedDescribeUntimedPolicy)
+}
+
+// The content-addressed job records this exception. A finite or historical job
+// never opts in via the caller context or merely by elapsing its deadline.
+func preparedDescribeOperationGrant(j jobV2) bool {
+	return j.PreparedDescribeTaskExpiry > 0 && j.Application == hashLabelV2(partitionHandoffDomain+"census") &&
+		j.Scope == hashLabelV2(partitionHandoffDomain+"one-existing-controller") &&
+		len(j.SemanticPolicies) == 1 && j.SemanticPolicies[0] == hashLabelV2(partitionHandoffDomain+preparedDescribeOperationPolicy)
+}
+
+func controllerObservationDeadline(j jobV2, reservation int64) int64 {
+	if preparedDescribeOperationGrant(j) {
+		return j.PreparedDescribeTaskExpiry
+	}
+	return reservation
+}
 
 // WithLocalFolderControllerV1 lends a one-shot, freshly prepaid controller
 // envelope while the original acquisition is present. Its callback is NOT a
@@ -23,8 +50,20 @@ func WithLocalFolderControllerV1(ctx context.Context, root *publication.Root, ac
 	return withLocalFolderController(ctx, root, acquisition, child, false, consume)
 }
 
-func withLocalFolderController(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, child [14]uint64, handoff bool, consume func([14]uint64, string) error) (err error) {
-	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || consume == nil {
+type reservedFolderController struct {
+	Job              jobV2
+	Pending, Attempt string
+	Charge           countersV2
+	Child            [14]uint64
+	Expires          int64
+}
+
+func withLocalFolderController(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, child [14]uint64, handoff bool, consume func([14]uint64, string) error) error {
+	return admitLocalFolderController(ctx, root, acquisition, child, handoff, consume, nil, 0)
+}
+
+func admitLocalFolderController(ctx context.Context, root *publication.Root, acquisition PrivateDiscoveryOperationV2, child [14]uint64, handoff bool, consume func([14]uint64, string) error, freeze func(reservedFolderController) error, preparedPolicy int64) error {
+	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || (consume == nil) == (freeze == nil) || freeze != nil && !handoff || preparedPolicy != 0 && freeze == nil {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	s := acquisition.state
@@ -63,6 +102,9 @@ func withLocalFolderController(ctx context.Context, root *publication.Root, acqu
 		domain = partitionHandoffDomain
 		semanticPolicy = "durable-task-claim/no-semantic-credit"
 	}
+	if preparedPolicy == PreparedDescribeUntimedEnd {
+		semanticPolicy = preparedDescribeUntimedPolicy
+	}
 	encoded, e := json.Marshal(child)
 	if e != nil {
 		return e
@@ -89,37 +131,12 @@ func withLocalFolderController(ctx context.Context, root *publication.Root, acqu
 	if e != nil {
 		return e
 	}
-	finished := false
-	defer func() {
-		if !finished {
-			_, e := k.observe(ctx, j, pending.Identity, attempt, "FAILED", time.Now().UnixNano(), limits)
-			err = errors.Join(err, e)
-		}
-	}()
-	checked, e := k.reopen(ctx, j, limits)
-	if e != nil || checked.Identity != pending.Identity || checked.Disposition != "PENDING" || checked.Attempt != attempt || checked.Charged != charge {
-		return errors.Join(ErrPrivateDiscoveryOperationV2, e)
+	if freeze != nil {
+		return freeze(reservedFolderController{j, pending.Identity, attempt, charge, child, binding.Deadline.UnixNano()})
 	}
-	// All executable IO follows reservation and independent exact-head readback.
-	path, e := os.Executable()
+	readback, e := useReservedFolderController(ctx, k, j, limits, pending.Identity, attempt, charge, child, false, consume)
 	if e != nil {
 		return e
-	}
-	producer, e := folderControllerExecutableDigest(ctx, path, 64<<20)
-	if e != nil {
-		return e
-	}
-	if err = consume(child, producer); err != nil {
-		return err
-	}
-	completed, e := k.observe(ctx, j, pending.Identity, attempt, "OBSERVED", time.Now().UnixNano(), limits)
-	if e != nil {
-		return e
-	}
-	finished = true
-	readback, e := k.reopen(ctx, j, limits)
-	if e != nil || readback.Identity != completed.Identity || readback.Disposition != "OBSERVED" || readback.Charged != charge {
-		return errors.Join(ErrPrivateDiscoveryOperationV2, e)
 	}
 	// Retain only the existing verified controller readback for attribution;
 	// it neither authorizes another stage nor changes this reservation.
@@ -130,6 +147,59 @@ func withLocalFolderController(ctx context.Context, root *publication.Root, acqu
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+var ErrPreparedDescribeObservedBusy = errors.New("prepared Describe handoff spent: controller OBSERVED lock busy; no replay")
+
+// This uses an already reserved grant. Its caller supplies workflow authority;
+// the accounting head by itself is not permission to run the callback.
+func useReservedFolderController(ctx context.Context, k *kernelV2, j jobV2, limits verificationLimitsV2, pending, attempt string, charge countersV2, child [14]uint64, preparedClaim bool, consume func([14]uint64, string) error) (result resourceHeadV2, err error) {
+	finished, observedBusy := false, false
+	defer func() {
+		if !finished && !observedBusy {
+			_, e := k.observe(ctx, j, pending, attempt, "FAILED", time.Now().UnixNano(), limits)
+			err = errors.Join(err, e)
+		}
+	}()
+	checked, e := k.reopen(ctx, j, limits)
+	if e != nil || checked.Identity != pending || checked.Disposition != "PENDING" || checked.Attempt != attempt || checked.Charged != charge {
+		return result, errors.Join(ErrPrivateDiscoveryOperationV2, e)
+	}
+	// All executable IO follows reservation and independent exact-head readback.
+	path, e := os.Executable()
+	if e != nil {
+		return result, e
+	}
+	producer, e := folderControllerExecutableDigest(ctx, path, 64<<20)
+	if e != nil {
+		return result, e
+	}
+	if err = consume(child, producer); err != nil {
+		return result, err
+	}
+	observer := k
+	if preparedClaim {
+		// Only the spent handoff's OBSERVED commit opts into this wait bound.
+		observer = &kernelV2{root: k.root, cas: func(ctx context.Context, root *publication.Root, selector string, pred publication.BoundFilePredecessor, raw []byte, verify func([]byte) error) (*publication.CompareAndReplaceReceipt, error) {
+			return publication.CompareAndReplaceBoundFileWithLockWait(ctx, root, selector, pred, raw, verify, 250*time.Millisecond)
+		}}
+	}
+	completed, e := observer.observe(ctx, j, pending, attempt, "OBSERVED", time.Now().UnixNano(), limits)
+	if e != nil {
+		if preparedClaim && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
+			// The selected reservation remains charged and pending. Do not wait
+			// again on the same lock to mark FAILED; the owner is already spent.
+			observedBusy = true
+			return result, ErrPreparedDescribeObservedBusy
+		}
+		return result, e
+	}
+	finished = true
+	readback, e := k.reopen(ctx, j, limits)
+	if e != nil || readback.Identity != completed.Identity || readback.Disposition != "OBSERVED" || readback.Charged != charge {
+		return result, errors.Join(ErrPrivateDiscoveryOperationV2, e)
+	}
+	return readback, nil
 }
 
 func folderControllerExecutableDigest(ctx context.Context, path string, limit int64) (string, error) {

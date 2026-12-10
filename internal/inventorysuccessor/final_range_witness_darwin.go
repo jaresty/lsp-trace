@@ -14,6 +14,7 @@ import (
 // No source list, source digests, observation payload or receipt chain is
 // duplicated. The ordered window proof authenticates these transient inputs.
 type FinalRangeWitness struct {
+	ObservationBytes             uint64 `json:",omitempty"`
 	Run                          string
 	Ordinal                      int
 	Eligible                     uint16
@@ -35,7 +36,11 @@ func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeS
 	if !hashV2(x.Completion) || !hashV2(x.Observation) || !s.AuditV1 || i < 0 || i >= len(s.Pages)-1 || x.Observation != x.Captured.Observation {
 		return w, 0, bad
 	}
-	ref := s.Pages[i]
+	return readAuditPage(ctx, r, s, x, prefix, rev, s.Pages[i])
+}
+func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte, ref publication.StoredObject) (w FinalRangeWitness, caps uint64, err error) {
+	bad := ErrDiscoveryProvenance
+	i := x.Ordinal
 	if !ref.Valid() || ref.Bytes > folderRangePageMax {
 		return w, 0, bad
 	}
@@ -62,6 +67,9 @@ func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeS
 		return w, 0, bad
 	}
 	w = FinalRangeWitness{Run: s.Run, Ordinal: i, Prefix: prefix, Page: ref, PrefixRevision: rev, PageRevision: pr, Observation: x.Observation, Completion: x.Completion, Captured: x.Captured}
+	if !s.AuditV1 {
+		w.ObservationBytes = uint64(len(raw))
+	}
 	for j, m := range page.Members {
 		if m.File != o.Members[j] || m.Digest == ([32]byte{}) || m.Size == 0 {
 			return w, 0, bad

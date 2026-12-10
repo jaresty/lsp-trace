@@ -18,6 +18,41 @@ import (
 // The receipt is derived from each committed observation and matched against
 // both the verified full plan and its live operation. A prefix cannot issue it.
 func (p FolderPartitionsV2) WithController(ctx context.Context, root *publication.Root, done []PartitionExecutionV2, bounds [14]uint64, fn func(DiscoveryProducer, DiscoveryCompletion, []string) error) error {
+	if len(done) == 0 {
+		return ErrDiscoveryProvenance
+	}
+	final := done[len(done)-1].operation
+	var workspace string
+	if final.state != nil {
+		workspace = final.state.binding.Workspace
+	}
+	return p.projectController(ctx, done, workspace, func(record *completionRecord, coverage []string) error {
+		if fn == nil {
+			return ErrDiscoveryProvenance
+		}
+		err := withBoundFolderController(ctx, root, final, bounds, true, func(_ [14]uint64, _ string, producer DiscoveryProducer) error {
+			if _, e := producer.TakeCompletion(final.CompletionEvidence()); e != nil {
+				return e
+			}
+			return issueProjectedFolder(record, coverage, fn)
+		})
+		if err == nil {
+			state := final.state
+			state.mu.Lock()
+			record.controllerHead, record.charge = state.controllerCompletion, state.controllerCharge
+			state.mu.Unlock()
+		}
+		return err
+	})
+}
+
+func issueProjectedFolder(record *completionRecord, coverage []string, fn func(DiscoveryProducer, DiscoveryCompletion, []string) error) error {
+	slot := &producerSlot{expected: record}
+	defer slot.spent.Store(true)
+	return fn(DiscoveryProducer{slot}, DiscoveryCompletion{record}, coverage)
+}
+
+func (p FolderPartitionsV2) projectController(ctx context.Context, done []PartitionExecutionV2, workspace string, fn func(*completionRecord, []string) error) error {
 	audited := p.auditRoot != ""
 	if (audited && (len(done) != 1 || done[0].Ordinal != p.Count()-1)) || (!audited && len(done) != p.Count()) || len(done) == 0 || fn == nil {
 		return ErrDiscoveryProvenance
@@ -33,7 +68,6 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 
 	var captured []RangeCapture
 	var observationBytes uint64
-	final := done[len(done)-1].operation
 	var fold string
 	var unresolved map[string]string
 	if audited {
@@ -72,7 +106,18 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		if e != nil {
 			return e
 		}
-		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "observation.json", 1<<20)
+		limit := int64(1 << 20)
+		if p.preparedExpiry != nil {
+			limit = folderPriorObservationMax
+			if fromWitness {
+				if w.ObservationBytes == 0 || w.ObservationBytes > uint64(limit) {
+					r.Close()
+					return ErrDiscoveryProvenance
+				}
+				limit = int64(w.ObservationBytes)
+			}
+		}
+		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "observation.json", limit)
 		if e = errors.Join(e, r.Close()); e != nil {
 			return e
 		}
@@ -132,14 +177,13 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		}
 	}
 	if audited {
-		if fold != p.auditRoot || final.state == nil {
+		if fold != p.auditRoot || workspace == "" {
 			return ErrDiscoveryProvenance
 		}
 		if len(unresolved) > 0 {
-			ws := final.state.binding.Workspace
 			for _, part := range account.Ranges {
 				for _, m := range part.Members {
-					uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(ws, m.File))}).String()
+					uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(workspace, m.File))}).String()
 					if _, ok := unresolved[uri]; ok {
 						unresolved[uri] = m.File
 					}
@@ -164,19 +208,9 @@ func (p FolderPartitionsV2) WithController(ctx context.Context, root *publicatio
 		appendPartitionDigest(h, i, sealedPartitionRange{r.Observation, r.Ref, r.Members})
 	}
 	record := &completionRecord{observationBytes: observationBytes, captured: captured, coverage: &account, identity: finishPartitionDigest(h)}
-	err := withBoundFolderController(ctx, root, final, bounds, true, func(_ [14]uint64, _ string, producer DiscoveryProducer) error {
-		if _, e := producer.TakeCompletion(final.CompletionEvidence()); e != nil {
-			return e
-		}
-		slot := &producerSlot{expected: record}
-		defer slot.spent.Store(true)
-		return fn(DiscoveryProducer{slot}, DiscoveryCompletion{record}, coverage)
-	})
-	if err == nil {
-		state := final.state
-		state.mu.Lock()
-		record.controllerHead, record.charge = state.controllerCompletion, state.controllerCharge
-		state.mu.Unlock()
+	if p.preparedExpiry != nil {
+		record.preparedExpiry = p.preparedExpiry
+		record.identity = preparedCompletionID(p.run, p.plan.Identity, p.auditRoot, p.Count(), captured[len(captured)-1])
 	}
-	return err
+	return fn(record, coverage)
 }

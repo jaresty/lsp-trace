@@ -94,9 +94,16 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 	return s, nil
 }
 func (p FolderPartitionsV2) CapturedBoundary(ctx context.Context, d PartitionExecutionV2) (CapturedRangePrefix, error) {
+	return p.capturedCursor(ctx, d, false)
+}
+func (p FolderPartitionsV2) capturedCursor(ctx context.Context, d PartitionExecutionV2, terminal bool) (CapturedRangePrefix, error) {
+	phase := "READY"
+	if terminal {
+		phase = "DONE"
+	}
 	b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, p.root, "inventory-folder-cursor-v2-"+p.run+".json", 8192)
 	var s folderCursorState
-	if e != nil || !bytes.Equal(b, d.cursorAfter) || json.Unmarshal(b, &s) != nil || s.Run != p.run || s.Plan != p.plan.Identity || s.Denominator != p.den || s.Next != uint64(d.Ordinal+1) || s.Next != s.Spent || s.Phase != "READY" || s.Limit != uint64(p.Count()) || d.Ordinal < 0 || d.Ordinal >= p.Count()-1 || d.captured.Observation != d.observation || !d.captured.Ref.Valid() {
+	if e != nil || !bytes.Equal(b, d.cursorAfter) || json.Unmarshal(b, &s) != nil || s.Run != p.run || s.Plan != p.plan.Identity || s.Denominator != p.den || s.Next != uint64(d.Ordinal+1) || s.Next != s.Spent || s.Phase != phase || s.Limit != uint64(p.Count()) || d.Ordinal < 0 || (d.Ordinal == p.Count()-1) != terminal || d.Ordinal >= p.Count() || d.captured.Observation != d.observation || !d.captured.Ref.Valid() {
 		return CapturedRangePrefix{}, ErrDiscoveryProvenance
 	}
 	return CapturedRangePrefix{Ordinal: d.Ordinal, Observation: d.observation, Completion: d.completion, Captured: d.captured, Cursor: b}, nil

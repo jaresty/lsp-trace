@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lsp-trace/internal/containment"
@@ -127,6 +128,7 @@ const (
 )
 
 type GroupCensusObservation struct {
+	NotChecked     bool // direct-child cleanup only; never evidence of an empty group
 	ProcessGroupID int
 	Members        int
 	Limit          int
@@ -302,6 +304,7 @@ func (m *Manager) start(ctx context.Context, spec Spec, stdoutWriter io.Writer) 
 	}
 	p := &Process{cmd: cmd, stdin: stdin, stdout: stdout, stdoutDelivery: stdoutDelivery, stderr: stderr, stderrDelivery: stderrDelivery, gracePeriod: m.options.GracePeriod, done: make(chan struct{}), evidence: evidence, localDarwin: m.localDarwin}
 	p.privateWindow = window
+	p.privateStderr = stderrPipe
 	if stderrPipe != nil {
 		p.privateStderrDone = make(chan struct{})
 		go func() {
@@ -338,12 +341,14 @@ type Process struct {
 	evidence       string
 	localDarwin    bool
 
-	privateWindow     *privateProviderWindow
-	privateStderrDone chan struct{}
-	waitOnce          sync.Once
-	death             DeathObservation
-	closeOnce         sync.Once
-	resources         ResourceObservation
+	knownGroupSurvivor atomic.Bool
+	privateWindow      *privateProviderWindow
+	privateStderr      io.ReadCloser
+	privateStderrDone  chan struct{}
+	waitOnce           sync.Once
+	death              DeathObservation
+	closeOnce          sync.Once
+	resources          ResourceObservation
 }
 
 func (p *Process) Stdin() io.WriteCloser { return p.stdin }
@@ -393,6 +398,11 @@ func (p *Process) ReconcileReap(ctx context.Context) TeardownObservation {
 	}
 	if p.localDarwin {
 		observation.Census = p.censusPrivateWindow()
+		if observation.Census.Members > 0 {
+			// The direct child has already been reaped, so any positive
+			// member observation is independently obtained survivor evidence.
+			p.knownGroupSurvivor.Store(true)
+		}
 		var exitErr *exec.ExitError
 		if observation.Census.Members == 0 && !observation.Census.Truncated && errors.As(observation.Census.Err, &exitErr) && exitErr.ExitCode() == 1 {
 			// Darwin ps reports an empty process group with status 1.
@@ -412,6 +422,40 @@ func (p *Process) Observe() SurvivorObservation {
 	default:
 		return SurvivorObservation{Kind: SurvivorRunning, Evidence: localEvidence}
 	}
+}
+
+// KnownGroupSurvivor reports only previously obtained positive evidence. It
+// does not inspect the OS and false does not mean the group is empty.
+func (p *Process) KnownGroupSurvivor() bool { return p.knownGroupSurvivor.Load() }
+
+// TeardownPreparedDirect joins only the owned Darwin discovery child. It never
+// inspects or signals the group. A forced path closes the owned stderr pipe to
+// release its reader even if a helper inherited the write end; that path is not
+// eligible for continuation.
+func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservation {
+	o := TeardownObservation{Census: GroupCensusObservation{NotChecked: true}}
+	if !p.localDarwin || p.privateWindow == nil || p.privateStderr == nil {
+		return o
+	}
+	o.Phases = []TeardownPhase{PhaseWait}
+	timer := time.NewTimer(p.gracePeriod)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		o.Death = p.death
+		o.Phases = append(o.Phases, PhaseReap)
+		return o
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	o.Phases = append(o.Phases, PhaseKill)
+	killErr := p.cmd.Process.Kill()
+	closeErr := p.privateStderr.Close()
+	<-p.done
+	o.Death = p.death
+	o.Phases = append(o.Phases, PhaseReap)
+	o.Death.StderrDelivery.Err = errors.Join(o.Death.StderrDelivery.Err, killErr, closeErr, errors.New("prepared peer did not complete direct cleanup without force"))
+	return o
 }
 
 func (p *Process) Teardown(ctx context.Context) TeardownObservation {

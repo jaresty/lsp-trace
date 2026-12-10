@@ -308,7 +308,7 @@ func (k *kernelV2) verifyStep(ctx context.Context, h, p resourceHeadV2, a author
 		if p.Disposition != "PENDING" || h.Authorization != p.Authorization || h.ReservationSelector != p.ReservationSelector || h.Charged != p.Charged || h.Windows != p.Windows || h.Attempt != p.Attempt || r.Attempt != h.Attempt || r.Job != h.Job.Identity || r.Authorization != h.Authorization {
 			return errRecordV2
 		}
-		if h.Disposition == "OBSERVED" && h.At >= r.Deadline {
+		if h.Disposition == "OBSERVED" && !untimedPreparedDescribe(h.Job) && h.At >= controllerObservationDeadline(h.Job, r.Deadline) {
 			return errRecordV2
 		}
 	default:
@@ -476,7 +476,7 @@ func (k *kernelV2) observe(ctx context.Context, j jobV2, expected, attempt, disp
 	if err = k.read(ctx, p.ReservationSelector, &r, b); err != nil {
 		return resourceHeadV2{}, err
 	}
-	if disposition == "OBSERVED" && now >= r.Deadline {
+	if disposition == "OBSERVED" && !untimedPreparedDescribe(j) && now >= controllerObservationDeadline(j, r.Deadline) {
 		return resourceHeadV2{}, errRecordV2
 	}
 	seq, err := nextV2(p.Sequence)

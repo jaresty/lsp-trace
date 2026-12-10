@@ -90,10 +90,10 @@ func (x *FolderMembershipIndex) EncodeBatch(ctx context.Context, batch scopejob.
 	if err = x.dfs.Apply(ctx, x.c, s.Batch, s.Steps); err != nil {
 		return nil, "", err
 	}
-	if x.policy == scopejob.InventoryReadbackFunding && x.space < 40 {
+	if x.policy == scopejob.InventoryReadbackFunding && (x.space < 40 || fastTerminalForceStream() && !x.stream) {
 		x.dropCache()
 	}
-	if x.policy == scopejob.InventoryReadbackFunding && x.space < 40 {
+	if x.policy == scopejob.InventoryReadbackFunding && (x.space < 40 || fastTerminalForceStream() && !x.stream) {
 		if x.prepaid != x.segments+1 {
 			return nil, "", bad
 		}

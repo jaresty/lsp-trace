@@ -146,6 +146,10 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 			v.Capability = "EXACT_PREPARED_RANGE"
 			v.Qualification = "Exact-head admission; service may refuse after paid lookup. No replay or publication."
 			v.Operations["prepared-range"] = censusOwnerArgv(s.Directory, "prepared-range", run, st.Head)
+		} else if action := preparedTerminalAction(ctx, s, run, st.Head); action != "" {
+			v.Status = "READY_PREPARED_TERMINAL_STEP"
+			v.Capability = action
+			v.Operations[action] = censusOwnerArgv(s.Directory, action, run, st.Head)
 		} else if s.NativePrepReady(ctx, run, st.Head) {
 			v.Status = "READY_PREPARE_SOURCE_PAGE"
 			v.Capability = "SOURCE_PREPARATION_ONLY"
@@ -434,10 +438,14 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
 		config, e = ai.BindFolderEnumerationFunding(config, enumeration.Budget)
+		config.PreparedOperationOnly = !o.TimeoutExplicit
 		config.AcquisitionLifetime = new(uint64) // zero: per-operation funding; nil is reserved for historical jobs
 		if e != nil {
 			return fail(e)
 		}
+	}
+	if o.TimeoutExplicit && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
+		return fail(errors.New("ordinary timeout requires first-folder route"))
 	}
 	if (o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0) && (config.AcquisitionLimits == nil || !config.AcquisitionLimits.FirstFolder) {
 		return fail(errors.New("completion limit requires the first-folder completion route"))
@@ -482,6 +490,9 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 				return code
 			}
 		}
+		if o.TimeoutExplicit {
+			return fail(errors.New("explicit folder timeout cannot authorize alternate acquisition"))
+		}
 		if o.CompletionByteLimit != 0 || o.CompletionPacketLimit != 0 {
 			return fail(errors.New("completion limit requires the first-folder completion route"))
 		}
@@ -505,10 +516,30 @@ func runCensusOwnerOperation(args []string, input io.Reader, out, diagnostic io.
 	return runCensusOwnerOperationWithFactory(args, input, out, diagnostic, censusProductionInventoryConstruction)
 }
 func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, diagnostic io.Writer, construct censusInventoryConstruction) int {
-	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range" && args[0] != "prepared-range" && args[0] != "prepare-source-page" && args[0] != "verify-ranges") {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "acquire" && args[0] != "seal" && args[0] != "inspect-retained" && args[0] != "next-range" && args[0] != "prepared-range" && args[0] != "verify-prepared" && args[0] != "terminal-prepared" && args[0] != "prepare-describe" && args[0] != "prepare-source-page" && args[0] != "verify-ranges") {
 		return runCensusDurable(args, input, out, diagnostic)
 	}
 	fail := func(e error) int {
+		if args[0] == "prepare-describe" && errors.Is(e, ai.ErrPreparedDescribeLinkBusy) {
+			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_SPENT_LINK_BUSY", ai.ErrPreparedDescribeLinkBusy.Error()})
+			return 1
+		}
+		if args[0] == "prepare-describe" && errors.Is(e, ai.ErrPreparedDescribeAcceptanceBusy) {
+			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_SPENT_ACCEPTANCE_BUSY", ai.ErrPreparedDescribeAcceptanceBusy.Error()})
+			return 1
+		}
+		if args[0] == "prepare-describe" && errors.Is(e, ai.ErrPreparedDescribeTaskBusy) {
+			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_SPENT_TASK_BUSY", ai.ErrPreparedDescribeTaskBusy.Error()})
+			return 1
+		}
+		if args[0] == "prepare-describe" && errors.Is(e, is.ErrPreparedDescribeObservedBusy) {
+			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_SPENT_CONTROLLER_BUSY", e.Error()})
+			return 1
+		}
+		if args[0] == "prepare-describe" && errors.Is(e, publication.ErrBoundFileBusy) {
+			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_CLAIM_BUSY", "The claim lock wait expired before this invocation could change the head or spend the grant. Read status before retrying."})
+			return 1
+		}
 		status := "REFUSED_OR_UNCERTAIN"
 		if errors.Is(e, publication.ErrStorageCapacity) {
 			status = "STORAGE_CAPACITY_REFUSED_OR_UNCERTAIN"
@@ -540,6 +571,8 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	defer cancel()
 	run := args[1]
 	switch args[0] {
+	case "verify-prepared", "terminal-prepared", "prepare-describe":
+		return consumePreparedTerminal(ctx, s, run, args[2], args[0], construct, out, fail)
 	case "prepared-range":
 		return consumePreparedOrdinal(ctx, s, run, args[2], construct, out, fail)
 	case "prepare-source-page":

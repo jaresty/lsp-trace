@@ -73,6 +73,9 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	default:
 		return false
 	}
+	return verifyPartitionControllerHead(ctx, r, run, den, c.Plan, controllerOrdinal, controller, charge)
+}
+func verifyPartitionControllerHead(ctx context.Context, r *publication.Root, run, den, plan string, controllerOrdinal uint64, controller string, charge [14]uint64) bool {
 	work, e := r.OpenPrivateChild("first-folder-"+run, false)
 	if e != nil {
 		return false
@@ -85,7 +88,7 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	defer ctrl.Close()
 	var h resourceHeadV2
 	e = (&kernelV2{root: ctrl}).read(ctx, recordSelectorV2(headsNamespaceV2, controller), &h, &verificationBudgetV2{1, headLimitV2, 1})
-	attempt := hashLabelV2(partitionHandoffDomain + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", run, c.Plan, controllerOrdinal)))
+	attempt := hashLabelV2(partitionHandoffDomain + hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", run, plan, controllerOrdinal)))
 	return charge[9] == 0 && e == nil && validateResourceHeadV2(h) == nil && h.Identity == controller && h.Attempt == attempt && h.Job.SourceAuthorization == den && h.Event == "OBSERVE" && h.Disposition == "OBSERVED" && h.Charged.vector() == charge
 }
 

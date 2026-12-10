@@ -149,6 +149,7 @@ type LifecycleCompletion struct {
 	TerminateSucceeded     bool
 	DeathObserved          bool
 	NoContainedSurvivors   bool
+	PreparedDirectStop     bool // checked only for STOP; no group-emptiness assertion
 	StderrDrainComplete    bool
 	Reaped                 bool
 	InitializationComplete bool
@@ -377,7 +378,7 @@ func (m *Manager) CompleteLifecycleObserved(sessionID, intentID string, observed
 		m.appendLifecycle(sessionID, s.generation, "completion-conflict", intentID, "", s.state, "", LifecycleConflict)
 		return classifyLifecycleResult(LifecycleResult{State: s.state, Generation: s.generation, Failure: LifecycleConflict})
 	}
-	failure := firstTeardownFailure(observed)
+	failure := firstTeardownFailure(observed, intent.kind == StopIntent)
 	if observed.DeathObserved {
 		m.appendLifecycle(sessionID, s.generation, "death", intent.id, "", s.state, intent.kind, "")
 	}
@@ -428,7 +429,7 @@ func (m *Manager) CompleteLifecycleObserved(sessionID, intentID string, observed
 	return m.terminalizeLifecycle(sessionID, s, intent, classifyLifecycleResult(result))
 }
 
-func firstTeardownFailure(observed LifecycleCompletion) Failure {
+func firstTeardownFailure(observed LifecycleCompletion, stopping bool) Failure {
 	switch {
 	case !observed.ShutdownComplete:
 		return SessionPoisoned
@@ -438,7 +439,7 @@ func firstTeardownFailure(observed LifecycleCompletion) Failure {
 		return SessionReapIncomplete
 	case !observed.DeathObserved:
 		return SessionReapIncomplete
-	case !observed.NoContainedSurvivors:
+	case !observed.NoContainedSurvivors && !(stopping && observed.PreparedDirectStop):
 		return SessionReapIncomplete
 	case !observed.StderrDrainComplete:
 		return SessionPoisoned

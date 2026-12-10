@@ -1,6 +1,8 @@
 package inventorysuccessor
 
 import (
+	"os"
+	"fmt"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -32,9 +34,10 @@ type folderCursorV2 struct {
 	plan                    censussourceplan.Plan
 }
 type folderRangeClaim struct {
-	owner *folderCursorV2
-	proof publication.BoundFileCommit
-	state folderCursorState
+	owner            *folderCursorV2
+	proof            publication.BoundFileCommit
+	state            folderCursorState
+	completionCaller context.Context
 }
 
 func newFolderCursorV2(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64, indexRead ...uint64) (*folderCursorV2, folderCursorState, error) {
@@ -121,26 +124,32 @@ func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (fold
 	if e != nil {
 		return folderRangeClaim{}, e
 	}
-	return folderRangeClaim{c, p, s}, nil
+	return folderRangeClaim{owner: c, proof: p, state: s}, nil
 }
 
 // A failed, canceled or interrupted effect leaves CLAIMED on disk. A copy of
 // the claim shares Take's one-shot bit. No stored state can reconstruct it.
 func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Context, []censusacquisition.SourceFile) error) (folderCursorState, error) {
+	if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume enter\n") }
 	if q.owner == nil || effect == nil {
+		if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@3 return folderCursorState{}, ErrPrivateDiscoveryOperationV2\n") }
 		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
 	}
 	r, k, _, old, e := q.proof.Take(ctx)
 	if e != nil {
+		if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@7 return folderCursorState{}, e\n") }
 		return folderCursorState{}, e
 	}
 	s := q.state
 	expected, _ := json.Marshal(s)
 	if r != q.owner.root || k != q.owner.key || !bytes.Equal(expected, old) {
+		if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@12 return folderCursorState{}, ErrPrivateDiscoveryOperationV2\n") }
 		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
 	}
 	p := q.owner.plan.Partitions[s.Next-uint64(q.owner.windowBase)]
+	if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume effect start members=%d\n", len(p.Members)) }
 	if e := effect(ctx, slices.Clone(p.Members)); e != nil {
+		if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@16 return folderCursorState{}, e\n") }
 		return folderCursorState{}, e
 	}
 	s.Next++
@@ -153,9 +162,18 @@ func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Conte
 		s.Phase = "DONE"
 	}
 	raw, _ := json.Marshal(s)
-	_, e = publication.CommitBoundFile(ctx, r, k, old, raw)
+	// Only the already-paid completion CAS can borrow the admitted caller.
+	// Proof verification and the successful observation effect above used ctx.
+	commitCtx := ctx
+	if q.completionCaller != nil {
+		commitCtx = q.completionCaller
+	}
+	if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume cursor CAS start caller_bound=%t\n", q.completionCaller != nil) }
+	_, e = publication.CommitBoundFile(commitCtx, r, k, old, raw)
 	if e != nil {
+		if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@36 return folderCursorState{}, e\n") }
 		return folderCursorState{}, e
 	}
+	if q.state.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 cursor.consume return@38 return s, nil\n") }
 	return s, nil
 }

@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"lsp-trace/internal/scopejob"
 
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -49,14 +51,31 @@ type nativePrepHead struct {
 	Plan    is.StagedNativePlan
 	Cursor  is.NativePrepCursor
 	// Deadline is absolute. Legacy heads retain their original, shorter deadline.
-	Deadline             int64
-	InitialClaimDeadline int64         `json:",omitempty"`
-	OperationWindow      time.Duration `json:",omitempty"`
-	Debit                uint64
-	Stage                string
+	Deadline      int64
+	OperationOnly bool `json:",omitempty"`
+	// Opt in only when committing a new ordinary folder preparation.
+	PreparedDirectCleanup bool `json:",omitempty"`
+	// Opt in only when committing a new ordinary operation-only preparation.
+	// Cursor completion has its own fresh-admission mark; legacy inline authority is insufficient.
+	CallerBoundCursorCompletion bool          `json:",omitempty"`
+	CallerBoundInlineCapture    bool          `json:",omitempty"`
+	CallerBoundFinalization     bool          `json:",omitempty"`
+	InitialClaimDeadline        int64         `json:",omitempty"`
+	OperationWindow             time.Duration `json:",omitempty"`
+	Debit                       uint64
+	Stage                       string
 }
 
 func (x nativePrepHead) validDeadlines() bool {
+	if x.CallerBoundCursorCompletion && (!x.CallerBoundInlineCapture || !x.CallerBoundFinalization || !x.PreparedDirectCleanup || !x.OperationOnly || x.Deadline != 0 || !x.Cursor.RangePricing) {
+		return false
+	}
+	if (x.CallerBoundFinalization || x.CallerBoundInlineCapture) && !x.OperationOnly || x.CallerBoundInlineCapture && !x.CallerBoundFinalization {
+		return false
+	}
+	if x.OperationOnly {
+		return x.Deadline == 0 && x.InitialClaimDeadline > 0 && x.OperationWindow > 0 && x.OperationWindow <= 15*time.Second
+	}
 	if x.Deadline <= 0 {
 		return false
 	}
@@ -67,6 +86,11 @@ func (x nativePrepHead) validDeadlines() bool {
 }
 
 type durableInventoryHead struct {
+	PreparedAudit                                        *is.PreparedTerminalAudit      `json:",omitempty"`
+	TerminalReceipt                                      *publication.StoredObject      `json:",omitempty"`
+	TerminalHandoff                                      *publication.StoredObject      `json:",omitempty"`
+	TerminalHandoffSpent                                 bool                           `json:",omitempty"`
+	TerminalHandoffEnd                                   int64                          `json:",omitempty"`
 	PreparedPeer                                         *is.PreparedPeerHead           `json:",omitempty"`
 	NativePrep                                           *nativePrepHead                `json:",omitempty"`
 	TwoRange                                             *twoRangeHead                  `json:",omitempty"`
@@ -81,6 +105,7 @@ type durableInventoryHead struct {
 	StepByteLimit                                        uint64                         `json:",omitempty"`
 	FirstFolderLink                                      *FirstFolderLink               `json:",omitempty"`
 	DiscoveryCompletion                                  string                         `json:",omitempty"`
+	PreparedPartitionOwner                               string                         `json:",omitempty"`
 	MixedDescribe                                        *mixedDescribeCursor           `json:",omitempty"`
 	MixedAdmission                                       *is.MixedAdmissionCursor       `json:",omitempty"`
 	OrdinaryReader                                       *ordinaryReader                `json:",omitempty"`
@@ -184,6 +209,9 @@ func (s DurableStore) head(run string) (durableInventoryHead, []byte, error) {
 	return s.headContext(context.Background(), run)
 }
 func (s DurableStore) headContext(ctx context.Context, run string) (durableInventoryHead, []byte, error) {
+	return s.headWithFolderConfig(ctx, run, nil)
+}
+func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, folderConfig *OwnedInventoryConfig) (durableInventoryHead, []byte, error) {
 	var h durableInventoryHead
 	if !validDurableID(run) {
 		return h, nil, ErrDurableInventory
@@ -198,6 +226,9 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 	if len(raw) > inventoryHeadLimit(h) || h.Phase != "Creating" && h.Creation != nil {
 		return h, nil, ErrDurableInventory
 	}
+	if !s.preparedPartitionActivated(ctx, h) {
+		return durableInventoryHead{}, nil, ErrDurableInventory
+	}
 	if h.FolderPrep != nil {
 		if h.RunID != run || !h.preparationValid() {
 			return h, nil, ErrDurableInventory
@@ -210,8 +241,15 @@ func (s DurableStore) headContext(ctx context.Context, run string) (durableInven
 		}
 		// Never accept a substituted or stripped acquisition lifetime on reopen.
 		if h.Enumeration != nil && h.Enumeration.Policy == scopejob.InventoryReadbackFunding && h.Phase == "FirstFolderPartitionsV2" {
-			if _, err := s.enumerationConfig(ctx, h); err != nil {
+			cfg, err := s.enumerationConfig(ctx, h)
+			if err != nil {
 				return h, nil, err
+			}
+			if folderConfig != nil {
+				*folderConfig = cfg
+			}
+			if x := h.NativePrep; x != nil && x.OperationOnly != cfg.PreparedOperationOnly {
+				return h, nil, ErrDurableInventory
 			}
 		}
 		return h, raw, nil
@@ -253,9 +291,25 @@ func (s DurableStore) accepted(h durableInventoryHead) error {
 	if h.Acceptance == "" {
 		return ErrDurableInventory
 	}
-	return publication.VerifyTimedCompletion(s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline))
+	return verifyInventoryAcceptance(s.Root, h.Acceptance, inventoryAcceptance(h), h)
 }
+
+func verifyInventoryAcceptance(root *publication.Root, name string, raw []byte, h durableInventoryHead) error {
+	if h.AcceptanceDeadline == 0 && h.PreparedPartitionOwner != "" && h.Sequence == 1 && h.Schema == discoveryInventoryHeadVersion {
+		return publication.VerifyUntimedCompletion(root, name, raw)
+	}
+	return publication.VerifyTimedCompletion(root, name, raw, time.Unix(0, h.AcceptanceDeadline))
+}
+
+var ErrPreparedDescribeAcceptanceBusy = errors.New("prepared Describe handoff spent: timed acceptance lock busy; no replay")
+
+var ErrPreparedDescribeTaskBusy = errors.New("prepared Describe handoff spent: child-head lock busy; no replay")
+
 func (s DurableStore) change(ctx context.Context, old []byte, h durableInventoryHead) ([]byte, error) {
+	return s.changeWithLockWait(ctx, old, h, 0)
+}
+
+func (s DurableStore) changeWithLockWait(ctx context.Context, old []byte, h durableInventoryHead, lockWait time.Duration, namespaceWait ...bool) ([]byte, error) {
 	if !h.completionValid() {
 		return nil, ErrDurableInventory
 	}
@@ -267,18 +321,30 @@ func (s DurableStore) change(ctx context.Context, old []byte, h durableInventory
 		return nil, ErrDurableInventory
 	}
 	pred := publication.BoundFilePredecessor{Absent: old == nil, Selector: inventoryHeadName(h.RunID), Digest: cat.NativeDigestV3(old), ByteLength: uint64(len(old))}
-	r, e := publication.CompareAndReplaceBoundFile(ctx, s.Root, inventoryHeadName(h.RunID), pred, raw, func(got []byte) error {
+	verify := func(got []byte) error {
 		if !bytes.Equal(got, raw) {
 			return ErrDurableInventory
 		}
 		return nil
-	})
+	}
+	var r *publication.CompareAndReplaceReceipt
+	if len(namespaceWait) == 1 && namespaceWait[0] {
+		r, e = publication.CompareAndReplaceBoundFileWithNamespaceLockWait(ctx, s.Root, inventoryHeadName(h.RunID), pred, raw, verify, lockWait)
+	} else if lockWait > 0 {
+		r, e = publication.CompareAndReplaceBoundFileWithLockWait(ctx, s.Root, inventoryHeadName(h.RunID), pred, raw, verify, lockWait)
+	} else {
+		r, e = publication.CompareAndReplaceBoundFile(ctx, s.Root, inventoryHeadName(h.RunID), pred, raw, verify)
+	}
 	if e != nil || r == nil || !r.Committed || r.Outcome != publication.CASOutcomeCommitted || r.VerificationStatus != "VERIFIED" || r.DirectorySyncStatus != publication.DirectorySyncComplete || r.CloseStatus != publication.CloseComplete || ctx.Err() != nil {
 		return nil, errors.Join(ErrDurableInventory, e)
 	}
 	return raw, nil
 }
 func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old []byte, n uint64, claim, required bool) (durableInventoryHead, []byte, error) {
+	return s.reserveWithSizingPrepay(ctx, h, old, n, claim, required, 0)
+}
+
+func (s DurableStore) reserveWithSizingPrepay(ctx context.Context, h durableInventoryHead, old []byte, n uint64, claim, required bool, sizing uint64) (durableInventoryHead, []byte, error) {
 	protected, packets, valid := h.protectedCapacity()
 	if !valid || !h.completionValid() || (h.incremental() && n > h.StepByteLimit) {
 		return h, nil, ErrDurableInventory
@@ -290,6 +356,16 @@ func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old [
 	} else if n > h.remainingBytes()-protected || !h.packetAdmission(packets+1) || n > (h.workLimit()-h.Work-protected*32)/32 {
 		return h, nil, ErrDurableInventory
 	}
+	if sizing != 0 {
+		if !required || !claim || h.Phase != "GroupDecision" || !h.incremental() {
+			return h, nil, ErrDurableInventory
+		}
+		combined, ok := capacitySum(n, sizing)
+		if !ok || combined > h.StepByteLimit {
+			return h, nil, ErrDurableInventory
+		}
+		n = combined
+	}
 	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || s.accepted(h) != nil || n > h.remainingBytes() || !h.packetAdmission(1) || n > (h.workLimit()-h.Work)/32 {
 		return h, nil, ErrDurableInventory
 	}
@@ -297,6 +373,12 @@ func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old [
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, time.Unix(0, h.operationDeadline()))
 		defer cancel()
+	}
+	if sizing != 0 {
+		// Check acceptance against the frozen predecessor, then encode the paid
+		// allocation only in the CLAIMED successor of this exact-byte CAS.
+		h.Completion.Stages = append([]uint64(nil), h.Completion.Stages...)
+		h.Completion.Stages[h.CompletionCursor] = n
 	}
 	if required {
 		h.CompletionCursor++
@@ -460,14 +542,15 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 		return DurableTask{}, e
 	}
 	task, err := s.startInventory(ctx, q, policy, runDeadline, id, proof, mixed...)
-	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || (task.Phase == "GroupDecision" || task.Phase == "PrepareInputs") && proof.PartitionRun() != "") && task.Status == "PENDING" && (task.Role == "interpreter" || task.Role == "controller" && task.Phase == "PrepareInputs") {
+	if err == nil && task.Sequence == 1 && task.PreviousTaskID == "" && (task.Phase == "Describe" || (task.Phase == "GroupDecision" || task.Phase == "PrepareInputs") && proof.PartitionRun() != "") && (task.Status == "PENDING" || runDeadline.IsZero() && proof.PreparedOwner() != "" && task.Status == "EXPIRED") && (task.Role == "interpreter" || task.Role == "controller" && task.Phase == "PrepareInputs") {
 		task.issuedFolder = &issuedFolder{FirstFolderLink{RunID: task.RunID, TaskID: task.TaskID, Producer: id}, proof}
 	}
 	return task, err
 }
 func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion, mixed ...sessionruntime.PrivateDiscoveryOwnedMethods) (result DurableTask, err error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
-	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second {
+	untimedPrep := runDeadline.IsZero() && proof.PreparedOwner() != "" && q.IncrementalFolder
+	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || !untimedPrep && (time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second) {
 		return bad(ErrDurableInventory)
 	}
 	if !q.IncrementalFolder && q.CompletionPacketLimit != 0 {
@@ -477,6 +560,9 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		q.BudgetBytes = durableRunLimit
 	}
 	count, last, observationBytes := proof.CaptureBounds()
+	if untimedPrep && count == 0 {
+		return bad(ErrDurableInventory)
+	}
 	var ranges []is.RangeCapture
 	prior := last.Used
 	prepLimit := q.BudgetBytes
@@ -538,7 +624,46 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(ErrDurableInventory)
 		}
 	}
-	slots, forecastRange, e := s.sealRangeManifest(ctx, &q, out.PartitionAccounting, ranges, runDeadline, b)
+	sealCtx, sealBudget := ctx, b
+	if untimedPrep && proof.FixtureFreshSeal() {
+		if e := ctx.Err(); e != nil {
+			return bad(e)
+		}
+		bound, e := json.Marshal(struct {
+			Completion             string
+			Coverage               any
+			Ranges                 any
+			ByteLimit, PacketLimit string
+			Expiry                 int64
+		}{completion, out.PartitionAccounting, ranges, fmt.Sprint(q.BudgetBytes), fmt.Sprint(q.CompletionPacketLimit), proof.CaptureLifetime(runDeadline.UnixNano())})
+		if e != nil {
+			return bad(e)
+		}
+		debit := fixtureSealDebit{State: "ALREADY_SPENT", Binding: cat.NativeDigestV3(bound)}
+		quoteCtx := context.WithValue(ctx, fixtureSealKey{}, debit)
+		for _, r := range ranges {
+			if !r.Ref.Valid() || r.Ref.Bytes > 16384 {
+				return bad(ErrDurableInventory)
+			}
+			amount := fixtureSealWork(quoteCtx, r)
+			if amount > prepLimit-debit.Work {
+				return bad(ErrDurableInventory)
+			}
+			debit.Work += amount
+		}
+		sealCtx = context.WithValue(ctx, fixtureSealKey{}, debit)
+		// Confirm the whole prepaid allowance before reading receipts. Once spent,
+		// it is forfeited even on cancellation or later failure; never refund or reissue.
+		e = b.Reserve(sealCtx, debit.Work)
+		if e != nil {
+			return bad(errors.Join(ErrRangeSealSpent, e))
+		}
+		sealBudget, e = cat.FixtureReservedSealData(debit.Work)
+		if e != nil {
+			return bad(e)
+		}
+	}
+	slots, forecastRange, e := s.sealRangeManifest(sealCtx, &q, out.PartitionAccounting, ranges, proof.CaptureLifetime(runDeadline.UnixNano()), sealBudget)
 	if e != nil {
 		return bad(e)
 	}
@@ -693,7 +818,11 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		window = 30 * time.Second
 	}
 	window = min(window, 30*time.Second, 120*time.Second/time.Duration(len(v.Prepared)+2))
-	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: time.Now().UTC().UnixNano(), RunDeadline: runDeadline.UnixNano(), Window: int64(window), Phase: "Describe"}
+	issuedAt := time.Now().UTC()
+	if untimedPrep {
+		runDeadline = issuedAt.Add(180 * time.Second)
+	}
+	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: issuedAt.UnixNano(), RunDeadline: runDeadline.UnixNano(), Window: int64(window), Phase: "Describe"}
 	h.Packets = uint64(len(ranges))
 	if prep != nil {
 		prep.RangePackets = h.Packets
@@ -701,6 +830,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if completion != "" {
 		h.Schema = discoveryInventoryHeadVersion
 		h.DiscoveryCompletion = completion
+		h.PreparedPartitionOwner = proof.PreparedOwner()
 	}
 	if prep != nil {
 		if offset != len(v.Prepared) || len(prep.Slots) == 0 {
@@ -758,19 +888,50 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	}
 	h.Acceptance = "inventory-accepted-" + run + "-" + h.TaskID
 	h.AcceptanceDeadline = h.Deadline
-	if _, e = s.change(ctx, nil, h); e != nil {
+	if untimedPrep {
+		h.AcceptanceDeadline = 0
+	}
+	var childHeadLockWait time.Duration
+	if h.PreparedPartitionOwner != "" && h.Phase == "Describe" {
+		childHeadLockWait = 250 * time.Millisecond
+		defer preparedTaskFixtureLock(s.Directory, "task-head-lock-busy")()
+	}
+	if _, e = s.changeWithLockWait(ctx, nil, h, childHeadLockWait); e != nil {
+		if childHeadLockWait > 0 && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
+			return bad(ErrPreparedDescribeTaskBusy)
+		}
 		return bad(e)
 	}
-	if e = publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline)); e != nil {
+	if childHeadLockWait > 0 {
+		defer preparedTaskFixtureLock(s.Directory, "acceptance-lock-busy")()
+	}
+	if untimedPrep {
+		e = publication.PublishUntimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), childHeadLockWait)
+	} else {
+		e = publication.PublishTimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline), childHeadLockWait)
+	}
+	if e != nil {
+		if childHeadLockWait > 0 && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
+			return bad(ErrPreparedDescribeAcceptanceBusy)
+		}
 		return bad(e)
+	}
+	if h.PreparedPartitionOwner != "" {
+		// Private issuance callback only. Public opens remain gated by the owner link.
+		return s.taskFromHead(ctx, h, "")
 	}
 	return s.Task(ctx, run, "")
 }
 func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, error) {
-	h, _, e := s.head(run)
+	h, _, e := s.headContext(ctx, run)
 	if e != nil {
 		return DurableTask{}, e
 	}
+	return s.taskFromHead(ctx, h, task)
+}
+
+func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, task string) (DurableTask, error) {
+	run := h.RunID
 	if h.ReviewGate != nil {
 		return s.reviewGateTask(ctx, h, task)
 	}
@@ -914,27 +1075,65 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	defer cancel()
 	// Reserve a bounded stage slice in the single ledger before decoding stored
 	// state or judgments. Actual work cannot exceed this already-spent slice.
-	h, claimed, allocation, e := s.claimSubmit(ctx, h, old, len(answer))
+	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+		fmt.Fprintf(os.Stderr, "dense-group-decision preclaim entry answer_bytes=%d\n", len(answer))
+	}
+	if !fixtureReviewPreclaim(h, answer) {
+		return bad(ErrDurableInventory)
+	}
+	var sizingAllowance int
+	h, claimed, allocation, e := s.claimSubmit(ctx, h, old, len(answer), &sizingAllowance)
 	if e != nil {
 		return bad(e)
+	}
+	var diag func(string, ...any)
+	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+		diag = func(format string, args ...any) {
+			fmt.Fprintf(os.Stderr, "dense-group-decision "+format+"\n", args...)
+		}
+		diag("entered after claim")
 	}
 	budgetDeadline := h.budgetDeadline()
 	if h.Schema == is.InventorySemanticHeadVersionV1 {
 		budgetDeadline = activeDeadline
 	}
+	if diag != nil {
+		diag("sliceBudget begin")
+	}
 	b, e := h.sliceBudget(time.Unix(0, budgetDeadline), allocation, h.Used-allocation, time.Duration(h.SemanticNS))
 	if e != nil {
+		if diag != nil {
+			diag("sliceBudget return error=%q", e)
+		}
 		return bad(e)
+	}
+	if diag != nil {
+		diag("sliceBudget ok")
 	}
 	// Account inside the already-funded outer slice, not a second run charge.
 	if b.Reserve(ctx, durablePlanningQuote(len(h.Completion.Inputs))) != nil {
+		if diag != nil {
+			diag("planningReserve return required=%d", durablePlanningQuote(len(h.Completion.Inputs)))
+		}
 		return bad(ErrDurableInventory)
+	}
+	if diag != nil {
+		diag("stateReopen begin")
 	}
 	v, e := s.state(ctx, h, b)
 	if e != nil {
+		if diag != nil {
+			diag("stateReopen return error=%q", e)
+		}
 		return bad(e)
 	}
+	if diag != nil {
+		diag("stateReopen ok")
+	}
 	if len(answer) > 64<<10 {
+		if diag != nil {
+			diag("answerCap return required=%d available=%d", len(answer), 64<<10)
+		}
 		return bad(ErrDurableInventory)
 	}
 	switch h.Phase {
@@ -977,19 +1176,40 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			ref = v.Proposed
 		}
 		if h.Input != ref {
+			if diag != nil {
+				diag("catalogInput return reference mismatch")
+			}
 			return bad(ErrDurableInventory)
+		}
+		if diag != nil {
+			diag("catalogReopen begin")
 		}
 		c, e := cat.ReopenStoredNativeV3(ctx, s.Root, ref, b, v.Interpreter, false)
 		if e != nil {
+			if diag != nil {
+				diag("catalogReopen return error=%q", e)
+			}
 			return bad(e)
+		}
+		if diag != nil {
+			diag("catalogReopen ok")
 		}
 		actor := v.Interpreter
 		if review {
 			actor = v.Reviewer
 		}
+		if diag != nil {
+			diag("applyInventoryDecision begin")
+		}
 		next, e := applyInventoryDecision(ctx, b, c, answer, review, actor)
 		if e != nil {
+			if diag != nil {
+				diag("applyInventoryDecision return error=%q", e)
+			}
 			return bad(e)
+		}
+		if diag != nil {
+			diag("applyInventoryDecision ok")
 		}
 		stage := "group_decision"
 		if review {
@@ -997,16 +1217,47 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		}
 		recordInventoryStage(&v.Report, stage, true)
 		recordInventoryStage(&v.Report, "catalog", true)
+		if diag != nil {
+			diag("Bytes begin")
+		}
 		raw, e := next.Bytes(ctx)
 		if e != nil {
+			if diag != nil {
+				diag("Bytes return error=%q", e)
+			}
 			return bad(e)
 		}
-		if !review && h.incremental() && len(raw) > proposalDeliveryUpper(h.Input.Bytes, len(answer), h.Completion.ProposedUpper) {
-			return bad(ErrDurableInventory)
+		if diag != nil {
+			diag("Bytes ok bytes=%d", len(raw))
+		}
+		if !review && h.incremental() {
+			if diag != nil {
+				diag("proposalDeliveryUpper begin")
+			}
+			upper := proposalDeliveryUpper(h.Input.Bytes, len(answer), h.Completion.ProposedUpper)
+			if len(raw) > upper {
+				if diag != nil {
+					diag("proposalDeliveryUpper return required=%d available=%d", len(raw), upper)
+				}
+				return bad(ErrDurableInventory)
+			}
+			if diag != nil {
+				diag("proposalDeliveryUpper ok required=%d available=%d", len(raw), upper)
+			}
+		}
+
+		if diag != nil {
+			diag("StoreObject begin")
 		}
 		stored, e := publication.StoreObject(s.Root, "inventory-catalog-", raw)
 		if e != nil {
+			if diag != nil {
+				diag("StoreObject return error=%q", e)
+			}
 			return bad(e)
+		}
+		if diag != nil {
+			diag("StoreObject ok")
 		}
 		if !review {
 			if h.incremental() && h.Completion.PortableDiscovery {
@@ -1016,6 +1267,23 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 				}
 			}
 			v.Proposed = stored
+			if os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar" && len(h.Completion.Inputs) == 8 && len(h.Completion.Stages) == 11 && h.Completion.OrdinaryV1Upper != 0 {
+				if b.Reserve(ctx, uint64(len(raw))*8+4096) != nil {
+					return bad(ErrDurableInventory)
+				}
+				var frozen cat.NativeCatalogWireV3
+				if cat.DecodeNativeV3(raw, &frozen) != nil {
+					return bad(ErrDurableInventory)
+				}
+				h.Completion.OrdinaryV1Review, e = bindFixtureReview(frozen, v.Reviewer)
+				if e != nil {
+					return bad(e)
+				}
+				h.Completion.OrdinaryV1Review.RawMax, e = fixtureAdmittedRawMax(frozen)
+				if e != nil {
+					return bad(e)
+				}
+			}
 			h.Phase = "Reviewer"
 		} else {
 			v.Corrected = stored
@@ -1053,6 +1321,8 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 			var stream *portableStream
 			if h.Completion.CommitmentReview {
 				stream = &portableStream{ctx: ctx, upper: h.Completion.StreamUpper}
+			} else if upper := h.Completion.OrdinaryV1Upper; upper != 0 {
+				stream = &portableStream{ctx: ctx, upper: upper, ordinaryV1: true, rawMax: h.Completion.fixtureRawMax()}
 			}
 			if h.Completion.PortableDiscovery {
 				if h.incremental() {
@@ -1125,7 +1395,61 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if e != nil {
 		return bad(e)
 	}
+	// Disposable fixture only: opt in during the paid GroupDecision successor build.
+	if h.Phase == "Reviewer" && h.incremental() && h.Completion.PortableDiscovery {
+		if arm := os.Getenv("V6_REVIEW_FUNDING_FIXTURE"); arm == "exact" || arm == "short" {
+			if h.Completion.OrdinaryV1Review != nil {
+				fixtureBoundDiag(b, "fixtureWholeOutputUpper.enter", nil)
+				allowance := sizingAllowance
+				if allowance == 0 && arm == "short" {
+					allowance = localInventoryBytes // preserve the unmodified short-arm control
+				}
+				upper, err := s.fixtureWholeOutputUpper(ctx, b, h, v, allowance)
+				fixtureBoundDiag(b, "fixtureWholeOutputUpper.return", err)
+				if err != nil {
+					return bad(err)
+				}
+				fixtureBoundDiag(b, "updateFixtureUpper.enter", nil)
+				stageErr := updateFixtureUpper(&h, upper, sizingAllowance)
+				fixtureBoundDiag(b, "updateFixtureUpper.return", stageErr)
+				if stageErr != nil {
+					return bad(stageErr)
+				}
+			}
+			p, _, _, err := submitPlan(h, 0) // Reviewer sizing does not depend on answer bytes.
+			i := h.CompletionCursor
+			if err != nil || i < 0 || i+1 != len(p.Stages)-1 {
+				return bad(ErrDurableInventory)
+			}
+			result := p.Stages[i+1]
+			// Freeze the Result allocation that the already-existing Reviewer planner will use.
+			h.Completion.Stages[i+1] = result
+			if arm == "short" {
+				var ok bool
+				result, ok = capacitySum(result, 1)
+				if !ok {
+					return bad(ErrDurableInventory)
+				}
+			}
+			h.Completion.ReviewerFundingFixture = &reviewerFundingFixture{Reviewer: p.Stages[i], Result: result}
+			if h.Completion.OrdinaryV1Review != nil {
+				fixtureBoundDiag(b, "fixtureStageFit.enter", nil)
+				stageErr := fixtureStageFit(h)
+				fixtureBoundDiag(b, "fixtureStageFit.return", stageErr)
+				if stageErr != nil {
+					return bad(stageErr)
+				}
+			}
+		}
+	}
+	boundDiag := h.Phase == "Reviewer" && h.incremental() && h.Completion.PortableDiscovery && h.Completion.OrdinaryV1Review != nil
+	if boundDiag {
+		fixtureBoundDiag(b, "saveState.enter", nil)
+	}
 	h.State, e = s.saveState(ctx, v, b)
+	if boundDiag {
+		fixtureBoundDiag(b, "saveState.return", e)
+	}
 	if e != nil {
 		return bad(e)
 	}
@@ -1134,7 +1458,14 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		h.Acceptance = "inventory-accepted-" + run + "-" + h.ReviewGate.ID
 	}
 	h.AcceptanceDeadline = priorDeadline
-	if _, e = s.change(ctx, claimed, h); e != nil {
+	if boundDiag {
+		fixtureBoundDiag(b, "successor.commit.enter", nil)
+	}
+	_, e = s.change(ctx, claimed, h)
+	if boundDiag {
+		fixtureBoundDiag(b, "successor.commit.return", e)
+	}
+	if e != nil {
 		return bad(e)
 	}
 	if e = publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, priorDeadline)); e != nil {
@@ -1154,6 +1485,9 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 		return Report{}, ErrDurableInventory
 	}
 	allocation := h.OutputBytes*8 + 8*uint64(h.Manifest.Bytes)
+	if h.Completion.OrdinaryV1Upper != 0 {
+		allocation += portableWindow
+	}
 	required := h.CompletionCursor < len(h.Completion.Stages)
 	if required {
 		if allocation > h.Completion.Stages[h.CompletionCursor] {
@@ -1191,7 +1525,10 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 		}
 		delete(expected, a.Name)
 		remaining -= uint64(a.Bytes)
-		if a.Name == "inventory.json" && h.Completion.CommitmentReview {
+		if a.Name == "inventory.json" && (h.Completion.CommitmentReview || h.Completion.OrdinaryV1Upper != 0) {
+			if upper := h.Completion.OrdinaryV1Upper; upper != 0 && a.Bytes > upper {
+				return Report{}, ErrDurableInventory
+			}
 			if e := publication.VerifyPrivateStream(ctx, root, a.Name, int64(a.Bytes), a.SHA256); e != nil {
 				return Report{}, e
 			}

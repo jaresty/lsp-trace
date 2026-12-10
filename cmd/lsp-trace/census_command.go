@@ -233,7 +233,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	legacy := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "max-nodes", "batch-targets", "timeout", "request-timeout", "catalog", "catalog-config", "stop-after":
+		case "max-nodes", "batch-targets", "request-timeout", "catalog", "catalog-config", "stop-after":
 			o.OwnedLegacyControls = true
 		case "interpreter", "reviewer", "semantic-window", "storage-bytes":
 			o.SemanticFlagsExplicit = true

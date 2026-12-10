@@ -41,7 +41,26 @@ func (c DiscoveryCompletion) CapturedRanges() []RangeCapture {
 	return append([]RangeCapture(nil), c.record.captured...)
 }
 
+func (c DiscoveryCompletion) CaptureLifetime(fallback int64) int64 {
+	if c.record != nil && c.record.preparedExpiry != nil {
+		return *c.record.preparedExpiry
+	}
+	return fallback
+}
+
+// PreparedOwner identifies the owner link required before this child is usable.
+// Legacy direct completion proofs do not require a prepared handoff link.
+func (c DiscoveryCompletion) PreparedOwner() string {
+	if c.record == nil {
+		return ""
+	}
+	return c.record.preparedOwner
+}
+
 type completionRecord struct {
+	preparedOwner    string
+	fixtureFreshSeal bool
+	preparedExpiry   *int64
 	observationBytes uint64
 	captured         []RangeCapture
 	identity         string
@@ -141,3 +160,5 @@ func withBoundFolderController(ctx context.Context, root *publication.Root, op P
 		return consume(admitted, executable, DiscoveryProducer{slot})
 	})
 }
+
+func (c DiscoveryCompletion) FixtureFreshSeal() bool {return c.record != nil && c.record.fixtureFreshSeal}

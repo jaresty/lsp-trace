@@ -6,6 +6,25 @@ import (
 	"time"
 )
 
+func TestOperationOnlyPreparedHeadRequiresPositiveEvidence(t *testing.T) {
+	base := time.Unix(2000000000, 0)
+	after := base.Add(time.Hour)
+	h := nativePrepHead{OperationOnly: true, InitialClaimDeadline: base.UnixNano(), OperationWindow: 15 * time.Second}
+	if !h.liveAt(after) || !h.operationEnd(context.Background(), after).Equal(after.Add(15*time.Second)) {
+		t.Fatal("old job age became an operation cutoff")
+	}
+	caller, cancel := context.WithDeadline(context.Background(), after.Add(time.Second))
+	defer cancel()
+	if !h.operationEnd(caller, after).Equal(after.Add(time.Second)) {
+		t.Fatal("overrode caller")
+	}
+	for _, bad := range []nativePrepHead{{}, {OperationOnly: true}, {InitialClaimDeadline: h.InitialClaimDeadline, OperationWindow: h.OperationWindow}, {OperationOnly: true, InitialClaimDeadline: h.InitialClaimDeadline, OperationWindow: h.OperationWindow, Deadline: base.UnixNano()}} {
+		if bad.liveAt(after) || !bad.operationEnd(caller, after).Equal(after) {
+			t.Fatal("ambiguous deadline accepted", bad)
+		}
+	}
+}
+
 func TestFreshPreparedOperationDeadline(t *testing.T) {
 	base := time.Unix(2000000000, 0)
 	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }

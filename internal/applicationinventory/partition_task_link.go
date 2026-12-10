@@ -5,10 +5,14 @@ package applicationinventory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/publication"
+	"path/filepath"
 	"time"
 )
+
+var ErrPreparedDescribeLinkBusy = errors.New("prepared Describe handoff spent: final owner-link lock busy; no replay")
 
 func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task DurableTask) error {
 	f := task.issuedFolder
@@ -24,6 +28,9 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 	if e != nil || h.Status != "CLAIMED" || h.Phase != "FirstFolderPartitionsV2" || !h.folderPacketAvailable(true) {
 		return ErrDurableInventory
 	}
+	if h.TerminalHandoff != nil && (!h.TerminalHandoffSpent || f.proof.PreparedOwner() != run) {
+		return ErrDurableInventory
+	}
 	link := f.link
 	link.ControllerHead = ctrl
 	link.ControllerCharge = charge
@@ -33,9 +40,42 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 	if !s.verifyPartitionTask(ctx, h) {
 		return ErrDurableInventory
 	}
+	if h.TerminalHandoff != nil {
+		defer preparedTaskFixtureLock(s.Directory, "owner-link-lock-busy")()
+		_, e = s.changeWithLockWait(ctx, b, h, 250*time.Millisecond, true)
+		if errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy) {
+			return ErrPreparedDescribeLinkBusy
+		}
+		return e
+	}
 	_, e = s.change(ctx, b, h)
 	return e
 }
+
+// The accepted child is private until its parent owner atomically links it.
+// Check before returning any child head to public readers or mutators.
+func (s DurableStore) preparedPartitionActivated(ctx context.Context, child durableInventoryHead) bool {
+	if child.PreparedPartitionOwner == "" {
+		return true
+	}
+	if !validDurableID(child.PreparedPartitionOwner) || child.Schema != discoveryInventoryHeadVersion || !filepath.IsAbs(s.Directory) || filepath.Base(s.Directory) != "durable" || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	dir := filepath.Dir(s.Directory)
+	root, err := publication.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	owner := DurableStore{Root: root, Directory: dir}
+	h, _, err := owner.headContext(ctx, child.PreparedPartitionOwner)
+	if err != nil || h.Status != "LINKED" || h.TerminalHandoff == nil || !h.TerminalHandoffSpent || h.FirstFolderLink == nil {
+		return false
+	}
+	l := h.FirstFolderLink
+	return l.RunID == child.RunID && l.Producer == child.DiscoveryCompletion && (child.Sequence != 1 || l.TaskID == child.TaskID) && owner.verifyPartitionTask(ctx, h)
+}
+
 func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventoryHead) bool {
 	l := h.FirstFolderLink
 	if l == nil || h.Enumeration == nil || !retainedAcquisitionHeadValid(h) {
@@ -46,7 +86,11 @@ func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventor
 		debit, ok = is.IndexedOwnerDebit(h.Enumeration.Policy, h.Enumeration.Claims, h.Enumeration.ReadbackReserved, h.FolderIndexBytes)
 		debit, ok = h.IndexWindows.AddPageDebit(debit, ok)
 	}
-	if !ok || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge, h.FolderIndexBytes != 0 || debit > is.InventoryNativeControlBytesV1, h.FolderIndexBytes, h.IndexWindows) {
+	if h.TerminalReceipt != nil {
+		if !ok || h.PreparedAudit == nil || h.NativePrep == nil || !is.VerifyPreparedReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, h.NativePrep.Plan.Identity, h.NativePrep.Plan.Ranges, *h.TerminalReceipt, h.PreparedAudit.Root, l.Producer, l.ControllerHead, l.ControllerCharge) {
+			return false
+		}
+	} else if !ok || !is.VerifyPartitionReviewHistory(ctx, s.Root, h.RunID, "sha256:"+h.Enumeration.Last, l.Producer, l.ControllerHead, l.ControllerCharge, h.FolderIndexBytes != 0 || debit > is.InventoryNativeControlBytesV1, h.FolderIndexBytes, h.IndexWindows) {
 		return false
 	}
 	r, e := s.Root.OpenPrivateChild("durable", false)
@@ -60,5 +104,11 @@ func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventor
 	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe" && first.Phase != "PrepareInputs") || (first.Role != "interpreter" && !(first.Phase == "PrepareInputs" && first.Role == "controller" && first.FolderPrep != nil && first.FolderPrep.Next == 0 && first.incremental())) || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
 		return false
 	}
-	return publication.VerifyTimedCompletion(r, name, raw, time.Unix(0, first.AcceptanceDeadline)) == nil && ctx.Err() == nil
+	if h.TerminalHandoff != nil && first.PreparedPartitionOwner != h.RunID {
+		return false
+	}
+	if first.AcceptanceDeadline == 0 && h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd {
+		return false
+	}
+	return verifyInventoryAcceptance(r, name, raw, first) == nil && ctx.Err() == nil
 }

@@ -25,7 +25,12 @@ import (
 	"time"
 )
 
-func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [][]folderInventoryReply, raw []byte, variant string) {
+type advertisedExportRun struct {
+	store, dest string
+	invoke      func([]string, []byte) ([]byte, error)
+}
+
+func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, issued [][]folderInventoryReply, raw []byte, variant string, export ...advertisedExportRun) {
 	t.Helper()
 	_, roots := numberedFolder(variant)
 	peer := map[string]int{}
@@ -69,9 +74,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 		}
 	}
-	for method, enabled := range map[string]bool{"callHierarchy/outgoingCalls": variant != "scoped-down-zero", "textDocument/definition": variant != "scoped-down-zero", "callHierarchy/incomingCalls": variant != "scoped-up-zero", "textDocument/references": variant != "scoped-up-zero"} {
-		if (peer[method] > 0) != enabled {
-			t.Fatal(method, peer)
+	freshExport := len(export) == 1
+	if !freshExport {
+		for method, enabled := range map[string]bool{"callHierarchy/outgoingCalls": variant != "scoped-down-zero", "textDocument/definition": variant != "scoped-down-zero", "callHierarchy/incomingCalls": variant != "scoped-up-zero", "textDocument/references": variant != "scoped-up-zero"} {
+			if (peer[method] > 0) != enabled {
+				t.Fatal(method, peer)
+			}
 		}
 	}
 	exe, _ := os.Executable()
@@ -82,8 +90,24 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	attempt := func(op string, body []byte, offset int) ([]byte, error) {
 		t.Helper()
 		argv := slices.Clone(task.Contract.Operations[op])
+		if len(argv) < 2 || op == "read" && len(argv) <= 7 {
+			t.Fatalf("unadvertised %s at %s/%s", op, task.Phase, task.TaskID)
+		}
 		if op == "read" {
+			if freshExport && task.RequiredInputNextOffset != offset {
+				t.Fatalf("observed delivery cursor %d != %d", task.RequiredInputNextOffset, offset)
+			}
 			argv[7] = fmt.Sprint(offset)
+		}
+		if freshExport {
+			if !slices.Contains(argv, task.RunID) || !slices.Contains(argv, export[0].store) {
+				t.Fatalf("operation escaped run/store: %q", argv)
+			}
+			if (op == "read" || op == "submit" || op == "exact_task" || op == "prepare" || op == "result") && !slices.Contains(argv, task.TaskID) {
+				t.Fatalf("operation escaped task: %q", argv)
+			}
+			t.Logf("argv=%q phase=%s sequence=%d task=%s actor=%q", argv, task.Phase, task.Sequence, task.TaskID, task.Actor)
+			return export[0].invoke(argv, body)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -212,11 +236,68 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	if roots > 0 {
 		n = roots
 	}
+	if freshExport {
+		n = 0
+	}
 	phases := make([]string, n)
 	for i := range phases {
 		phases[i] = "Describe"
 	}
-	for _, phase := range append(phases, "GroupDecision", "Reviewer") {
+	var proposalRevision string
+	phases = append(phases, "GroupDecision", "Reviewer")
+	var described int
+	var proposed, reviewed bool
+	var reviewerInputRevision string
+	runID := task.RunID
+	for i := 0; freshExport || i < len(phases); i++ {
+		var phase string
+		if freshExport {
+			phase = task.Phase
+			if task.RunID != runID || task.TaskID == "" {
+				t.Fatal("lost advertised task identity")
+			}
+			switch phase {
+			case "Describe":
+				if proposed {
+					t.Fatal("Describe after proposal")
+				}
+			case "GroupDecision":
+				if described == 0 || proposed {
+					t.Fatal("unexpected proposal")
+				}
+				proposed = true
+			case "ActivateReview":
+				if !proposed || reviewed || task.Role != "controller" || task.Status != "PENDING" {
+					t.Fatal("unexpected review activation")
+				}
+				prior := task
+				response := call("prepare", nil, 0)
+				task = ai.DurableTask{}
+				if json.Unmarshal(response, &task) != nil || task.Phase != "Reviewer" || task.RunID != runID || task.PreviousTaskID != prior.TaskID || task.Sequence != prior.Sequence || task.RunDeadlineUnixNano != prior.RunDeadlineUnixNano {
+					t.Fatal("wrong activated Reviewer")
+				}
+				continue
+			case "Reviewer":
+				if !proposed || reviewed {
+					t.Fatal("unexpected review")
+				}
+				reviewed = true
+			case "Published":
+				if !reviewed || task.Status != "PUBLISHED" {
+					t.Fatal("publication without review")
+				}
+			default:
+				t.Fatal("unrecognized advertised phase", phase)
+			}
+			if phase == "Published" {
+				break
+			}
+			if task.Status != "PENDING" || task.Actor == "" {
+				t.Fatal("task not pending or actor missing", phase)
+			}
+		} else {
+			phase = phases[i]
+		}
 		if task.Phase != phase {
 			t.Fatal(task.Phase, phase)
 		}
@@ -236,6 +317,13 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 			pages++
 			data = append(data, p.Data...)
+			if freshExport {
+				var observed ai.DurableTask
+				if json.Unmarshal(call("exact_task", nil, 0), &observed) != nil || observed.RunID != task.RunID || observed.TaskID != task.TaskID || observed.Actor != task.Actor || observed.Phase != phase || observed.Status != "PENDING" || observed.RequiredInputNextOffset != len(data) {
+					t.Fatal("wrong delivered input cursor", observed.RequiredInputNextOffset, len(data))
+				}
+				task = observed
+			}
 			if len(data) == p.Total {
 				break
 			}
@@ -275,33 +363,58 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				t.Fatal("bad input")
 			}
 			file := filepath.Base(in.Unit.URI)
-			r := 0
-			if file == "price.go" {
-				r = 1
-			}
-			if roots > 0 {
-				var k int
-				if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || !selectedNumberedSource(variant, k) {
-					t.Fatal("unexpected selected file", file)
+			if freshExport {
+				source, ok := files[file]
+				if !ok || seen[in.LeadID] || in.LeadID == "" || in.Unit.Body == "" || in.Trace.LeadID != in.LeadID || cat.NativeDigestV3([]byte(source)) != in.Unit.SourceDigest {
+					t.Fatal("wrong fresh Describe evidence", file, in.LeadID)
 				}
-				r = (k + 1) / 16
-			}
-			found := false
-			for _, q := range issued[r] {
-				if q.method == "textDocument/documentSymbol" && q.id == fmt.Sprint(in.Trace.DocumentSymbolWireID) && bytes.Contains(q.params, []byte(in.Unit.URI)) {
-					found = true
+				seen[in.LeadID] = true
+				described++
+				t.Logf("Describe evidence=%s lead=%s bytes=%d", file, in.LeadID, len(data))
+			} else {
+				r := 0
+				if file == "price.go" {
+					r = 1
 				}
+				if roots > 0 {
+					var k int
+					if _, e := fmt.Sscanf(file, "s%03d.go", &k); e != nil || !selectedNumberedSource(variant, k) {
+						t.Fatal("unexpected selected file", file)
+					}
+					r = (k + 1) / 16
+				}
+				found := false
+				for _, q := range issued[r] {
+					if q.method == "textDocument/documentSymbol" && q.id == fmt.Sprint(in.Trace.DocumentSymbolWireID) && bytes.Contains(q.params, []byte(in.Unit.URI)) {
+						found = true
+					}
+				}
+				if !found || in.Trace.LeadID != in.LeadID || seen[file] || !strings.HasPrefix(in.LeadID, fmt.Sprintf("range-%06d-", r)) || in.Trace.Target != strings.TrimPrefix(in.LeadID, fmt.Sprintf("range-%06d-", r)) || !strings.HasPrefix(strings.TrimPrefix(files[file], "package checkout\n"), in.Unit.Body) || in.Unit.Body == "" || cat.NativeDigestV3([]byte(files[file])) != in.Unit.SourceDigest {
+					t.Fatal("wrong selected source", file, in)
+				}
+				seen[file] = true
 			}
-			if !found || in.Trace.LeadID != in.LeadID || seen[file] || !strings.HasPrefix(in.LeadID, fmt.Sprintf("range-%06d-", r)) || in.Trace.Target != strings.TrimPrefix(in.LeadID, fmt.Sprintf("range-%06d-", r)) || !strings.HasPrefix(strings.TrimPrefix(files[file], "package checkout\n"), in.Unit.Body) || in.Unit.Body == "" || cat.NativeDigestV3([]byte(files[file])) != in.Unit.SourceDigest {
-				t.Fatal("wrong selected source", file, in)
-			}
-			seen[file] = true
 		} else {
 			var c cat.NativeCatalogWireV3
-			if cat.DecodeNativeV3(data, &c) != nil || len(c.Evidence) != n {
+			if cat.DecodeNativeV3(data, &c) != nil || len(c.Evidence) == 0 || !freshExport && len(c.Evidence) != n || freshExport && len(c.Evidence) != described {
 				t.Fatal("wrong catalog")
 			}
 			decision := cat.NativeDecisionV3{Predecessor: c.Revision, Actor: task.Actor, Reason: "bounded proposal", Groups: []cat.NativeGroupV3{{ID: "local", Label: "proposed", Reason: "caller proposal", Members: []string{c.Evidence[0].ID}}}, Affected: []string{}}
+			if freshExport {
+				decision.Groups[0].Reason = "synthetic singleton to exercise provisional publication; no feature claim"
+				t.Logf("%s task=%s actor=%q role=%q revision=%q evidence=%d", phase, task.TaskID, task.Actor, task.Role, c.Revision, len(c.Evidence))
+				if phase == "Reviewer" {
+					reviewerInputRevision = c.Revision
+				}
+				if task.Actor == "" || c.Revision == "" {
+					t.Fatal("missing decision binding")
+				}
+				if phase == "GroupDecision" {
+					proposalRevision = c.Revision
+				} else if task.Role != "reviewer" || c.Revision == proposalRevision {
+					t.Fatal("review did not bind a separate reviewer task and proposal revision")
+				}
+			}
 			if phase == "Reviewer" {
 				decision.Affected = []string{"local"}
 				decision.Groups[0].Label = "reviewed"
@@ -319,7 +432,15 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				}
 				decision.Groups[0].Members = members
 			}
-			answer, _ = json.Marshal(decision)
+			if freshExport && phase == "Reviewer" && os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar" {
+				var err error
+				answer, err = ai.LauncherFixtureReviewAnswer(c, task.Actor)
+				if err != nil {
+					t.Fatal("canonical fixture review", err)
+				}
+			} else {
+				answer, _ = json.Marshal(decision)
+			}
 		}
 		prior := task
 		if variant == "packets" || variant == "packets-capped" {
@@ -331,7 +452,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				t.Fatal("incorrect advertised packet budget", task.Contract)
 			}
 		}
-		if n == 4 && prior.Sequence == 1 {
+		if !freshExport && n == 4 && prior.Sequence == 1 {
 			before := call("current_task", nil, 0)
 			interruptPartialSubmit(t, exe, prior.Contract.Operations["submit"])
 			if !bytes.Equal(before, call("current_task", nil, 0)) {
@@ -372,6 +493,118 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				}
 				return
 			}
+		}
+		if arm := os.Getenv("V6_REVIEW_FUNDING_FIXTURE"); freshExport && phase == "Reviewer" && (arm == "short" || arm == "exact") {
+			root := export[0].store
+			ownerHead := filepath.Join(root, "inventory-run-"+runID+".json")
+			head := filepath.Join(root, "durable", filepath.Base(ownerHead))
+			capture := func() map[string]string {
+				out := map[string]string{}
+				err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+					if err != nil {
+						return err
+					}
+					if !entry.IsDir() && (path == head || path == ownerHead || strings.HasPrefix(entry.Name(), "inventory-accepted-"+runID+"-")) {
+						b, err := os.ReadFile(path)
+						if err != nil {
+							return err
+						}
+						out[path] = string(b)
+					}
+					return nil
+				})
+				if err != nil || len(out) < 3 || out[head] == "" || out[ownerHead] == "" {
+					t.Fatal("missing real authority snapshot", err)
+				}
+				return out
+			}
+			before := capture()
+			var h struct {
+				TaskID, Status   string
+				CompletionCursor int
+				Completion       struct {
+					Stages                 []uint64
+					OrdinaryV1Upper        int
+					CommitmentReview       bool
+					ReviewerFundingFixture *struct{ Reviewer, Result uint64 }
+				}
+			}
+			var envelope struct {
+				Digest  string
+				Content json.RawMessage
+			}
+			if json.Unmarshal([]byte(before[head]), &envelope) != nil || envelope.Digest == "" || json.Unmarshal(envelope.Content, &h) != nil || h.TaskID != task.TaskID || h.Status != "READY" || h.CompletionCursor+2 != len(h.Completion.Stages) || h.Completion.ReviewerFundingFixture == nil {
+				t.Fatal("ASSERT_PAID_REVIEW_ISSUANCE")
+			}
+			streamWitness := os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar"
+			if streamWitness && (h.Completion.OrdinaryV1Upper <= 24<<10 || h.Completion.CommitmentReview) {
+				t.Fatalf("ASSERT_ORDINARY_V1_READY_BOUND: upper=%d commitment=%t", h.Completion.OrdinaryV1Upper, h.Completion.CommitmentReview)
+			}
+			q := h.Completion.ReviewerFundingFixture
+			funded := h.Completion.Stages[h.CompletionCursor+1]
+			want := funded
+			if arm == "short" {
+				want++
+			}
+			if q.Result != want || q.Reviewer != h.Completion.Stages[h.CompletionCursor] {
+				t.Fatal("ASSERT_EXACT_STAGE_BOUNDARY", q, want)
+			}
+			t.Logf("ASSERT_PAID_REVIEW_ISSUANCE arm=%s reviewer=%d result_required=%d result_funded=%d ready=%s", arm, q.Reviewer, q.Result, funded, cat.NativeDigestV3([]byte(before[head])))
+			t.Logf("ASSERT_REOPENED_READY head_bytes=%d content_bytes=%d upper=%d reviewer=%d result=%d", len(before[head]), len(envelope.Content), h.Completion.OrdinaryV1Upper, q.Reviewer, funded)
+			if err := os.WriteFile(filepath.Join(os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS"), "reviewer-ready.json"), []byte(before[head]), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := attempt("submit", answer, 0)
+			t.Logf("ASSERT_REVIEWER_OUTCOME error=%v response=%s", err, out)
+			after := capture()
+			if arm == "short" {
+				same := len(before) == len(after)
+				for path, content := range before {
+					same = same && after[path] == content
+				}
+				if err == nil || len(out) != 0 || !same {
+					t.Fatalf("ASSERT_UNDERFUNDED_PRECLAIM failed: err=%v output=%d exact_snapshot=%t", err, len(out), same)
+				}
+				t.Log("ASSERT_UNDERFUNDED_PRECLAIM passed: READY bytes, revision, counters, and acceptance objects unchanged")
+			} else {
+				var next ai.DurableTask
+				if err != nil || json.Unmarshal(out, &next) != nil || next.Phase != "Published" || next.RunID != runID || after[head] == before[head] {
+					t.Fatalf("ASSERT_EXACT_FUNDED_ADMISSION failed: %v %s", err, out)
+				}
+				if streamWitness {
+					task = next
+					var report ai.Report
+					result, err := attempt("result", nil, 0)
+					if err != nil || json.Unmarshal(result, &report) != nil || !report.Published || report.InventoryPath == "" {
+						t.Fatalf("ASSERT_ORDINARY_V1_RESULT: %v %s", err, result)
+					}
+					wire, err := os.ReadFile(report.InventoryPath)
+					var inventory struct{ Schema string }
+					if err != nil || len(wire) > h.Completion.OrdinaryV1Upper || json.Unmarshal(wire, &inventory) != nil || inventory.Schema != "lsp-trace.ordinary-discovery-inventory.v1" {
+						t.Fatalf("ASSERT_ORDINARY_V1_PUBLICATION: read=%v size=%d schema=%q", err, len(wire), inventory.Schema)
+					}
+					dest := os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS")
+					if dest == "" {
+						t.Fatal("missing disposable evidence directory")
+					}
+					for _, name := range []string{"inventory.json", "manifest.json", "report.json"} {
+						data, err := os.ReadFile(filepath.Join(filepath.Dir(report.InventoryPath), name))
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(filepath.Join(dest, name), data, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := os.WriteFile(filepath.Join(dest, "result.json"), result, 0600); err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("ASSERT_ORDINARY_V1_RESULT passed: bytes=%d digest=%s", len(wire), cat.NativeDigestV3(wire))
+				} else {
+					t.Log("ASSERT_EXACT_FUNDED_ADMISSION passed; Result not invoked")
+				}
+			}
+			return
 		}
 		if os.Getenv("STREAM_CONTROL") == "cap" && phase == "GroupDecision" || variant == "packets-capped" && prior.Sequence == 25 || os.Getenv("REVIEW_CONTROL") == "cap" && phase == "GroupDecision" {
 			out, e := attempt("submit", answer, 0)
@@ -417,7 +650,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		} else {
 			raw = call("submit", answer, 0)
 		}
-		if n >= 4 && (n < 45 || phase == "Describe" && prior.Sequence < n) { // Simulate losing the whole submit reply after the process exits.
+		if !freshExport && n >= 4 && (n < 45 || phase == "Describe" && prior.Sequence < n) { // Simulate losing the whole submit reply after the process exits.
 			raw = call("current_task", nil, 0)
 			if stale, e := attempt("submit", answer, 0); e == nil || len(stale) != 0 {
 				t.Fatal("stale submit accepted")
@@ -489,7 +722,10 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if variant == "packets" && task.Packets != prior.Packets+pages+1 {
 			t.Fatal("unexplained packet charge", prior.Packets, pages, task.Packets)
 		}
-		if n >= 4 {
+		if freshExport {
+			t.Logf("advanced %s -> %s id=%s", phase, task.Phase, task.TaskID)
+		}
+		if !freshExport && n >= 4 {
 			var wantLimit uint64
 			if os.Getenv("STREAM_CONTROL") == "cap" {
 				wantLimit = 565000000
@@ -558,6 +794,30 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		if json.Unmarshal(b, &d) != nil || !slices.Equal(d.DecisionSteps, observedSteps) {
 			t.Fatal("exported steps did not match public task IDs and page bytes", d.DecisionSteps, observedSteps)
 		}
+	}
+	if freshExport {
+		var d struct {
+			Schema, RunID, Status, Completeness, ProposalRevision, ReviewedRevision string
+			Authority                                                               int
+			Accepted                                                                bool
+			DecisionSteps                                                           []step
+			EvidenceIDs                                                             map[string]string
+		}
+		if json.Unmarshal(b, &d) != nil || d.Schema != "lsp-trace.ordinary-discovery-inventory.v1" || d.RunID != runID || d.Status != "PROVISIONAL" || d.Authority != 0 || d.Accepted || d.Completeness != "UNKNOWN" || d.ProposalRevision != reviewerInputRevision || d.ProposalRevision == "" || d.ReviewedRevision == "" || d.ProposalRevision == d.ReviewedRevision || !slices.Equal(d.DecisionSteps, observedSteps) || len(d.EvidenceIDs) != described {
+			t.Fatal("wrong provisional export or evidence binding", d.Status, d.DecisionSteps, len(d.EvidenceIDs), described)
+		}
+		if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && described != 8 {
+			t.Fatal("wrong dense Describe count", described)
+		}
+		if filepath.Clean(result.InventoryPath) != filepath.Join(export[0].store, "durable", "inventory-output-"+runID, "inventory.json") {
+			t.Fatal("result escaped publication store", result.InventoryPath)
+		}
+		p := filepath.Join(export[0].dest, "inventory.json")
+		if e := os.WriteFile(p, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+		t.Logf("materialized inventory original=%s preserved=%s bytes=%d", result.InventoryPath, p, len(b))
+		return
 	}
 	t.Logf("copied standalone inventory: %d bytes", len(b))
 	path := filepath.Join(t.TempDir(), "inventory.json")

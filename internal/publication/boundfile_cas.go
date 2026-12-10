@@ -19,6 +19,8 @@ import (
 
 var ErrStalePredecessor = errors.New("bound file stale predecessor")
 var ErrLockSubstitution = errors.New("bound file CAS lock substitution")
+var ErrBoundFileBusy = errors.New("bound file CAS lock busy")
+var ErrBoundFileQuotaBusy = errors.New("bound file namespace quota lock busy")
 
 const (
 	CASOutcomeNotCommitted                = "NOT_COMMITTED"
@@ -48,9 +50,28 @@ func CompareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil)
 }
 
+// CompareAndReplaceBoundFileWithLockWait bounds contention only, not the CAS
+// once admitted. Busy means no replacement was attempted.
+func CompareAndReplaceBoundFileWithLockWait(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, wait time.Duration) (*CompareAndReplaceReceipt, error) {
+	if wait <= 0 {
+		return nil, errors.New("invalid bound file lock wait")
+	}
+	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait)
+}
+
+// CompareAndReplaceBoundFileWithNamespaceLockWait bounds CAS admission and,
+// independently, the quota lock for the final namespace replacement. Neither
+// bound covers storage scans, other quota acquisitions, or synchronous I/O.
+func CompareAndReplaceBoundFileWithNamespaceLockWait(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, wait time.Duration) (*CompareAndReplaceReceipt, error) {
+	if wait <= 0 {
+		return nil, errors.New("invalid bound file namespace lock wait")
+	}
+	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait, wait)
+}
+
 // readExisting is an invocation-local observation seam; production always reads
 // through the held publication root while owning its existing CAS lock.
-func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, readExisting func(string, int64) ([]byte, error)) (result *CompareAndReplaceReceipt, returnErr error) {
+func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, readExisting func(string, int64) ([]byte, error), lockWait ...time.Duration) (result *CompareAndReplaceReceipt, returnErr error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return nil, errors.New("bound file CAS unsupported platform")
 	}
@@ -63,7 +84,12 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	if _, err := capabilityTarget(root, selector); err != nil {
 		return nil, err
 	}
-	unlock, err := root.casLock(ctx, selector)
+	var namespaceWait time.Duration
+	if len(lockWait) == 2 {
+		namespaceWait = lockWait[1]
+		lockWait = lockWait[:1]
+	}
+	unlock, err := root.casLock(ctx, selector, lockWait...)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +123,10 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 		return nil, err
 	}
 	temp := selector + fmt.Sprintf(".%d.tmp", time.Now().UnixNano())
-	receipt, err := PublishBoundFile(root, temp, raw, verify)
+	if preparationQuotaLockWait(ctx) > 0 {
+		defer boundFileQuotaFixture(root, selector, "claim-staging-quota-busy")()
+	}
+	receipt, err := publishBoundFileWithContext(ctx, root, temp, raw, verify, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +135,13 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	}
 	// Serialize namespace reduction with quota scans too: a scanner must not
 	// mistake a concurrently renamed owned temporary for an unknown IO failure.
-	namespace, err := ReserveStorage(ctx, root, 0)
+	if namespaceWait > 0 {
+		defer boundFileQuotaFixture(root, selector, "owner-link-quota-busy")()
+	}
+	if wait := preparationQuotaLockWait(ctx); wait > 0 {
+		namespaceWait = wait
+	}
+	namespace, err := reserveStorage(ctx, root, 0, namespaceWait)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +198,7 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	return &CompareAndReplaceReceipt{BoundFileReceipt: receipt, Committed: true, Outcome: CASOutcomeCommitted}, err
 }
 
-func (r *Root) casLock(ctx context.Context, selector string) (func(), error) {
+func (r *Root) casLock(ctx context.Context, selector string, lockWait ...time.Duration) (func(), error) {
 	parentFD, _, err := boundParentFD(r, selector)
 	if err != nil {
 		return nil, err
@@ -173,11 +208,20 @@ func (r *Root) casLock(ctx context.Context, selector string) (func(), error) {
 		_ = closeBoundRootFD(parentFD)
 		return nil, err
 	}
+	var waitEnd time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			_ = unix.Close(lockFD)
 			_ = closeBoundRootFD(parentFD)
 			return nil, err
+		}
+		if !waitEnd.IsZero() && !time.Now().Before(waitEnd) {
+			_ = unix.Close(lockFD)
+			_ = closeBoundRootFD(parentFD)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, ErrBoundFileBusy
 		}
 		if substituted, err := casLockSubstituted(parentFD, lockFD, r.info); err != nil || substituted {
 			_ = unix.Close(lockFD)
@@ -208,7 +252,13 @@ func (r *Root) casLock(ctx context.Context, selector string) (func(), error) {
 			_ = closeBoundRootFD(parentFD)
 			return nil, err
 		}
-		time.Sleep(time.Millisecond)
+		if waitEnd.IsZero() && len(lockWait) != 0 && lockWait[0] > 0 {
+			waitEnd = time.Now().Add(lockWait[0])
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Millisecond):
+		}
 	}
 }
 

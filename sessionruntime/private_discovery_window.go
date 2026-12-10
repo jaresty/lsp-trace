@@ -5,6 +5,8 @@ package sessionruntime
 // retained during actual requests; neither metadata nor originals confer native
 // admission, grouping authority, or inventory completeness.
 import (
+	"os"
+	"fmt"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +52,7 @@ type PrivateDiscoveryConstruction struct {
 	// Bound into the execution fingerprint; retention spends the existing pools.
 	CaptureOwnedMethods   bool
 	CapturePartitionCalls bool // freeze bounded display observations at range completion
+	PreparedDirectCleanup bool // prepared nonterminal Darwin range; not group verification
 	CaptureCallDirections PrivateCallDirections
 	// This factory is invoked only inside the already reserved operation. It
 	// constructs a process starter, never target/native authority.
@@ -97,6 +100,7 @@ type privateDiscoveryWindow struct {
 	backendOwner      *managedprocess.Manager
 	backendProfile    managedprocess.PrivateProviderWindowProfile
 	backendPaid       bool
+	preparedDirect    bool
 	ordinaryLinux     managedprocess.OrdinaryLinuxQuoteV1
 	responseFacts     *PrivateDiscoveryResponseFacts
 	capture           *privateDiscoveryCapture
@@ -294,6 +298,9 @@ func (s privateDiscoveryStarter) Start(ctx context.Context, spec managedprocess.
 			return nil, managedprocess.StartObservation{Kind: managedprocess.StartUnavailable, Reason: "private discovery wire unavailable"}
 		}
 		d := &privateDiscoveryChild{wireChild: wc, window: s.window}
+		if p, exact := c.(*managedprocess.Process); exact && s.window.preparedDirect && s.window.backendProfile.LocalDarwin && s.window.backendOwner != nil {
+			d.preparedDirect = p
+		}
 		s.window.mu.Lock()
 		s.window.child = d
 		s.window.mu.Unlock()
@@ -319,6 +326,7 @@ type privateDiscoveryChild struct {
 	wireChild
 	window                  *privateDiscoveryWindow
 	observationMu           sync.Mutex
+	preparedDirect          *managedprocess.Process // exact concrete child only
 	teardownOnce, closeOnce sync.Once
 	teardown                managedprocess.TeardownObservation
 	resources               managedprocess.ResourceObservation
@@ -410,7 +418,12 @@ func (c *privateDiscoveryChild) Stdout() io.ReadCloser {
 }
 func (c *privateDiscoveryChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.teardownOnce.Do(func() {
-		observed := c.wireChild.Teardown(c.window.ctx)
+		var observed managedprocess.TeardownObservation
+		if c.preparedDirect != nil {
+			observed = c.preparedDirect.TeardownPreparedDirect(c.window.ctx)
+		} else {
+			observed = c.wireChild.Teardown(c.window.ctx)
+		}
 		c.observationMu.Lock()
 		c.teardown = observed
 		c.observationMu.Unlock()
@@ -433,7 +446,14 @@ func (c *privateDiscoveryChild) Close() managedprocess.ResourceObservation {
 func (c *privateDiscoveryChild) cleanupJoined() bool {
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
-	return c.teardown.Death.Reap.Kind == managedprocess.ReapComplete && c.resources.Kind == managedprocess.ResourcesClosed && c.teardown.Census.Bounded && !c.teardown.Census.Truncated && c.teardown.Census.Err == nil && c.teardown.Census.Members == 0 && c.teardown.Death.StderrDelivery.Err == nil
+	death, group := c.teardown.Death, c.teardown.Census
+	joined := death.Reap.Kind == managedprocess.ReapComplete && c.resources.Kind == managedprocess.ResourcesClosed && death.StderrDelivery.Err == nil
+	if c.preparedDirect != nil {
+		return joined && death.Reap.Err == nil && c.resources.Err == nil &&
+			(death.Kind == managedprocess.DeathExited || death.Kind == managedprocess.DeathSignaled) &&
+			group == (managedprocess.GroupCensusObservation{NotChecked: true}) && !c.preparedDirect.KnownGroupSurvivor()
+	}
+	return joined && !group.NotChecked && group.Bounded && !group.Truncated && group.Err == nil && group.Members == 0
 }
 func (c *privateDiscoveryChild) Observe() managedprocess.SurvivorObservation {
 	if o, ok := c.wireChild.(interface {
@@ -444,6 +464,10 @@ func (c *privateDiscoveryChild) Observe() managedprocess.SurvivorObservation {
 	return managedprocess.SurvivorObservation{Kind: managedprocess.SurvivorRunning}
 }
 func (c *privateDiscoveryChild) ReconcileReap(ctx context.Context) managedprocess.TeardownObservation {
+	if c.preparedDirect != nil {
+		// Failed direct cleanup never becomes authorized through reconciliation.
+		return managedprocess.TeardownObservation{Census: managedprocess.GroupCensusObservation{NotChecked: true}}
+	}
 	if r, ok := c.wireChild.(reapReconciler); ok {
 		return r.ReconcileReap(c.window.ctx)
 	}
@@ -538,7 +562,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	w := &privateDiscoveryWindow{folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy}
+	w := &privateDiscoveryWindow{folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {
 			continue
@@ -752,6 +776,7 @@ func (c privateDiscoveryClient) SupportsDocumentSymbols() bool {
 }
 func (c privateDiscoveryClient) SupportsCallHierarchy() bool { return c.metadata.CallHierarchySupport }
 func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, out any) (err error) {
+	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call enter\n") }
 	record := -1
 	defer func() {
 		if record >= 0 {
@@ -779,32 +804,40 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 		uri = value.TextDocument.URI
 	case lsp.CallHierarchyOutgoingCallsParams:
 		if !boundedPrivateDiscoveryItem(value.Item) {
+			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@29 return ErrPrivateDiscovery\n") }
 			return ErrPrivateDiscovery
 		}
 		uri = value.Item.URI
 	case lsp.CallHierarchyIncomingCallsParams:
 		if !boundedPrivateDiscoveryItem(value.Item) {
+			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@34 return ErrPrivateDiscovery\n") }
 			return ErrPrivateDiscovery
 		}
 		uri = value.Item.URI
 	default:
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@38 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if len(uri) == 0 || len(uri) > 4096 || !c.w.work(64<<10) {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@41 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	raw, e := json.Marshal(p)
 	if e != nil || len(raw) > 64<<10 {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@45 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	c.w.mu.Lock()
 	b := min(c.w.remaining.ResponseBytes, c.w.limits.FrameBytes)
 	n := c.w.remaining.Messages
 	c.w.mu.Unlock()
+	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call roundtrip available bytes=%d messages=%d\n", b, n) }
 	if b == 0 || n == 0 {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@52 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if !c.w.admitDiagnosticContext() {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@55 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	ctx = privatePositionContext(ctx, p)
@@ -813,23 +846,33 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 		req.MaxMessages = min(req.MaxMessages, 64)
 	}
 	if !c.w.quoteOwnedMethod(&req, uri) {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@63 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	r := c.m.RoundTrip(ctx, req)
+	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call roundtrip return failure=%q server_error=%t result_bytes=%d wire_bytes=%d messages=%d\n", r.Failure, r.ServerError != nil, len(r.Result), r.Bytes, r.Messages) }
 	record = int(r.privateDiscoveryRecord) - 1
 	if r.Failure != session.Failure("") || r.ServerError != nil {
 		if method == "textDocument/prepareCallHierarchy" {
+			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@69 return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)\n") }
 			return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
 		}
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@71 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if !c.w.retainOwnedMethod(req, r) {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@74 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
+	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call decode admission demand=%d\n", 64*uint64(len(r.Result))) }
 	if !c.w.work(64*uint64(len(r.Result))) || !c.w.spend(&c.w.remaining.RetainedBytes, 64*uint64(len(r.Result))) {
+		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@77 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
-	return json.Unmarshal(r.Result, out)
+	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@79 return json.Unmarshal(r.Result, out)\n") }
+	err = json.Unmarshal(r.Result, out)
+	if method == "textDocument/references" { locations, _ := out.(*[]lsp.Location); if locations != nil { fmt.Fprintf(os.Stderr, "DENSE0 references decode count=%d err=%v\n", len(*locations), err) } }
+	return err
 }
 func (c privateDiscoveryClient) DocumentSymbols(ctx context.Context, p lsp.DocumentSymbolParams) ([]lsp.DocumentSymbol, error) {
 	var out []lsp.DocumentSymbol

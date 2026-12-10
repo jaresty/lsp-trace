@@ -18,26 +18,34 @@ import (
 // bounded scalar strings; raw mixed traces are already canonical JSON.
 const portableWindow = 32 << 10
 
+// Fixture-only bound; not a production admission limit.
+const ordinaryV1FixtureRawMax = 4 << 10
+
 // Two projection/encoding passes and fixed staging, hashing and readback buffers.
 func streamProjectionQuote(upper int) uint64 { return 8*uint64(upper) + 4*portableWindow }
 
 type streamEntries func(func(string, any) error) error
 
 type portableStream struct {
-	ctx    context.Context
-	model  any
-	upper  int
-	bytes  int
-	digest string
+	ctx        context.Context
+	model      any
+	upper      int
+	bytes      int
+	digest     string
+	rawMax     int
+	ordinaryV1 bool
 }
 type streamWriter struct {
-	ctx  context.Context
-	w    *bufio.Writer
-	left int
+	ctx           context.Context
+	w             *bufio.Writer
+	left          int
+	rawMax, upper int
+	ordinaryV1    bool
 }
 
 func (s *streamWriter) put(p []byte) error {
 	if len(p) > s.left {
+		fmt.Printf("aggregate refusal: chunk=%d remaining=%d\n", len(p), s.left)
 		return ErrDurableInventory
 	}
 	for len(p) > 0 {
@@ -58,7 +66,27 @@ func (s *streamWriter) emit(v reflect.Value) error {
 		if v.IsNil() {
 			return s.put([]byte("null"))
 		}
-		return s.put(v.Bytes())
+		raw := v.Bytes()
+		if !s.ordinaryV1 {
+			return s.put(raw)
+		}
+		limit := s.rawMax
+		if limit == 0 {
+			limit = ordinaryV1FixtureRawMax
+		}
+		if len(raw) > limit {
+			fmt.Printf("trace refusal: raw=%d limit=%d remaining=%d\n", len(raw), limit, s.left)
+			return fmt.Errorf("%w: ordinary-v1 raw message exceeds fixture byte bound", ErrDurableInventory)
+		}
+		// In the dense arm, one marshal temporary is bounded by the prepaid aggregate.
+		if s.rawMax != 0 && (s.rawMax < 0 || len(raw) > s.upper/6) {
+			return fmt.Errorf("%w: raw JSON expansion exceeds prepaid upper", ErrDurableInventory)
+		}
+		encoded, err := json.Marshal(json.RawMessage(raw))
+		if err != nil {
+			return fmt.Errorf("%w: ordinary-v1 invalid raw message: %v", ErrDurableInventory, err)
+		}
+		return s.put(encoded)
 	}
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
@@ -198,7 +226,7 @@ func (s *streamWriter) emit(v reflect.Value) error {
 }
 func (s *portableStream) pass(ctx context.Context, dst io.Writer) (int, string, error) {
 	h := sha256.New()
-	w := streamWriter{ctx, bufio.NewWriterSize(io.MultiWriter(dst, h), portableWindow), s.upper}
+	w := streamWriter{ctx: ctx, w: bufio.NewWriterSize(io.MultiWriter(dst, h), portableWindow), left: s.upper, rawMax: s.rawMax, upper: s.upper, ordinaryV1: s.ordinaryV1}
 	if e := w.emit(reflect.ValueOf(s.model)); e != nil {
 		return 0, "", e
 	}

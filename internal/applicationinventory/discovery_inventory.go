@@ -81,6 +81,22 @@ func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Repo
 	}
 	return projectReviewedInventory(r, run, cat.ProposalProjectionV3{Revision: p.Revision, Actor: p.Actor, Reason: p.Reason, Groups: p.Groups}, review, nil, nil)
 }
+
+// Run the independent JSON oracle only after the sizing writer admits the model.
+func encodeOrdinaryFixtureParity(stream *portableStream, d discoveryInventory, dst io.Writer) error {
+	stream.model = d
+	n, digest, err := stream.pass(stream.ctx, dst)
+	if err != nil {
+		return err
+	}
+	oracle, err := json.Marshal(d)
+	if err != nil || !validFixtureSizingBytes(len(oracle), stream.upper) || len(oracle) != n || cat.NativeDigestV3(oracle) != digest {
+		return fmt.Errorf("%w: ASSERT_ORDINARY_V1_PROJECTED_PARITY", ErrDurableInventory)
+	}
+	stream.bytes, stream.digest = n, digest
+	return nil
+}
+
 func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep, stream *portableStream) ([]byte, error) {
 	var c cat.NativeCatalogWireV3
 	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
@@ -104,7 +120,7 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 	x.AuditNote = "Caller-supplied judgments and sequential review are unauthenticated. Evidence identifiers are optional audit references."
 	members := map[string]discoveryMember{}
 	for i, ev := range c.Evidence {
-		if stream != nil {
+		if stream != nil && !stream.ordinaryV1 {
 			if ev.ID == "" || members[ev.ID].Anchor != "" || len(ev.MixedTrace) == 0 || cat.NativeDigestV3(ev.MixedTrace) != ev.Unit.ID {
 				return nil, ErrDurableInventory
 			}
@@ -153,6 +169,9 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 				x.ProposedGroups = append(x.ProposedGroups, pg)
 			}
 		}
+	}
+	if stream != nil && stream.ordinaryV1 {
+		return nil, encodeOrdinaryFixtureParity(stream, d, io.Discard)
 	}
 	if stream != nil {
 		d.Schema = "lsp-trace.ordinary-discovery-inventory.v2"

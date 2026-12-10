@@ -468,7 +468,7 @@ func (s *nativeSorter) walk(c scopejob.Config, run nativeRun, visit func(int, ce
 	}
 	bound := 0
 	// Reuse the encoded identity width already paid by Append, including JSON escaping.
-	if ranges > 512 {
+	if ranges > PreparedRouteThreshold() {
 		bound = min(256<<10, (12<<10)+nativeRows*(256+id.MaxEncodedFileBytes()))
 	}
 	return StagedNativePlan{PrepPageBound: bound, Root: run.root, Identity: identity, Regular: run.count, Members: members, Ranges: ranges, SourceDebit: source}, s.ctx.Err()

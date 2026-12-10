@@ -107,6 +107,9 @@ func (s DurableStore) commitPreparation(ctx context.Context, old []byte, h durab
 	if e := publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline)); e != nil {
 		return DurableTask{}, e
 	}
+	if old == nil && h.PreparedPartitionOwner != "" {
+		return s.preparationTask(ctx, h, "") // private first issuance, before the owner link
+	}
 	return s.Task(ctx, h.RunID, "")
 }
 func (s DurableStore) preparationTask(ctx context.Context, h durableInventoryHead, task string) (DurableTask, error) {

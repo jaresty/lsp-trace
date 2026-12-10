@@ -151,6 +151,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 		c.ResourcePolicy = enumerationPolicy(*c.Enumeration)
 		c.EnumerationLifetime = nil
 		c.AcquisitionLifetime = nil
+		c.PreparedOperationOnly = false
 		c.AcquisitionBytesExplicit = false
 	} else if c.EnumerationLifetime != nil || c.AcquisitionBytesExplicit {
 		return false
@@ -171,6 +172,33 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if h.Enumeration != nil && (h.Enumeration.Policy == operationFundingPolicy || scopejob.InventorySplitLedger(h.Enumeration.Policy)) && (!h.acquisitionFunded() || h.Limit > 1<<40 || h.Work != h.Used*32) {
 		return false
 	}
+	if h.TerminalHandoff != nil {
+		if h.TerminalReceipt == nil || !h.TerminalHandoff.Valid() || h.TerminalHandoff.Bytes > 32768 || (h.TerminalHandoffEnd <= 0 && (h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd || h.NativePrep == nil || !h.NativePrep.OperationOnly)) || h.Status == "LINKED" && !h.TerminalHandoffSpent {
+			return false
+		}
+		h.TerminalHandoff = nil
+	} else if h.TerminalHandoffSpent || h.TerminalHandoffEnd != 0 {
+		return false
+	}
+	h.TerminalHandoffSpent = false
+	h.TerminalHandoffEnd = 0
+	if a := h.PreparedAudit; a != nil {
+		x, q := h.NativePrep, h.PreparedPeer
+		if x == nil || q == nil || !x.Cursor.RangePricing || q.Price == nil || x.Plan.Ranges <= is.PreparedRouteThreshold() || q.Next+1 != x.Plan.Ranges || !a.Valid(x.Plan.Ranges, x.Plan.Members, x.Plan.SourceDebit) || a.Debit > h.Used || q.Spent && (a.Spent || a.Remaining != 0) {
+			return false
+		}
+		h.Used -= a.Debit
+		h.Work = h.Used * 32
+		h.PreparedAudit = nil
+		if r := h.TerminalReceipt; r != nil {
+			if !q.Spent || q.Price.Looking || !r.Valid() || r.Bytes > is.FolderRangePrefixMax || q.Price.Source != x.Plan.SourceDebit {
+				return false
+			}
+			h.TerminalReceipt = nil
+		}
+	} else if h.TerminalReceipt != nil {
+		return false
+	}
 	if q := h.PreparedPeer; q != nil {
 		x := h.NativePrep
 		if x == nil || (q.Price != nil) != x.Cursor.RangePricing || x.Stage != "PREPARED" || len(x.Options) == 0 || !q.Valid(x.Plan.Ranges, x.Plan.SourceDebit) || q.Debit > h.Used {
@@ -181,7 +209,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		h.PreparedPeer = nil
 	}
 	if x := h.NativePrep; x != nil {
-		if h.Enumeration == nil || !x.accounting(h.Enumeration.Config.Bytes) || h.TwoRange != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.IndexWindows == nil || x.Plan.Ranges <= 512 || !x.validDeadlines() || x.Plan.SourceDebit > x.Debit || x.Debit > h.Used || x.Cursor.Rows > x.Plan.Regular || x.Cursor.SourceSpend > x.Plan.SourceDebit || (x.Stage != "READY" && x.Stage != "SPENT" && x.Stage != "PREPARED") || ((x.Stage == "PREPARED") != (x.Cursor.Rows == x.Plan.Regular)) {
+		if h.Enumeration == nil || !x.accounting(h.Enumeration.Config.Bytes) || h.TwoRange != nil || h.Phase != "FirstFolderPartitionsV2" || (h.Status != "CLAIMED" && !(h.Status == "LINKED" && h.FirstFolderLink != nil)) || h.IndexWindows == nil || x.Plan.Ranges <= is.PreparedRouteThreshold() || !x.validDeadlines() || x.Plan.SourceDebit > x.Debit || x.Debit > h.Used || x.Cursor.Rows > x.Plan.Regular || x.Cursor.SourceSpend > x.Plan.SourceDebit || (x.Stage != "READY" && x.Stage != "SPENT" && x.Stage != "PREPARED") || ((x.Stage == "PREPARED") != (x.Cursor.Rows == x.Plan.Regular)) {
 			return false
 		}
 		h.Used -= x.Debit

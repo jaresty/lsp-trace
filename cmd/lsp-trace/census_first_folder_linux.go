@@ -21,6 +21,10 @@ func verifyAdvertisedRanges(_ context.Context, _ ai.DurableStore, _, _ string, _
 	return fail(ai.ErrDurableInventory)
 }
 
+func preparedTerminalAction(context.Context, ai.DurableStore, string, string) string { return "" }
+func consumePreparedTerminal(_ context.Context, _ ai.DurableStore, _, _, _ string, _ censusInventoryConstruction, _ io.Writer, fail func(error) int) int {
+	return fail(ai.ErrDurableInventory)
+}
 func consumePreparedOrdinal(_ context.Context, _ ai.DurableStore, _, _ string, _ censusInventoryConstruction, _ io.Writer, fail func(error) int) int {
 	return fail(ai.ErrDurableInventory)
 }

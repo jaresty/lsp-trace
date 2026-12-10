@@ -7,7 +7,7 @@ import (
 
 // Preparation only. Nothing in this chain is accepted by range service.
 func (d *VerifiedFolderDenominator) PreparationAnchor(head string) (StagedNativePlan, int64, bool) {
-	return d.prepPlan, d.prepDeadline, d.prepHead != "" && head == d.prepHead && d.prepPlan.Ranges > 512
+	return d.prepPlan, d.prepDeadline, d.prepHead != "" && head == d.prepHead && d.prepPlan.Ranges > PreparedRouteThreshold()
 }
 
 // Read the single immutable input page named by the caller; no source or cursor effects.

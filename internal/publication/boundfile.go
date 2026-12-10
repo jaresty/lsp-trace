@@ -1,6 +1,7 @@
 package publication
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -122,6 +123,10 @@ func PublishBoundFile(root *Root, selector string, raw []byte, verify func([]byt
 }
 
 func PublishBoundFileWithTrace(root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (receipt *BoundFileReceipt, returnErr error) {
+	return publishBoundFileWithContext(nil, root, selector, raw, verify, trace)
+}
+
+func publishBoundFileWithContext(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (receipt *BoundFileReceipt, returnErr error) {
 	if root == nil || raw == nil || verify == nil || StorageReservedSelector(selector) {
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "INVALID_REQUEST", false)
 		return nil, errors.New("invalid bound file request")
@@ -130,7 +135,13 @@ func PublishBoundFileWithTrace(root *Root, selector string, raw []byte, verify f
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "PRIVATE_INVALID", false)
 		return nil, err
 	}
-	quota, quotaErr := reserveRootStorage(root, uint64(len(raw))*2)
+	var quota *StorageReservation
+	var quotaErr error
+	if preparationQuotaLockWait(ctx) > 0 {
+		quota, quotaErr = ReserveStorage(ctx, root, uint64(len(raw))*2)
+	} else {
+		quota, quotaErr = reserveRootStorage(root, uint64(len(raw))*2)
+	}
 	if quotaErr != nil {
 		return nil, quotaErr
 	}

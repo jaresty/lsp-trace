@@ -70,13 +70,22 @@ func NewRecordedCompletionStep(deadline time.Time, amount, prior, cost uint64, r
 	b.record, b.recordCost, b.dataOnly = record, cost, true
 	return b, nil
 }
+
+// NewRecordedUntimedDataStep accounts only prepaid bytes; it cannot open semantic exchanges.
+func NewRecordedUntimedDataStep(amount, prior, cost uint64, record func(context.Context, uint64, uint64) error) (*CallerBudgetV3, error) {
+	if amount == 0 || amount > 64<<20 || prior > ^uint64(0)/32-amount || record == nil || cost == 0 || cost > amount {
+		return nil, ErrCallerBudgetV3
+	}
+	return &CallerBudgetV3{limit: amount + prior, spent: prior, record: record, recordCost: cost, dataOnly: true}, nil
+}
+
 func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b == nil || ctx == nil {
 		return ErrCallerBudgetV3
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.exhausted || ctx.Err() != nil || !time.Now().Before(b.deadline) || bytes == 0 {
+	if b.exhausted || ctx.Err() != nil || !b.deadline.IsZero() && !time.Now().Before(b.deadline) || bytes == 0 {
 		b.exhausted = true
 		return ErrCallerBudgetV3
 	}
@@ -140,4 +149,18 @@ func (b *CallerBudgetV3) DeniedRecordedDebit() (spent, need, limit uint64, ok bo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.spent, b.deniedRecordedBytes, b.limit, b.deniedRecordedBytes != 0
+}
+
+// FixtureReservedSealData spends only the budget already charged by the caller.
+func FixtureReservedSealData(amount uint64) (*CallerBudgetV3,error) {
+ if amount==0 || amount>64<<20 {return nil,ErrCallerBudgetV3}
+ return &CallerBudgetV3{limit:amount,dataOnly:true},nil
+}
+
+// FixtureReservationSnapshot reads existing ledger state without charging it.
+func (b *CallerBudgetV3) FixtureReservationSnapshot() (deadline time.Time, remaining, recordCost, denied uint64) {
+ if b == nil { return }
+ b.mu.Lock()
+ defer b.mu.Unlock()
+ return b.deadline, b.limit-b.spent, b.recordCost, b.deniedRecordedBytes
 }

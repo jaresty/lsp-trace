@@ -40,6 +40,12 @@ func censusF11ProtectedHome(t *testing.T) string {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() {
+		if dest := os.Getenv("LSP_TRACE_513_RETAIN_HOME"); dest != "" {
+			if e := os.Rename(base, filepath.Join(dest, filepath.Base(base))); e != nil {
+				t.Error(e)
+			}
+			return
+		}
 		if e := os.RemoveAll(base); e != nil {
 			t.Error(e)
 		}

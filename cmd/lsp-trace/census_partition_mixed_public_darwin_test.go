@@ -29,6 +29,12 @@ import (
 func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
 	case "sparse48":
+		if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" {
+			return 49, 8
+		}
+		if os.Getenv(freshTerminalFixture) == "1" {
+			return 48, 4
+		}
 		if os.Getenv("CENSUS_513") != "" {
 			return 8192, 4
 		}
@@ -54,8 +60,22 @@ func numberedFolder(arm string) (sources, roots int) {
 	}
 	return 0, 0
 }
+
+var denseTargets = [...]int{0, 1, 16, 17, 32, 33, 47, 48}
+
 func selectedNumberedSource(arm string, k int) bool {
 	if strings.TrimPrefix(arm, "process-") == "sparse48" {
+		if os.Getenv(freshTerminalFixture) == "1" {
+			if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" {
+				for _, target := range denseTargets {
+					if k == target {
+						return true
+					}
+				}
+				return false
+			}
+			return k >= 0 && k < 8
+		}
 		return k >= 0 && k < 4
 	}
 	if strings.TrimPrefix(arm, "process-") == "sparse600" {
@@ -183,6 +203,24 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 					v = []any{}
+					if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && variant == "sparse48" && ok && m.Method == "textDocument/references" {
+						locations := make([]lsp.Location, 0, 40)
+						for file := 8; file < 48; file++ {
+							line := uint32(1)
+							if selectedNumberedSource(variant, file) {
+								line++
+							}
+							for _, target := range denseTargets {
+								if target == k {
+									break
+								}
+								line++
+							}
+							span := lsp.Range{Start: lsp.Position{Line: line, Character: 8}, End: lsp.Position{Line: line, Character: 13}}
+							locations = append(locations, lsp.Location{URI: uri(fmt.Sprintf("s%03d.go", file)), Range: &span})
+						}
+						v = locations
+					}
 					if (variant == "aggregate" || variant == "prep35") && ok && k == 0 && m.Method == "callHierarchy/outgoingCalls" {
 						peer := folderInventoryItem(uri("s001.go"), "price")
 						peer.Name = "f0001"
@@ -313,6 +351,11 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			body := "package checkout\n"
 			if selectedNumberedSource(variant, i) {
 				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)
+			}
+			if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && variant == "process-sparse48" && i >= 8 && i < 48 {
+				for _, target := range denseTargets {
+					body += fmt.Sprintf("var _ = f%04d()\n", target)
+				}
 			}
 			if (variant == "process-aggregate" || variant == "process-prep35") && i == 0 {
 				body = "package checkout\nfunc f0000() int { return f0001() }\n"

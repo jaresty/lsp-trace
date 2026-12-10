@@ -16,15 +16,21 @@ const durableManifestUpper = 2048
 // Immutable, acceptance-bound completion plan. Each entry is an outer slice;
 // inner reservations spend that slice, never the outer ledger a second time.
 // Cursor movement and Used/Work/Packets movement occur in the same head CAS.
+// reviewerFundingFixture is an issuance-bound stage requirement, not an artifact quote.
+type reviewerFundingFixture struct{ Reviewer, Result uint64 }
+
 type durableCompletionPlan struct {
-	PortableDiscovery  bool `json:",omitempty"`
-	Version            string
-	Stages             []uint64
-	StreamUpper        int  `json:",omitempty"`
-	CommitmentReview   bool `json:",omitempty"`
-	StateUpper         uint64
-	PreparationUsed    uint64
-	PreparationPackets uint64 `json:",omitempty"`
+	ReviewerFundingFixture *reviewerFundingFixture `json:",omitempty"`
+	PortableDiscovery      bool                    `json:",omitempty"`
+	Version                string
+	Stages                 []uint64
+	OrdinaryV1Review       *fixtureReviewBinding `json:",omitempty"`
+	OrdinaryV1Upper        int                   `json:",omitempty"`
+	StreamUpper            int                   `json:",omitempty"`
+	CommitmentReview       bool                  `json:",omitempty"`
+	StateUpper             uint64
+	PreparationUsed        uint64
+	PreparationPackets     uint64 `json:",omitempty"`
 	// Staged admission inputs: only unspent future bounds may tighten.
 	Inputs                   []int
 	Payloads                 []uint64
@@ -62,6 +68,35 @@ func (p *durableCompletionPlan) fundDiscoveryView(incremental bool, proposalUppe
 		result = overStepQuote
 	}
 	p.Stages[n-2], p.Stages[n-1], p.PortableDiscovery = review, result, true
+	return nil
+}
+
+// Only the disposable four-range synthetic route opts in. The measured v1
+// fixture was 16298 bytes; 24 KiB is an experiment ceiling, not a catalog
+// bound. The first streaming pass checks the actual size before publication.
+const ordinaryV1SyntheticUpper = 24 << 10
+
+func ordinaryV1ProjectionQuote(upper int) uint64 {
+	return streamProjectionQuote(upper) + 2*uint64(upper) // include the disposable parity oracle
+}
+
+func ordinaryV1ResultQuote(upper int) uint64 {
+	return 8*uint64(upper) + portableWindow
+}
+
+func (p *durableCompletionPlan) fundOrdinaryV1(upper int) error {
+	n := len(p.Stages)
+	if !p.ordinaryFixtureUpperValid(upper) || !p.PortableDiscovery || p.CommitmentReview || n < 2 ||
+		p.Stages[n-2] == overStepQuote || p.Stages[n-2] < 6*localInventoryBytes ||
+		p.Stages[n-1] == overStepQuote || p.Stages[n-1] < 8*localInventoryBytes {
+		return ErrDurableInventory
+	}
+	reviewer, ok := capacitySum(p.Stages[n-2]-6*localInventoryBytes, ordinaryV1ProjectionQuote(upper), 4*uint64(upper))
+	result, fits := capacitySum(p.Stages[n-1]-8*localInventoryBytes, ordinaryV1ResultQuote(upper))
+	if !ok || !fits {
+		return ErrDurableInventory
+	}
+	p.Stages[n-2], p.Stages[n-1], p.OrdinaryV1Upper = reviewer, result, upper
 	return nil
 }
 
@@ -280,6 +315,12 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if upper := h.Completion.OrdinaryV1Upper; upper != 0 && (!h.Completion.ordinaryFixtureUpperValid(upper) || (upper != ordinaryV1SyntheticUpper && h.Completion.OrdinaryV1Review == nil) || !h.incremental() || !h.Completion.PortableDiscovery || h.Completion.CommitmentReview) {
+		return false
+	}
+	if q := h.Completion.OrdinaryV1Review; q != nil && (!q.valid() || h.Completion.OrdinaryV1Upper == 0 || h.Completion.ReviewerFundingFixture == nil || len(h.Completion.Inputs) != 8 || len(h.Completion.Stages) != 11 || (h.Phase != "Reviewer" && h.Phase != "Published")) {
+		return false
+	}
 	if h.Completion.CommitmentReview != (h.Completion.StreamUpper > 0) || h.Completion.StreamUpper < 0 || h.Completion.StreamUpper > h.Completion.BaseUpper || h.Completion.CommitmentReview && (!h.incremental() || !h.Completion.PortableDiscovery) {
 		return false
 	}

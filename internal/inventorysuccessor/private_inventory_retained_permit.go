@@ -46,6 +46,7 @@ type retainedProgressV1 struct {
 const InventoryFirstUnitV1 = "lsp-trace.ordinary-first-retained-unit.v1"
 
 type retainedConfigV1 struct {
+	PreparedOperationOnly         bool    `json:",omitempty"`
 	AcquisitionLifetime           *uint64 `json:",omitempty"`
 	EnumerationRequireGoRoot      bool    `json:",omitempty"`
 	EnumerationLifetime           *uint64 `json:",omitempty"`

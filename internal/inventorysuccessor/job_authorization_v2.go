@@ -43,20 +43,21 @@ type countersV2 struct {
 }
 
 type jobV2 struct {
-	Schema              string   `json:"schema"`
-	Identity            string   `json:"identity"`
-	StableID            string   `json:"stable_id"`
-	Application         string   `json:"application"`
-	Scope               string   `json:"scope"`
-	SourceAuthorization string   `json:"source_authorization"`
-	RevisionPolicy      string   `json:"revision_policy"`
-	EvidencePolicies    []string `json:"evidence_policies"`
-	ProviderPolicies    []string `json:"provider_policies"`
-	SemanticPolicies    []string `json:"semantic_policies"`
-	Privacy             string   `json:"privacy"`
-	Retention           string   `json:"retention"`
-	ResourceRules       string   `json:"resource_rules"`
-	Origin              string   `json:"origin"`
+	Schema                     string   `json:"schema"`
+	Identity                   string   `json:"identity"`
+	StableID                   string   `json:"stable_id"`
+	Application                string   `json:"application"`
+	Scope                      string   `json:"scope"`
+	SourceAuthorization        string   `json:"source_authorization"`
+	RevisionPolicy             string   `json:"revision_policy"`
+	EvidencePolicies           []string `json:"evidence_policies"`
+	ProviderPolicies           []string `json:"provider_policies"`
+	SemanticPolicies           []string `json:"semantic_policies"`
+	Privacy                    string   `json:"privacy"`
+	Retention                  string   `json:"retention"`
+	ResourceRules              string   `json:"resource_rules"`
+	Origin                     string   `json:"origin"`
+	PreparedDescribeTaskExpiry int64    `json:"prepared_describe_task_expiry_unix_nano,omitempty"`
 }
 
 type authorizationV2 struct {
@@ -221,7 +222,7 @@ func nextV2(n uint64) (uint64, error) {
 func validateRecordV2(v any) error {
 	switch x := v.(type) {
 	case *jobV2:
-		if x.Schema != jobSchemaV2 || x.Origin != "NEW_EMPTY" || !setV2(x.EvidencePolicies) || !setV2(x.ProviderPolicies) || !setV2(x.SemanticPolicies) {
+		if x.Schema != jobSchemaV2 || x.Origin != "NEW_EMPTY" || x.PreparedDescribeTaskExpiry != 0 && !preparedDescribeOperationGrant(*x) || !setV2(x.EvidencePolicies) || !setV2(x.ProviderPolicies) || !setV2(x.SemanticPolicies) {
 			return errRecordV2
 		}
 		for _, s := range []string{x.StableID, x.Application, x.Scope, x.SourceAuthorization, x.RevisionPolicy, x.Privacy, x.Retention, x.ResourceRules} {

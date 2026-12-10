@@ -3,8 +3,10 @@ package applicationinventory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"os"
 )
 
 func initialInventoryReport() Report {
@@ -96,23 +98,50 @@ func applyInventoryDecision(ctx context.Context, budget *sc.CallerBudgetV3, c ca
 	}
 	return cat.ApplyNativeDecisionV3(ctx, c, raw, review)
 }
+func launcherReconcileMark(format string, args ...any) {
+	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+		fmt.Fprintf(os.Stderr, "RECONCILE_DIAG "+format+"\n", args...)
+	}
+}
+
+func launcherReconcileReserve(ctx context.Context, b *sc.CallerBudgetV3, stage string, quote uint64, err error) {
+	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") != "1" {
+		return
+	}
+	deadline, remaining, cost, denied := b.FixtureReservationSnapshot()
+	ctxDeadline, hasCtxDeadline := ctx.Deadline()
+	launcherReconcileMark("%s refuse quote=%d record_cost=%d remaining=%d denied_demand=%d err=%v ctx_err=%v ctx_deadline=%v has_ctx_deadline=%t budget_deadline=%v", stage, quote, cost, remaining, denied, err, ctx.Err(), ctxDeadline, hasCtxDeadline, deadline)
+}
+
 func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Report, descriptions []sc.BoundSelectedDescriptionV3, corrected cat.NativeCatalogV3) (Report, []byte, error) {
 	// Stage a charged reconciliation; no corrected report state escapes until
 	// every fallible read and per-lead/count check below has succeeded.
 	withMembership, withoutMembership := corrected.MembershipCounts()
 	revision := corrected.Revision()
-	if budget.Reserve(ctx, uint64(len(out.Dispositions))*192+uint64(len(descriptions))*1024+8192) != nil {
+	quote := uint64(len(out.Dispositions))*192 + uint64(len(descriptions))*1024 + 8192
+	if err := budget.Reserve(ctx, quote); err != nil {
+		launcherReconcileReserve(ctx, budget, "reserve", quote, err)
 		return out, nil, ErrInventoryV3
 	}
+	launcherReconcileMark("reserve ok quote=%d", quote)
 	reconciled := append([]Disposition(nil), out.Dispositions...)
 	finalRaw, e := corrected.Bytes(ctx)
 	if e != nil {
+		launcherReconcileMark("bytes refuse err=%v", e)
 		return out, nil, e
 	}
 	var final cat.NativeCatalogWireV3
-	if budget.Reserve(ctx, uint64(len(finalRaw))*8+4096) != nil || cat.DecodeNativeV3(finalRaw, &final) != nil {
+	decodeQuote := uint64(len(finalRaw))*8 + 4096
+	if err := budget.Reserve(ctx, decodeQuote); err != nil {
+		launcherReconcileReserve(ctx, budget, "decode.reserve", decodeQuote, err)
 		return out, nil, ErrInventoryV3
 	}
+	launcherReconcileMark("decode reserve ok quote=%d", decodeQuote)
+	if err := cat.DecodeNativeV3(finalRaw, &final); err != nil {
+		launcherReconcileMark("decode refuse err=%v", err)
+		return out, nil, ErrInventoryV3
+	}
+	launcherReconcileMark("decode ok bytes=%d", len(finalRaw))
 	membership := map[string]bool{}
 	for _, g := range final.Groups {
 		for _, id := range g.Members {
@@ -124,10 +153,12 @@ func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Repo
 	for i := range reconciled {
 		if reconciled[i].Status == "DESCRIBED_UNMATCHED" {
 			if j >= len(descriptions) {
+				launcherReconcileMark("description overflow index=%d available=%d", j, len(descriptions))
 				return out, nil, ErrInventoryV3
 			}
 			ev, e := descriptions[j].Evidence(ctx)
 			if e != nil {
+				launcherReconcileMark("description evidence refuse index=%d err=%v", j, e)
 				return out, nil, e
 			}
 			j++
@@ -138,11 +169,13 @@ func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Repo
 		}
 	}
 	if len(reconciled) != len(out.Census) || j != len(descriptions) {
+		launcherReconcileMark("coverage refuse dispositions=%d census=%d consumed=%d descriptions=%d", len(reconciled), len(out.Census), j, len(descriptions))
 		return out, nil, ErrInventoryV3
 	}
 	matched, unmatched := 0, 0
 	for i, d := range reconciled {
 		if d.LeadID != out.Census[i].ID {
+			launcherReconcileMark("lead order refuse index=%d disposition=%q census=%q", i, d.LeadID, out.Census[i].ID)
 			return out, nil, ErrInventoryV3
 		}
 		switch d.Status {
@@ -152,9 +185,12 @@ func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Repo
 			unmatched++
 		}
 	}
+	launcherReconcileMark("final counts matched=%d unmatched=%d catalog_matched=%d catalog_unmatched=%d successful=%d", matched, unmatched, withMembership, withoutMembership, out.SuccessfulDescriptions)
 	if matched != withMembership || unmatched != withoutMembership || matched+unmatched != out.SuccessfulDescriptions {
+		launcherReconcileMark("final counts refuse")
 		return out, nil, ErrInventoryV3
 	}
+	launcherReconcileMark("final counts ok")
 	// One report-state commit; there is no intervening fallible operation.
 	out.WithMembership, out.WithoutMembership, out.CatalogRevision, out.Dispositions = withMembership, withoutMembership, revision, reconciled
 
