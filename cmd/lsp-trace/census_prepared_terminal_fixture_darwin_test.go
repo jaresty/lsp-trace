@@ -235,7 +235,8 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 	checkPeers(4)
 	checkSupply(3)
 	terminalCapture := readCapture(3)
-	if smallExport != nil && terminalCapture.InlineEmpty {
+	fullDense := smallExport != nil && os.Getenv("ORDINARY_V1_SYNTHETIC_STREAM") == "grammar"
+	if smallExport != nil && !fullDense && terminalCapture.InlineEmpty {
 		t.Fatal("dense terminal missing genuine receipt")
 	}
 	_, h := readOwner()
@@ -263,6 +264,9 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			checkHead(reply.Operations["prepare-describe"], "prepare-describe", reply.Head)
 		}
 		if smallExport != nil {
+			if fullDense {
+				verifyDenseReceiptChain(t, store, ownerRun, *h.TerminalReceipt, denseProfile().ranges)
+			}
 			smallExport(step, body, read(capturePath(3)))
 			return
 		}
