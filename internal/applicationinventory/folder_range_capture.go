@@ -51,6 +51,40 @@ type rangeReceipt struct {
 var ErrRangeSealSpent = errors.New("range membership seal spent; successor unconfirmed")
 var ErrRangeCaptureSpent = errors.New("range transfer claimed; successor unconfirmed")
 
+// RangeTransferByteRefusal is emitted only by the two transfer quote guards,
+// before this invocation attempts a capture claim. It carries no authority.
+type RangeTransferByteRefusal struct {
+	Ordinal  int
+	Scope    string
+	capacity *CapacityRefusal
+}
+
+func (e *RangeTransferByteRefusal) Error() string                   { return e.capacity.Error() }
+func (e *RangeTransferByteRefusal) Unwrap() error                   { return e.capacity }
+func (e *RangeTransferByteRefusal) TransferByteRefusalOrdinal() int { return e.Ordinal }
+func (e *RangeTransferByteRefusal) ByteMetrics() CapacityMetrics    { return *e.capacity.Metrics }
+
+func rangeTransferByteRefusal(ordinal int, scope string, spent, requested, limit uint64) error {
+	return &RangeTransferByteRefusal{ordinal, scope, capacityRefusal(CapacityBytes, "bytes", spent, requested, limit).(*CapacityRefusal)}
+}
+
+func (c *FolderRangeCapture) checkTransferBytes(ordinal int, amount uint64) error {
+	if amount > durableRunLimit {
+		return rangeTransferByteRefusal(ordinal, "per_transfer", 0, amount, durableRunLimit)
+	}
+	limit := c.ByteLimit
+	if limit == 0 {
+		limit = ^uint64(0) / 32
+	}
+	if c.used <= limit && amount > limit-c.used {
+		return rangeTransferByteRefusal(ordinal, "capture_total", c.used, amount, limit)
+	}
+	if c.used > limit {
+		return ErrDurableInventory
+	}
+	return nil
+}
+
 func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
 	return c.transfer(ctx, nil, ordinal, run, plan, obs, owner)
 }
@@ -100,28 +134,8 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	// claim; an oversized object cannot escape the paid slice.
 	control := uint64(32768 + 8192*len(ids))
 	amount := control + n*(16+8*uint64(len(ids)))
-	fmt.Fprintf(os.Stderr, "DENSE range.Transfer ordinal=%d selections=%d selected_bytes=%d demand=%d used=%d byte_limit=%d run_limit=%d\n", ordinal, len(ids), n, amount, c.used, c.ByteLimit, uint64(durableRunLimit))
-	if amount > durableRunLimit {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@33 return zero, capacityRefusal(CapacityBytes, \"bytes\", 0, amount, durableRunLimit)\n")
-		}
-		return zero, capacityRefusal(CapacityBytes, "bytes", 0, amount, durableRunLimit)
-	}
-	limit := c.ByteLimit
-	if limit == 0 {
-		limit = ^uint64(0) / 32
-	}
-	if c.used <= limit && amount > limit-c.used {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@40 return zero, capacityRefusal(CapacityBytes, \"bytes\", c.used, amount, limit)\n")
-		}
-		return zero, capacityRefusal(CapacityBytes, "bytes", c.used, amount, limit)
-	}
-	if c.used > limit {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@43 return zero, ErrDurableInventory\n")
-		}
-		return zero, ErrDurableInventory
+	if err := c.checkTransferBytes(ordinal, amount); err != nil {
+		return zero, err
 	}
 	if c.PacketLimit != 0 && uint64(ordinal) >= c.PacketLimit {
 		if ordinal == 0 {

@@ -297,6 +297,21 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	}
 	return p.service(ctx, c, s, 0, p.Count(), construct, discover, transfer)
 }
+
+// CommittedCursorTransferError carries the checkpoint observed before transfer.
+// It is not a fresh read of the cursor and says nothing about later writes.
+type CommittedCursorTransferError struct {
+	cause       error
+	phase       string
+	next, spent uint64
+}
+
+func (e *CommittedCursorTransferError) Error() string { return e.cause.Error() }
+func (e *CommittedCursorTransferError) Unwrap() error { return e.cause }
+func (e *CommittedCursorTransferError) CursorCheckpoint() (phase string, next, spent uint64) {
+	return e.phase, e.next, e.spent
+}
+
 func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s folderCursorState, start, stop int, construct func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, transfer RangeCaptureFunc) ([]PartitionExecutionV2, error) {
 	var done []PartitionExecutionV2
 	for _, part := range p.plan.Partitions[start-p.windowBase : stop-p.windowBase] {
@@ -356,6 +371,9 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			xfer.End()
 			cancel()
 			if err != nil {
+				if refused, ok := err.(interface{ TransferByteRefusalOrdinal() int }); ok && refused.TransferByteRefusalOrdinal() == part.Ordinal {
+					return done, &CommittedCursorTransferError{err, s.Phase, s.Next, s.Spent}
+				}
 				return done, err
 			}
 			if !receipt.Ref.Valid() {

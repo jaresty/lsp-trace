@@ -512,6 +512,66 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	}
 	return 0
 }
+
+// writeRangeTransferRefusal deliberately does not search a joined error chain:
+// a capacity cause mixed with uncertainty is not a confirmed refusal.
+func writeRangeTransferRefusal(diagnostic io.Writer, e error) bool {
+	type cursorCheckpoint interface {
+		Unwrap() error
+		CursorCheckpoint() (string, uint64, uint64)
+	}
+	type cursorState struct {
+		Phase string `json:"phase"`
+		Next  uint64 `json:"next"`
+		Spent uint64 `json:"spent"`
+	}
+	var cursor *cursorState
+	if c, ok := e.(cursorCheckpoint); ok {
+		phase, next, spent := c.CursorCheckpoint()
+		cursor = &cursorState{phase, next, spent}
+		e = c.Unwrap()
+	}
+	refusal, ok := e.(*ai.RangeTransferByteRefusal)
+	if !ok {
+		return false
+	}
+	m := refusal.ByteMetrics()
+	_ = json.NewEncoder(diagnostic).Encode(struct {
+		Schema                string       `json:"schema"`
+		Status                string       `json:"status"`
+		Stage                 string       `json:"stage"`
+		Ordinal               int          `json:"ordinal"`
+		Scope                 string       `json:"scope"`
+		RequestedBytes        uint64       `json:"requested_bytes"`
+		LimitBytes            uint64       `json:"limit_bytes"`
+		ScopeSpentBytes       uint64       `json:"scope_spent_bytes"`
+		Cursor                *cursorState `json:"last_verified_cursor,omitempty"`
+		CaptureClaimAttempted bool         `json:"capture_claim_attempted"`
+		Retry                 bool         `json:"retry"`
+	}{"lsp-trace.census-range-transfer-refusal.v1", ai.CapacityBytes, "FolderRangeCapture.transfer", refusal.Ordinal, refusal.Scope, m.Protected, m.Limit, m.Spent, cursor, false, false})
+	return true
+}
+
+func writeCensusOwnerFailure(diagnostic io.Writer, e error) int {
+	if writeRangeTransferRefusal(diagnostic, e) {
+		return 1
+	}
+	status := "REFUSED_OR_UNCERTAIN"
+	if errors.Is(e, publication.ErrStorageCapacity) {
+		status = "STORAGE_CAPACITY_REFUSED_OR_UNCERTAIN"
+	}
+	var shortfall *ai.InventoryBudgetShortfall
+	if errors.As(e, &shortfall) {
+		_ = json.NewEncoder(diagnostic).Encode(struct {
+			Schema, Status string
+			Budget         ai.InventoryOperationBudget
+		}{"lsp-trace.census-owner-refusal.v1", "PAUSED_BUDGET_SHORTFALL", shortfall.Budget})
+		return 1
+	}
+	_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", status, "Configuration, custody, integrity, lease or accounting refused/unconfirmed. Observe the previously returned status/current-task operation and Storage accounting; exhaustion may preserve an accepted prefix or leave an attempt spent. No replay, reset, capacity extension or automatic retry."})
+	return 1
+}
+
 func runCensusOwnerOperation(args []string, input io.Reader, out, diagnostic io.Writer) int {
 	return runCensusOwnerOperationWithFactory(args, input, out, diagnostic, censusProductionInventoryConstruction)
 }
@@ -540,20 +600,7 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 			_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", "HANDOFF_CLAIM_BUSY", "The claim lock wait expired before this invocation could change the head or spend the grant. Read status before retrying."})
 			return 1
 		}
-		status := "REFUSED_OR_UNCERTAIN"
-		if errors.Is(e, publication.ErrStorageCapacity) {
-			status = "STORAGE_CAPACITY_REFUSED_OR_UNCERTAIN"
-		}
-		var shortfall *ai.InventoryBudgetShortfall
-		if errors.As(e, &shortfall) {
-			_ = json.NewEncoder(diagnostic).Encode(struct {
-				Schema, Status string
-				Budget         ai.InventoryOperationBudget
-			}{"lsp-trace.census-owner-refusal.v1", "PAUSED_BUDGET_SHORTFALL", shortfall.Budget})
-			return 1
-		}
-		_ = json.NewEncoder(diagnostic).Encode(struct{ Schema, Status, Reason string }{"lsp-trace.census-owner-refusal.v1", status, "Configuration, custody, integrity, lease or accounting refused/unconfirmed. Observe the previously returned status/current-task operation and Storage accounting; exhaustion may preserve an accepted prefix or leave an attempt spent. No replay, reset, capacity extension or automatic retry."})
-		return 1
+		return writeCensusOwnerFailure(diagnostic, e)
 	}
 	// Closed public grammar. No caller manifest, executable, capability or source
 	// object is accepted. All non-status mutation requires the exact head token.
