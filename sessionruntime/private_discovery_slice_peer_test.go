@@ -163,6 +163,52 @@ func (a *sliceWindowClient) IncomingCalls(ctx context.Context, i lsp.CallHierarc
 	a.t.Logf("incoming attempted=%v written=%d requestsLeft=%d failure=%v", a.attempt, n-b, left, e)
 	return v, null, e
 }
+
+// A cached wire reply must not turn the caller's mutable result into shared state.
+func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
+	c, _ := suppliedDigestConstruction(t, 1)
+	f := c.Members[0]
+	p := newSlicePeer(f.URI)
+	defer func() { p.Close(); <-p.done }()
+	c.NewStarter = func() (Starter, error) { return oneChildStarter{p}, nil }
+	c.CaptureOwnedMethods = true
+	o, err := RunPrivateDiscovery(context.Background(), c, func(ctx context.Context, s *PrivateDiscoverySession) error {
+		if err := s.Supply(ctx, f.URI, f.LanguageID); err != nil {
+			return err
+		}
+		q := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.URI}}
+		r := lsp.Range{End: lsp.Position{Character: 1}}
+		want := []lsp.CallHierarchyItem{{Name: "M", Kind: 12, URI: f.URI, Range: r, SelectionRange: r}}
+		var results [2][]lsp.CallHierarchyItem
+		for i := range results {
+			items, err := s.FolderDiscoveryPrepare(ctx, q)
+			if err != nil {
+				return fmt.Errorf("prepare %d: %w", i+1, err)
+			}
+			results[i] = items
+			if !reflect.DeepEqual(items, want) {
+				return fmt.Errorf("prepare %d returned %#v; want %#v", i+1, items, want)
+			}
+			_, events := p.mark()
+			w := s.client.w
+			w.mu.Lock()
+			entries := len(w.ownedMethods.sliceExchanges)
+			w.mu.Unlock()
+			if !reflect.DeepEqual(events, []string{"prep:M"}) || entries != 1 {
+				return fmt.Errorf("after prepare %d: events=%v raw entries=%d", i+1, events, entries)
+			}
+		}
+		results[0][0].Name = "changed"
+		if !reflect.DeepEqual(results[1], want) {
+			return fmt.Errorf("mutating first result changed second: %#v", results[1])
+		}
+		return nil
+	})
+	if err != nil || o.Failed || !o.CleanupJoined {
+		t.Fatalf("prepare window: err=%v failed=%v joined=%v", err, o.Failed, o.CleanupJoined)
+	}
+}
+
 func TestPrivateDiscoverySlicePeer(t *testing.T) {
 	var setup uint64
 	calibrated := false
