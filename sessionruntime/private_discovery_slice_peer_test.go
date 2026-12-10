@@ -203,6 +203,19 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 				return fmt.Errorf("after prepare %d: events=%v raw entries=%d", i+1, events, entries)
 			}
 		}
+		rawParams, err := json.Marshal(q)
+		if err != nil {
+			return err
+		}
+		ac := s.FolderAcquisitionContext()
+		req := acquisition.WireRequest{Context: ac, Method: "textDocument/prepareCallHierarchy", Params: rawParams, MaxBytes: 65536, MaxMessages: 4}
+		if _, err := s.folderSliceExchange(ctx, mixedAcquisition, req); err != nil {
+			return err
+		}
+		req.MaxBytes = 1 // A cached reply that doesn't fit is not a successful hit.
+		if _, err := s.folderSliceExchange(ctx, mixedAcquisition, req); err == nil {
+			return fmt.Errorf("accepted oversized cached reply")
+		}
 		if decodes != len(results) {
 			return fmt.Errorf("decoder entries=%d; want %d", decodes, len(results))
 		}
@@ -219,6 +232,12 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 		defer w.mu.Unlock()
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		spend := w.retainedSpend
+		wantBytes := 64 * (min(uint64(65536), w.limits.FrameBytes) + uint64(len(rawParams)) + 4096)
+		wantSlice := PrivateDiscoverySliceSpend{DirectPrepare: PrivateDiscoverySliceBucket{Charges: 1, Bytes: wantBytes, Hits: 2}, MixedPrepare: PrivateDiscoverySliceBucket{Hits: 1}}
+		if spend.Slice != wantSlice || spend.SlicePreDispatch != wantBytes {
+			return fmt.Errorf("slice attribution: got %+v total %d; want %+v", spend.Slice, spend.SlicePreDispatch, wantSlice)
+		}
 		if !bytes.Equal(w.ownedMethods.sliceExchanges[0].result, p.originals[0].result) {
 			return fmt.Errorf("cached raw differs from peer reply after mutation")
 		}
@@ -283,6 +302,15 @@ func TestPrivateDiscoverySlicePeer(t *testing.T) {
 				z := uint32(0)
 				q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "fixture", SessionID: s.SessionID(), Generation: s.Generation(), PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Line: &z, Character: &z}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxRequests: 16, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second * 3, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 				_, err := acquisition.Acquire(ctx, a, q)
+				if !short && err == nil {
+					w.mu.Lock()
+					spend := w.retainedSpend
+					w.mu.Unlock()
+					slots := spend.Slice
+					if slots.MixedPrepare.Charges != 1 || slots.MixedOutgoing.Charges != 1 || slots.MixedIncoming.Charges != 1 || slots.DirectPrepare != (PrivateDiscoverySliceBucket{}) || !slots.valid(spend.SlicePreDispatch) {
+						return fmt.Errorf("mixed wire attribution: %+v total %d", slots, spend.SlicePreDispatch)
+					}
+				}
 				return err
 			})
 			_, events := p.mark()

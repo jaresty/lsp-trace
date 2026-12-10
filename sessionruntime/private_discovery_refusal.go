@@ -22,13 +22,14 @@ type PrivateDiscoveryRefusal struct {
 // observed heap use. Initial includes any independently funded backend pool.
 // A zero value denotes absent accounting in a legacy diagnostic.
 type PrivateDiscoveryRetainedSpend struct {
-	Initial            uint64 `json:"initial"`
-	Remaining          uint64 `json:"remaining"`
-	SlicePreDispatch   uint64 `json:"slice_pre_dispatch"`
-	Frame              uint64 `json:"frame"`
-	SelectedResultCopy uint64 `json:"selected_result_copy"`
-	SemanticDecode     uint64 `json:"semantic_decode"`
-	Other              uint64 `json:"other"`
+	Slice              PrivateDiscoverySliceSpend `json:"slice,omitzero"`
+	Initial            uint64                     `json:"initial"`
+	Remaining          uint64                     `json:"remaining"`
+	SlicePreDispatch   uint64                     `json:"slice_pre_dispatch"`
+	Frame              uint64                     `json:"frame"`
+	SelectedResultCopy uint64                     `json:"selected_result_copy"`
+	SemanticDecode     uint64                     `json:"semantic_decode"`
+	Other              uint64                     `json:"other"`
 }
 
 func (s PrivateDiscoveryRetainedSpend) valid() bool {
@@ -39,7 +40,7 @@ func (s PrivateDiscoveryRetainedSpend) valid() bool {
 		}
 		left -= n
 	}
-	return left == s.Remaining
+	return left == s.Remaining && s.Slice.valid(s.SlicePreDispatch)
 }
 
 type PrivateDiscoveryRefusalStage uint8
@@ -318,6 +319,10 @@ func (w *privateDiscoveryWindow) reserveLocked(stage PrivateDiscoveryRefusalStag
 }
 
 func (w *privateDiscoveryWindow) reserveAtLocked(site PrivateDiscoverySite, stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
+	return w.reserveAttributedLocked(site, stage, &w.retainedSpend.Slice.Other, charges...)
+}
+
+func (w *privateDiscoveryWindow) reserveAttributedLocked(site PrivateDiscoverySite, stage PrivateDiscoveryRefusalStage, bucket *PrivateDiscoverySliceBucket, charges ...privateDiscoveryCharge) bool {
 	if !w.canReserveAtLocked(site, stage, charges...) {
 		return false
 	}
@@ -328,6 +333,8 @@ func (w *privateDiscoveryWindow) reserveAtLocked(site PrivateDiscoverySite, stag
 			switch {
 			case site == PrivateDiscoverySlicePreDispatch:
 				s.SlicePreDispatch += c.amount
+				bucket.Charges++
+				bucket.Bytes += c.amount
 			case site == PrivateDiscoverySemanticDecode:
 				s.SemanticDecode += c.amount
 			case site == privateDiscoverySelectedCopy:

@@ -41,14 +41,17 @@ func TestPrivateDiscoveryRetainedSpend(t *testing.T) {
 		}
 		if cleanup {
 			_ = w.refusalError(PrivateDiscoveryConsume, false)
-			if !w.spend(&w.remaining.RetainedBytes, 7) {
+			w.mu.Lock()
+			ok := w.reserveAtLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 7})
+			w.mu.Unlock()
+			if !ok {
 				t.Fatal("cleanup charge refused")
 			}
 		} else if w.reserveAtLocked(PrivateDiscoverySemanticDecode, PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 8}, privateDiscoveryCharge{&w.remaining.Work, 1}) || w.remaining.RetainedBytes != 85 {
 			t.Fatal("failed mixed reservation was charged")
 		}
 		d, ok := PrivateDiscoveryRefusalFromError(w.refusalError(PrivateDiscoveryCleanup, true))
-		want := PrivateDiscoveryRetainedSpend{Initial: 100, Remaining: 85, SlicePreDispatch: 1, Frame: 2, SelectedResultCopy: 3, SemanticDecode: 4, Other: 5}
+		want := PrivateDiscoveryRetainedSpend{Slice: PrivateDiscoverySliceSpend{Other: PrivateDiscoverySliceBucket{Charges: 1, Bytes: 1}}, Initial: 100, Remaining: 85, SlicePreDispatch: 1, Frame: 2, SelectedResultCopy: 3, SemanticDecode: 4, Other: 5}
 		if !ok || d.RetainedSpend != want || !d.CleanupUncertain || d.Site != 0 || (!cleanup && d.Currency != PrivateDiscoveryWork) || (cleanup && d.Stage != PrivateDiscoveryConsume) {
 			t.Fatalf("cleanup=%v: frozen accounting %+v, want %+v", cleanup, d, want)
 		}

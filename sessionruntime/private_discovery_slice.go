@@ -36,7 +36,7 @@ func (s *PrivateDiscoverySession) folderDiscoveryPrepare(ctx context.Context, p 
 	if e != nil {
 		return nil, e
 	}
-	r, e := s.folderSliceExchange(ctx, acquisition.WireRequest{Context: s.FolderAcquisitionContext(), Method: "textDocument/prepareCallHierarchy", Params: raw, MaxBytes: 65536, MaxMessages: 4})
+	r, e := s.folderSliceExchange(ctx, directSelector, acquisition.WireRequest{Context: s.FolderAcquisitionContext(), Method: "textDocument/prepareCallHierarchy", Params: raw, MaxBytes: 65536, MaxMessages: 4})
 	if e != nil {
 		return nil, e
 	}
@@ -167,7 +167,9 @@ func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, boo
 
 // FolderSliceClient uses the coordinator's typed codec; no raw transport or manager is exported.
 func (s *PrivateDiscoverySession) FolderSliceClient() acquisition.Client {
-	return acquisition.WithDocumentSupply(acquisition.NewWireClient(s.folderSliceExchange), s.folderRetainedSupply)
+	return acquisition.WithDocumentSupply(acquisition.NewWireClient(func(ctx context.Context, req acquisition.WireRequest) (json.RawMessage, error) {
+		return s.folderSliceExchange(ctx, mixedAcquisition, req)
+	}), s.folderRetainedSupply)
 }
 
 // Only exposes supplies already admitted and paid for during this same discovery window.
@@ -254,7 +256,7 @@ func (s *PrivateDiscoverySession) FolderLocation(ctx context.Context, ac acquisi
 	}
 	return pair, nil
 }
-func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acquisition.WireRequest) (json.RawMessage, error) {
+func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consumer sliceConsumer, q acquisition.WireRequest) (json.RawMessage, error) {
 	c := s.client
 	w := c.w
 	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !time.Now().Before(c.deadline) || q.Context.SessionID != c.id || q.Context.Generation != c.generation || q.Context.PositionEncoding != c.metadata.PositionEncoding || len(q.Params) > 64<<10 || q.MaxBytes < 1 || q.MaxMessages < 1 {
@@ -325,8 +327,12 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acq
 			}
 		}
 	}
+	bucket := w.retainedSpend.Slice.bucket(consumer, q.Method)
 	if prior != nil {
 		ok := len(prior) <= q.MaxBytes && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(len(prior)) + 1})
+		if ok && w.retainedSpend.Initial != 0 {
+			bucket.Hits++
+		}
 		w.mu.Unlock()
 		if !ok {
 			return nil, ErrPrivateDiscovery
@@ -336,7 +342,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acq
 	maxBytes := min(uint64(q.MaxBytes), w.limits.FrameBytes, w.remaining.ResponseBytes)
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
-	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAtLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 * size}, privateDiscoveryCharge{&w.remaining.Work, 128 * size})
+	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAttributedLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, bucket, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 * size}, privateDiscoveryCharge{&w.remaining.Work, 128 * size})
 	w.mu.Unlock()
 	if !ok {
 		return nil, ErrPrivateDiscovery
