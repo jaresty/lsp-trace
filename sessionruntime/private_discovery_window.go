@@ -91,6 +91,7 @@ type privateDiscoveryWindow struct {
 	ctx               context.Context
 	limits, remaining PrivateDiscoveryLimits
 	failed            bool
+	retainedSpend     PrivateDiscoveryRetainedSpend
 	refusal           PrivateDiscoveryRefusal
 	manager           *Manager
 	child             *privateDiscoveryChild
@@ -608,6 +609,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 	}
 	w := &privateDiscoveryWindow{folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
+	w.retainedSpend.Initial = remaining.RetainedBytes
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {
 			continue

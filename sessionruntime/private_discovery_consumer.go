@@ -166,7 +166,7 @@ func (w *privateDiscoveryWindow) selectedResult(f *privateDiscoveryFrame) (json.
 		return nil, ErrPrivateDiscovery
 	}
 	n := uint64(len(f.message.Result))
-	if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, n}, privateDiscoveryCharge{&w.remaining.Work, 3 * n}) {
+	if !w.reserveAtLocked(privateDiscoverySelectedCopy, PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, n}, privateDiscoveryCharge{&w.remaining.Work, 3 * n}) {
 		return nil, ErrPrivateDiscovery
 	}
 	if f.message.Result == nil {

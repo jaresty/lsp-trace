@@ -45,6 +45,7 @@ func TestPrivateDiscoverySiteCLI(t *testing.T) {
 
 func TestRefusal53BridgeMapping(t *testing.T) {
 	d := sessionruntime.PrivateDiscoveryRefusal{Stage: sessionruntime.PrivateDiscoverySource, Currency: sessionruntime.PrivateDiscoveryRetainedBytes, Requested: 16777232, Remaining: 8302352, AmountsAvailable: true, CleanupUncertain: true}
+	d.RetainedSpend = sessionruntime.PrivateDiscoveryRetainedSpend{Initial: d.Remaining + 21, Remaining: d.Remaining, SlicePreDispatch: 4, Frame: 5, SelectedResultCopy: 2, SemanticDecode: 7, Other: 3}
 	out, e := censusInventoryDiscoveryDiagnostic(d)
 	if e != nil {
 		t.Fatal("ASSERT_BRIDGE_MAPPING", e)

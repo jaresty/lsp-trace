@@ -8,14 +8,40 @@ import (
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
-	Site             PrivateDiscoverySite         `json:"site,omitempty"`
-	Stage            PrivateDiscoveryRefusalStage `json:"stage"`
-	Currency         PrivateDiscoveryCurrency     `json:"currency"`
-	Requested        uint64                       `json:"requested"`
-	Remaining        uint64                       `json:"remaining"`
-	AmountsAvailable bool                         `json:"amounts_available"`
-	CleanupUncertain bool                         `json:"cleanup_uncertain"`
+	RetainedSpend    PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
+	Site             PrivateDiscoverySite          `json:"site,omitempty"`
+	Stage            PrivateDiscoveryRefusalStage  `json:"stage"`
+	Currency         PrivateDiscoveryCurrency      `json:"currency"`
+	Requested        uint64                        `json:"requested"`
+	Remaining        uint64                        `json:"remaining"`
+	AmountsAvailable bool                          `json:"amounts_available"`
+	CleanupUncertain bool                          `json:"cleanup_uncertain"`
 }
+
+// PrivateDiscoveryRetainedSpend is a value snapshot of window deductions, not
+// observed heap use. Initial includes any independently funded backend pool.
+// A zero value denotes absent accounting in a legacy diagnostic.
+type PrivateDiscoveryRetainedSpend struct {
+	Initial            uint64 `json:"initial"`
+	Remaining          uint64 `json:"remaining"`
+	SlicePreDispatch   uint64 `json:"slice_pre_dispatch"`
+	Frame              uint64 `json:"frame"`
+	SelectedResultCopy uint64 `json:"selected_result_copy"`
+	SemanticDecode     uint64 `json:"semantic_decode"`
+	Other              uint64 `json:"other"`
+}
+
+func (s PrivateDiscoveryRetainedSpend) valid() bool {
+	left := s.Initial
+	for _, n := range [...]uint64{s.SlicePreDispatch, s.Frame, s.SelectedResultCopy, s.SemanticDecode, s.Other} {
+		if n > left {
+			return false
+		}
+		left -= n
+	}
+	return left == s.Remaining
+}
+
 type PrivateDiscoveryRefusalStage uint8
 type PrivateDiscoveryCurrency uint8
 
@@ -26,6 +52,8 @@ const (
 	privateDiscoveryNoSite PrivateDiscoverySite = iota
 	PrivateDiscoverySlicePreDispatch
 	PrivateDiscoverySemanticDecode
+	// Internal charge attribution only; never emitted as a refusal site.
+	privateDiscoverySelectedCopy
 )
 
 func (s PrivateDiscoverySite) MarshalJSON() ([]byte, error) {
@@ -165,6 +193,9 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 	return errors.New("invalid private discovery diagnostic")
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
+	if !d.RetainedSpend.valid() || (d.RetainedSpend.Initial != 0 && d.Currency == PrivateDiscoveryRetainedBytes && d.RetainedSpend.Remaining != d.Remaining) {
+		return false
+	}
 	if d.Site != privateDiscoveryNoSite && ((d.Site != PrivateDiscoverySlicePreDispatch && d.Site != PrivateDiscoverySemanticDecode) || d.Currency != PrivateDiscoveryRetainedBytes || d.Stage != PrivateDiscoveryAccounting) {
 		return false
 	}
@@ -213,7 +244,13 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 	// Every generated refusal, including finalization's non-budget fallback,
 	// is recorded before returning it. The first recorder entry therefore wins
 	// over a later supplied error, without making prior arguments always win.
-	w.recordRefusalLocked(candidate)
+	if priorKnown && !w.refusal.Valid() {
+		// A supplied refusal may belong to a different window. Do not
+		// attach this window's balance to another window's decision.
+		w.refusal = prior
+	} else {
+		w.recordRefusalLocked(candidate)
+	}
 	d := w.refusal
 	w.mu.Unlock()
 	d.CleanupUncertain = d.CleanupUncertain || cleanupUncertain || priorKnown && prior.CleanupUncertain
@@ -286,6 +323,21 @@ func (w *privateDiscoveryWindow) reserveAtLocked(site PrivateDiscoverySite, stag
 	}
 	for _, c := range charges {
 		*c.field -= c.amount
+		if c.field == &w.remaining.RetainedBytes && w.retainedSpend.Initial != 0 {
+			s := &w.retainedSpend
+			switch {
+			case site == PrivateDiscoverySlicePreDispatch:
+				s.SlicePreDispatch += c.amount
+			case site == PrivateDiscoverySemanticDecode:
+				s.SemanticDecode += c.amount
+			case site == privateDiscoverySelectedCopy:
+				s.SelectedResultCopy += c.amount
+			case stage == PrivateDiscoveryFrame:
+				s.Frame += c.amount
+			default:
+				s.Other += c.amount
+			}
+		}
 	}
 	return true
 }
@@ -294,6 +346,10 @@ func (w *privateDiscoveryWindow) reserveAtLocked(site PrivateDiscoverySite, stag
 // recording an incomplete/consume refusal must not block bounded Stop cleanup.
 func (w *privateDiscoveryWindow) recordRefusalLocked(d PrivateDiscoveryRefusal) {
 	if !w.refusal.Valid() && d.Valid() {
+		if w.retainedSpend.Initial != 0 && d.RetainedSpend.Initial == 0 {
+			d.RetainedSpend = w.retainedSpend
+			d.RetainedSpend.Remaining = w.remaining.RetainedBytes
+		}
 		w.refusal = d
 	}
 }
