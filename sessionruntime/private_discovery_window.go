@@ -24,8 +24,9 @@ var ErrPrivateDiscovery = errors.New("private discovery enclosure refused")
 
 type PrivateDiscoveryLimits struct {
 	SourceBytes, RequestBytes, ResponseBytes, WireBytes, RetainedBytes, Work uint64
-	Messages, Requests                                                       uint64
-	FrameBytes, HeaderBytes                                                  uint64
+	// Messages counts logical inbound and outbound LSP frames, not raw writes.
+	Messages, Requests      uint64
+	FrameBytes, HeaderBytes uint64
 }
 
 func (l PrivateDiscoveryLimits) Valid() bool {
@@ -477,15 +478,58 @@ type privateDiscoveryWriter struct {
 	w *privateDiscoveryWindow
 }
 
+func (x privateDiscoveryWriter) frameCharges(n uint64) [3]privateDiscoveryCharge {
+	return [3]privateDiscoveryCharge{{&x.w.remaining.Messages, 1}, {&x.w.remaining.RequestBytes, n}, {&x.w.remaining.WireBytes, n}}
+}
+
+// An unframed write never reaches stdin. Preserve pre-effect currency diagnostics
+// when the raw operation would also have exceeded its budget.
 func (x privateDiscoveryWriter) Write(p []byte) (int, error) {
-	n := uint64(len(p))
 	x.w.mu.Lock()
-	if !x.w.reserveLocked(PrivateDiscoveryWrite, privateDiscoveryCharge{&x.w.remaining.Messages, 1}, privateDiscoveryCharge{&x.w.remaining.RequestBytes, n}, privateDiscoveryCharge{&x.w.remaining.WireBytes, n}) {
-		x.w.mu.Unlock()
-		return 0, ErrPrivateDiscovery
+	defer x.w.mu.Unlock()
+	charges := x.frameCharges(uint64(len(p)))
+	if x.w.canReserveLocked(PrivateDiscoveryWrite, charges[:]...) {
+		x.w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryWrite})
 	}
+	return 0, ErrPrivateDiscovery
+}
+
+// Reservation is nonrefundable on error or short delivery. No residual credit
+// is stored on the child or window; only this encoder operation can spend it.
+func (x privateDiscoveryWriter) WriteLSPFrame(f lspwire.OutboundFrame) error {
+	left := f.Bytes()
+	x.w.mu.Lock()
+	if left == 0 {
+		x.w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryWrite})
+		x.w.mu.Unlock()
+		return ErrPrivateDiscovery
+	}
+	charges := x.frameCharges(left)
+	ok := x.w.reserveLocked(PrivateDiscoveryWrite, charges[:]...)
 	x.w.mu.Unlock()
-	return x.WriteCloser.Write(p)
+	if !ok {
+		return ErrPrivateDiscovery
+	}
+	defer func() { left = 0 }() // revoke any unspent bytes even on failure
+	err := f.Forward(frameChunkWriter(func(p []byte) (int, error) {
+		x.w.mu.Lock()
+		if uint64(len(p)) > left || x.w.failed || x.w.ctx.Err() != nil {
+			x.w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryWrite})
+			x.w.mu.Unlock()
+			return 0, ErrPrivateDiscovery
+		}
+		x.w.mu.Unlock()
+		n, err := x.WriteCloser.Write(p)
+		if n < 0 || n > len(p) {
+			return 0, io.ErrShortWrite
+		}
+		left -= uint64(n)
+		return n, err
+	}))
+	if err == nil && left != 0 {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 type privateDiscoveryReader struct {

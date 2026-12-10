@@ -52,7 +52,17 @@ func newFramedWriteCaptureBounded(w io.Writer, maxRaw int64) *framedWriteCapture
 }
 
 func (w *framedWriteCapture) Write(p []byte) (int, error) {
-	n, err := w.Writer.Write(p)
+	return w.write(w.Writer, p)
+}
+
+func (w *framedWriteCapture) WriteLSPFrame(f lspwire.OutboundFrame) error {
+	return f.Wrap(func(dst io.Writer) io.Writer {
+		return frameChunkWriter(func(p []byte) (int, error) { return w.write(dst, p) })
+	}).Forward(w.Writer)
+}
+
+func (w *framedWriteCapture) write(dst io.Writer, p []byte) (int, error) {
+	n, err := dst.Write(p)
 	if n > 0 && n <= len(p) {
 		_, _ = w.digest.Write(p[:n])
 		w.bytes += int64(n)

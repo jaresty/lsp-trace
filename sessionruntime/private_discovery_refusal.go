@@ -210,7 +210,7 @@ func (w *privateDiscoveryWindow) currencyLocked(p *uint64) PrivateDiscoveryCurre
 
 // Caller holds mu. Validate every currency before mutating any counter. Checks
 // use subtraction/comparison, never potentially wrapping cumulative additions.
-func (w *privateDiscoveryWindow) reserveLocked(stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
+func (w *privateDiscoveryWindow) canReserveLocked(stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
 	if w.failed || w.ctx.Err() != nil {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: stage})
 		return false
@@ -225,6 +225,13 @@ func (w *privateDiscoveryWindow) reserveLocked(stage PrivateDiscoveryRefusalStag
 			w.failLocked(PrivateDiscoveryRefusal{Stage: stage, Currency: currency, Requested: c.amount, Remaining: *c.field, AmountsAvailable: true})
 			return false
 		}
+	}
+	return true
+}
+
+func (w *privateDiscoveryWindow) reserveLocked(stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
+	if !w.canReserveLocked(stage, charges...) {
+		return false
 	}
 	for _, c := range charges {
 		*c.field -= c.amount

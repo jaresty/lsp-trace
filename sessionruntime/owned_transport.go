@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 
+	"lsp-trace/internal/lspwire"
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/session"
 )
@@ -52,9 +53,17 @@ func (o *ownedTransport) run(ctx context.Context, io func() error) error {
 	}
 }
 
+type frameChunkWriter func([]byte) (int, error)
+
+func (fn frameChunkWriter) Write(p []byte) (int, error) { return fn(p) }
+
 // checkedWriter does not treat a short framed write as confirmed supply, even
 // when a custom transport violates io.Writer's short-write error convention.
 type checkedWriter struct{ io.Writer }
+
+func (w checkedWriter) WriteLSPFrame(f lspwire.OutboundFrame) error {
+	return f.Wrap(func(dst io.Writer) io.Writer { return checkedWriter{dst} }).Forward(w.Writer)
+}
 
 func (w checkedWriter) Write(p []byte) (int, error) {
 	n, err := w.Writer.Write(p)

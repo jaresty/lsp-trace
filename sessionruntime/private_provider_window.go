@@ -606,11 +606,21 @@ type privateProviderWindowWriter struct {
 }
 
 func (w privateProviderWindowWriter) Write(p []byte) (int, error) {
+	return w.write(w.WriteCloser, p)
+}
+
+func (w privateProviderWindowWriter) WriteLSPFrame(f lspwire.OutboundFrame) error {
+	return f.Wrap(func(dst io.Writer) io.Writer {
+		return frameChunkWriter(func(p []byte) (int, error) { return w.write(dst, p) })
+	}).Forward(w.WriteCloser)
+}
+
+func (w privateProviderWindowWriter) write(dst io.Writer, p []byte) (int, error) {
 	n, ok := w.c.window.reserve(len(p), false)
 	if !ok {
 		return 0, ErrPrivateProviderWindow
 	}
-	got, err := w.WriteCloser.Write(p[:n])
+	got, err := dst.Write(p[:n])
 	if got < 0 || got > n {
 		return 0, ErrPrivateProviderWindow
 	}

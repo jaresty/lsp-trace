@@ -403,7 +403,13 @@ func WriteDirectionalReserved(w io.Writer, id json.RawMessage, method string, pa
 	at += copy(frame[at:], prefix)
 	at += copy(frame[at:], params)
 	frame[at] = '}'
-	n, err := w.Write(frame)
+	var n int
+	out := OutboundFrame{uint64(len(frame)), func(dst io.Writer) error {
+		var writeErr error
+		n, writeErr = dst.Write(frame)
+		return writeErr
+	}}
+	err = out.Forward(w)
 	if n < 0 || n > len(frame) {
 		return 0, ReadFrameObservation{}, ErrInvalidMessage
 	}

@@ -114,8 +114,18 @@ type shutdownFlushingWriterPrivateV2 struct {
 func (w shutdownFlushingWriterPrivateV2) Flush() error { return w.flusher.Flush() }
 
 func (w *shutdownCountingWriterPrivateV2) Write(p []byte) (int, error) {
+	return w.write(w.source, p)
+}
+
+func (w *shutdownCountingWriterPrivateV2) WriteLSPFrame(f lspwire.OutboundFrame) error {
+	return f.Wrap(func(dst io.Writer) io.Writer {
+		return frameChunkWriter(func(p []byte) (int, error) { return w.write(dst, p) })
+	}).Forward(w.source)
+}
+
+func (w *shutdownCountingWriterPrivateV2) write(dst io.Writer, p []byte) (int, error) {
 	shutdownAddPrivateV2(&w.calls, 1, &w.overflow)
-	n, err := w.source.Write(p)
+	n, err := dst.Write(p)
 	if n > 0 {
 		shutdownAddPrivateV2(&w.bytes, uint64(n), &w.overflow)
 	}

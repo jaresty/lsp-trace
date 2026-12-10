@@ -326,30 +326,7 @@ func (w *Writer) Write(m Message) error {
 		return ErrFrameTooLarge
 	}
 	header := []byte(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(body)))
-	events := []Event{{Stage: EventMarshal, Bytes: int64(len(body))}}
-	w.mu.Lock()
-	n, err := writeExact(w.w, header)
-	events = append(events, Event{Stage: EventFrame, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
-	if err == nil {
-		n, err = writeExact(w.w, body)
-		events = append(events, Event{Stage: EventBodyWrite, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
-	}
-	if err == nil {
-		state := FlushUnavailable
-		if flusher, ok := w.w.(interface{ Flush() error }); ok {
-			state = FlushSucceeded
-			if err = flusher.Flush(); err != nil {
-				state = FlushFailed
-			}
-		}
-		events = append(events, Event{Stage: EventFlush, Flush: state, Closed: errors.Is(err, io.ErrClosedPipe)})
-	}
-	shouldDrain := w.enqueueEventsLocked(events)
-	w.mu.Unlock()
-	if shouldDrain {
-		w.drainEvents()
-	}
-	return err
+	return w.writeFrame(header, body)
 }
 
 // WriteEncodedBodyPrivate writes one already-encoded JSON body without
@@ -372,15 +349,22 @@ func (w *Writer) WriteEncodedBodyPrivate(body []byte) error {
 	headerDigits := strconv.AppendInt(header[:n], int64(len(body)), 10)
 	n = len(headerDigits)
 	copy(header[n:], suffix)
+	return w.writeFrame(header, body)
+}
 
+func (w *Writer) writeFrame(header, body []byte) error {
 	events := []Event{{Stage: EventMarshal, Bytes: int64(len(body))}}
 	w.mu.Lock()
-	n, err := writeExact(w.w, header)
-	events = append(events, Event{Stage: EventFrame, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
-	if err == nil {
-		n, err = writeExact(w.w, body)
-		events = append(events, Event{Stage: EventBodyWrite, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
-	}
+	frame := OutboundFrame{uint64(len(header)) + uint64(len(body)), func(dst io.Writer) error {
+		n, err := writeExact(dst, header)
+		events = append(events, Event{Stage: EventFrame, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
+		if err == nil {
+			n, err = writeExact(dst, body)
+			events = append(events, Event{Stage: EventBodyWrite, Bytes: int64(n), Closed: errors.Is(err, io.ErrClosedPipe)})
+		}
+		return err
+	}}
+	err := frame.Forward(w.w)
 	if err == nil {
 		state := FlushUnavailable
 		if flusher, ok := w.w.(interface{ Flush() error }); ok {
