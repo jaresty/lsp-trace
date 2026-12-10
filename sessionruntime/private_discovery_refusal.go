@@ -8,6 +8,7 @@ import (
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
+	Site             PrivateDiscoverySite         `json:"site,omitempty"`
 	Stage            PrivateDiscoveryRefusalStage `json:"stage"`
 	Currency         PrivateDiscoveryCurrency     `json:"currency"`
 	Requested        uint64                       `json:"requested"`
@@ -17,6 +18,41 @@ type PrivateDiscoveryRefusal struct {
 }
 type PrivateDiscoveryRefusalStage uint8
 type PrivateDiscoveryCurrency uint8
+
+// PrivateDiscoverySite names only audited retained-byte reservation sites.
+type PrivateDiscoverySite uint8
+
+const (
+	privateDiscoveryNoSite PrivateDiscoverySite = iota
+	PrivateDiscoverySlicePreDispatch
+	PrivateDiscoverySemanticDecode
+)
+
+func (s PrivateDiscoverySite) MarshalJSON() ([]byte, error) {
+	switch s {
+	case PrivateDiscoverySlicePreDispatch:
+		return []byte(`"slice_pre_dispatch"`), nil
+	case PrivateDiscoverySemanticDecode:
+		return []byte(`"semantic_decode"`), nil
+	}
+	return nil, errors.New("invalid private discovery site")
+}
+
+func (s *PrivateDiscoverySite) UnmarshalJSON(raw []byte) error {
+	var label string
+	if err := json.Unmarshal(raw, &label); err != nil {
+		return errors.New("invalid private discovery site")
+	}
+	switch label {
+	case "slice_pre_dispatch":
+		*s = PrivateDiscoverySlicePreDispatch
+	case "semantic_decode":
+		*s = PrivateDiscoverySemanticDecode
+	default:
+		return errors.New("invalid private discovery site")
+	}
+	return nil
+}
 
 const (
 	PrivateDiscoveryAccounting PrivateDiscoveryRefusalStage = iota + 1
@@ -129,6 +165,9 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 	return errors.New("invalid private discovery diagnostic")
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
+	if d.Site != privateDiscoveryNoSite && ((d.Site != PrivateDiscoverySlicePreDispatch && d.Site != PrivateDiscoverySemanticDecode) || d.Currency != PrivateDiscoveryRetainedBytes || d.Stage != PrivateDiscoveryAccounting) {
+		return false
+	}
 	if d.Stage < PrivateDiscoveryAccounting || d.Stage > PrivateDiscoveryUnknownStage {
 		return false
 	}
@@ -211,6 +250,10 @@ func (w *privateDiscoveryWindow) currencyLocked(p *uint64) PrivateDiscoveryCurre
 // Caller holds mu. Validate every currency before mutating any counter. Checks
 // use subtraction/comparison, never potentially wrapping cumulative additions.
 func (w *privateDiscoveryWindow) canReserveLocked(stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
+	return w.canReserveAtLocked(privateDiscoveryNoSite, stage, charges...)
+}
+
+func (w *privateDiscoveryWindow) canReserveAtLocked(site PrivateDiscoverySite, stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
 	if w.failed || w.ctx.Err() != nil {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: stage})
 		return false
@@ -222,7 +265,11 @@ func (w *privateDiscoveryWindow) canReserveLocked(stage PrivateDiscoveryRefusalS
 			return false
 		}
 		if c.amount > *c.field {
-			w.failLocked(PrivateDiscoveryRefusal{Stage: stage, Currency: currency, Requested: c.amount, Remaining: *c.field, AmountsAvailable: true})
+			d := PrivateDiscoveryRefusal{Stage: stage, Currency: currency, Requested: c.amount, Remaining: *c.field, AmountsAvailable: true}
+			if stage == PrivateDiscoveryAccounting && currency == PrivateDiscoveryRetainedBytes && (site == PrivateDiscoverySlicePreDispatch || site == PrivateDiscoverySemanticDecode) {
+				d.Site = site
+			}
+			w.failLocked(d)
 			return false
 		}
 	}
@@ -230,7 +277,11 @@ func (w *privateDiscoveryWindow) canReserveLocked(stage PrivateDiscoveryRefusalS
 }
 
 func (w *privateDiscoveryWindow) reserveLocked(stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
-	if !w.canReserveLocked(stage, charges...) {
+	return w.reserveAtLocked(privateDiscoveryNoSite, stage, charges...)
+}
+
+func (w *privateDiscoveryWindow) reserveAtLocked(site PrivateDiscoverySite, stage PrivateDiscoveryRefusalStage, charges ...privateDiscoveryCharge) bool {
+	if !w.canReserveAtLocked(site, stage, charges...) {
 		return false
 	}
 	for _, c := range charges {

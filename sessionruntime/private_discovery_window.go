@@ -224,9 +224,12 @@ func privateDiscoveryFrom(ctx context.Context) *privateDiscoveryWindow {
 	return w
 }
 func (w *privateDiscoveryWindow) spend(field *uint64, n uint64) bool {
+	return w.spendAt(privateDiscoveryNoSite, field, n)
+}
+func (w *privateDiscoveryWindow) spendAt(site PrivateDiscoverySite, field *uint64, n uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{field, n})
+	return w.reserveAtLocked(site, PrivateDiscoveryAccounting, privateDiscoveryCharge{field, n})
 }
 func (w *privateDiscoveryWindow) work(n uint64) bool { return w.spend(&w.remaining.Work, n) }
 func (w *privateDiscoveryWindow) sourceLimit() int   { return w.sourceLimitFor("") }
@@ -892,7 +895,7 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 	if !c.w.retainOwnedMethod(req, r) {
 		return ErrPrivateDiscovery
 	}
-	if !c.w.work(64*uint64(len(r.Result))) || !c.w.spend(&c.w.remaining.RetainedBytes, 64*uint64(len(r.Result))) {
+	if !c.w.work(64*uint64(len(r.Result))) || !c.w.spendAt(PrivateDiscoverySemanticDecode, &c.w.remaining.RetainedBytes, 64*uint64(len(r.Result))) {
 		return ErrPrivateDiscovery
 	}
 	err = json.Unmarshal(r.Result, out)

@@ -328,7 +328,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, q acq
 	maxBytes := min(uint64(q.MaxBytes), w.limits.FrameBytes, w.remaining.ResponseBytes)
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
-	ok := maxBytes > 0 && maxMessages > 0 && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 * size}, privateDiscoveryCharge{&w.remaining.Work, 128 * size})
+	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAtLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 * size}, privateDiscoveryCharge{&w.remaining.Work, 128 * size})
 	w.mu.Unlock()
 	if !ok {
 		return nil, ErrPrivateDiscovery
