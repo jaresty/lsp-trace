@@ -22,6 +22,7 @@ import (
 	"lsp-trace/internal/censussourceplan"
 	"lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/prepareselector"
 	product "lsp-trace/internal/privatehostproductv3"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
@@ -266,6 +267,12 @@ type mixedFolderDiscovery struct {
 func (m mixedFolderDiscovery) PrepareCallHierarchy(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
 	return m.FolderDiscoveryPrepare(ctx, p)
 }
+
+// Only the mixed wrapper opts into the discovery adapter's decision path.
+func (m mixedFolderDiscovery) PrepareSelectorDecision(ctx context.Context, p lsp.PrepareCallHierarchyParams, match func(lsp.CallHierarchyItem) bool) (prepareselector.Decision, error) {
+	return m.FolderPrepareDecision(ctx, p, match)
+}
+
 func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.SourceFile, unavailable func(string, lsp.Position) error, selected func(context.Context, *sessionruntime.PrivateDiscoverySession, censusacquisition.Discovery) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
 		var client censusacquisition.DiscoveryClient = s

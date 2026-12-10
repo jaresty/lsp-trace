@@ -19,6 +19,7 @@ import (
 	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/discoveryfilter"
 	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/prepareselector"
 	"lsp-trace/internal/seedformat"
 	"lsp-trace/internal/source"
 )
@@ -290,9 +291,25 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				}); ok {
 					prepareContext = diagnostics.DiscoveryDiagnosticContext(ctx, fileOrdinal, ordinal)
 				}
-				items, prepareErr := a.Client.PrepareCallHierarchy(prepareContext, lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: file.URI}, Position: symbol.SelectionRange.Start})
+				params := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: file.URI}, Position: symbol.SelectionRange.Start}
+				match := func(item lsp.CallHierarchyItem) bool { return preparedItemMatches(item, file.URI, symbol) }
+				var decision prepareselector.Decision
+				var prepareErr error
+				var items []lsp.CallHierarchyItem
+				selector, supported := a.Client.(interface {
+					PrepareSelectorDecision(context.Context, lsp.PrepareCallHierarchyParams, func(lsp.CallHierarchyItem) bool) (prepareselector.Decision, error)
+				})
+				if supported {
+					decision, prepareErr = selector.PrepareSelectorDecision(prepareContext, params, match)
+				} else {
+					items, prepareErr = a.Client.PrepareCallHierarchy(prepareContext, params)
+				}
+				canceled := ctx.Err() != nil
+				if !canceled && prepareErr == nil && !supported {
+					decision = prepareselector.Decide(items, match)
+				}
 				switch {
-				case ctx.Err() != nil:
+				case canceled:
 					disposition = census.SymbolIncomplete
 					appendSymbolProviderFailure(&out, "PREPARE_CALL_HIERARCHY", "CANCELED", ordinal)
 					// Cancellation governs disposition, not the producer's known cause.
@@ -318,10 +335,10 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 					cause, category := discoveryfailure.DetailsFromError(prepareErr)
 					out.ProviderFailures[len(out.ProviderFailures)-1].PrepareCause = cause
 					out.ProviderFailures[len(out.ProviderFailures)-1].ServerCodeCategory = category
-				case len(items) == 0:
+				case decision == prepareselector.NoItem:
 					disposition = census.SymbolPrepareMissing
 					appendSymbolProviderFailure(&out, "PREPARE_CALL_HIERARCHY", "UNAVAILABLE", ordinal)
-				case len(items) != 1 || !preparedItemMatches(items[0], file.URI, symbol):
+				case decision != prepareselector.SingletonMatch:
 					disposition = census.SymbolIncomplete
 					appendSymbolProviderFailure(&out, "PREPARE_CALL_HIERARCHY", "RESULT_MISMATCH", ordinal)
 					appendSymbolIncompleteCause(&out, "PREPARE_CALL_HIERARCHY", "RESULT_MISMATCH", ordinal)

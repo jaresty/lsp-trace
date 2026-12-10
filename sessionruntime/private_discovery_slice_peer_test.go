@@ -15,6 +15,7 @@ import (
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/lspwire"
+	"lsp-trace/internal/prepareselector"
 )
 
 // Capture accepted stdin bytes, including a partial frame; decoded peer events alone cannot prove no write.
@@ -47,6 +48,9 @@ func (p *slicePeer) mark() (int, []string) {
 }
 func newSlicePeer(uri string) *slicePeer { return newSlicePeerWithReplyGate(uri, nil) }
 func newSlicePeerWithReplyGate(uri string, beforeReply func(string)) *slicePeer {
+	return newSelectorReplyPeer(uri, beforeReply, nil)
+}
+func newSelectorReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage) *slicePeer {
 	in, wi := io.Pipe()
 	out, wo := io.Pipe()
 	p := &slicePeer{discoveryPipeChild: &discoveryPipeChild{input: in, stdin: wi, stdout: out, output: wo}, done: make(chan struct{})}
@@ -77,6 +81,9 @@ func newSlicePeerWithReplyGate(uri string, beforeReply func(string)) *slicePeer 
 				v = []any{map[string]any{"uri": uri, "range": c.Range}}
 			case "textDocument/prepareCallHierarchy":
 				v = []lsp.CallHierarchyItem{m}
+				if prepare != nil {
+					v = prepare
+				}
 				tag = "prep:M"
 			case "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 				var a struct {
@@ -245,6 +252,61 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 	})
 	if err != nil || o.Failed || !o.CleanupJoined {
 		t.Fatalf("prepare window: err=%v failed=%v joined=%v", err, o.Failed, o.CleanupJoined)
+	}
+}
+
+func TestFolderPrepareDecisionRawCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		want      prepareselector.Decision
+		bad       bool
+	}{
+		{"null", "null", prepareselector.NoItem, false},
+		{"match", `[{"name":"M","data":{"unknown":true}}]`, prepareselector.SingletonMatch, false},
+		{"mismatch", `[{"name":"N"}]`, prepareselector.SingletonMismatch, false},
+		{"duplicates", `[{"name":"M"},{"name":"M"}]`, prepareselector.Multiple, false},
+		{"invalid-second", `[{"name":"M"},{"kind":"bad"}]`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := suppliedDigestConstruction(t, 1)
+			f := c.Members[0]
+			p := newSelectorReplyPeer(f.URI, nil, json.RawMessage(tc.raw))
+			defer func() { p.Close(); <-p.done }()
+			c.NewStarter = func() (Starter, error) { return oneChildStarter{p}, nil }
+			c.CaptureOwnedMethods = true
+			o, err := RunPrivateDiscovery(context.Background(), c, func(ctx context.Context, s *PrivateDiscoverySession) error {
+				if err := s.Supply(ctx, f.URI, f.LanguageID); err != nil {
+					return err
+				}
+				q := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.URI}}
+				n := 0
+				d, e := s.FolderPrepareDecision(ctx, q, func(i lsp.CallHierarchyItem) bool { n++; return i.Name == "M" })
+				wantCalls := 0
+				if tc.want == prepareselector.SingletonMatch || tc.want == prepareselector.SingletonMismatch {
+					wantCalls = 1
+				}
+				if (e != nil) != tc.bad || d != tc.want || n != wantCalls {
+					return fmt.Errorf("decision=%d err=%v predicate calls=%d", d, e, n)
+				}
+				items, typedErr := s.FolderDiscoveryPrepare(ctx, q)
+				want, wantErr := decodeFolderPrepare(json.RawMessage(tc.raw))
+				if !reflect.DeepEqual(items, want) || !reflect.DeepEqual(typedErr, wantErr) || !reflect.DeepEqual(e, typedErr) {
+					return fmt.Errorf("typed reply or error differs: %#v %v", items, typedErr)
+				}
+				_, events := p.mark()
+				w := s.client.w
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				x := w.ownedMethods.sliceExchanges
+				if len(events) != 1 || len(x) != 1 || string(x[0].result) != tc.raw {
+					return fmt.Errorf("raw cache mismatch: events=%v entries=%d", events, len(x))
+				}
+				return nil
+			})
+			if err != nil || o.Failed || !o.CleanupJoined {
+				t.Fatalf("err=%v failed=%v joined=%v", err, o.Failed, o.CleanupJoined)
+			}
+		})
 	}
 }
 

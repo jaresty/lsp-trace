@@ -9,6 +9,7 @@ import (
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/lspwire"
+	"lsp-trace/internal/prepareselector"
 	"time"
 )
 
@@ -29,6 +30,15 @@ func (s *PrivateDiscoverySession) FolderAcquisitionContext() acquisition.Acquisi
 // FolderDiscoveryPrepare selects roots without eagerly issuing either CALLS direction.
 func (s *PrivateDiscoverySession) FolderDiscoveryPrepare(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
 	return s.folderDiscoveryPrepare(ctx, p, decodeFolderPrepare)
+}
+
+// FolderPrepareDecision keeps the decoded reply local to the direct selector.
+func (s *PrivateDiscoverySession) FolderPrepareDecision(ctx context.Context, p lsp.PrepareCallHierarchyParams, match func(lsp.CallHierarchyItem) bool) (prepareselector.Decision, error) {
+	items, err := s.FolderDiscoveryPrepare(ctx, p)
+	if err != nil {
+		return 0, err
+	}
+	return prepareselector.Decide(items, match), nil
 }
 
 func (s *PrivateDiscoverySession) folderDiscoveryPrepare(ctx context.Context, p lsp.PrepareCallHierarchyParams, decode func(json.RawMessage) ([]lsp.CallHierarchyItem, error)) ([]lsp.CallHierarchyItem, error) {
