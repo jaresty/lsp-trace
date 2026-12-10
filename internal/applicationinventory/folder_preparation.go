@@ -4,6 +4,8 @@ package applicationinventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/publication"
@@ -15,7 +17,16 @@ type preparationSlot struct {
 	Source, Evidence publication.StoredObject
 	Payload          uint64
 }
+
+// Domain separation binds both sides of the sequence reset to the random first
+// task ID. These selectors establish identity, not authority to use a task.
+func resetTaskID(origin, phase string) string {
+	sum := sha256.Sum256([]byte("lsp-trace.prepared-reset.v1:" + phase + ":" + origin))
+	return hex.EncodeToString(sum[:])
+}
+
 type folderPreparation struct {
+	Origin         string `json:",omitempty"`
 	Captured, Paid uint64
 	RangePackets   uint64 `json:",omitempty"`
 	Next           int
@@ -70,6 +81,9 @@ func (s DurableStore) startFolderPreparation(ctx context.Context, h durableInven
 	h.TaskID, e = newDurableID()
 	if e != nil {
 		return DurableTask{}, e
+	}
+	if h.PreparedPartitionOwner != "" {
+		p.Origin = h.TaskID
 	}
 	h.Limit = q.BudgetBytes
 	h.StepByteLimit = durableRunLimit
@@ -149,6 +163,10 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	}
 	i := p.Next
 	control := 3 * prepControlQuote(len(p.Slots)) // claim CAS, successor CAS, acceptance
+	if p.Origin != "" {
+		// Extend each existing control quote by the actual additional JSON bytes.
+		control += 3 * 32 * uint64(len(`,"Origin":""`)+len(p.Origin))
+	}
 	quote := control
 	if i < len(p.Slots) {
 		if p.Slots[i].Source.Valid() {
@@ -211,9 +229,13 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		p.Next++
 		h.Status = "READY"
 		h.PreviousTaskID = h.TaskID
-		h.TaskID, e = newDurableID()
-		if e != nil {
-			return bad(e)
+		if p.Origin != "" && p.Next == len(p.Slots) {
+			h.TaskID = resetTaskID(p.Origin, "PrepareInputs")
+		} else {
+			h.TaskID, e = newDurableID()
+			if e != nil {
+				return bad(e)
+			}
 		}
 		h.Sequence++
 		return s.commitPreparation(ctx, claimed, h)
@@ -249,6 +271,12 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	// Keep the preparation task as the actual predecessor.
 	if e = s.issueNext(&h, v); e != nil {
 		return bad(e)
+	}
+	if p.Origin != "" {
+		if h.PreviousTaskID != resetTaskID(p.Origin, "PrepareInputs") {
+			return bad(ErrDurableInventory)
+		}
+		h.TaskID = resetTaskID(p.Origin, "Describe")
 	}
 	if e = s.buildDelivery(ctx, &h, b); e != nil {
 		return bad(e)

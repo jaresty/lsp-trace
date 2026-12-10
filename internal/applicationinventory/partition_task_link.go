@@ -73,10 +73,20 @@ func (s DurableStore) preparedPartitionActivated(ctx context.Context, child dura
 		return false
 	}
 	l := h.FirstFolderLink
-	return l.RunID == child.RunID && l.Producer == child.DiscoveryCompletion && (child.Sequence != 1 || l.TaskID == child.TaskID) && owner.verifyPartitionTask(ctx, h)
+	if l.RunID != child.RunID || l.Producer != child.DiscoveryCompletion {
+		return false
+	}
+	if child.Sequence == 1 && child.TaskID != l.TaskID && !child.matchesPreparedReset(l.TaskID) {
+		return false
+	}
+	return owner.verifyPartitionTaskForChild(ctx, h, &child)
 }
 
 func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventoryHead) bool {
+	return s.verifyPartitionTaskForChild(ctx, h, nil)
+}
+
+func (s DurableStore) verifyPartitionTaskForChild(ctx context.Context, h durableInventoryHead, child *durableInventoryHead) bool {
 	l := h.FirstFolderLink
 	if l == nil || h.Enumeration == nil || !retainedAcquisitionHeadValid(h) {
 		return false
@@ -110,5 +120,45 @@ func (s DurableStore) verifyPartitionTask(ctx context.Context, h durableInventor
 	if first.AcceptanceDeadline == 0 && h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd {
 		return false
 	}
-	return verifyInventoryAcceptance(r, name, raw, first) == nil && ctx.Err() == nil
+	if verifyInventoryAcceptance(r, name, raw, first) != nil || ctx.Err() != nil {
+		return false
+	}
+	if child == nil {
+		return true
+	}
+	return first.activatesPreparedChild(*child)
+}
+
+func (child durableInventoryHead) matchesPreparedReset(origin string) bool {
+	return child.Sequence == 1 && child.Phase == "Describe" && child.Role == "interpreter" && child.FolderPrep == nil && child.TaskID == resetTaskID(origin, "Describe") && child.PreviousTaskID == resetTaskID(origin, "PrepareInputs") && child.Acceptance == "inventory-accepted-"+child.RunID+"-"+child.TaskID
+}
+
+// As for initial issuance, activation verifies identity and accepted verifies
+// permission to use the exact current contents. Never derive from child input.
+func (first durableInventoryHead) activatesPreparedChild(child durableInventoryHead) bool {
+	if child.PreparedPartitionOwner != first.PreparedPartitionOwner || child.RunID != first.RunID || child.DiscoveryCompletion != first.DiscoveryCompletion {
+		return false
+	}
+	origin := ""
+	if first.FolderPrep != nil {
+		origin = first.FolderPrep.Origin
+	}
+	if origin != "" && (origin != first.TaskID || first.Role != "controller" || first.Phase != "PrepareInputs") {
+		return false
+	}
+	if p := child.FolderPrep; p != nil {
+		if p.Origin != origin {
+			return false
+		}
+		if origin != "" && (len(p.Slots) != len(first.FolderPrep.Slots) || (p.Next == len(p.Slots)) != (child.TaskID == resetTaskID(origin, "PrepareInputs"))) {
+			return false
+		}
+	}
+	if origin != "" && (child.TaskID == resetTaskID(origin, "Describe") || child.PreviousTaskID == resetTaskID(origin, "PrepareInputs")) {
+		return child.matchesPreparedReset(origin)
+	}
+	if child.TaskID == first.TaskID {
+		return child.Sequence == 1 && child.PreviousTaskID == "" && child.Phase == first.Phase && child.Role == first.Role
+	}
+	return child.Sequence != 1
 }

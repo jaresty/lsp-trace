@@ -37,6 +37,7 @@ func TestFreshPreparedTerminal(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, fault string }{
 		{"handoff-and-stale", ""},
+		{"staged-reset", "staged-reset"},
 		{"claim-lock-busy", "claim-lock-busy"},
 		{"retire-quota-busy", "claim-retirement-quota-busy"},
 		{"claim-staging-quota-busy", "claim-staging-quota-busy"},
@@ -687,6 +688,41 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 		var task struct {
 			Phase, Status, RunID, TaskID          string
 			DeadlineUnixNano, RunDeadlineUnixNano int64
+		}
+		if fault == "staged-reset" {
+			var current ai.DurableTask
+			if err != nil || json.Unmarshal(body, &current) != nil || h.FirstFolderLink == nil || h.Status != "LINKED" || h.FirstFolderLink.TaskID != current.TaskID || current.Phase != "PrepareInputs" || current.Sequence != 1 || current.PreviousTaskID != "" {
+				t.Fatalf("initial controller not linked: %v %s", err, body)
+			}
+			for steps := 0; current.Phase == "PrepareInputs"; steps++ {
+				if steps > 8 || current.Status != "PENDING" {
+					t.Fatalf("unexpected controller step %d: %+v", steps, current)
+				}
+				prior := current.TaskID
+				out, e := run([]string{"lsp-trace", "census", "durable", "prepare", current.RunID, prior, "--publication-root", store})
+				current = ai.DurableTask{}
+				if e != nil || json.Unmarshal(out, &current) != nil || current.PreviousTaskID != prior {
+					t.Fatalf("prepare step %d: %v %s", steps, e, out)
+				}
+			}
+			if current.Sequence != 1 || current.Phase != "Describe" || current.Status != "PENDING" {
+				t.Fatalf("reset not pending: %+v", current)
+			}
+			out, e := run([]string{"lsp-trace", "census", "durable", "task", current.RunID, current.TaskID, "--publication-root", store})
+			var reopened ai.DurableTask
+			if e != nil || json.Unmarshal(out, &reopened) != nil || reopened.Status != "PENDING" || reopened.TaskID != current.TaskID || reopened.PreviousTaskID != current.PreviousTaskID {
+				t.Fatalf("reset did not reopen: %v %s", e, out)
+			}
+			// The linked selectors are not authorization without the current receipt.
+			if e := os.Remove(filepath.Join(durable, "inventory-accepted-"+current.RunID+"-"+current.TaskID+".receipt")); e != nil {
+				t.Fatal(e)
+			}
+			out, e = run([]string{"lsp-trace", "census", "durable", "task", current.RunID, current.TaskID, "--publication-root", store})
+			reopened = ai.DurableTask{}
+			if e != nil || json.Unmarshal(out, &reopened) != nil || reopened.Status != "UNCERTAIN_SPENT" {
+				t.Fatalf("missing reset receipt admitted: %v %s", e, out)
+			}
+			return
 		}
 		if err != nil || json.Unmarshal(body, &task) != nil || !h.TerminalHandoffSpent || h.Status != "LINKED" || h.TerminalReceipt == nil || !h.TerminalReceipt.Valid() || h.FirstFolderLink == nil || task.Phase != "Describe" || task.Status != "PENDING" || task.RunID == "" || task.TaskID == "" || h.FirstFolderLink.RunID != task.RunID || h.FirstFolderLink.TaskID != task.TaskID {
 			t.Fatalf("terminal did not link the emitted PENDING Describe task: %v, %+v, %+v", err, h, task)
