@@ -2,4 +2,6 @@
 
 package applicationinventory
 
+func denseFixtureDiagnosticEnabled() bool { return false }
+
 func preparedTaskFixtureLock(string, string) func() { return func() {} }

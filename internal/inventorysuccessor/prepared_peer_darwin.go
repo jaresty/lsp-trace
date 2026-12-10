@@ -1,8 +1,6 @@
 package inventorysuccessor
 
 import (
-	"os"
-	"fmt"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -168,13 +166,11 @@ func servicePrepared(ctx context.Context, caller context.Context, proof publicat
 	// The incoming caller arrives only via the paid nonterminal inline dispatch.
 	// The distinct mark comes from the exact committed head checked above.
 	p.cursorCompletionCaller = preparedCursorCaller(caller, fields["NativePrep"], witness != nil && x.Cursor.RangePricing && q.Spent && q.Next+1 < total)
-	if n == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared service enter members=%d ranges=%d\n", len(m), total) }
 	d, e := p.service(ctx, c, state, n, n+1, func(ordinal int, members []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
 		construction, err := construct(ordinal, members)
 		construction.PreparedDirectCleanup = directCleanup
 		return construction, err
 	}, discover, transfer)
-	if n == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared service returned count=%d err=%v\n", len(d), e) }
 	if e != nil || len(d) != 1 {
 		if e != nil {
 			return zero, e

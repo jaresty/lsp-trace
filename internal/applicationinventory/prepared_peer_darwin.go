@@ -1,8 +1,6 @@
 package applicationinventory
 
 import (
-	"os"
-	"fmt"
 	"context"
 	"encoding/json"
 	"lsp-trace/internal/censusacquisition"
@@ -127,9 +125,7 @@ func (o *PreparedOrdinal) Options() ([]byte, time.Time) {
 	return append([]byte(nil), o.h.NativePrep.Options...), o.end
 }
 func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) (string, bool, error) {
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute enter\n") }
 	if o == nil || o.taken == nil || !o.taken.CompareAndSwap(false, true) {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@3 return \"\", false, ErrDurableInventory\n") }
 		return "", false, ErrDurableInventory
 	}
 	h, s := o.h, o.store
@@ -137,17 +133,14 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	ctx, cancel := context.WithDeadline(o.caller, o.end)
 	defer cancel()
 	if ctx.Err() != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@10 return \"\", false, ctx.Err()\n") }
 		return "", false, ctx.Err()
 	}
 	var lim struct{ CompletionByteLimit, CompletionPacketLimit uint64 }
 	if json.Unmarshal(x.Options, &lim) != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@14 return \"\", false, ErrDurableInventory\n") }
 		return "", false, ErrDurableInventory
 	}
 	root, e := s.Root.OpenPrivateChild("durable", false)
 	if e != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@18 return \"\", false, e\n") }
 		return "", false, e
 	}
 	defer root.Close()
@@ -159,12 +152,10 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	if q.Next != 0 {
 		raw, e := publication.ReadObject(s.Root, "folder-prefix-", q.Prefix)
 		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || prior.Captured.Ref.Bytes > 16<<10 {
-			if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@29 return \"\", false, ErrDurableInventory\n") }
 			return "", false, ErrDurableInventory
 		}
 		c, e = restoreRangeCapture(ctx, root, manifest, prior)
 		if e != nil {
-			if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@33 return \"\", false, e\n") }
 			return "", false, e
 		}
 	}
@@ -180,31 +171,24 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	var eligibleInline is.RangeCapture
 	if x.CallerBoundInlineCapture && x.CallerBoundFinalization && x.validDeadlines() && x.Cursor.RangePricing && o.witness != nil && q.Spent && q.Next+1 < x.Plan.Ranges {
 		service = func(ctx context.Context, proof publication.BoundFileCommit, makeRange func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture is.RangeCaptureFunc) (is.CapturedRangePrefix, error) {
-			if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@48 return o.witness.ServiceInlineCompletion(ctx, o.caller, proof, makeRange, discover, capture)\n") }
 			return o.witness.ServiceInlineCompletion(ctx, o.caller, proof, makeRange, discover, capture)
 		}
 		transfer = func(source context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
 			if ordinal != int(q.Next) || run != h.RunID || plan != x.Plan.Identity || obs == "" {
-				if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@52 return is.RangeCapture{}, ErrDurableInventory\n") }
 				return is.RangeCapture{}, ErrDurableInventory
 			}
 			got, err := c.transfer(source, o.caller, ordinal, run, plan, obs, owner)
 			if err == nil && got.InlineEmpty {
 				eligibleInline = got
 			}
-			if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@58 return got, err\n") }
 			return got, err
 		}
 	}
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute service dispatch spent=%t ranges=%d\n", q.Spent, x.Plan.Ranges) }
 	next, e := service(ctx, o.proof, makeRange, discover, transfer)
 	if e != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@63 return \"\", false, e\n") }
 		return "", false, e
 	}
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute service success ordinal=%d inline=%t ref_bytes=%d\n", next.Ordinal, next.Captured.InlineEmpty, next.Captured.Ref.Bytes) }
 	if next.Ordinal != int(q.Next) || next.Captured.Ref.Bytes > 16<<10 {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@66 return \"\", false, ErrDurableInventory\n") }
 		return "", false, ErrDurableInventory
 	}
 	next.Before = prior.Captured
@@ -213,26 +197,20 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	if eligibleInline.InlineEmpty && next.Captured.InlineEmpty && eligibleInline.Ref == next.Captured.Ref && eligibleInline.Observation == next.Observation && eligibleInline.Used == next.Captured.Used {
 		readback = o.caller
 	}
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute verified prefix readback start\n") }
 	_, e = restoreRangeCapture(readback, root, manifest, next)
 	if e != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@76 return \"\", false, e\n") }
 		return "", false, e
 	}
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute verified prefix readback passed\n") }
 	if q.Next+1 != x.Plan.Ranges {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@79 return o.finalizeNonterminal(ctx, next)\n") }
 		return o.finalizeNonterminal(ctx, next)
 	}
 	ref, e := s.storePreparedRangePrefix(ctx, next)
 	if e != nil {
-		if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@83 return \"\", false, e\n") }
 		return "", false, e
 	}
 	h.TerminalReceipt = &ref
 	raw, e := s.commitPrep(fastTerminalCommitContext(ctx), h, o.after)
 	o.committedTerminal = e == nil
-	if o != nil && o.h.PreparedPeer != nil && o.h.PreparedPeer.Next == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.Execute return@88 return cat.NativeDigestV3(raw), false, e\n") }
 	return cat.NativeDigestV3(raw), false, e
 }
 
@@ -247,7 +225,6 @@ func (s DurableStore) storePreparedRangePrefix(ctx context.Context, next is.Capt
 // finalizeNonterminal consumes the already verified capture under the spent
 // ordinal's exact owner authority and the original operation context.
 func (o *PreparedOrdinal) finalizeNonterminal(ctx context.Context, next is.CapturedRangePrefix) (string, bool, error) {
-	if next.Ordinal == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.finalize enter\n") }
 	h, s := o.h, o.store
 	// The internal timer still governs service, transfer, and restoration.
 	// Only the marked, already-verified nonterminal completion may use the
@@ -256,9 +233,7 @@ func (o *PreparedOrdinal) finalizeNonterminal(ctx context.Context, next is.Captu
 		ctx = o.caller
 	}
 	ref, e := s.storePreparedRangePrefix(ctx, next)
-	if next.Ordinal == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.finalize prefix store ref_bytes=%d err=%v\n", ref.Bytes, e) }
 	if e != nil {
-		if next.Ordinal == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.finalize return@11 return \"\", false, e\n") }
 		return "", false, e
 	}
 	v := *h.PreparedPeer
@@ -267,8 +242,6 @@ func (o *PreparedOrdinal) finalizeNonterminal(ctx context.Context, next is.Captu
 	v.Prefix = ref
 	h.PreparedPeer = &v
 	raw, e := s.commitPrep(ctx, h, o.after)
-	if next.Ordinal == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.finalize head commit bytes=%d err=%v\n", len(raw), e) }
-	if next.Ordinal == 0 { fmt.Fprintf(os.Stderr, "DENSE0 prepared.finalize return@19 return cat.NativeDigestV3(raw), h.preparedOrdinalReady(), e\n") }
 	return cat.NativeDigestV3(raw), h.preparedOrdinalReady(), e
 }
 

@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+func denseFixtureDiagnosticEnabled() bool { return os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" }
+
 func preparedTaskFixtureLock(dir, fault string) func() {
 	if os.Getenv("LSP_TRACE_FIXTURE_FRESH_TERMINAL") != "1" || os.Getenv("LSP_TRACE_FIXTURE_TERMINAL_FAULT") != fault {
 		return func() {}

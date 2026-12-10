@@ -12,7 +12,7 @@ import (
 
 // Diagnostic-only: report the recorded refusal without reserving more work.
 func fixtureBoundDiag(b *sc.CallerBudgetV3, at string, err error) {
-	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") != "1" {
+	if !denseFixtureDiagnosticEnabled() {
 		return
 	}
 	if err != nil {

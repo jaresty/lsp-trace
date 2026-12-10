@@ -99,13 +99,13 @@ func applyInventoryDecision(ctx context.Context, budget *sc.CallerBudgetV3, c ca
 	return cat.ApplyNativeDecisionV3(ctx, c, raw, review)
 }
 func launcherReconcileMark(format string, args ...any) {
-	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+	if denseFixtureDiagnosticEnabled() {
 		fmt.Fprintf(os.Stderr, "RECONCILE_DIAG "+format+"\n", args...)
 	}
 }
 
 func launcherReconcileReserve(ctx context.Context, b *sc.CallerBudgetV3, stage string, quote uint64, err error) {
-	if os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") != "1" {
+	if !denseFixtureDiagnosticEnabled() {
 		return
 	}
 	deadline, remaining, cost, denied := b.FixtureReservationSnapshot()

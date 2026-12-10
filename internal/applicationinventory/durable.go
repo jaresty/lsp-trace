@@ -1075,7 +1075,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	defer cancel()
 	// Reserve a bounded stage slice in the single ledger before decoding stored
 	// state or judgments. Actual work cannot exceed this already-spent slice.
-	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && denseFixtureDiagnosticEnabled() {
 		fmt.Fprintf(os.Stderr, "dense-group-decision preclaim entry answer_bytes=%d\n", len(answer))
 	}
 	if !fixtureReviewPreclaim(h, answer) {
@@ -1087,7 +1087,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		return bad(e)
 	}
 	var diag func(string, ...any)
-	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1" {
+	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && denseFixtureDiagnosticEnabled() {
 		diag = func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "dense-group-decision "+format+"\n", args...)
 		}

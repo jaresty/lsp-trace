@@ -5,8 +5,6 @@ package sessionruntime
 // retained during actual requests; neither metadata nor originals confer native
 // admission, grouping authority, or inventory completeness.
 import (
-	"os"
-	"fmt"
 	"context"
 	"encoding/json"
 	"errors"
@@ -776,7 +774,6 @@ func (c privateDiscoveryClient) SupportsDocumentSymbols() bool {
 }
 func (c privateDiscoveryClient) SupportsCallHierarchy() bool { return c.metadata.CallHierarchySupport }
 func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, out any) (err error) {
-	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call enter\n") }
 	record := -1
 	defer func() {
 		if record >= 0 {
@@ -804,40 +801,32 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 		uri = value.TextDocument.URI
 	case lsp.CallHierarchyOutgoingCallsParams:
 		if !boundedPrivateDiscoveryItem(value.Item) {
-			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@29 return ErrPrivateDiscovery\n") }
 			return ErrPrivateDiscovery
 		}
 		uri = value.Item.URI
 	case lsp.CallHierarchyIncomingCallsParams:
 		if !boundedPrivateDiscoveryItem(value.Item) {
-			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@34 return ErrPrivateDiscovery\n") }
 			return ErrPrivateDiscovery
 		}
 		uri = value.Item.URI
 	default:
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@38 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if len(uri) == 0 || len(uri) > 4096 || !c.w.work(64<<10) {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@41 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	raw, e := json.Marshal(p)
 	if e != nil || len(raw) > 64<<10 {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@45 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	c.w.mu.Lock()
 	b := min(c.w.remaining.ResponseBytes, c.w.limits.FrameBytes)
 	n := c.w.remaining.Messages
 	c.w.mu.Unlock()
-	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call roundtrip available bytes=%d messages=%d\n", b, n) }
 	if b == 0 || n == 0 {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@52 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if !c.w.admitDiagnosticContext() {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@55 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	ctx = privatePositionContext(ctx, p)
@@ -846,32 +835,23 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 		req.MaxMessages = min(req.MaxMessages, 64)
 	}
 	if !c.w.quoteOwnedMethod(&req, uri) {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@63 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	r := c.m.RoundTrip(ctx, req)
-	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call roundtrip return failure=%q server_error=%t result_bytes=%d wire_bytes=%d messages=%d\n", r.Failure, r.ServerError != nil, len(r.Result), r.Bytes, r.Messages) }
 	record = int(r.privateDiscoveryRecord) - 1
 	if r.Failure != session.Failure("") || r.ServerError != nil {
 		if method == "textDocument/prepareCallHierarchy" {
-			if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@69 return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)\n") }
 			return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
 		}
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@71 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
 	if !c.w.retainOwnedMethod(req, r) {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@74 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
-	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call decode admission demand=%d\n", 64*uint64(len(r.Result))) }
 	if !c.w.work(64*uint64(len(r.Result))) || !c.w.spend(&c.w.remaining.RetainedBytes, 64*uint64(len(r.Result))) {
-		if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@77 return ErrPrivateDiscovery\n") }
 		return ErrPrivateDiscovery
 	}
-	if method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.call return@79 return json.Unmarshal(r.Result, out)\n") }
 	err = json.Unmarshal(r.Result, out)
-	if method == "textDocument/references" { locations, _ := out.(*[]lsp.Location); if locations != nil { fmt.Fprintf(os.Stderr, "DENSE0 references decode count=%d err=%v\n", len(*locations), err) } }
 	return err
 }
 func (c privateDiscoveryClient) DocumentSymbols(ctx context.Context, p lsp.DocumentSymbolParams) ([]lsp.DocumentSymbol, error) {

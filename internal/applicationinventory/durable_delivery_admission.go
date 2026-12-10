@@ -241,7 +241,7 @@ func reviewerFundingFits(h durableInventoryHead) bool {
 }
 
 func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, old []byte, answerBytes int, sizingAllowance ...*int) (durableInventoryHead, []byte, uint64, error) {
-	logging := h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && os.Getenv("DENSE_GROUP_DECISION_DIAGNOSTIC") == "1"
+	logging := h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && denseFixtureDiagnosticEnabled()
 	diag := func(format string, args ...any) {
 		if logging {
 			fmt.Fprintf(os.Stderr, "dense-group-decision claimSubmit "+format+"\n", args...)

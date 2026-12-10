@@ -14,7 +14,6 @@ import (
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
-	"os"
 	"time"
 )
 
@@ -89,21 +88,12 @@ func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, pla
 	return c.transfer(ctx, nil, ordinal, run, plan, obs, owner)
 }
 func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
-	if ordinal == 0 {
-		fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer enter\n")
-	}
 	var zero is.RangeCapture
 	if ctx == nil || c.Root == nil || !validDurableID(run) || plan == "" || obs == "" || ordinal != c.next || ordinal > 0 && (run != c.run || plan != c.plan) || caller == nil && (ctx.Err() != nil || !time.Now().Before(c.Deadline)) {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@4 return zero, ErrDurableInventory\n")
-		}
 		return zero, ErrDurableInventory
 	}
 	dl, ok := ctx.Deadline()
 	if !ok {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@8 return zero, ErrDurableInventory\n")
-		}
 		return zero, ErrDurableInventory
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
@@ -113,18 +103,12 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	if owner.HasFolderMixed() {
 		ids, n, ok = owner.FolderSelections()
 		if !ok || n > 8<<20 || len(ids) > 100 {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@17 return zero, ErrDurableInventory\n")
-			}
 			return zero, ErrDurableInventory
 		}
 	}
 	if caller != nil && (len(ids) != 0 || n != 0) {
 		caller = nil
 		if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@23 return zero, ErrDurableInventory\n")
-			}
 			return zero, ErrDurableInventory
 		}
 	}
@@ -138,9 +122,6 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		return zero, err
 	}
 	if c.PacketLimit != 0 && uint64(ordinal) >= c.PacketLimit {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@46 return zero, capacityRefusal(CapacityPackets, \"packets\", uint64(ordinal), 1, c.PacketLimit)\n")
-		}
 		return zero, capacityRefusal(CapacityPackets, "packets", uint64(ordinal), 1, c.PacketLimit)
 	}
 	var leads []string
@@ -152,9 +133,6 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		// No source take or semantic operation is authorized by this transition.
 		// Validate the quote, then persist its debit and terminal receipt together.
 		if c.used > ^uint64(0)/32-amount || (caller == nil && !time.Now().Before(dl)) || time.Until(dl) > 180*time.Second {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@57 return zero, ErrDurableInventory\n")
-			}
 			return zero, ErrDurableInventory
 		}
 		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3(identity))
@@ -166,62 +144,35 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		rec.Receipt = ref
 		raw, _ := json.Marshal(rec)
 		if !ref.Valid() || len(raw) > 2048 {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@68 return zero, ErrDurableInventory\n")
-			}
 			return zero, ErrDurableInventory
 		}
 		if caller != nil {
 			ctx = caller
 			if ctx.Err() != nil {
-				if ordinal == 0 {
-					fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@73 return zero, ctx.Err()\n")
-				}
 				return zero, ctx.Err()
 			}
 		}
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer inline claim commit start raw_bytes=%d\n", len(raw))
-		}
 		if err := claimRange(ctx, c.Root, fmt.Sprintf("folder-range-%s-%06d", run, ordinal), raw); err != nil {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@77 return zero, err\n")
-			}
 			return zero, err
 		}
 		if ctx.Err() != nil {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@80 return zero, errors.Join(ErrRangeCaptureSpent, ctx.Err())\n")
-			}
 			return zero, errors.Join(ErrRangeCaptureSpent, ctx.Err())
 		}
 		c.previous = ref
 		c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@84 return is.RangeCapture{InlineEmpty: true, Ref: ref, Used: c.used, Observation: obs}, nil\n")
-		}
 		return is.RangeCapture{InlineEmpty: true, Ref: ref, Used: c.used, Observation: obs}, nil
 	}
 	rec, claim, name, e := c.beginRange(ctx, ordinal, run, plan, obs, amount, n*(16+5*uint64(len(ids))), dl, cat.NativeDigestV3(identity))
 	if e != nil {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@88 return zero, e\n")
-		}
 		return zero, e
 	}
 	b, e := cat.NewReservedCompletionStep(dl, amount, c.used, 0)
 	if e != nil || b.Reserve(ctx, control) != nil {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@92 return zero, ErrRangeCaptureSpent\n")
-		}
 		return zero, ErrRangeCaptureSpent
 	}
 	if len(ids) > 0 {
 		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
 		if e != nil {
-			if ordinal == 0 {
-				fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@97 return zero, errors.Join(ErrRangeCaptureSpent, e)\n")
-			}
 			return zero, errors.Join(ErrRangeCaptureSpent, e)
 		}
 		for _, target := range ids {
@@ -229,9 +180,6 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 			if v.Unavailable == "" {
 				v.Source, e = sc.StageMixedFolderInput(ctx, c.Root, run, v.Lead, target, batch, b)
 				if e != nil {
-					if ordinal == 0 {
-						fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@104 return zero, errors.Join(ErrRangeCaptureSpent, e)\n")
-					}
 					return zero, errors.Join(ErrRangeCaptureSpent, e)
 				}
 			}
@@ -240,23 +188,14 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	}
 	raw, e := json.Marshal(rec)
 	if e != nil || len(raw) > 16384 {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@112 return zero, ErrRangeCaptureSpent\n")
-		}
 		return zero, ErrRangeCaptureSpent
 	}
 	ref, e := publication.StoreObject(c.Root, "folder-range-receipt-", raw)
 	if e != nil {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@116 return zero, errors.Join(ErrRangeCaptureSpent, e)\n")
-		}
 		return zero, errors.Join(ErrRangeCaptureSpent, e)
 	}
 	got, e := publication.ReadObject(c.Root, "folder-range-receipt-", ref)
 	if e != nil || !bytes.Equal(got, raw) || ctx.Err() != nil {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@120 return zero, ErrRangeCaptureSpent\n")
-		}
 		return zero, ErrRangeCaptureSpent
 	}
 	// Publish the receipt pointer into the unique ordinal claim only after
@@ -266,16 +205,10 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	rec.Status = "CAPTURED"
 	sealed, _ := json.Marshal(rec)
 	if _, e = publication.CommitBoundFile(ctx, c.Root, name, claim, sealed); e != nil {
-		if ordinal == 0 {
-			fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@129 return zero, errors.Join(ErrRangeCaptureSpent, e)\n")
-		}
 		return zero, errors.Join(ErrRangeCaptureSpent, e)
 	}
 	c.previous = ref
 	c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
-	if ordinal == 0 {
-		fmt.Fprintf(os.Stderr, "DENSE0 range.Transfer return@133 return is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}, nil\n")
-	}
 	return is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}, nil
 }
 

@@ -1,7 +1,6 @@
 package sessionruntime
 
 import (
-	"os"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -186,70 +185,55 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 // and its copies. This debit covers pair/source checks and bounded pair copies;
 // it is carved from, not added to, the original retained/work ceilings.
 func (w *privateDiscoveryWindow) quoteOwnedMethod(req *RoundTripRequest, uri string) bool {
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote enter\n") }
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ownedReleased {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@5 return false\n") }
 		return false
 	}
 	if w.ownedMethods == nil {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@8 return true\n") }
 		return true
 	}
 	switch req.Method {
 	case "textDocument/documentSymbol", "textDocument/definition", "textDocument/references":
 	default:
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@13 return true // CALLS must use its separate existing directional owner.\n") }
 		return true // CALLS must use its separate existing directional owner.
 	}
 	s := w.ownedMethods.sources[uri]
 	if s == nil || len(w.ownedMethods.pairs) >= 128 || req.MaxBytes < 1 || req.MaxBytes > 1<<20 {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@17 return false\n") }
 		return false
 	}
 	b := uint64(req.MaxBytes) + uint64(len(req.Params)) + uint64(len(s.Content)) + 4096
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote demand_retained=%d available_retained=%d demand_work=%d available_work=%d pairs=%d\n", 8*b, w.remaining.RetainedBytes, 64*b, w.remaining.Work, len(w.ownedMethods.pairs)) }
 	if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 8 * b}, privateDiscoveryCharge{&w.remaining.Work, 64 * b}) {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@21 return false\n") }
 		return false
 	}
 	req.CaptureOwnedMethodPair = true
 	// Use the actual supplied bytes/version; Manager independently checks this
 	// against its private document record before producing the original pair.
 	req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: s.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(s.Content))}
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.quote return@27 return true\n") }
 	return true
 }
 
 func (w *privateDiscoveryWindow) retainOwnedMethod(req RoundTripRequest, result RoundTripResult) bool {
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain enter\n") }
 	if !req.CaptureOwnedMethodPair {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain return@3 return true\n") }
 		return true
 	}
 	pair, ok := result.CompletedOwnedMethodPair()
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain completed_owned_pair=%t bytes=%d\n", ok, len(pair.Result)) }
 	if !ok || !validOwnedMethodPair(req, result, pair.Result) || pair.Source == nil || *pair.Source != *req.ExpectedOwnedDocument {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain return@7 return false\n") }
 		return false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ownedReleased || w.ownedMethods == nil || len(w.ownedMethods.pairs) >= 128 {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain return@12 return false\n") }
 		return false
 	}
 	var p struct {
 		Position struct{ Line, Character uint32 } `json:"position"`
 	}
 	if json.Unmarshal(pair.Params, &p) != nil {
-		if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain return@18 return false\n") }
 		return false
 	}
 	trimmed := bytes.TrimSpace(pair.Result)
 	w.ownedMethods.queries = append(w.ownedMethods.queries, PrivateDiscoveryGroupingQuery{Method: pair.Method, URI: pair.Source.URI, Line: p.Position.Line, Character: p.Position.Character, ObservedEmpty: bytes.Equal(trimmed, []byte("[]")) || bytes.Equal(trimmed, []byte("null"))})
 	w.ownedMethods.pairs = append(w.ownedMethods.pairs, pair)
-	if req.Method == "textDocument/references" { fmt.Fprintf(os.Stderr, "DENSE0 references.retain return@23 return true\n") }
 	return true
 }
