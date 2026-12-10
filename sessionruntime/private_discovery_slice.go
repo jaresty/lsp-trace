@@ -96,16 +96,36 @@ func (o PrivateDiscoveryOwnedMethods) HasFolderMixed() bool {
 // FolderSelections reports the frozen identity and a conservative read/copy
 // quote only. It cannot transfer the selection or reconstruct a released owner.
 func (o PrivateDiscoveryOwnedMethods) FolderSelections() ([]string, uint64, bool) {
-	if o.state == nil {
+	x, ok := o.FolderSummary()
+	if !ok {
 		return nil, 0, false
 	}
+	return append([]string(nil), x.ids...), x.bytes, true
+}
+
+// FolderSelectionSummary is immutable pricing and identity metadata, never a take capability.
+type FolderSelectionSummary struct {
+	ids   []string
+	bytes uint64
+}
+
+func (x FolderSelectionSummary) Count() int      { return len(x.ids) }
+func (x FolderSelectionSummary) Bytes() uint64   { return x.bytes }
+func (x FolderSelectionSummary) ID(i int) string { return x.ids[i] }
+func (o PrivateDiscoveryOwnedMethods) FolderSummary() (FolderSelectionSummary, bool) {
 	s := o.state
+	if s == nil {
+		return FolderSelectionSummary{}, false
+	}
 	s.nativeMu.Lock()
 	defer s.nativeMu.Unlock()
-	r := s.mixed
-	if r == nil || len(r.Targets) == 0 || !time.Now().Before(s.deadline) {
-		return nil, 0, false
+	if s.mixed == nil || s.folderSummary.Count() == 0 || !time.Now().Before(s.deadline) {
+		return FolderSelectionSummary{}, false
 	}
+	return s.folderSummary, true
+}
+func (s *privateDiscoveryOwnedMethods) freezeFolderSummary() (FolderSelectionSummary, bool) {
+	r := s.mixed
 	n := uint64(r.Usage.EvidenceBytes) + uint64(len(r.Requests)+len(r.Graph.Nodes)+len(r.EdgeObservations)+len(r.References)+len(r.Definitions))*4096 + 65536
 	for _, p := range s.pairs {
 		n += uint64(len(p.Result) + len(p.Params))
@@ -115,9 +135,12 @@ func (o PrivateDiscoveryOwnedMethods) FolderSelections() ([]string, uint64, bool
 	}
 	ids := make([]string, len(r.Targets))
 	for i, t := range r.Targets {
+		if len(t.Requested.ID) > 96 {
+			return FolderSelectionSummary{}, false
+		}
 		ids[i] = t.Requested.ID
 	}
-	return ids, n, true
+	return FolderSelectionSummary{ids, n}, true
 }
 func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, bool) {
 	if o.state == nil {

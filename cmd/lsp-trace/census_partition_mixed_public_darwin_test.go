@@ -30,7 +30,7 @@ func numberedFolder(arm string) (sources, roots int) {
 	switch strings.TrimPrefix(arm, "process-") {
 	case "sparse48":
 		if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" {
-			return 49, 8
+			return denseProfile().sources, 8
 		}
 		if os.Getenv(freshTerminalFixture) == "1" {
 			return 48, 4
@@ -61,13 +61,28 @@ func numberedFolder(arm string) (sources, roots int) {
 	return 0, 0
 }
 
-var denseTargets = [...]int{0, 1, 16, 17, 32, 33, 47, 48}
+type denseFixtureProfile struct {
+	sources, firstRef int
+	targets           [8]int
+	ranges            [4]int
+}
+
+func denseProfile() denseFixtureProfile {
+	switch os.Getenv("CENSUS_TEST_DENSE_LAYOUT") {
+	case "clustered":
+		return denseFixtureProfile{48, 16, [8]int{0, 1, 2, 3, 4, 5, 6, 7}, [4]int{8, 0, 0, 0}}
+	case "", "distributed":
+		return denseFixtureProfile{49, 8, [8]int{0, 1, 16, 17, 32, 33, 47, 48}, [4]int{2, 2, 2, 2}}
+	default:
+		panic("unknown controlled dense fixture layout")
+	}
+}
 
 func selectedNumberedSource(arm string, k int) bool {
 	if strings.TrimPrefix(arm, "process-") == "sparse48" {
 		if os.Getenv(freshTerminalFixture) == "1" {
 			if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" {
-				for _, target := range denseTargets {
+				for _, target := range denseProfile().targets {
 					if k == target {
 						return true
 					}
@@ -204,13 +219,14 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 					v = []any{}
 					if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && variant == "sparse48" && ok && m.Method == "textDocument/references" {
-						locations := make([]lsp.Location, 0, 40)
-						for file := 8; file < 48; file++ {
+						profile := denseProfile()
+						locations := make([]lsp.Location, 0, 48-profile.firstRef)
+						for file := profile.firstRef; file < 48; file++ {
 							line := uint32(1)
 							if selectedNumberedSource(variant, file) {
 								line++
 							}
-							for _, target := range denseTargets {
+							for _, target := range profile.targets {
 								if target == k {
 									break
 								}
@@ -352,8 +368,8 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			if selectedNumberedSource(variant, i) {
 				body += fmt.Sprintf("func f%04d() int { return 7 }\n", i)
 			}
-			if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && variant == "process-sparse48" && i >= 8 && i < 48 {
-				for _, target := range denseTargets {
+			if os.Getenv("CENSUS_DENSE_REFERENCE_PEER") == "1" && variant == "process-sparse48" && i >= denseProfile().firstRef && i < 48 {
+				for _, target := range denseProfile().targets {
 					body += fmt.Sprintf("var _ = f%04d()\n", target)
 				}
 			}

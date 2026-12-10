@@ -353,19 +353,12 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			if p.digests != nil {
 				d.cursorAfter, _ = json.Marshal(s)
 			}
-			var leads []string
 			owner := op.OwnedMethods()
-			if owner.HasFolderMixed() {
-				ids, _, ok := owner.FolderSelections()
-				if !ok {
-					return done, ErrDiscoveryProvenance
-				}
-				for _, id := range ids {
-					leads = append(leads, PartitionLeadID(part.Ordinal, id))
-				}
+			bound, membership, ok := bindRangeTransfer(ctx, part.Ordinal, p.run, p.plan.Identity, d.observation, owner)
+			if !ok {
+				return done, ErrDiscoveryProvenance
 			}
-			identity, _ := json.Marshal(leads)
-			sourceCtx, cancel := context.WithDeadline(ctx, op.state.binding.Deadline)
+			sourceCtx, cancel := context.WithDeadline(bound, op.state.binding.Deadline)
 			xfer := trace.StartRegion(sourceCtx, "folder.range.transfer")
 			receipt, err := transfer(sourceCtx, part.Ordinal, p.run, p.plan.Identity, d.observation, op.OwnedMethods())
 			xfer.End()
@@ -381,7 +374,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			}
 			p.progress.Captured++
 			d.captured = receipt
-			d.captured.Members = cat.NativeDigestV3(identity)
+			d.captured.Members = membership()
 			op.state.mu.Lock()
 			op.state.observation = sessionruntime.PrivateDiscoveryObservation{CleanupJoined: true}
 			op.state.construction = sessionruntime.PrivateDiscoveryConstruction{}

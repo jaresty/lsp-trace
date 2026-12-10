@@ -19,6 +19,7 @@ import (
 // The accounting owner imposes its additional Complete/readback barrier.
 type PrivateDiscoveryOwnedMethods struct{ state *privateDiscoveryOwnedMethods }
 type privateDiscoveryOwnedMethods struct {
+	folderSummary        FolderSelectionSummary
 	mixedStarted         bool
 	mixed                *acquisition.Result
 	sliceExchanges       []folderSliceExchange
@@ -171,7 +172,27 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 			c.observation = observation
 		}
 	}
-	v := &privateDiscoveryOwnedMethods{sliceExchanges: append([]folderSliceExchange(nil), w.ownedMethods.sliceExchanges...), selectionPartial: w.ownedMethods.selectionPartial, selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
+	var summary FolderSelectionSummary
+	if x := w.ownedMethods; x.mixed != nil {
+		// Pay the bounded index walk, retained IDs and membership encoding
+		// before creating the summary; refusal must not release a partial owner.
+		t, p, s := len(x.mixed.Targets), len(x.pairs), len(x.sources)
+		if w.ctx == nil || t == 0 || t > 100 || p > 4096 || s > 4096 {
+			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
+			return PrivateDiscoveryOwnedMethods{}
+		}
+		cost := uint64(512 + 1024*t + 32*(p+s))
+		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, cost}, privateDiscoveryCharge{&w.remaining.RetainedBytes, cost}) {
+			return PrivateDiscoveryOwnedMethods{}
+		}
+		var ok bool
+		summary, ok = x.freezeFolderSummary()
+		if !ok {
+			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
+			return PrivateDiscoveryOwnedMethods{}
+		}
+	}
+	v := &privateDiscoveryOwnedMethods{folderSummary: summary, sliceExchanges: append([]folderSliceExchange(nil), w.ownedMethods.sliceExchanges...), selectionPartial: w.ownedMethods.selectionPartial, selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
 	v.mixedStarted = w.ownedMethods.mixedStarted
 	v.mixed, w.ownedMethods.mixed = w.ownedMethods.mixed, nil
 	for uri, s := range w.ownedMethods.sources {

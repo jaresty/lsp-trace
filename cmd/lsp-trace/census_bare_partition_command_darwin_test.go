@@ -569,8 +569,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			slices.Sort(names)
 			if t.Name() == "TestDenseReferenceLauncherExport" {
-				if len(names) != 50 || expectedRanges != 4 {
-					t.Fatal("expected 50 members and four ranges", len(names), expectedRanges)
+				profile := denseProfile()
+				if len(names) != profile.sources+1 || expectedRanges != 4 {
+					t.Fatal("wrong dense member or range count", len(names), expectedRanges)
 				}
 				counts := [4]int{}
 				for index, name := range names {
@@ -580,8 +581,8 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						t.Logf("dense root index=%d ordinal=%d file=%s", index, index/16, name)
 					}
 				}
-				if counts != [4]int{2, 2, 2, 2} {
-					t.Fatal("wrong distributed roots", counts)
+				if counts != profile.ranges {
+					t.Fatal("wrong dense root distribution", counts, profile.ranges)
 				}
 			}
 			start := time.Now()
@@ -902,6 +903,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					t.Logf("%s: ordinal 1 spent, prior prefix unchanged, two starts, no successor: %s", directMode, raw)
 					return
 				}
+				if e != nil && t.Name() == "TestDenseReferenceLauncherExport" {
+					t.Fatalf("dense peer %d: %v %s", ord, e, raw)
+				}
 				if e != nil && ord >= 2 {
 					h := readPrice()
 					acq := scopejob.InventoryAcquisitionUsed(h.Enumeration.Policy, h.Enumeration.Config.Bytes, h.Enumeration.Claims, h.Used)
@@ -956,7 +960,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if er != nil || json.Unmarshal(bp, &prefix) != nil || prefix.Ordinal != ord || prefix.Captured.Used <= prefix.Before.Used {
 					t.Fatal("missing capture receipt", er)
 				}
-				if t.Name() == "TestDenseReferenceLauncherExport" && (prefix.Captured.InlineEmpty || !prefix.Captured.Ref.Valid()) {
+				if t.Name() == "TestDenseReferenceLauncherExport" && (prefix.Captured.InlineEmpty != (denseProfile().ranges[ord] == 0) || !prefix.Captured.Ref.Valid()) {
 					t.Fatal("dense prefix missing genuine receipt", ord)
 				}
 				acq := scopejob.InventoryAcquisitionUsed(post.Enumeration.Policy, post.Enumeration.Config.Bytes, post.Enumeration.Claims, used)

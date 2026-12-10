@@ -71,6 +71,10 @@ func (c *FolderRangeCapture) checkTransferBytes(ordinal int, amount uint64) erro
 	if amount > durableRunLimit {
 		return rangeTransferByteRefusal(ordinal, "per_transfer", 0, amount, durableRunLimit)
 	}
+	return c.checkCaptureTotal(ordinal, amount)
+}
+
+func (c *FolderRangeCapture) checkCaptureTotal(ordinal int, amount uint64) error {
 	limit := c.ByteLimit
 	if limit == 0 {
 		limit = ^uint64(0) / 32
@@ -82,6 +86,29 @@ func (c *FolderRangeCapture) checkTransferBytes(ordinal int, amount uint64) erro
 		return ErrDurableInventory
 	}
 	return nil
+}
+
+// Each slice pays for a contiguous prefix of the remaining selections. The
+// first also pays for control and the sole owner open; it may stage none.
+type captureSlice struct {
+	end    int
+	amount uint64
+}
+
+func planCaptureSlices(ordinal, count int, open, stage, cap uint64) ([]captureSlice, error) {
+	if open > cap || count > 0 && stage > cap {
+		return nil, rangeTransferByteRefusal(ordinal, "per_transfer", 0, max(open, stage), cap)
+	}
+	p := []captureSlice{{amount: open}}
+	for i := 0; i < count; i++ {
+		last := &p[len(p)-1]
+		if stage > cap-last.amount {
+			p = append(p, captureSlice{})
+			last = &p[len(p)-1]
+		}
+		last.end, last.amount = i+1, last.amount+stage
+	}
+	return p, nil
 }
 
 func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
@@ -98,15 +125,16 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
-	var ids []string
-	var n uint64
-	if owner.HasFolderMixed() {
-		ids, n, ok = owner.FolderSelections()
-		if !ok || n > 8<<20 || len(ids) > 100 {
-			return zero, ErrDurableInventory
-		}
+	membership, bound := is.RangeTransferMembership(ctx, ordinal, run, plan, obs, owner)
+	if !bound {
+		return zero, ErrDurableInventory
 	}
-	if caller != nil && (len(ids) != 0 || n != 0) {
+	summary, live := owner.FolderSummary()
+	count, n := summary.Count(), summary.Bytes()
+	if owner.HasFolderMixed() && (!live || n > 8<<20 || count > 100) {
+		return zero, ErrDurableInventory
+	}
+	if caller != nil && (count != 0 || n != 0) {
 		caller = nil
 		if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
 			return zero, ErrDurableInventory
@@ -116,26 +144,25 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	// bounded further 4n per target for encoding and retaining the staged
 	// object. The stager enforces both of its actual reservations inside this
 	// claim; an oversized object cannot escape the paid slice.
-	control := uint64(32768 + 8192*len(ids))
-	amount := control + n*(16+8*uint64(len(ids)))
-	if err := c.checkTransferBytes(ordinal, amount); err != nil {
+	control := uint64(32768 + 8192*count)
+	amount := control + n*(16+8*uint64(count))
+	slices, err := planCaptureSlices(ordinal, count, control+16*n, 8*n, durableRunLimit)
+	if err != nil {
+		return zero, err
+	}
+	if err := c.checkCaptureTotal(ordinal, amount); err != nil {
 		return zero, err
 	}
 	if c.PacketLimit != 0 && uint64(ordinal) >= c.PacketLimit {
 		return zero, capacityRefusal(CapacityPackets, "packets", uint64(ordinal), 1, c.PacketLimit)
 	}
-	var leads []string
-	for _, id := range ids {
-		leads = append(leads, is.PartitionLeadID(ordinal, id))
-	}
-	identity, _ := json.Marshal(leads)
-	if len(ids) == 0 {
+	if count == 0 {
 		// No source take or semantic operation is authorized by this transition.
 		// Validate the quote, then persist its debit and terminal receipt together.
 		if c.used > ^uint64(0)/32-amount || (caller == nil && !time.Now().Before(dl)) || time.Until(dl) > 180*time.Second {
 			return zero, ErrDurableInventory
 		}
-		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3(identity))
+		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3([]byte("null")))
 		rec.InlineEmpty = true
 		rec.Status = "EMPTY_RECEIPT"
 		preimage, _ := json.Marshal(rec)
@@ -162,20 +189,35 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
 		return is.RangeCapture{InlineEmpty: true, Ref: ref, Used: c.used, Observation: obs}, nil
 	}
-	rec, claim, name, e := c.beginRange(ctx, ordinal, run, plan, obs, amount, n*(16+5*uint64(len(ids))), dl, cat.NativeDigestV3(identity))
+	// Validate every prepaid operation before the permanent absence claim.
+	budgets := make([]*cat.CallerBudgetV3, len(slices))
+	prior := c.used
+	for i, s := range slices {
+		budgets[i], err = cat.NewReservedCompletionStep(dl, s.amount, prior, 0)
+		if err != nil {
+			return zero, err
+		}
+		prior += s.amount
+	}
+	if err := budgets[0].Reserve(ctx, control); err != nil {
+		return zero, err
+	}
+	rec, claim, name, e := c.beginRange(ctx, ordinal, run, plan, obs, amount, n*(16+5*uint64(count)), dl, membership())
 	if e != nil {
 		return zero, e
 	}
-	b, e := cat.NewReservedCompletionStep(dl, amount, c.used, 0)
-	if e != nil || b.Reserve(ctx, control) != nil {
-		return zero, ErrRangeCaptureSpent
-	}
-	if len(ids) > 0 {
-		batch, e := sc.OpenMixedFolderBatch(ctx, owner, b)
+	{
+		batch, e := sc.OpenMixedFolderBatch(ctx, owner, budgets[0])
 		if e != nil {
 			return zero, errors.Join(ErrRangeCaptureSpent, e)
 		}
-		for _, target := range ids {
+		which := 0
+		for i := 0; i < count; i++ {
+			target := summary.ID(i)
+			if i == slices[which].end {
+				which++
+			}
+			b := budgets[which]
 			v := rangeSlot{Lead: is.PartitionLeadID(ordinal, target), Unavailable: batch.Unavailable(target)}
 			if v.Unavailable == "" {
 				v.Source, e = sc.StageMixedFolderInput(ctx, c.Root, run, v.Lead, target, batch, b)
