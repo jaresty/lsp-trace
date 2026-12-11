@@ -18,6 +18,7 @@ import (
 	"lsp-trace/internal/acquisition/sessionclient"
 	"lsp-trace/internal/acquisitionmanifest"
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/captureset"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/censussourceplan"
 	"lsp-trace/internal/inventorysuccessor"
@@ -276,10 +277,12 @@ func (m mixedFolderDiscovery) PrepareSelectorDecision(ctx context.Context, p lsp
 func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.SourceFile, unavailable func(string, lsp.Position) error, selected func(context.Context, *sessionruntime.PrivateDiscoverySession, censusacquisition.Discovery) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession) error {
 		var client censusacquisition.DiscoveryClient = s
+		candidateLimit := 0
 		if selected != nil {
+			candidateLimit = min(o.MaxBatchTargets, o.MaxNodes, captureset.MaxTargets)
 			client = mixedFolderDiscovery{s}
 		}
-		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
+		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxPrepareCandidates: candidateLimit, MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
 		if err != nil {
 			return err
 		}

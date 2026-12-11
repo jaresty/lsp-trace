@@ -107,11 +107,15 @@ type PreparedTarget struct {
 func (t PreparedTarget) Position() lsp.Position { return t.SelectionRange.Start }
 
 type EnumerationSymbol struct {
-	Ordinal, FileOrdinal int
-	SelectionStart       lsp.Position
-	Kind                 int
-	Name                 string
-	Disposition          census.SymbolDisposition
+	// Candidate-first discovery only. Outcome describes adapter invocation, not wire dispatch.
+	// Ordinal joins the run-local ledger and (only when established) PreparedTarget.CensusOrdinal.
+	PrepareOutcome, PrepareReason    string
+	DeclarationRange, SelectionRange lsp.Range
+	Ordinal, FileOrdinal             int
+	SelectionStart                   lsp.Position
+	Kind                             int
+	Name                             string
+	Disposition                      census.SymbolDisposition
 }
 
 type ProviderFailure struct {

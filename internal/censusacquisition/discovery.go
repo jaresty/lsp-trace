@@ -57,10 +57,11 @@ type DiscoveryClient interface {
 // DiscoveryLimits bound work without changing the denominator. Zero means no
 // additional bound; members beyond a positive bound are retained as incomplete.
 type DiscoveryLimits struct {
-	MaxFiles       int
-	MaxSymbols     int
-	MaxDepth       int
-	MaxStringBytes int
+	MaxPrepareCandidates int // opt-in; counted across files before prepare
+	MaxFiles             int
+	MaxSymbols           int
+	MaxDepth             int
+	MaxStringBytes       int
 }
 
 // Closed document-supply lifecycle failures carry no session identity or raw error.
@@ -103,7 +104,7 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 	if a.Files == nil || a.Supplier == nil || a.Client == nil {
 		return out, errors.New("file enumerator, document supplier, and initialized client required")
 	}
-	if a.Limits.MaxFiles < 0 || a.Limits.MaxSymbols < 0 || a.Limits.MaxDepth < 0 || a.Limits.MaxStringBytes < 0 {
+	if a.Limits.MaxPrepareCandidates < 0 || a.Limits.MaxFiles < 0 || a.Limits.MaxSymbols < 0 || a.Limits.MaxDepth < 0 || a.Limits.MaxStringBytes < 0 {
 		return out, errors.New("discovery limits must be non-negative")
 	}
 	includes := append([]string(nil), a.Filters.Includes...)
@@ -125,6 +126,7 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 	complete := true
 	symbolOrdinal := 0
 	filesAttempted := 0
+	prepareCandidates := 0
 	var nodeBoundary, depthBoundary, providerIncomplete, timeoutBoundary, byteBoundary bool
 	var sourceOmissions uint64
 	for fileOrdinal, file := range files {
@@ -266,6 +268,12 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 			symbolOrdinal++
 			identity := symbolIdentity(file, symbol, ordinal)
 			disposition := census.SymbolIncomplete
+			row := EnumerationSymbol{Ordinal: ordinal, FileOrdinal: fileOrdinal, SelectionStart: symbol.SelectionRange.Start, Kind: symbol.Kind, Name: symbol.Name}
+			bounded := a.Limits.MaxPrepareCandidates > 0
+			if bounded {
+				row.DeclarationRange, row.SelectionRange = symbol.Range, symbol.SelectionRange
+				row.PrepareOutcome = "NOT_QUERIED"
+			}
 			if ctx.Err() != nil || (a.Limits.MaxSymbols > 0 && ordinal >= a.Limits.MaxSymbols) {
 				fileComplete, complete = false, false
 				sourceOmissions++
@@ -274,17 +282,33 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 					code = "CANCELED"
 					fileCanceled = true
 				}
+				if bounded {
+					row.PrepareReason = code
+				}
 				appendSymbolIncompleteCause(&out, "DISCOVERY", code, ordinal)
 				timeoutBoundary = timeoutBoundary || errors.Is(ctx.Err(), context.DeadlineExceeded)
 				nodeBoundary = nodeBoundary || (a.Limits.MaxSymbols > 0 && ordinal >= a.Limits.MaxSymbols)
 			} else if !callableSymbolKind(symbol.Kind) {
 				disposition = census.SymbolNonCallable
+				if bounded {
+					row.PrepareReason = "NON_CALLABLE"
+				}
 			} else if !a.Client.SupportsCallHierarchy() {
 				disposition = census.SymbolUnsupported
+				if bounded {
+					row.PrepareReason = "UNSUPPORTED"
+				}
 				appendSymbolProviderFailure(&out, "CALL_HIERARCHY_CAPABILITY", "UNSUPPORTED", ordinal)
 				fileComplete, complete = false, false
 				providerIncomplete = true
+			} else if bounded && prepareCandidates >= a.Limits.MaxPrepareCandidates {
+				disposition = census.SymbolOmitted
+				row.PrepareReason = "CANDIDATE_LIMIT"
 			} else {
+				if bounded {
+					prepareCandidates++
+					row.PrepareOutcome = "QUERIED_NOT_CONFIRMED"
+				}
 				prepareContext := ctx
 				if diagnostics, ok := a.Client.(interface {
 					DiscoveryDiagnosticContext(context.Context, int, int) context.Context
@@ -307,6 +331,24 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				canceled := ctx.Err() != nil
 				if !canceled && prepareErr == nil && !supported {
 					decision = prepareselector.Decide(items, match)
+				}
+				if bounded {
+					switch {
+					case canceled:
+						row.PrepareReason = "CANCELED"
+					case prepareErr != nil:
+						row.PrepareReason = "REQUEST_FAILED" // typed detail remains in the ordinal-linked provider failure
+					case decision == prepareselector.NoItem:
+						row.PrepareReason = "NO_ITEM"
+					case decision == prepareselector.Multiple:
+						row.PrepareReason = "MULTIPLE"
+					case decision == prepareselector.SingletonMismatch:
+						row.PrepareReason = "RESULT_MISMATCH"
+					case decision == prepareselector.SingletonMatch:
+						row.PrepareOutcome = "CONFIRMED"
+					default:
+						row.PrepareReason = "UNKNOWN"
+					}
 				}
 				switch {
 				case canceled:
@@ -365,7 +407,8 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				}
 			}
 			out.Accounting.Symbols = append(out.Accounting.Symbols, census.SymbolEntry{Ordinal: ordinal, Disposition: disposition})
-			out.EnumerationSymbols = append(out.EnumerationSymbols, EnumerationSymbol{Ordinal: ordinal, FileOrdinal: fileOrdinal, SelectionStart: symbol.SelectionRange.Start, Kind: symbol.Kind, Name: symbol.Name, Disposition: disposition})
+			row.Disposition = disposition
+			out.EnumerationSymbols = append(out.EnumerationSymbols, row)
 			ledgerDisposition := string(disposition)
 			if disposition == census.SymbolSelected {
 				ledgerDisposition = SymbolPrepared
