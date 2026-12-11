@@ -50,6 +50,11 @@ func TestSliceAttributionWideCLI(t *testing.T) {
 	cached := fresh
 	cached.Hits = n
 	d := sessionruntime.PrivateDiscoveryRefusal{Stage: sessionruntime.PrivateDiscoveryConsume}
+	d.CleanupUncertain = true
+	d.CleanupDiagnostic.FirstFailed = "manager_shutdown"
+	d.CleanupDiagnostic.Helper.Disposition = "inspection_failed"
+	d.CleanupDiagnostic.Helper.DeadlineAvailable = true
+	d.CleanupDiagnostic.Helper.RemainingNS = -9223372036854775808
 	d.RetainedSpend = sessionruntime.PrivateDiscoveryRetainedSpend{Initial: 6 * n, SlicePreDispatch: 6 * n, Slice: sessionruntime.PrivateDiscoverySliceSpend{DirectPrepare: cached, MixedPrepare: cached, MixedSymbols: cached, MixedOutgoing: fresh, MixedIncoming: fresh, Other: cached}}
 	out, err := censusInventoryDiscoveryDiagnostic(d)
 	if err != nil {

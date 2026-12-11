@@ -16,19 +16,27 @@ import (
 )
 
 func censusLocalDarwinGroupPrivateWindow(pid int, b *privateProviderWindow) GroupCensusObservation {
-	ctx, cancel, ok := b.beginCensus()
+	return censusDarwinPrivateCommand(pid, b, exec.CommandContext)
+}
+
+func censusDarwinPrivateCommand(pid int, b *privateProviderWindow, command func(context.Context, string, ...string) *exec.Cmd) GroupCensusObservation {
+	h := new(DarwinHelperEvidence)
+	ctx, cancel, ok := b.beginCensusObserved(h)
 	if !ok {
 		return GroupCensusObservation{ProcessGroupID: pid, Limit: 64, Bounded: true, Truncated: true, Err: ErrPrivateProviderWindow, Evidence: LocalDarwinSupervisionOnly}
 	}
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ps", "-o", "pid=", "-g", strconv.Itoa(pid))
+	cmd := command(ctx, "/bin/ps", "-o", "pid=", "-g", strconv.Itoa(pid))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		b.helperState(h, "pipe_failed")
 		return GroupCensusObservation{Err: err}
 	}
 	if err = cmd.Start(); err != nil {
+		b.helperState(h, "start_failed")
 		return GroupCensusObservation{Err: err}
 	}
+	b.helperState(h, "started")
 	result := parsePrivateCensus(stdout, b)
 	result.ProcessGroupID = pid
 	if result.Truncated {
@@ -38,6 +46,14 @@ func censusLocalDarwinGroupPrivateWindow(pid int, b *privateProviderWindow) Grou
 	var exitErr *exec.ExitError
 	if result.Members == 0 && !result.Truncated && ctx.Err() == nil && errors.As(result.Err, &exitErr) && exitErr.ExitCode() == 1 {
 		result.Err = nil
+	}
+	switch {
+	case result.Err != nil || result.Truncated:
+		b.helperState(h, "inspection_failed")
+	case result.Members != 0:
+		b.helperState(h, "nonempty")
+	default:
+		b.helperState(h, "empty")
 	}
 	return result
 }

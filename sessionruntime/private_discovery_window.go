@@ -94,6 +94,7 @@ type privateDiscoveryWindow struct {
 	limits, remaining PrivateDiscoveryLimits
 	failed            bool
 	retainedSpend     PrivateDiscoveryRetainedSpend
+	cleanupDiagnostic PrivateCleanupDiagnostic
 	refusal           PrivateDiscoveryRefusal
 	manager           *Manager
 	child             *privateDiscoveryChild
@@ -683,12 +684,22 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	w.manager = m
 	defer func() {
-		joined := m.Shutdown(ctx) == nil && ctx.Err() == nil && m.Census().Workers == 0
+		first := privateCleanupPrefix(m.Shutdown, ctx, func() int { return int(m.Census().Workers) })
 		w.mu.Lock()
 		failed := w.failed || w.ownedCallFailed
 		child := w.child
+		backend := w.backendCtx
 		w.mu.Unlock()
-		joined = joined && (child == nil || child.cleanupJoined())
+		if first == "" && child != nil && !child.cleanupJoined() {
+			first = "child"
+		}
+		joined := first == ""
+		if !joined {
+			d := PrivateCleanupDiagnostic{FirstFailed: first, Helper: managedprocess.DarwinHelperSnapshot(backend)}
+			w.mu.Lock()
+			w.cleanupDiagnostic = d
+			w.mu.Unlock()
+		}
 		observation = PrivateDiscoveryObservation{CleanupJoined: joined, Failed: err != nil || failed || !joined, SuppliedDocuments: suppliedDocuments, Candidates: candidates}
 		if !observation.Failed {
 			observation.OwnedMethods = w.takeOwnedMethods(c.CapturePartitionCalls)

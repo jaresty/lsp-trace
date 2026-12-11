@@ -1,21 +1,42 @@
 package sessionruntime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+
+	"lsp-trace/internal/managedprocess"
 )
+
+type PrivateCleanupDiagnostic struct {
+	FirstFailed string                              `json:"first_failed"`
+	Helper      managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
+}
+
+func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Context, workers func() int) string {
+	switch {
+	case shutdown(ctx) != nil:
+		return "manager_shutdown"
+	case ctx.Err() != nil:
+		return "context"
+	case workers() != 0:
+		return "workers"
+	}
+	return ""
+}
 
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
-	RetainedSpend    PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
-	Site             PrivateDiscoverySite          `json:"site,omitempty"`
-	Stage            PrivateDiscoveryRefusalStage  `json:"stage"`
-	Currency         PrivateDiscoveryCurrency      `json:"currency"`
-	Requested        uint64                        `json:"requested"`
-	Remaining        uint64                        `json:"remaining"`
-	AmountsAvailable bool                          `json:"amounts_available"`
-	CleanupUncertain bool                          `json:"cleanup_uncertain"`
+	CleanupDiagnostic PrivateCleanupDiagnostic      `json:"cleanup_diagnostic,omitzero"`
+	RetainedSpend     PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
+	Site              PrivateDiscoverySite          `json:"site,omitempty"`
+	Stage             PrivateDiscoveryRefusalStage  `json:"stage"`
+	Currency          PrivateDiscoveryCurrency      `json:"currency"`
+	Requested         uint64                        `json:"requested"`
+	Remaining         uint64                        `json:"remaining"`
+	AmountsAvailable  bool                          `json:"amounts_available"`
+	CleanupUncertain  bool                          `json:"cleanup_uncertain"`
 }
 
 // PrivateDiscoveryRetainedSpend is a value snapshot of window deductions, not
@@ -194,6 +215,35 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 	return errors.New("invalid private discovery diagnostic")
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
+	c := d.CleanupDiagnostic
+	switch c.FirstFailed {
+	case "":
+		if c != (PrivateCleanupDiagnostic{}) {
+			return false
+		}
+	case "manager_shutdown", "context", "workers", "child":
+		if !d.CleanupUncertain {
+			return false
+		}
+	default:
+		return false
+	}
+	switch c.Helper.Disposition {
+	case "":
+		if c.Helper != (managedprocess.DarwinHelperEvidence{}) {
+			return false
+		}
+	case "not_entered_at_snapshot":
+		if c.Helper.DeadlineAvailable || c.Helper.RemainingNS != 0 {
+			return false
+		}
+	case "admitted", "started", "admission_refused", "deadline_refused", "pipe_failed", "start_failed", "inspection_failed", "empty", "nonempty":
+	default:
+		return false
+	}
+	if !c.Helper.DeadlineAvailable && c.Helper.RemainingNS != 0 {
+		return false
+	}
 	if !d.RetainedSpend.valid() || (d.RetainedSpend.Initial != 0 && d.Currency == PrivateDiscoveryRetainedBytes && d.RetainedSpend.Remaining != d.Remaining) {
 		return false
 	}
@@ -253,6 +303,9 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 		w.recordRefusalLocked(candidate)
 	}
 	d := w.refusal
+	if w.cleanupDiagnostic.FirstFailed != "" {
+		d.CleanupDiagnostic = w.cleanupDiagnostic
+	}
 	w.mu.Unlock()
 	d.CleanupUncertain = d.CleanupUncertain || cleanupUncertain || priorKnown && prior.CleanupUncertain
 	return privateDiscoveryRefusalError{d}

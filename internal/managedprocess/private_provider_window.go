@@ -37,6 +37,36 @@ func (m *Manager) PrivateProviderWindowProfile() PrivateProviderWindowProfile {
 	return PrivateProviderWindowProfile{owner: m, Available: m.available, LocalDarwin: m.localDarwin, OrdinaryLinux: m.ordinaryLinux, LinuxOwnedGroupCandidate: m.linuxCandidate, StderrRetention: m.options.StderrLimit, StderrReadLimit: PrivateProviderStderrReadLimit, StderrScratch: PrivateProviderStderrScratch, CensusReadLimit: PrivateProviderCensusReadLimit, GracePeriod: m.options.GracePeriod}
 }
 
+// DarwinHelperEvidence describes the latest invocation to enter this bound window,
+// not whether the cleanup join evaluated its child predicate.
+type DarwinHelperEvidence struct {
+	Disposition       string `json:"disposition,omitempty"`
+	DeadlineAvailable bool   `json:"deadline_available"`
+	RemainingNS       int64  `json:"remaining_ns,omitempty"`
+}
+
+func DarwinHelperSnapshot(ctx context.Context) DarwinHelperEvidence {
+	b := privateProviderWindowFrom(ctx)
+	if b == nil {
+		return DarwinHelperEvidence{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.helper == nil {
+		if b.profile.LocalDarwin {
+			return DarwinHelperEvidence{Disposition: "not_entered_at_snapshot"}
+		}
+		return DarwinHelperEvidence{}
+	}
+	return *b.helper
+}
+
+func (b *privateProviderWindow) helperState(h *DarwinHelperEvidence, state string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	h.Disposition = state
+}
+
 type privateProviderWindowKey struct{}
 type privateProviderWindow struct {
 	ctx                                                                context.Context
@@ -47,6 +77,7 @@ type privateProviderWindow struct {
 	stderr, censusBytes, censusLines, censusMembers, censusInvocations int
 	// Candidate engine only: no launch admission or census dispatch uses it yet.
 	linuxCensus *linuxCensusEngine
+	helper      *DarwinHelperEvidence
 	// Closed V1 export coordinates share this owner's mutex and lifetime.
 	// They are not a replacement or reinterpretation of census/resource costs.
 	exports              linuxExportAllowanceV1
@@ -152,9 +183,30 @@ func (b *privateProviderWindow) copyStderr(src io.ReadCloser, dst io.Writer) err
 // beginCensus returns a finite residual before /bin/ps construction. The parser
 // consumes byte, line, and member residuals, including whitespace-only output.
 func (b *privateProviderWindow) beginCensus() (context.Context, context.CancelFunc, bool) {
+	return b.beginCensusObserved(nil)
+}
+func (b *privateProviderWindow) beginCensusObserved(h *DarwinHelperEvidence) (context.Context, context.CancelFunc, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.censusInvocations == 0 || !time.Now().Before(b.deadline) {
+	now := time.Now()
+	if h != nil {
+		b.helper = h
+		h.DeadlineAvailable = !b.deadline.IsZero()
+		if h.DeadlineAvailable {
+			h.RemainingNS = int64(b.deadline.Sub(now))
+		}
+		h.Disposition = "admitted"
+	}
+	if b.censusInvocations == 0 {
+		if h != nil {
+			h.Disposition = "admission_refused"
+		}
+		return nil, nil, false
+	}
+	if !now.Before(b.deadline) {
+		if h != nil {
+			h.Disposition = "deadline_refused"
+		}
 		return nil, nil, false
 	}
 	b.censusInvocations--
