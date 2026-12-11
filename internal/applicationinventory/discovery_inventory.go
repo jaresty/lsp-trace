@@ -281,12 +281,15 @@ func linkCandidateEvidence(a *pa.Coverage, ev cat.SelectedEvidenceV3) {
 	u := ev.Unit
 	for i := range a.Ranges {
 		r := &a.Ranges[i]
-		if r.Candidates == nil || r.Observation == "" || trace.LeadID != is.PartitionLeadID(r.Ordinal, trace.Target) {
+		if r.Candidates == nil || r.Observation == "" {
 			continue
 		}
 		var match *pa.Candidate
 		for j := range r.Candidates.Rows {
 			c := &r.Candidates.Rows[j]
+			if trace.LeadID != is.PartitionLeadID(r.Ordinal, trace.Target) && trace.LeadID != fmt.Sprintf("range-%06d-suffix-%d-%s", r.Ordinal, c.Ordinal, trace.Target) {
+				continue
+			}
 			if c.Outcome != "CONFIRMED" || c.URI != u.URI || fmt.Sprintf("sha256:%x", c.SourceDigest) != u.SourceDigest {
 				continue
 			}
@@ -301,8 +304,8 @@ func linkCandidateEvidence(a *pa.Coverage, ev cat.SelectedEvidenceV3) {
 		}
 		if match != nil {
 			match.Evidence = ev.ID
+			return
 		}
-		return
 	}
 }
 

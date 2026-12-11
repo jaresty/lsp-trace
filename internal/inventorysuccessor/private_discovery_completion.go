@@ -14,13 +14,18 @@ import (
 // The private record is allocated only after exact OBSERVED readback in Complete.
 type DiscoveryCompletion struct{ record *completionRecord }
 type RangeCapture struct {
-	InlineEmpty bool `json:",omitempty"`
-	Ref         publication.StoredObject
-	Used        uint64
-	Observation string
-	Members     string
+	suffixOriginal publication.StoredObject
+	suffixLead     string
+	InlineEmpty    bool `json:",omitempty"`
+	Ref            publication.StoredObject
+	Used           uint64
+	Observation    string
+	Members        string
 }
 
+func (r RangeCapture) CandidateOriginal() (string, publication.StoredObject) {
+	return r.suffixLead, r.suffixOriginal
+}
 func (c DiscoveryCompletion) PartitionRun() string {
 	if c.record == nil || c.record.coverage == nil {
 		return ""
@@ -161,4 +166,6 @@ func withBoundFolderController(ctx context.Context, root *publication.Root, op P
 	})
 }
 
-func (c DiscoveryCompletion) FixtureFreshSeal() bool {return c.record != nil && c.record.fixtureFreshSeal}
+func (c DiscoveryCompletion) FixtureFreshSeal() bool {
+	return c.record != nil && c.record.fixtureFreshSeal
+}

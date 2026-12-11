@@ -398,7 +398,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				}
 				seen[in.LeadID] = true
 				described++
-				if variant == "candidate-export" {
+				if variant == "candidate-export" && strings.Contains(in.LeadID, "-suffix-") {
+					if os.Getenv("CENSUS_TEST_B17") != "1" || in.Unit.Body != "func B17() {}" {
+						t.Fatal("swapped suffix source", in.Unit.Body)
+					}
+					answer = dw.EncodeAdapterResultV2(`{"verdict":"COMPLETE","target_role":"B17 declares a parameterless function","consumer_need":{"status":"UNRESOLVED","value":""},"provided_behavior":{"value":"Its empty body returns without a value","consumer_relative":false},"boundary_contribution":"This Go declaration defines a local function","limitations":["No caller is established by this declaration"]}`)
+				} else if variant == "candidate-export" {
 					if !strings.Contains(in.Unit.Body, "func LocalRun() int { return 1234567 }") {
 						t.Fatal("unexpected source", in.Unit.Body)
 					}

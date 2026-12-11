@@ -64,7 +64,7 @@ func joinCandidateRows(a *pa.CandidateCoverage, h candidateRangeHold, suffix []p
 			continue
 		}
 		s := suffix[i-h.CheckedEnd]
-		if v.Outcome != "NOT_QUERIED" || v.Reason != "CANDIDATE_LIMIT" || s.Outcome != "QUERIED_NOT_CONFIRMED" || s.Reason != "NO_ITEM" {
+		if v.Outcome != "NOT_QUERIED" || v.Reason != "CANDIDATE_LIMIT" || !(s.Outcome == "CONFIRMED" || s.Outcome == "QUERIED_NOT_CONFIRMED" && s.Reason == "NO_ITEM") {
 			return nil, ErrDiscoveryProvenance
 		}
 		v.Outcome, v.Reason = s.Outcome, s.Reason
@@ -122,6 +122,7 @@ func ConsumeCandidateSeal(ctx context.Context, proof publication.BoundFileCommit
 	var suffix struct {
 		Grant, Predecessor, Order string
 		Start                     int
+		Original                  *publication.StoredObject
 		Rows                      []pa.Candidate
 	}
 	if e != nil || json.Unmarshal(data, &suffix) != nil || suffix.Grant != h.Grant || suffix.Predecessor != c.Cursor || suffix.Order != h.Order || suffix.Start != h.CheckedEnd {
@@ -154,7 +155,21 @@ func ConsumeCandidateSeal(ctx context.Context, proof publication.BoundFileCommit
 	if e != nil {
 		return CandidateRefusal("candidate identity, original or outcome unavailable")
 	}
-	expiry, e := check(ctx, h.Capture, s.Plan, joined.Rows)
+	cap := h.Capture
+	for _, row := range suffix.Rows {
+		if row.Outcome != "CONFIRMED" {
+			continue
+		}
+		if cap.suffixOriginal.Valid() || suffix.Original == nil || !suffix.Original.Valid() || suffix.Original.Bytes > 1<<20 {
+			return ErrDiscoveryProvenance
+		}
+		cap.suffixOriginal = *suffix.Original
+		cap.suffixLead = fmt.Sprintf("range-%06d-suffix-%d-", 0, row.Ordinal)
+	}
+	if suffix.Original != nil && !cap.suffixOriginal.Valid() {
+		return ErrDiscoveryProvenance
+	}
+	expiry, e := check(ctx, cap, s.Plan, joined.Rows)
 	if e != nil {
 		return e
 	}
@@ -163,7 +178,7 @@ func ConsumeCandidateSeal(ctx context.Context, proof publication.BoundFileCommit
 		eligible[f.URI] = c.Eligible&(1<<i) != 0
 	}
 	p := FolderPartitionsV2{root: r, run: m.Run, den: s.Denominator, eligible: eligible, plan: censussourceplan.Plan{Identity: s.Plan, Files: a.Members, Partitions: []censussourceplan.Partition{{Members: a.Members}}}}
-	d := PartitionExecutionV2{captured: h.Capture, observation: h.Observation, completion: h.Completion}
+	d := PartitionExecutionV2{captured: cap, observation: h.Observation, completion: h.Completion}
 	g := m.Grant
 	if g.Expires != c.Deadline || g.Job.SourceAuthorization != s.Denominator || g.Attempt != hashLabelV2(partitionHandoffDomain+attempt) {
 		return ErrDiscoveryProvenance

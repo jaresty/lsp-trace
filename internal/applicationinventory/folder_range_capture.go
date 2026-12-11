@@ -398,6 +398,22 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 			prefix = r.Ref
 			forecastRange += rec.Forecast
 			previous = r.Used
+			if prefix, ref := r.CandidateOriginal(); ref.Valid() {
+				if ref.Bytes > 1<<20 || b.Reserve(ctx, uint64(ref.Bytes)*8+4096) != nil {
+					return nil, 0, ErrDurableInventory
+				}
+				raw, e := publication.ReadObject(s.Root, "inventory-preparation-source-", ref)
+				var v struct {
+					Lead  string
+					Trace json.RawMessage
+				}
+				var tr struct{ Target string }
+				if e != nil || json.Unmarshal(raw, &v) != nil || json.Unmarshal(v.Trace, &tr) != nil || tr.Target == "" || v.Lead != prefix+tr.Target {
+					return nil, 0, ErrDurableInventory
+				}
+				rec.Slots = append(rec.Slots, rangeSlot{Lead: v.Lead, Source: ref})
+				forecastRange += uint64(ref.Bytes)*32 + 32768
+			}
 			for _, slot := range rec.Slots {
 				q.Manifest.Leads = append(q.Manifest.Leads, Lead{ID: slot.Lead, Provenance: fmt.Sprintf("selected by frozen range %d", i)})
 				slots = append(slots, slot)

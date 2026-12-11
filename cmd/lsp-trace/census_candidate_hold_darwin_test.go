@@ -29,6 +29,15 @@ func TestConfirmedSuccessorBoundary(t *testing.T) {
 	t.Setenv("CENSUS_TEST_B17", "1")
 	runMixedRelationshipFixture(t, "process")
 }
+func TestSuccessorOriginalDamage(t *testing.T) {
+	for _, mode := range []string{"missing", "tampered", "swapped"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(candidateHoldFixture, "1")
+			t.Setenv("CENSUS_TEST_B17", "1")
+			runMixedRelationshipFixture(t, "process")
+		})
+	}
+}
 func TestBareFirstIntervalReceipt(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
@@ -301,7 +310,11 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		if json.Unmarshal(journal, &qs) != nil {
 			t.Fatal("B journal")
 		}
+		traversal := map[string]int{}
 		for _, q := range qs {
+			if strings.HasPrefix(q.Method, "callHierarchy/") || q.Method == "textDocument/references" || q.Method == "textDocument/definition" {
+				traversal[q.Method]++
+			}
 			if q.Method == "textDocument/prepareCallHierarchy" {
 				var p lsp.PrepareCallHierarchyParams
 				if json.Unmarshal(q.Params, &p) != nil {
@@ -310,6 +323,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 				lines = append(lines, p.Position.Line)
 			}
 		}
+		t.Logf("B traversal requests (not root prepares): %v", traversal)
 	}
 	t.Log("B prepare lines", lines)
 	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || t.Name() == "TestBareFirstIntervalReceipt" && fmt.Sprint(lines) != "[17 18 19]" {
@@ -358,21 +372,67 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 				t.Fatal(e)
 			}
 		}
+		if strings.HasPrefix(t.Name(), "TestSuccessorOriginalDamage/") {
+			var rec struct{ Original publication.StoredObject }
+			if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &rec) != nil || !rec.Original.Valid() {
+				t.Fatal("missing original ref")
+			}
+			p := filepath.Join(filepath.Dir(capPath), "inventory-preparation-source-"+rec.Original.ID+".json")
+			switch filepath.Base(t.Name()) {
+			case "missing":
+				err = os.Remove(p)
+			case "tampered":
+				b := read(p)
+				b[0] ^= 1
+				err = os.WriteFile(p, b, 0600)
+			case "swapped":
+				err = os.WriteFile(p, original, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		seal := exec.CommandContext(ctx, exe, "-test.run=^TestFirstDescribeProcess$", "--", "census", "durable", "seal", s.Run, st.Head, "--store", start.StatusOperation[6])
 		seal.Env = env
 		out, err := seal.CombinedOutput()
+		if strings.HasPrefix(t.Name(), "TestSuccessorOriginalDamage/") {
+			var failure struct{ Status string }
+			if err == nil || json.Unmarshal(out, &failure) != nil || failure.Status != "REFUSED_OR_UNCERTAIN" {
+				t.Fatal("accepted damaged B original", err, string(out))
+			}
+			return
+		}
 		if t.Name() == "TestConfirmedSuccessorBoundary" {
-			var suffix struct{ Rows []pa.Candidate }
+			var suffix struct {
+				Rows     []pa.Candidate
+				Original publication.StoredObject
+			}
 			if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &suffix) != nil || len(suffix.Rows) != 3 || suffix.Rows[0].Name != "B17" || suffix.Rows[0].Outcome != "CONFIRMED" || suffix.Rows[1].Reason != "NO_ITEM" || suffix.Rows[2].Reason != "NO_ITEM" {
 				t.Fatal("missing authenticated B17 row", suffix)
 			}
-			var refusal struct{ Status string }
+			if !suffix.Original.Valid() {
+				t.Fatal("missing B source reference")
+			}
+			orig := read(filepath.Join(filepath.Dir(capPath), "inventory-preparation-source-"+suffix.Original.ID+".json"))
+			var bOriginal struct {
+				Lead, RequestID string
+				Unit            struct{ Body, ID string }
+				Trace           json.RawMessage
+			}
+			if hash(orig) != "sha256:"+suffix.Original.ID || json.Unmarshal(orig, &bOriginal) != nil || bOriginal.Unit.Body != "func B17() {}" || bOriginal.Unit.ID != hash(bOriginal.Trace) || bOriginal.RequestID == "" || bOriginal.Lead == slot.Lead {
+				t.Fatal("wrong B original", string(orig))
+			}
+			t.Logf("B17 retained original=%s lead=%s body=%q", suffix.Original.ID, bOriginal.Lead, bOriginal.Unit.Body)
+			if dest := os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS"); dest != "" {
+				if e := os.WriteFile(filepath.Join(dest, "b17-"+suffix.Original.ID+".json"), orig, 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
 			peers, e := os.ReadDir(logDir)
-			if err == nil || ctx.Err() != nil || json.Unmarshal(out, &refusal) != nil || refusal.Status != "REFUSED_OR_UNCERTAIN" || e != nil || len(peers) != 2 || fmt.Sprint(lines) != "[17 18 19]" || final.Phase != "CANDIDATE_SUFFIX_CHECKED" || final.CandidateOffset != 19 || suffix.Rows[0].Selection != o.Candidates.Rows[16].Selection || suffix.Rows[0].SourceDigest != source {
+			if ctx.Err() != nil || e != nil || len(peers) != 2 || fmt.Sprint(lines) != "[17 18 19]" || final.Phase != "CANDIDATE_SUFFIX_CHECKED" || final.CandidateOffset != 19 || suffix.Rows[0].Selection != o.Candidates.Rows[16].Selection || suffix.Rows[0].SourceDigest != source {
 				t.Fatal("unqualified seal or unbound suffix", err, string(out), lines)
 			}
-			t.Logf("confirmed B17 checked; seal refusal: %s", out)
-			return
+			t.Log("B original bound before seal")
 		}
 		if t.Name() == "TestCandidateSealTamperedSuffix" {
 			if err == nil || ctx.Err() != nil {
@@ -425,10 +485,14 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal("wrong denominator")
 		}
 		for i, row := range vrows.Rows {
-			if row.Selection.Start.Line != uint32(i+1) || i == 0 && (row.Outcome != "CONFIRMED" || row.Evidence == "") || i > 0 && (row.Outcome != "QUERIED_NOT_CONFIRMED" || row.Reason != "NO_ITEM" || row.Evidence != "") {
+			confirmed := i == 0 || i == 16 && os.Getenv("CENSUS_TEST_B17") == "1"
+			if row.Selection.Start.Line != uint32(i+1) || confirmed && (row.Outcome != "CONFIRMED" || row.Evidence == "") || !confirmed && (row.Outcome != "QUERIED_NOT_CONFIRMED" || row.Reason != "NO_ITEM" || row.Evidence != "") {
 				t.Fatal("incorrect portable row", i, row)
 			}
 		}
-		t.Logf("standalone 19 rows / 1 linked original / 18 NO_ITEM / 2 peers; %s", dest)
+		if os.Getenv("CENSUS_TEST_B17") == "1" && vrows.Rows[0].Evidence == vrows.Rows[16].Evidence {
+			t.Fatal("roots share evidence")
+		}
+		t.Logf("standalone 19 verified rows / 2 peers; %s", dest)
 	}
 }

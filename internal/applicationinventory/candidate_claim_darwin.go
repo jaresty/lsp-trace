@@ -64,7 +64,12 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 	}
 	matched := map[int]bool{}
 	total := 0
-	for _, slot := range rec.Slots {
+	slots := rec.Slots
+	prefix, ref := c.CandidateOriginal()
+	if ref.Valid() {
+		slots = append(slots, rangeSlot{Lead: prefix, Source: ref})
+	}
+	for idx, slot := range slots {
 		if slot.Unavailable != "" {
 			if rows != nil {
 				return ErrDurableInventory
@@ -88,11 +93,22 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 					DisplayRange, SelectionRange lsp.Range
 				}
 			}
-			if json.Unmarshal(data, &original) != nil || original.Run != run || original.Lead != slot.Lead || original.RequestID == "" || original.Unit.ID != cat.NativeDigestV3(original.Trace) {
+			if json.Unmarshal(data, &original) != nil {
 				return ErrDurableInventory
 			}
 			var trace struct{ Target, LeadID string }
-			if json.Unmarshal(original.Trace, &trace) != nil || trace.Target == "" || trace.LeadID != slot.Lead || is.PartitionLeadID(0, trace.Target) != slot.Lead {
+			if json.Unmarshal(original.Trace, &trace) != nil {
+				return ErrDurableInventory
+			}
+			expected := is.PartitionLeadID(0, trace.Target)
+			if idx == len(rec.Slots) {
+				slot.Lead += trace.Target
+				expected = slot.Lead
+			}
+			if original.Run != run || original.Lead != slot.Lead || original.RequestID == "" || original.Unit.ID != cat.NativeDigestV3(original.Trace) {
+				return ErrDurableInventory
+			}
+			if trace.Target == "" || trace.LeadID != slot.Lead || expected != slot.Lead {
 				return ErrDurableInventory
 			}
 			found := -1
@@ -104,7 +120,7 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 					found = i
 				}
 			}
-			if found < 0 || matched[found] {
+			if found < 0 || matched[found] || ref.Valid() && (found >= 16) != (idx == len(rec.Slots)) || idx == len(rec.Slots) && fmt.Sprintf("range-%06d-suffix-%d-", 0, rows[found].Ordinal) != prefix {
 				return ErrDurableInventory
 			}
 			matched[found] = true
