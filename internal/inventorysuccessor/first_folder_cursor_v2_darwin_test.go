@@ -12,6 +12,107 @@ import (
 	"testing"
 )
 
+func TestCandidateBatchCursor(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if e := os.Chmod(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	r, e := publication.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	plan, e := firstFolderPartitions("/frozen", []censusacquisition.SourceFile{{Path: "a.go", URI: "file:///frozen/a.go", LanguageID: "go"}}, censusacquisition.Filters{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	alloc := NewInventoryNativeProfileV1().Allocation
+	cap := alloc
+	for i := range cap {
+		cap[i] *= 2
+	}
+	c, s, e := newFolderCursorV2(r, strings.Repeat("a", 64), hashLabelV2("den"), plan, 1, cap)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q, e := c.reserve(ctx, s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	set := hashLabelV2("source and order")
+	p, b, e := q.beginCandidateBatch(ctx, set, 19)
+	if e != nil || b.CandidateEnd != 16 {
+		t.Fatal(b, e)
+	}
+	if _, _, e = q.beginCandidateBatch(ctx, set, 19); e == nil {
+		t.Fatal("replayed initial claim")
+	}
+	calls := uint64(0)
+	check := func(_ context.Context, i uint64) (candidateOutcome, error) {
+		if i != calls {
+			t.Fatalf("duplicate or skipped call %d, want %d", i, calls)
+		}
+		calls++
+		return candidateOutcome{Candidate: hashLabelV2(fmt.Sprint(i)), Status: "NO_ITEM"}, nil
+	}
+	ready, e := c.finishCandidateBatch(ctx, p, b, check)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rr, e := publication.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rr.Close()
+	fresh := folderCursorV2{root: rr, key: c.key, plan: plan}
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, rr, c.key, 8192)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var head folderCursorState
+	if e = json.Unmarshal(raw, &head); e != nil || head != ready {
+		t.Fatal(head, e)
+	}
+	if _, _, e = fresh.reserveCandidateBatch(ctx, head, hashLabelV2("edited")); e == nil {
+		t.Fatal("accepted source mismatch")
+	}
+	p, b, e = fresh.reserveCandidateBatch(ctx, head, set)
+	if e != nil || b.CandidateOffset != 16 || b.CandidateEnd != 19 || b.Charged != cap || b.Next != 0 {
+		t.Fatal(b, e)
+	}
+	if _, _, e = fresh.reserveCandidateBatch(ctx, head, set); e == nil {
+		t.Fatal("accepted spent head")
+	}
+	done, e := fresh.finishCandidateBatch(ctx, p, b, check)
+	if e != nil || done.Phase != "BATCH_CHECKED" || done.Next != 0 || done.CandidateOffset != 19 {
+		t.Fatal(done, e)
+	}
+	if _, e = fresh.finishCandidateBatch(ctx, p, b, check); e == nil || calls != 19 {
+		t.Fatal("replayed checked batch", calls, e)
+	}
+	ref := publication.StoredObject{ID: done.CandidateReceipt, Bytes: done.CandidateReceiptBytes}
+	for _, start := range []int{16, 0} {
+		data, e := publication.ReadObject(rr, batchObjectPrefix, ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var receipt candidateBatchReceipt
+		if e = json.Unmarshal(data, &receipt); e != nil || receipt.Offset != uint64(start) || len(receipt.Outcomes) != min(16, 19-start) {
+			t.Fatal(receipt, e)
+		}
+		for i, o := range receipt.Outcomes {
+			if o.Status != "NO_ITEM" || o.Candidate != hashLabelV2(fmt.Sprint(start+i)) {
+				t.Fatal(i, o)
+			}
+		}
+		ref = receipt.Previous
+	}
+	if ref != (publication.StoredObject{}) {
+		t.Fatal(ref)
+	}
+}
+
 func TestFolderCursorV2(t *testing.T) {
 	for _, tc := range []struct {
 		name                string

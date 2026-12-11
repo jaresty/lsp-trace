@@ -19,6 +19,10 @@ const folderCursorSchema = "lsp-trace.first-folder-partition-cursor.v2"
 var errFolderCeiling = errors.New("partition lifetime ceiling exhausted")
 
 type folderCursorState struct {
+	CandidateReceiptBytes                                                      int    `json:",omitempty"`
+	CandidateReceipt                                                           string `json:",omitempty"` // digest of cumulative checked-prefix evidence
+	CandidateSet                                                               string `json:",omitempty"` // digest of source identity and ordered candidate identities
+	CandidateCount, CandidateOffset, CandidateEnd                              uint64 `json:",omitempty"`
 	PageControl, VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64 `json:",omitempty"`
 	Schema, Run, Plan, Denominator, Phase                                      string
 	Next, Spent                                                                uint64
@@ -123,6 +127,117 @@ func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (fold
 		return folderRangeClaim{}, e
 	}
 	return folderRangeClaim{owner: c, proof: p, state: s}, nil
+}
+
+// beginCandidateBatch spends the exact range claim before any candidate prepare.
+// The caller supplies the frozen source/order digest, not a range ordinal alone.
+// BATCH_CLAIMED has no recovery path: an uncertain prepare stays spent.
+func (q folderRangeClaim) beginCandidateBatch(ctx context.Context, set string, count uint64) (publication.BoundFileCommit, folderCursorState, error) {
+	var zero publication.BoundFileCommit
+	s := q.state
+	if q.owner == nil || s.Phase != "CLAIMED" || !hashV2(set) || count == 0 {
+		return zero, folderCursorState{}, ErrPrivateDiscoveryOperationV2
+	}
+	r, k, _, old, err := q.proof.Take(ctx)
+	if err != nil {
+		return zero, folderCursorState{}, err
+	}
+	expected, _ := json.Marshal(s)
+	if r != q.owner.root || k != q.owner.key || !bytes.Equal(expected, old) {
+		return zero, folderCursorState{}, ErrPrivateDiscoveryOperationV2
+	}
+	s.CandidateSet, s.CandidateCount, s.CandidateEnd = set, count, min(count, 16)
+	s.Phase = "BATCH_CLAIMED"
+	raw, _ := json.Marshal(s)
+	proof, err := publication.CommitBoundFile(ctx, r, k, old, raw)
+	if err != nil {
+		return zero, folderCursorState{}, err
+	}
+	return proof, s, nil
+}
+
+type candidateOutcome struct {
+	Candidate, Status string
+	Original          publication.StoredObject // required for an item, absent for NO_ITEM
+}
+type candidateBatchReceipt struct {
+	Run, Set      string
+	Range, Offset uint64
+	Previous      publication.StoredObject
+	Outcomes      []candidateOutcome
+}
+
+const batchObjectPrefix = "inventory-folder-candidate-batch-"
+
+// Consume the one-shot proof before invoking the owner, including on copies.
+// Publish the checked interval before advancing the head. Any intervening
+// interruption strands the debit, not a retryable interval.
+func (c *folderCursorV2) finishCandidateBatch(ctx context.Context, proof publication.BoundFileCommit, s folderCursorState, check func(context.Context, uint64) (candidateOutcome, error)) (folderCursorState, error) {
+	if c == nil || s.Phase != "BATCH_CLAIMED" || check == nil {
+		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
+	}
+	r, k, _, old, err := proof.Take(ctx)
+	if err != nil {
+		return folderCursorState{}, err
+	}
+	expected, _ := json.Marshal(s)
+	if r != c.root || k != c.key || !bytes.Equal(expected, old) {
+		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
+	}
+	batch := candidateBatchReceipt{Run: s.Run, Set: s.CandidateSet, Range: s.Next, Offset: s.CandidateOffset, Previous: publication.StoredObject{ID: s.CandidateReceipt, Bytes: s.CandidateReceiptBytes}}
+	for i := s.CandidateOffset; i < s.CandidateEnd; i++ {
+		if err := ctx.Err(); err != nil {
+			return folderCursorState{}, err
+		}
+		outcome, err := check(ctx, i)
+		if err != nil {
+			return folderCursorState{}, err
+		}
+		if !hashV2(outcome.Candidate) || !(outcome.Status == "NO_ITEM" && outcome.Original == (publication.StoredObject{}) || outcome.Status == "ITEM" && outcome.Original.Valid()) {
+			return folderCursorState{}, ErrPrivateDiscoveryOperationV2
+		}
+		batch.Outcomes = append(batch.Outcomes, outcome)
+	}
+	data, _ := json.Marshal(batch)
+	receipt, err := publication.StoreObject(r, batchObjectPrefix, data)
+	if err != nil {
+		return folderCursorState{}, err
+	}
+	s.CandidateReceipt, s.CandidateReceiptBytes, s.CandidateOffset = receipt.ID, receipt.Bytes, s.CandidateEnd
+	s.Phase = "BATCH_READY"
+	if s.CandidateOffset == s.CandidateCount {
+		s.Phase = "BATCH_CHECKED"
+	}
+	raw, _ := json.Marshal(s)
+	_, err = publication.CommitBoundFile(ctx, r, k, old, raw)
+	if err != nil {
+		return folderCursorState{}, err
+	}
+	return s, nil
+}
+
+// reserveCandidateBatch consumes a fresh allocation without spending a second
+// range. The exact predecessor CAS, not the reconstructed Go value, grants entry.
+func (c *folderCursorV2) reserveCandidateBatch(ctx context.Context, s folderCursorState, set string) (publication.BoundFileCommit, folderCursorState, error) {
+	var zero publication.BoundFileCommit
+	if c == nil || s.Schema != folderCursorSchema || s.Plan != c.plan.Identity || s.Phase != "BATCH_READY" || !hashV2(set) || set != s.CandidateSet || !(publication.StoredObject{ID: s.CandidateReceipt, Bytes: s.CandidateReceiptBytes}).Valid() || s.CandidateOffset != s.CandidateEnd || s.CandidateOffset >= s.CandidateCount {
+		return zero, folderCursorState{}, ErrPrivateDiscoveryOperationV2
+	}
+	old, _ := json.Marshal(s)
+	for i, n := range NewInventoryNativeProfileV1().Allocation {
+		if s.Charged[i] > s.Ceiling[i] || n > s.Ceiling[i]-s.Charged[i] {
+			return zero, folderCursorState{}, errFolderCeiling
+		}
+		s.Charged[i] += n
+	}
+	s.CandidateEnd += min(16, s.CandidateCount-s.CandidateOffset)
+	s.Phase = "BATCH_CLAIMED"
+	raw, _ := json.Marshal(s)
+	proof, err := publication.CommitBoundFile(ctx, c.root, c.key, old, raw)
+	if err != nil {
+		return zero, folderCursorState{}, err
+	}
+	return proof, s, nil
 }
 
 // A failed, canceled or interrupted effect leaves CLAIMED on disk. A copy of
