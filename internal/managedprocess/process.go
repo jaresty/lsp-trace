@@ -381,8 +381,7 @@ func (p *Process) Wait() DeathObservation {
 
 // ReconcileReap joins only the wait already owned by this exact Process. It
 // never signals, kills, or looks up a PID as a substitute for wait completion.
-// Local Darwin supervision also proves the original process group has no
-// remaining helper children before reporting a complete reconciliation.
+// Direct reap is not evidence that the original group is empty.
 func (p *Process) ReconcileReap(ctx context.Context) TeardownObservation {
 	if p.linux != nil {
 		return p.linux.reconcile(ctx)
@@ -402,11 +401,6 @@ func (p *Process) ReconcileReap(ctx context.Context) TeardownObservation {
 			// The direct child has already been reaped, so any positive
 			// member observation is independently obtained survivor evidence.
 			p.knownGroupSurvivor.Store(true)
-		}
-		var exitErr *exec.ExitError
-		if observation.Census.Members == 0 && !observation.Census.Truncated && errors.As(observation.Census.Err, &exitErr) && exitErr.ExitCode() == 1 {
-			// Darwin ps reports an empty process group with status 1.
-			observation.Census.Err = nil
 		}
 	}
 	return observation
