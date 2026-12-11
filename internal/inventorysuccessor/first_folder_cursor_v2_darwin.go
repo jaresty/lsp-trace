@@ -43,6 +43,7 @@ type folderRangeClaim struct {
 	state            folderCursorState
 	completionCaller context.Context
 	holdTransfer     RangeCaptureFunc
+	checkpoint       *rangeCheckpointShares
 }
 
 func newFolderCursorV2(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64, indexRead ...uint64) (*folderCursorV2, folderCursorState, error) {
@@ -129,7 +130,11 @@ func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (fold
 	if e != nil {
 		return folderRangeClaim{}, e
 	}
-	return folderRangeClaim{owner: c, proof: p, state: s}, nil
+	q := folderRangeClaim{owner: c, proof: p, state: s}
+	if s.Limit == 1 && singleCandidateSource(c.plan.Partitions[s.Next-uint64(c.windowBase)].Members) {
+		q.checkpoint = &rangeCheckpointShares{limit: countersFromV2(NewInventoryNativeProfileV1().Child)}
+	}
+	return q, nil
 }
 
 // candidateAdmission is the one-operation bridge to DiscoveryAdapter.ClaimCandidates.
@@ -302,6 +307,12 @@ func (q folderRangeClaim) consumeWithHold(ctx context.Context, effect func(conte
 	if r != q.owner.root || k != q.owner.key || !bytes.Equal(expected, old) {
 		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
 	}
+	guarded := hold != nil && q.checkpoint != nil
+	if guarded {
+		if e := q.checkpoint.reserve(len(old)); e != nil {
+			return folderCursorState{}, e
+		}
+	}
 	p := q.owner.plan.Partitions[s.Next-uint64(q.owner.windowBase)]
 	if e := effect(ctx, slices.Clone(p.Members)); e != nil {
 		return folderCursorState{}, e
@@ -334,6 +345,9 @@ func (q folderRangeClaim) consumeWithHold(ctx context.Context, effect func(conte
 		if len(raw) > 8192 {
 			return folderCursorState{}, ErrDiscoveryProvenance
 		}
+	}
+	if guarded && len(raw) > checkpointCursorMax {
+		return folderCursorState{}, errFolderCeiling
 	}
 	_, e = publication.CommitBoundFile(commitCtx, r, k, old, raw)
 	if e != nil {

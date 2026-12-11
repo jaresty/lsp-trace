@@ -144,7 +144,11 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
 		}
 		if candidates != nil {
-			e = op.state.firstPending.observation.publish(root, raw, nil)
+			debit := &op.state.firstPending.observation
+			if q.checkpoint != nil {
+				debit = &q.checkpoint.observation
+			}
+			e = debit.publish(root, raw, nil)
 		} else {
 			_, e = publication.PublishBoundFile(root, "observation.json", raw, func(got []byte) error {
 				if !bytes.Equal(got, raw) {
