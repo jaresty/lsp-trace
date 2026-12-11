@@ -42,7 +42,7 @@ func TestPrivateProviderWindowManagedSelfJoinedReapCensus(t *testing.T) {
 		t.Fatal("ASSERT_WINDOW_SOLE_REAP_JOIN")
 	}
 	reconciled := p.ReconcileReap(ctx)
-	if !reconciled.Census.Bounded || reconciled.Census.Truncated || reconciled.Census.Err != nil || reconciled.Census.Members != 0 {
+	if !reconciled.Census.NotChecked || reconciled.Census.Bounded || reconciled.Census.Err == nil || reconciled.Death.Reap.Kind != ReapComplete {
 		t.Fatalf("ASSERT_WINDOW_POST_REAP_CENSUS: %+v", reconciled.Census)
 	}
 	if p.Close().Kind != ResourcesClosed {

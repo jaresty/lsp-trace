@@ -3578,8 +3578,10 @@ func (m *Manager) reconcileFailedReap(ctx context.Context, id string) session.Fa
 	cancel()
 	complete := observation.Death.Reap.Kind == managedprocess.ReapComplete &&
 		(observation.Death.Kind == managedprocess.DeathExited || observation.Death.Kind == managedprocess.DeathSignaled)
-	if observation.Census.Bounded {
-		complete = complete && observation.Census.Err == nil && !observation.Census.Truncated && observation.Census.Members == 0
+	// A zero value denotes a child without group supervision. Any supplied
+	// group observation, including an unavailable one, must prove empty.
+	if census := observation.Census; census != (managedprocess.GroupCensusObservation{}) {
+		complete = complete && census.Bounded && !census.NotChecked && census.Err == nil && !census.Truncated && census.Members == 0
 	}
 
 	m.mu.Lock()

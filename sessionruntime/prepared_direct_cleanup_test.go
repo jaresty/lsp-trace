@@ -1,10 +1,21 @@
 package sessionruntime
 
 import (
+	"context"
 	"testing"
 
 	"lsp-trace/internal/managedprocess"
 )
+
+// An absent direct-cleanup opt-in is the legacy strict contract. No next
+// starter is installed: reaching it would fail this test rather than launch.
+func TestStrictDarwinDiscoveryRefusedBeforeStart(t *testing.T) {
+	w := &privateDiscoveryWindow{ctx: context.Background(), backendOwner: new(managedprocess.Manager), backendProfile: managedprocess.PrivateProviderWindowProfile{LocalDarwin: true}}
+	child, o := (privateDiscoveryStarter{window: w}).Start(w.ctx, managedprocess.Spec{})
+	if child != nil || o.Kind != managedprocess.StartUnavailable || o.Reason != "Darwin process group census unavailable" {
+		t.Fatalf("strict start was not refused for missing evidence: %+v", o)
+	}
+}
 
 func TestPreparedDirectCleanupRejectsKnownSurvivor(t *testing.T) {
 	c := &privateDiscoveryChild{

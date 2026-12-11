@@ -295,6 +295,9 @@ type privateDiscoveryStarter struct {
 }
 
 func (s privateDiscoveryStarter) Start(ctx context.Context, spec managedprocess.Spec) (Child, managedprocess.StartObservation) {
+	if s.window.backendOwner != nil && s.window.backendProfile.LocalDarwin && !s.window.preparedDirect {
+		return nil, managedprocess.StartObservation{Kind: managedprocess.StartUnavailable, Reason: "Darwin process group census unavailable"}
+	}
 	if s.window.ctx.Err() != nil || !s.window.work(65536) {
 		return nil, managedprocess.StartObservation{Kind: managedprocess.StartUnavailable, Reason: "private discovery refused"}
 	}

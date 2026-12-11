@@ -128,6 +128,11 @@ func TestExactReapReconciliationFailsClosedForTimeoutAndHelpers(t *testing.T) {
 		observation *managedprocess.TeardownObservation
 	}{
 		{name: "timeout"},
+		{name: "census-unavailable", observation: func() *managedprocess.TeardownObservation {
+			o := completedReapObservation()
+			o.Census = managedprocess.GroupCensusObservation{NotChecked: true, Err: errors.New("group census unavailable")}
+			return &o
+		}()},
 		{name: "helper-present", observation: func() *managedprocess.TeardownObservation {
 			o := completedReapObservation()
 			o.Census.Members = 1

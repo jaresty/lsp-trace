@@ -4,12 +4,13 @@ package managedprocess
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestLocalDarwinSupervisionUsesGroupAndBoundedEvidence(t *testing.T) {
+func TestLocalDarwinSupervisionSignalsGroupWithoutCensus(t *testing.T) {
 	if LocalDarwinSupervisionOnly != "LOCAL_DARWIN_SUPERVISION_ONLY" {
 		t.Fatalf("ASSERT_LOCAL_DARWIN_LABEL: exported=%q", LocalDarwinSupervisionOnly)
 	}
@@ -24,8 +25,8 @@ func TestLocalDarwinSupervisionUsesGroupAndBoundedEvidence(t *testing.T) {
 	// Allow the helper to install its interrupt handler before exercising escalation.
 	time.Sleep(50 * time.Millisecond)
 	teardown := p.Teardown(context.Background())
-	if !teardown.Census.Bounded || teardown.Census.Limit <= 0 {
-		t.Fatalf("ASSERT_LOCAL_DARWIN_BOUNDED_CENSUS: %+v", teardown.Census)
+	if !teardown.Census.NotChecked || teardown.Census.Bounded || !errors.Is(teardown.Census.Err, errDarwinCensusUnavailable) {
+		t.Fatalf("ASSERT_LOCAL_DARWIN_CENSUS_UNAVAILABLE: %+v", teardown.Census)
 	}
 	if teardown.Census.ProcessGroupID != p.cmd.Process.Pid {
 		t.Fatalf("ASSERT_LOCAL_DARWIN_NEW_PROCESS_GROUP: census=%+v pid=%d", teardown.Census, p.cmd.Process.Pid)
@@ -36,7 +37,7 @@ func TestLocalDarwinSupervisionUsesGroupAndBoundedEvidence(t *testing.T) {
 	if teardown.Death.Evidence != "LOCAL_DARWIN_SUPERVISION_ONLY" {
 		t.Fatalf("ASSERT_LOCAL_DARWIN_LABEL: death evidence=%q", teardown.Death.Evidence)
 	}
-	if teardown.Census.Evidence != "LOCAL_DARWIN_SUPERVISION_ONLY" {
+	if teardown.Census.Evidence != "" {
 		t.Fatalf("ASSERT_LOCAL_DARWIN_LABEL: census evidence=%q", teardown.Census.Evidence)
 	}
 	if !containsPhase(teardown.Phases, PhaseInterrupt) || !containsPhase(teardown.Phases, PhaseKill) || !containsPhase(teardown.Phases, PhaseReap) {

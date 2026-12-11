@@ -97,12 +97,11 @@ func (m *Manager) PrivateProviderWindowEnvelope(start StartRequest, plan Private
 	if s.limits.MaxChildren < 2 {
 		return PrivateProviderWindowEnvelope{}, ErrPrivateProviderWindowUnavailable
 	}
-	switch b := starter.(type) {
+	switch starter.(type) {
 	case ManagedStarter:
-		s.backend = b.Manager.PrivateProviderWindowProfile()
-		if !s.backend.Available || !s.backend.LocalDarwin {
-			return PrivateProviderWindowEnvelope{}, ErrPrivateProviderWindowUnavailable
-		}
+		// This envelope requires post-reap group evidence. Direct cleanup
+		// is not a substitute, even for an already admitted job.
+		return PrivateProviderWindowEnvelope{}, ErrPrivateProviderWindowUnavailable
 	case privateProviderWindowControlledBackend:
 		s.controlled = starter
 	default:
@@ -581,7 +580,7 @@ func (c *privateProviderWindowChild) Teardown(_ context.Context) managedprocess.
 func (c *privateProviderWindowChild) cleanupJoined() bool {
 	joined := c.teardown.Death.Reap.Kind == managedprocess.ReapComplete && c.resources.Kind == managedprocess.ResourcesClosed
 	if c.window.spec.controlled == nil {
-		joined = joined && c.teardown.Census.Bounded && !c.teardown.Census.Truncated && c.teardown.Census.Err == nil && c.teardown.Census.Members == 0 && c.teardown.Death.StderrDelivery.Err == nil
+		joined = joined && !c.teardown.Census.NotChecked && c.teardown.Census.Bounded && !c.teardown.Census.Truncated && c.teardown.Census.Err == nil && c.teardown.Census.Members == 0 && c.teardown.Death.StderrDelivery.Err == nil
 	}
 	return joined
 }

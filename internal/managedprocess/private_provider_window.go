@@ -180,8 +180,8 @@ func (b *privateProviderWindow) copyStderr(src io.ReadCloser, dst io.Writer) err
 	}
 }
 
-// beginCensus returns a finite residual before /bin/ps construction. The parser
-// consumes byte, line, and member residuals, including whitespace-only output.
+// Retained budget/parser contract. Darwin runtime supervision does not start
+// a census helper or spend these allowances.
 func (b *privateProviderWindow) beginCensus() (context.Context, context.CancelFunc, bool) {
 	return b.beginCensusObserved(nil)
 }
