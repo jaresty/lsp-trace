@@ -2,8 +2,29 @@ package describerequest
 
 import (
 	"lsp-trace/internal/targetpacket"
+	"strings"
 	"testing"
 )
+
+func TestMixedPacketLimitRefusesRatherThanTruncates(t *testing.T) {
+	u := targetpacket.PrivateSourceUnit{ID: "fixture", Version: targetpacket.PrivateSourceVersion, ClaimCeiling: targetpacket.PrivateSourceCeiling, Body: "root", SourceDigest: "sha256:fixture"}
+	packet := []byte(`{"body":"` + strings.Repeat("x", 20000) + `"}`)
+	r, e := FormatMixedFolderRequest(u, packet, 1000, 1<<20)
+	if e != nil || !strings.HasSuffix(r.Envelope.Prompt, string(packet)) {
+		t.Fatal("packet lost", e)
+	}
+	n := len(r.Envelope.Prompt)
+	if _, e = FormatMixedFolderRequest(u, packet, 1000, n-1); e == nil {
+		t.Fatal("oversize packet accepted")
+	}
+	if v, e := FormatMixedFolderRequest(u, packet, 1000, n); e != nil || v != r {
+		t.Fatal("at-limit identity changed", e)
+	}
+	source, e := FormatPrivateSourceRequestCandidate(u, 1000, 1<<20)
+	if e != nil || !strings.Contains(source.Envelope.Prompt, "SOURCE_ONLY:") || source.Lineage.ConsumerResolution != PrivateSourceOnly || source.RecordID == r.RecordID {
+		t.Fatal("source-only route not distinct", e)
+	}
+}
 
 // This package formats wire candidates, never producer admission.
 func TestPrivateSourceRequestCandidateBounds(t *testing.T) {

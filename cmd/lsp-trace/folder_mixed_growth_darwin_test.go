@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"lsp-trace/internal/censusacquisition"
+	dr "lsp-trace/internal/describerequest"
+	dw "lsp-trace/internal/describeworker"
 	is "lsp-trace/internal/inventorysuccessor"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/managedprocess"
@@ -139,10 +141,25 @@ func TestMixedFolderSelectionGrowth(t *testing.T) {
 				t.Fatal(e)
 			}
 			var record struct {
-				Unit struct{ SourceDigest, URI string }
+				Unit                 struct{ SourceDigest, URI string }
+				Run, Lead, RequestID string
+				Packet               json.RawMessage
 			}
 			if e = json.Unmarshal(staged, &record); e != nil || record.Unit.URI != uri || record.Unit.SourceDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(read("checkout.go"))) {
 				t.Fatal("stage did not bind selected source", e)
+			}
+			step, e := cat.NewReservedCompletionStep(end, 8<<20, 0, 0)
+			if e != nil {
+				t.Fatal(e)
+			}
+			ev, _, e := sc.PrepareStagedFolderInput(ctx, root, ref, record.Run, record.Lead, "interpreter", dw.HostPinsV2{}, dw.SuppliedResponseLimits{MaxAdapterBytes: 4096, MaxSemanticBytes: 1024}, step)
+			if e != nil {
+				t.Fatal(e)
+			}
+			data, e := publication.ReadObject(root, "inventory-evidence-", ev)
+			var input struct{ Request dr.Record }
+			if e != nil || json.Unmarshal(data, &input) != nil || dr.ValidateRecord(input.Request) != nil || input.Request.RecordID != record.RequestID || !strings.HasSuffix(input.Request.Envelope.Prompt, string(record.Packet)) || !strings.Contains(string(record.Packet), "func price() int { return 7") || bytes.Contains(data, growth[:128]) {
+				t.Fatal("staged request differs from initial identity or includes unrelated source", e)
 			}
 			total, _ := b.Usage()
 			t.Logf("growth=%q open_charge=%d stage_including_take_charge=%d selected_work=%d staged_bytes=%d", file, open, total-open, work, len(staged))
@@ -151,8 +168,9 @@ func TestMixedFolderSelectionGrowth(t *testing.T) {
 		case "":
 			baseline, baseWork = staged, work
 		case "price.go":
-			if work != baseWork || !bytes.Equal(baseline, staged) {
-				t.Fatal("sibling growth changed selected payload work or staged bytes")
+			// A reached member's document digest must change even when its excerpt does not.
+			if work != baseWork || bytes.Equal(baseline, staged) || len(baseline) != len(staged) {
+				t.Fatal("reached source revision not reflected at constant excerpt size")
 			}
 		case "checkout.go":
 			delta := work - baseWork

@@ -230,6 +230,12 @@ func (f *folderInventoryWire) serveFolder() {
 			continue
 		}
 		value, handled := folderInventoryResponse(m, f.checkout, f.price)
+		if os.Getenv("DURABLE_INVENTORY_MODE") == "disjoint-mixed-roots" {
+			switch m.Method {
+			case "textDocument/definition", "textDocument/references", "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
+				value = []any{}
+			}
+		}
 		if os.Getenv("DURABLE_INVENTORY_MODE") == "single-mixed-root" {
 			price := folderInventoryItem(f.price, "price")
 			switch {

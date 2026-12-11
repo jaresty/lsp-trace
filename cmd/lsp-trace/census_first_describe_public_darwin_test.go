@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/trace"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -173,8 +174,69 @@ func TestFirstDescribeProcess(t *testing.T) {
 	os.Exit(code)
 }
 
+// Read the embedded packet from the delivered request, not from its sibling trace.
+func checkRootRequestPacket(t *testing.T, prompt string, trace json.RawMessage, lead, root string) {
+	t.Helper()
+	_, packet, ok := strings.Cut(prompt, "Completeness and absence remain unknown.\n")
+	var p struct {
+		Target, Root                                                               string
+		Partition, Contributions, Predecessors, OutgoingFrontier, IncomingFrontier json.RawMessage
+		Members                                                                    []struct{ ID, Body, Digest, Gap string }
+	}
+	var ref struct{ RootPartition, Contributions, Predecessors, OutgoingFrontier, IncomingFrontier json.RawMessage }
+	if !ok || json.Unmarshal([]byte(packet), &p) != nil || json.Unmarshal(trace, &ref) != nil || p.Target != lead || p.Root != root || strings.Contains(packet, "SharedPartitionArcs") {
+		t.Fatal("wrong root-local request packet")
+	}
+	for _, pair := range [][2]json.RawMessage{{p.Partition, ref.RootPartition}, {p.Contributions, ref.Contributions}, {p.Predecessors, ref.Predecessors}, {p.OutgoingFrontier, ref.OutgoingFrontier}, {p.IncomingFrontier, ref.IncomingFrontier}} {
+		if len(pair[0]) == 0 || !bytes.Equal(pair[0], pair[1]) {
+			t.Fatal("request differs from root-local observation", string(pair[0]), string(pair[1]))
+		}
+	}
+	var partition struct{ Communities []struct{ Members []string } }
+	if json.Unmarshal(ref.RootPartition, &partition) != nil {
+		t.Fatal("missing partition")
+	}
+	members := map[string]bool{}
+	for _, c := range partition.Communities {
+		for _, id := range c.Members {
+			members[id] = true
+		}
+	}
+	var checkout, price string
+	for _, m := range p.Members {
+		if !members[m.ID] || m.Digest == "" || m.Gap != "" {
+			t.Fatal("unexpected or unbound member", m.ID)
+		}
+		delete(members, m.ID)
+		switch m.Body {
+		case "func Checkout() int { return price() }":
+			checkout = m.ID
+		case "func price() int { return 7 ":
+			price = m.ID
+		default:
+			t.Fatal("unrelated range", m.Body)
+		}
+	}
+	var edges []struct {
+		From, To, Kind string
+		ID             string `json:"occurrence_identity"`
+	}
+	if json.Unmarshal(p.Contributions, &edges) != nil {
+		t.Fatal("invalid occurrences")
+	}
+	found := false
+	for _, e := range edges {
+		if e.From == checkout && e.To == price && e.Kind == "CALLS" && strings.HasPrefix(e.ID, "CALLS:") {
+			found = true
+		}
+	}
+	if len(members) != 0 || checkout == "" || price == "" || !found {
+		t.Fatal("incomplete communities or absent directed Checkout-to-price occurrence")
+	}
+}
+
 func TestFirstDescribePublic(t *testing.T) {
-	for _, mode := range []string{"historical", "candidate", "mixed"} {
+	for _, mode := range []string{"historical", "candidate", "mixed", "isolated"} {
 		t.Run(mode, func(t *testing.T) {
 			privateHome := censusF11ProtectedHome(t)
 			t.Setenv("HOME", privateHome)
@@ -219,6 +281,10 @@ func TestFirstDescribePublic(t *testing.T) {
 			if mode == "mixed" {
 				producer = "candidate"
 				t.Setenv("DURABLE_INVENTORY_MODE", "single-mixed-root")
+			}
+			if mode == "isolated" {
+				producer = "candidate"
+				t.Setenv("DURABLE_INVENTORY_MODE", "disjoint-mixed-roots")
 			}
 			raw := invoke(producer, workspace)
 			var task ai.DurableTask
@@ -294,9 +360,10 @@ func TestFirstDescribePublic(t *testing.T) {
 			for _, phase := range phases {
 				if phase == "Describe" {
 					var input struct {
-						LeadID string
-						Trace  json.RawMessage
-						Unit   struct{ URI, Body string }
+						LeadID  string
+						Request struct{ Envelope struct{ Prompt string } }
+						Trace   json.RawMessage
+						Unit    struct{ URI, Body string }
 					}
 					if json.Unmarshal(page.Data, &input) != nil {
 						t.Fatal("invalid selected input")
@@ -312,7 +379,38 @@ func TestFirstDescribePublic(t *testing.T) {
 					if _, dup := traces[file]; dup || map[string]string{"checkout.go": "func Checkout() int { return price() }", "price.go": "func price() int { return 7 "}[file] != input.Unit.Body {
 						t.Fatal("wrong selected source", file)
 					}
+					prompt := input.Request.Envelope.Prompt
+					if strings.Contains(prompt, "SOURCE_ONLY") || !strings.Contains(prompt, input.Unit.Body) || !strings.Contains(prompt, trace.Node) {
+						t.Fatal("actual mixed Describe lacks selected source or root identity")
+					}
+					if mode != "isolated" && file == "checkout.go" && (!strings.Contains(prompt, "func price() int { return 7") || !strings.Contains(prompt, "CALLS")) {
+						t.Fatal("actual mixed Describe lacks reached price definition or CALLS occurrence")
+					}
+					if mode == "isolated" {
+						other := "func price()"
+						if file == "price.go" {
+							other = "func Checkout()"
+						}
+						if strings.Contains(prompt, other) {
+							t.Fatal("unreached sibling leaked into request", file)
+						}
+						_, packet, _ := strings.Cut(prompt, "Completeness and absence remain unknown.\n")
+						var p struct {
+							Root          string
+							Partition     struct{ Communities []struct{ Members []string } }
+							Members       []struct{ ID string }
+							Contributions []json.RawMessage
+						}
+						if json.Unmarshal([]byte(packet), &p) != nil || p.Root != trace.Node || len(p.Members) != 1 || p.Members[0].ID != trace.Node || len(p.Partition.Communities) != 1 || !slices.Equal(p.Partition.Communities[0].Members, []string{trace.Node}) || len(p.Contributions) != 0 {
+							t.Fatal("mixed root isolation failed")
+						}
+					} else {
+						checkRootRequestPacket(t, prompt, input.Trace, input.LeadID, trace.Node)
+					}
 					traces[file] = input.Trace
+					if mode == "isolated" && len(traces) == 2 {
+						return
+					}
 				}
 				if task.Phase != phase || task.Status != "PENDING" {
 					t.Fatal("unexpected task", task.Phase, task.Status)

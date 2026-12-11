@@ -28,6 +28,7 @@ type MixedFolderSelection struct {
 	request describerequest.Record
 	trace   []byte
 	target  string
+	packet  json.RawMessage
 }
 type mixedFolderEvidence struct {
 	Schema, RunID, LeadID, Interpreter string
@@ -86,6 +87,7 @@ type MixedFolderBatch struct {
 	owner     sessionruntime.PrivateDiscoveryOwnedMethods
 	w         programc.FolderMixedWitness
 	remaining map[string]int
+	documents map[int]mixedDocument
 	quote     uint64
 }
 
@@ -98,7 +100,7 @@ func OpenMixedFolderBatch(ctx context.Context, owner sessionruntime.PrivateDisco
 	if e != nil {
 		return nil, e
 	}
-	x := &MixedFolderBatch{owner, w, make(map[string]int, len(ids)), n}
+	x := &MixedFolderBatch{owner: owner, w: w, remaining: make(map[string]int, len(ids)), documents: make(map[int]mixedDocument), quote: n}
 	for i, id := range ids {
 		if _, dup := x.remaining[id]; dup {
 			return nil, ErrSelectedConsumerV3
@@ -158,12 +160,12 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	}
 	var unit tp.PrivateSourceUnit
 	var wireID int64
-	err = owner.ConsumeRetainedMethodV1(ctx, index, func(raw []byte, p sessionruntime.OwnedMethodPair) error {
-		var orig struct{ Supply sessionruntime.DocumentSupply }
-		if json.Unmarshal(raw, &orig) != nil || p.Source == nil || p.Method != "textDocument/documentSymbol" {
-			return ErrSelectedConsumerV3
-		}
-		s := orig.Supply
+	doc, err := x.document(ctx, index)
+	if err != nil {
+		return zero, err
+	}
+	err = func() error {
+		p, s := doc.pair, doc.supply
 		digest := fmt.Sprintf("sha256:%x", sha256.Sum256(s.Content))
 		if p.SessionID != lease.SessionID || p.Generation != lease.Generation || s.SessionID != lease.SessionID || s.Generation != lease.Generation || s.URI != node.URI || p.Source.URI != s.URI || s.DocumentVersion != p.Source.Version || p.Source.SHA256 != digest {
 			return ErrSelectedConsumerV3
@@ -195,7 +197,7 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 		wireID = int64(p.Key.ID)
 		unit = tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, URI: q.URI, Workspace: lease.Workspace, SessionID: q.SessionID, Generation: q.Generation, PositionEncoding: q.Encoding, DocumentVersion: q.DocumentVersion, SourceDigest: digest, Revision: digest, SymbolID: sym.SymbolID, DisplayRange: dr, SelectionRange: sr, Body: string(s.Content[start:end]), ClaimCeiling: tp.PrivateSourceCeiling}
 		return nil
-	})
+	}()
 	if err != nil {
 		return zero, err
 	}
@@ -249,6 +251,21 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	if err != nil {
 		return zero, err
 	}
+	packet := mixedPacket{Target: target, Root: node.ID, SessionID: lease.SessionID, Generation: lease.Generation, Outgoing: t.Outgoing.Expansions, Incoming: t.Incoming.Expansions, DownDepth: t.Requested.DownDepth, UpDepth: t.Requested.UpDepth, Partition: partition, Contributions: rows, Predecessors: preds, OutgoingFrontier: t.Outgoing.FrontierIDs, IncomingFrontier: t.Incoming.FrontierIDs, OutgoingStatus: t.Outgoing.Status, IncomingStatus: t.Incoming.Status}
+	remainingBodyBytes := 1 << 20
+	for _, community := range partition.Communities {
+		for _, id := range community.Members {
+			member, e := x.member(ctx, id, node.ID, unit, wireID)
+			if e != nil {
+				return zero, e
+			}
+			if len(member.Body) > remainingBodyBytes {
+				return zero, ErrSelectedConsumerV3
+			}
+			remainingBodyBytes -= len(member.Body)
+			packet.Members = append(packet.Members, member)
+		}
+	}
 	trace, err := json.Marshal(struct {
 		Target, Node, LeadID               string
 		DownDepth, UpDepth                 int
@@ -271,9 +288,13 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	if !ok {
 		return zero, ErrSelectedConsumerV3
 	}
-	req, err := describerequest.FormatPrivateSourceRequestCandidate(unit, int(min(time.Until(dl).Milliseconds(), 30000)), 1<<20)
+	raw, err := json.Marshal(packet)
 	if err != nil {
 		return zero, err
 	}
-	return MixedFolderSelection{unit, req, trace, target}, nil
+	req, err := describerequest.FormatMixedFolderRequest(unit, raw, int(min(time.Until(dl).Milliseconds(), 30000)), 1<<20)
+	if err != nil {
+		return zero, err
+	}
+	return MixedFolderSelection{unit: unit, request: req, trace: trace, target: target, packet: raw}, nil
 }
