@@ -3998,6 +3998,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	const ordinaryAckWait = 250 * time.Millisecond
 	remaining := ordinaryAckWait
 	var indexedAckDeadline time.Time
+	var indexedDirect *managedprocess.Process
 	var cancelled <-chan struct{}
 	if budget != nil {
 		remaining = time.Until(budget.deadline)
@@ -4016,6 +4017,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			now := time.Now()
 			remaining = min(ordinaryAckWait, max(time.Duration(0), deadline.Sub(now))/2)
 			indexedAckDeadline = now.Add(remaining)
+			indexedDirect = dc.preparedDirect
 		}
 	}
 	observed.facts.EffectiveResponseReadBudget = remaining
@@ -4129,6 +4131,9 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	observed.exitNotified = writer.Write(lspwire.Message{JSONRPC: lspwire.Version, Method: "exit"}) == nil
 	if observed.exitNotified {
 		observed.facts.ExitWrite = CleanupSucceededPrivateV2
+		if indexedDirect != nil {
+			indexedDirect.ClosePreparedDirectStdin()
+		}
 	}
 	return observed
 }

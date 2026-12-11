@@ -351,6 +351,8 @@ type Process struct {
 	privateWindow      *privateProviderWindow
 	privateStderr      io.ReadCloser
 	privateStderrDone  chan struct{}
+	privateStdinOnce   sync.Once
+	privateStdinErr    error
 	waitOnce           sync.Once
 	death              DeathObservation
 	closeOnce          sync.Once
@@ -510,13 +512,24 @@ func (p *Process) Teardown(ctx context.Context) TeardownObservation {
 	return TeardownObservation{Phases: phases, Death: p.death, Census: census}
 }
 
+// ClosePreparedDirectStdin releases only the owned input pipe. Close reports
+// its cached result at the resource boundary; this does not observe peer EOF.
+func (p *Process) ClosePreparedDirectStdin() {
+	if p.localDarwin && p.privateWindow != nil && p.stdin != nil {
+		p.privateStdinOnce.Do(func() { p.privateStdinErr = p.stdin.Close() })
+	}
+}
+
 func (p *Process) Close() ResourceObservation {
 	if p.linux != nil {
 		return p.linux.close()
 	}
 	p.closeOnce.Do(func() {
 		var errs []error
-		if p.stdin != nil {
+		if p.localDarwin && p.privateWindow != nil {
+			p.ClosePreparedDirectStdin()
+			errs = appendIf(errs, p.privateStdinErr)
+		} else if p.stdin != nil {
 			errs = appendIf(errs, p.stdin.Close())
 		}
 		if p.stdout != nil {
