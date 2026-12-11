@@ -129,6 +129,44 @@ func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (fold
 	return folderRangeClaim{owner: c, proof: p, state: s}, nil
 }
 
+// candidateAdmission is the one-operation bridge to DiscoveryAdapter.ClaimCandidates.
+// The adapter supplies its source-bound set only after document enumeration;
+// returning coordinates never substitutes for acquiring the durable head.
+// The owning operation retains proof until its real observations are available.
+// First and resumed operations deliberately have distinct predecessors.
+type candidateAdmission struct {
+	owner   *folderCursorV2
+	initial *folderRangeClaim
+	head    folderCursorState
+	proof   publication.BoundFileCommit
+	claimed folderCursorState
+}
+
+func (a *candidateAdmission) claim(ctx context.Context, set string, count int) (int, int, error) {
+	if a == nil || a.owner == nil || count < 1 || a.claimed.Phase != "" {
+		return 0, 0, ErrPrivateDiscoveryOperationV2
+	}
+	var p publication.BoundFileCommit
+	var s folderCursorState
+	var err error
+	if a.initial != nil {
+		if a.initial.owner != a.owner {
+			return 0, 0, ErrPrivateDiscoveryOperationV2
+		}
+		p, s, err = a.initial.beginCandidateBatch(ctx, set, uint64(count))
+	} else {
+		if a.head.CandidateCount != uint64(count) {
+			return 0, 0, ErrPrivateDiscoveryOperationV2
+		}
+		p, s, err = a.owner.reserveCandidateBatch(ctx, a.head, set)
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	a.proof, a.claimed = p, s
+	return int(s.CandidateOffset), int(s.CandidateEnd), nil
+}
+
 // beginCandidateBatch spends the exact range claim before any candidate prepare.
 // The caller supplies the frozen source/order digest, not a range ordinal alone.
 // BATCH_CLAIMED has no recovery path: an uncertain prepare stays spent.

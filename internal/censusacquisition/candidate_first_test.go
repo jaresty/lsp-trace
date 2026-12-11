@@ -2,12 +2,91 @@ package censusacquisition
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"lsp-trace/internal/census"
 	"lsp-trace/internal/lsp"
 )
+
+type candidateTestSupplier struct {
+	fakeSupplier
+	digest [32]byte
+}
+
+func (s *candidateTestSupplier) SuppliedDigest(string) ([32]byte, bool) { return s.digest, true }
+
+func TestClaimedCandidatePrepare(t *testing.T) {
+	root := t.TempDir()
+	file := testSource(root, "a.go")
+	var symbols []lsp.DocumentSymbol
+	var positions []lsp.Position
+	for i := 0; i < 19; i++ {
+		v := sym(fmt.Sprintf("F%d", i), 12, uint32(i+1), 0)
+		symbols = append(symbols, v)
+		positions = append(positions, v.SelectionRange.Start)
+	}
+	supplier := &candidateTestSupplier{}
+	var frozen string
+	run := func(start, end int, deny bool) {
+		t.Helper()
+		client := &fakeDiscoveryClient{documentSupported: true, callSupported: true, symbols: map[string][]lsp.DocumentSymbol{file.URI: symbols}, prepare: map[lsp.Position][]lsp.CallHierarchyItem{positions[18]: {item("F18", file.URI, 12, 19, 0)}}}
+		mismatch := errors.New("binding mismatch")
+		claims := 0
+		d, e := (DiscoveryAdapter{Workspace: root, Files: StaticFiles{file}, Supplier: supplier, Client: client, Limits: DiscoveryLimits{MaxPrepareCandidates: 16}, ClaimCandidates: func(_ context.Context, set string, count int) (int, int, error) {
+			claims++
+			if count != 19 {
+				t.Fatal(count)
+			}
+			if frozen == "" {
+				frozen = set
+			}
+			if frozen != set {
+				return 0, 0, mismatch
+			}
+			return start, end, nil
+		}}).Discover(context.Background(), SessionIdentity{"ready", 2})
+		if claims != 1 {
+			t.Fatal(claims)
+		}
+		if deny {
+			if !errors.Is(e, mismatch) || len(client.prepareRequests) != 0 {
+				t.Fatal(e, client.prepareRequests)
+			}
+			return
+		}
+		if e != nil || !slices.Equal(client.prepareRequests, positions[start:end]) {
+			t.Fatal(e, client.prepareRequests)
+		}
+		for i, r := range d.EnumerationSymbols {
+			switch {
+			case i < start || i >= end:
+				if r.PrepareOutcome != "NOT_QUERIED" {
+					t.Fatal(r)
+				}
+			case i == 18:
+				if r.PrepareOutcome != "CONFIRMED" || len(d.Targets) != 1 {
+					t.Fatal(r, d.Targets)
+				}
+			default:
+				if r.PrepareReason != "NO_ITEM" {
+					t.Fatal(r)
+				}
+			}
+		}
+	}
+	run(0, 16, false)
+	slices.Reverse(symbols)
+	run(16, 19, false)
+	supplier.digest[0]++
+	run(16, 19, true)
+	supplier.digest[0]--
+	symbols[0].Name = "changed"
+	run(16, 19, true)
+}
 
 func TestCandidateFirstNoBackfill(t *testing.T) {
 	root := t.TempDir()

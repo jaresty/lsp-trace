@@ -22,6 +22,21 @@ func (o FolderCandidateObservation) Read() (rows []FolderCandidate, partial, obs
 
 const MaxFolderCandidateRows = 100
 
+// SuppliedDigest returns the exact successful supply observation, never a
+// later hash of the workspace. It grants no access to the document itself.
+func (s *PrivateDiscoverySession) SuppliedDigest(uri string) ([32]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && s.supplied[uri] {
+		for i, m := range s.members {
+			if m.URI == uri && i < len(s.digests) && i < len(s.digestAvailable) && s.digestAvailable[i] {
+				return s.digests[i], true
+			}
+		}
+	}
+	return [32]byte{}, false
+}
+
 // StageFolderCandidates is one-shot, while the producer owns the active window.
 // Bind each row to the exact staged document; never reconstruct a digest from disk.
 func (s *PrivateDiscoverySession) StageFolderCandidates(rows []FolderCandidate, partial bool) error {

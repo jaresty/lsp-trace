@@ -2,6 +2,8 @@ package censusacquisition
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -91,6 +93,9 @@ type DiscoveryAdapter struct {
 	Supplier  DocumentSupplier
 	Client    DiscoveryClient
 	Limits    DiscoveryLimits
+	// ClaimCandidates, if set, must consume the exact durable predecessor and
+	// return its paid half-open interval. Called once, before any prepare.
+	ClaimCandidates func(ctx context.Context, set string, count int) (start, end int, err error)
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
@@ -127,6 +132,11 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 	symbolOrdinal := 0
 	filesAttempted := 0
 	prepareCandidates := 0
+	start, end := 0, a.Limits.MaxPrepareCandidates
+	claimed := false
+	if a.ClaimCandidates != nil && (len(files) != 1 || end <= 0 || end > 16) {
+		return out, errors.New("candidate claim requires one bounded file")
+	}
 	var nodeBoundary, depthBoundary, providerIncomplete, timeoutBoundary, byteBoundary bool
 	var sourceOmissions uint64
 	for fileOrdinal, file := range files {
@@ -261,6 +271,51 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 			continue
 		}
 		sort.SliceStable(flat, func(i, j int) bool { return documentSymbolKey(flat[i]) < documentSymbolKey(flat[j]) })
+		if a.ClaimCandidates != nil {
+			owner, ok := a.Supplier.(interface{ SuppliedDigest(string) ([32]byte, bool) })
+			if !ok {
+				return out, errors.New("missing supplied source owner")
+			}
+			source, ok := owner.SuppliedDigest(file.URI)
+			if !ok || !a.Client.SupportsCallHierarchy() || ctx.Err() != nil {
+				return out, errors.New("candidate source or capability unavailable")
+			}
+			h := sha256.New()
+			enc := json.NewEncoder(h)
+			_ = enc.Encode("folder-candidate-sequence/v1")
+			_ = enc.Encode(file)
+			_ = enc.Encode(source)
+			count := 0
+			for i, v := range flat {
+				if a.Limits.MaxSymbols > 0 && i >= a.Limits.MaxSymbols {
+					break
+				}
+				if !callableSymbolKind(v.Kind) {
+					continue
+				}
+				// Legacy ordering is stable, not total. Don't give two equal
+				// provider sort keys a durable position based on response order.
+				if i > 0 && documentSymbolKey(flat[i-1]) == documentSymbolKey(v) {
+					return out, errors.New("ambiguous candidate order")
+				}
+				v.Children = nil
+				if err := enc.Encode(struct {
+					Ordinal int
+					Symbol  lsp.DocumentSymbol
+				}{i, v}); err != nil {
+					return out, err
+				}
+				count++
+			}
+			start, end, err = a.ClaimCandidates(ctx, fmt.Sprintf("sha256:%x", h.Sum(nil)), count)
+			if err != nil {
+				return out, err
+			}
+			if start < 0 || start >= end || end > count || end-start > a.Limits.MaxPrepareCandidates {
+				return out, errors.New("invalid claimed candidate interval")
+			}
+			claimed = true
+		}
 		fileComplete := true
 		fileCanceled := false
 		for _, symbol := range flat {
@@ -301,7 +356,8 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				appendSymbolProviderFailure(&out, "CALL_HIERARCHY_CAPABILITY", "UNSUPPORTED", ordinal)
 				fileComplete, complete = false, false
 				providerIncomplete = true
-			} else if bounded && prepareCandidates >= a.Limits.MaxPrepareCandidates {
+			} else if bounded && (prepareCandidates < start || prepareCandidates >= end) {
+				prepareCandidates++
 				disposition = census.SymbolOmitted
 				row.PrepareReason = "CANDIDATE_LIMIT"
 			} else {
@@ -425,6 +481,9 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				appendFileIncompleteCause(&out, "DISCOVERY", "CHILD_INCOMPLETE", fileOrdinal)
 			}
 		}
+	}
+	if a.ClaimCandidates != nil && !claimed {
+		return out, errors.New("candidate enumeration unavailable")
 	}
 	out.Accounting.SymbolDenominator = symbolOrdinal
 	out.SymbolLedger.Denominator = symbolOrdinal

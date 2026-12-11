@@ -95,6 +95,10 @@ type censusPrivateDiscoverySupplier struct {
 	s *sessionruntime.PrivateDiscoverySession
 }
 
+func (s censusPrivateDiscoverySupplier) SuppliedDigest(uri string) ([32]byte, bool) {
+	return s.s.SuppliedDigest(uri)
+}
+
 func (s censusPrivateDiscoverySupplier) Supply(ctx context.Context, f censusacquisition.SourceFile) error {
 	return s.s.Supply(ctx, f.URI, f.LanguageID)
 }

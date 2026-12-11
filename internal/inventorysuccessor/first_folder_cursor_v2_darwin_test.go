@@ -41,7 +41,12 @@ func TestCandidateBatchCursor(t *testing.T) {
 		t.Fatal(e)
 	}
 	set := hashLabelV2("source and order")
-	p, b, e := q.beginCandidateBatch(ctx, set, 19)
+	admission := candidateAdmission{owner: c, initial: &q}
+	start, end, e := admission.claim(ctx, set, 19)
+	if start != 0 || end != 16 {
+		t.Fatal(start, end, e)
+	}
+	p, b := admission.proof, admission.claimed
 	if e != nil || b.CandidateEnd != 16 {
 		t.Fatal(b, e)
 	}
@@ -77,7 +82,15 @@ func TestCandidateBatchCursor(t *testing.T) {
 	if _, _, e = fresh.reserveCandidateBatch(ctx, head, hashLabelV2("edited")); e == nil {
 		t.Fatal("accepted source mismatch")
 	}
-	p, b, e = fresh.reserveCandidateBatch(ctx, head, set)
+	resume := candidateAdmission{owner: &fresh, head: head}
+	if _, _, e := resume.claim(ctx, set, 18); e == nil {
+		t.Fatal("accepted changed count")
+	}
+	start, end, e = resume.claim(ctx, set, 19)
+	if start != 16 || end != 19 {
+		t.Fatal(start, end, e)
+	}
+	p, b = resume.proof, resume.claimed
 	if e != nil || b.CandidateOffset != 16 || b.CandidateEnd != 19 || b.Charged != cap || b.Next != 0 {
 		t.Fatal(b, e)
 	}
