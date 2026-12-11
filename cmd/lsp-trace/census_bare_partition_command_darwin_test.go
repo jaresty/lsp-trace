@@ -231,7 +231,9 @@ func TestPartitionCommandPeer(t *testing.T) {
 	wire := mixedRangeWire(t, ws, &issued, os.Getenv("PARTITION_PEER_DATA"))
 	go func() {
 		defer wire.Stdin().Close()
-		if mode != "failed-exit" {
+		// Only B has an ACK control file; A and C use the ordinary peer.
+		control, _ := os.ReadFile(dir + ".ack-mode")
+		if len(control) == 0 && mode != "failed-exit" {
 			_, _ = io.Copy(wire.Stdin(), os.Stdin)
 			return
 		}
@@ -242,6 +244,24 @@ func TestPartitionCommandPeer(t *testing.T) {
 				return
 			}
 			if m.Method == "shutdown" {
+				if len(control) != 0 {
+					if err := os.WriteFile(dir+".shutdown", []byte(strconv.FormatInt(time.Now().UnixNano(), 10)), 0600); err != nil {
+						os.Exit(2)
+					}
+					switch string(control) {
+					case "slow":
+						time.Sleep(time.Second)
+					case "silent":
+						_, _ = io.Copy(io.Discard, os.Stdin)
+						return
+					default:
+						os.Exit(2)
+					}
+					if w.Write(m) != nil {
+						return
+					}
+					continue
+				}
 				if os.Stdin.Close() != nil {
 					os.Exit(2)
 				}
@@ -580,7 +600,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	if os.Getenv(candidateHoldFixture) == "1" {
-		verifyCandidateHold(t, home, logDir, ws, raw, e, diag.String(), cmd.Env)
+		verifyCandidateHold(t, home, logDir, starts, ws, raw, e, diag.String(), cmd.Env)
 		return
 	}
 	if freshTerminal || os.Getenv("CENSUS_513") != "" {

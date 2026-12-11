@@ -22,6 +22,10 @@ func TestIndexedEOFPeer(t *testing.T) {
 	if err != nil || req.Method != "shutdown" {
 		os.Exit(21)
 	}
+	if mode == "silent" {
+		time.Sleep(time.Minute)
+		os.Exit(25)
+	}
 	if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: req.ID, Result: []byte("null")}) != nil {
 		os.Exit(22)
 	}
@@ -58,7 +62,7 @@ func (w preclosedExitWriter) Write(p []byte) (int, error) {
 }
 
 func TestIndexedStdinEOF(t *testing.T) {
-	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed"} {
+	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed", "silent"} {
 		t.Run(mode, func(t *testing.T) {
 			w := refusal53Window()
 			if mode == "exit-write-refused" {
@@ -66,6 +70,9 @@ func TestIndexedStdinEOF(t *testing.T) {
 				w.remaining.Messages = 2
 			}
 			deadline := time.Now().Add(5 * time.Second)
+			if mode == "silent" {
+				deadline = time.Now().Add(2 * time.Second)
+			}
 			ctx, cancel := context.WithDeadline(context.Background(), deadline)
 			defer cancel()
 			backend, e := mp.NewLocalDarwinSupervisor(mp.Options{StderrLimit: 1024})
@@ -90,7 +97,14 @@ func TestIndexedStdinEOF(t *testing.T) {
 			}
 			w.child = c
 			m := &Manager{limits: Limits{MaxObservations: 4}, wire: lspwire.DefaultLimits()}
+			before := time.Now()
 			ack := m.gracefulShutdownWithResponsePrivateV2(c, lspwire.NewPendingObserved(2, nil), 1, nil)
+			if ack.facts.DeclaredResponseBudget != 1500*time.Millisecond {
+				t.Errorf("indexed declared cap: %v", ack.facts.DeclaredResponseBudget)
+			}
+			if mode != "silent" && ack.facts.EffectiveResponseReadBudget != 1500*time.Millisecond {
+				t.Errorf("indexed effective cap: %v", ack.facts.EffectiveResponseReadBudget)
+			}
 			if mode == "exit-write-refused" {
 				// A zero-byte write probes the owned fd without sending a frame.
 				_, err := p.Stdin().Write(nil)
@@ -101,6 +115,13 @@ func TestIndexedStdinEOF(t *testing.T) {
 			out := c.Teardown(ctx)
 			resources := c.Close()
 			d := p.Wait()
+			if mode == "silent" {
+				wait := ack.facts.EffectiveResponseReadBudget
+				if wait <= 250*time.Millisecond || wait > deadline.Sub(before)/2 || ack.acknowledged || ack.exitNotified || ack.facts.ShutdownRead != ShutdownTimeoutPrivateV2 || d.Reap.Kind != mp.ReapComplete || resources.Kind != mp.ResourcesClosed || !out.Census.NotChecked {
+					t.Fatalf("silent shutdown: wait=%v read=%v reap=%v resources=%v", wait, ack.facts.ShutdownRead, d.Reap.Kind, resources.Kind)
+				}
+				return
+			}
 			var diagnostic PrivateCleanupDiagnostic
 			condition := c.cleanupDiagnosticObserved(&diagnostic)
 			if mode == "close-failed" {

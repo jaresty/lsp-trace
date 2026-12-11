@@ -4002,6 +4002,9 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	})
 	rawIO := &shutdownRawIOPrivateV2{}
 	observed = shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
+	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
+		observed.facts.DeclaredResponseBudget = 1500 * time.Millisecond
+	}
 	if budget != nil {
 		observed.facts.ResponseBudgetSource = "PRIVATE_V2"
 		observed.facts.DeclaredResponseBudget = budget.budget.duration
@@ -4033,7 +4036,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			// Keep the original window for teardown. Only the reply wait uses
 			// the ordinary allowance, leaving half of a short residual for cleanup.
 			now := time.Now()
-			remaining = min(ordinaryAckWait, max(time.Duration(0), deadline.Sub(now))/2)
+			remaining = min(observed.facts.DeclaredResponseBudget, max(time.Duration(0), deadline.Sub(now))/2)
 			indexedAckDeadline = now.Add(remaining)
 			indexedDirect = dc.preparedDirect
 		}

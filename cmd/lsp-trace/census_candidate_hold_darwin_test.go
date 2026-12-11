@@ -61,6 +61,17 @@ func TestMiddleClaimDamage(t *testing.T) {
 		})
 	}
 }
+func TestIndexedCandidateShutdownACK(t *testing.T) {
+	for _, mode := range []string{"slow", "silent"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(candidateHoldFixture, "1")
+			t.Setenv("CENSUS_TEST_35", "1")
+			t.Setenv("CENSUS_TEST_B17", "1")
+			runMixedRelationshipFixture(t, "process")
+		})
+	}
+}
+
 func TestThreeCandidateBatches(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	t.Setenv("CENSUS_TEST_35", "1")
@@ -102,7 +113,7 @@ func TestBareCandidatePrefixHold(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
 }
-func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runErr error, diag string, env []string) {
+func verifyCandidateHold(t *testing.T, home, logDir, starts, ws string, raw []byte, runErr error, diag string, env []string) {
 	t.Helper()
 	var issued struct {
 		Head       string
@@ -268,7 +279,12 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 	if e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ackCase := strings.HasPrefix(t.Name(), "TestIndexedCandidateShutdownACK/")
+	timeout := 10 * time.Second
+	if ackCase {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, start.StatusOperation[1:]...)...)
 	cmd.Env = append(os.Environ(), "CENSUS_FIRST_DESCRIBE_CHILD=consumer", "PARTITION_COMMAND_PEER_LOG="+logDir)
@@ -339,7 +355,58 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal(e)
 		}
 	}
+	mode := filepath.Base(t.Name())
+	if ackCase {
+		if err := os.WriteFile(logDir+".ack-mode", []byte(mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "silent" {
+			time.Sleep(time.Until(time.Unix(0, h.Deadline).Add(-2400 * time.Millisecond)))
+		}
+	}
 	result, err := invoke(issued.Head)
+	if ackCase {
+		if e := os.Remove(logDir + ".ack-mode"); e != nil {
+			t.Fatal(e)
+		}
+		var shutdown int64
+		if _, e := fmt.Sscan(string(read(logDir+".shutdown")), &shutdown); e != nil {
+			t.Fatal(e)
+		}
+		if mode == "silent" {
+			var refused struct{ Status string }
+			if err == nil || json.Unmarshal(result, &refused) != nil || refused.Status != "SUCCESSOR_SPENT" {
+				t.Fatalf("silent B did not refuse: %s %v", result, err)
+			}
+			residual := time.Duration(h.Deadline - shutdown)
+			elapsed := time.Since(time.Unix(0, shutdown))
+			if residual <= 0 || residual >= 3*time.Second || elapsed < residual/2-50*time.Millisecond || elapsed >= residual {
+				t.Fatalf("silent ACK wait: residual=%v elapsed=%v", residual, elapsed)
+			}
+			var spent struct {
+				Phase, CandidateReceipt string
+				CandidateOffset, Spent  uint64
+				Charged                 [14]uint64
+			}
+			if json.Unmarshal(read(cursor), &spent) != nil || spent.Phase != "CANDIDATE_SUCCESSOR_SPENT" || spent.CandidateReceipt != "" || spent.CandidateOffset != 0 || spent.Spent != 1 || spent.Charged != s.Charged {
+				t.Fatalf("silent B changed checkpoint: %+v", spent)
+			}
+			if paths, e := filepath.Glob(filepath.Join(filepath.Dir(cursor), "candidate-suffix-*.json")); e != nil || len(paths) != 0 {
+				t.Fatalf("unexpected suffix receipts: %v %v", paths, e)
+			}
+			if _, e := invoke(issued.Head); e == nil {
+				t.Fatal("silent B replayed")
+			}
+			if peers, e := os.ReadDir(starts); e != nil || len(peers) != 2 {
+				t.Fatalf("silent B peer starts %v %v", peers, e)
+			}
+			t.Logf("silent B spent without receipt; replay refused; original residual=%v elapsed=%v", residual, elapsed)
+			return
+		}
+		if err != nil {
+			t.Fatalf("slow matching B ACK refused: %v %s", err, result)
+		}
+	}
 	t.Logf("fresh B: %s err=%v", result, err)
 	logs2, _ := os.ReadDir(logDir)
 	if t.Name() == "TestBareCandidatePrefixHold" {
@@ -483,6 +550,11 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		}
 		if _, e := invoke(next.Head); e == nil {
 			t.Fatal("C claim replayed")
+		}
+		if ackCase {
+			if peers, err := os.ReadDir(starts); err != nil || len(peers) != 3 {
+				t.Fatalf("expected exactly A, B and C peer starts: %v %v", peers, err)
+			}
 		}
 	}
 	if t.Name() != "TestBareCandidatePrefixHold" {
