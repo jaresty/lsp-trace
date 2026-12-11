@@ -464,6 +464,13 @@ func (c *privateDiscoveryChild) cleanupCondition() string {
 }
 
 func (c *privateDiscoveryChild) cleanupConditionObserved(cause *string) string {
+	var d PrivateCleanupDiagnostic
+	condition := c.cleanupDiagnosticObserved(&d)
+	*cause = d.StderrDeliveryCause
+	return condition
+}
+
+func (c *privateDiscoveryChild) cleanupDiagnosticObserved(d *PrivateCleanupDiagnostic) string {
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
 	death, group := c.teardown.Death, c.teardown.Census
@@ -473,11 +480,13 @@ func (c *privateDiscoveryChild) cleanupConditionObserved(cause *string) string {
 	case c.resources.Kind != managedprocess.ResourcesClosed:
 		return "resources_not_closed"
 	case death.StderrDelivery.Err != nil:
+		d.PreparedDirectTrigger = c.teardown.PreparedDirectTrigger
+		d.PrivateStderrCloseInitiated = c.teardown.PrivateStderrCloseInitiated
 		switch death.StderrDelivery.PrivateStderrCause {
 		case "reader_admission_denied", "reader_closed":
-			*cause = death.StderrDelivery.PrivateStderrCause
+			d.StderrDeliveryCause = death.StderrDelivery.PrivateStderrCause
 		default:
-			*cause = "unknown"
+			d.StderrDeliveryCause = "unknown"
 		}
 		return "stderr_delivery_error"
 	}
@@ -732,13 +741,14 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		child := w.child
 		backend := w.backendCtx
 		w.mu.Unlock()
-		var condition, stderrCause string
+		var condition string
+		var d PrivateCleanupDiagnostic
 		if first == "" && child != nil {
-			var cause string
-			if unmet := child.cleanupConditionObserved(&cause); unmet != "" {
+			var observed PrivateCleanupDiagnostic
+			if unmet := child.cleanupDiagnosticObserved(&observed); unmet != "" {
 				first = "child"
 				if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
-					condition, stderrCause = unmet, cause
+					condition, d = unmet, observed
 				}
 			}
 		}
@@ -754,7 +764,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 		joined := first == ""
 		if !joined {
-			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, ChildCondition: condition, StderrDeliveryCause: stderrCause, Helper: managedprocess.DarwinHelperSnapshot(backend)}
+			d.Timing, d.FirstFailed, d.ChildCondition, d.Helper = timing, first, condition, managedprocess.DarwinHelperSnapshot(backend)
 			w.mu.Lock()
 			w.cleanupDiagnostic = d
 			w.mu.Unlock()

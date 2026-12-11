@@ -534,6 +534,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if e == nil || !strings.Contains(diag.String(), `"first_failed":"child"`) || !strings.Contains(diag.String(), `"child_condition":"stderr_delivery_error"`) || !strings.Contains(diag.String(), `"stderr_delivery_cause":"`+want+`"`) {
 			t.Fatalf("missing formatted stderr refusal: %s", want)
 		}
+		if mode == "held" && (!strings.Contains(diag.String(), `"prepared_direct_trigger":"grace_timer"`) || !strings.Contains(diag.String(), `"private_stderr_close_initiated":true`)) {
+			t.Fatalf("missing forced teardown observations: %s", diag.String())
+		}
+		if mode == "burst" && (strings.Contains(diag.String(), `"prepared_direct_trigger"`) || strings.Contains(diag.String(), `"private_stderr_close_initiated"`)) {
+			t.Fatalf("unexpected forced teardown observations: %s", diag.String())
+		}
+		t.Log(diag.String())
 		return
 	}
 	if os.Getenv(candidateHoldFixture) == "1" {

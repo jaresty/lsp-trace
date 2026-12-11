@@ -36,11 +36,13 @@ func (t *cleanupTiming) shutdown(ctx context.Context, shutdown func(context.Cont
 }
 
 type PrivateCleanupDiagnostic struct {
-	StderrDeliveryCause string                              `json:"stderr_delivery_cause,omitempty"`
-	ChildCondition      string                              `json:"child_condition,omitempty"`
-	Timing              cleanupTiming                       `json:"timing,omitzero"`
-	FirstFailed         string                              `json:"first_failed"`
-	Helper              managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
+	PreparedDirectTrigger       string                              `json:"prepared_direct_trigger,omitempty"`
+	PrivateStderrCloseInitiated bool                                `json:"private_stderr_close_initiated,omitempty"`
+	StderrDeliveryCause         string                              `json:"stderr_delivery_cause,omitempty"`
+	ChildCondition              string                              `json:"child_condition,omitempty"`
+	Timing                      cleanupTiming                       `json:"timing,omitzero"`
+	FirstFailed                 string                              `json:"first_failed"`
+	Helper                      managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
 }
 
 func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Context, workers func() int) string {
@@ -253,6 +255,18 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 		}
 	case "manager_shutdown", "context", "workers", "child", "indexed_stop":
 		if !d.CleanupUncertain {
+			return false
+		}
+	default:
+		return false
+	}
+	switch c.PreparedDirectTrigger {
+	case "":
+		if c.PrivateStderrCloseInitiated {
+			return false
+		}
+	case "grace_timer", "context_done":
+		if !c.PrivateStderrCloseInitiated || c.StderrDeliveryCause == "" {
 			return false
 		}
 	default:

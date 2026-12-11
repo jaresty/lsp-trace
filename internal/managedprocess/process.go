@@ -141,9 +141,11 @@ type GroupCensusObservation struct {
 }
 
 type TeardownObservation struct {
-	Phases []TeardownPhase
-	Death  DeathObservation
-	Census GroupCensusObservation
+	PreparedDirectTrigger       string
+	PrivateStderrCloseInitiated bool
+	Phases                      []TeardownPhase
+	Death                       DeathObservation
+	Census                      GroupCensusObservation
 }
 
 type commandFactory func(context.Context, Spec) (*exec.Cmd, error)
@@ -444,10 +446,13 @@ func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservatio
 		o.Phases = append(o.Phases, PhaseReap)
 		return o
 	case <-timer.C:
+		o.PreparedDirectTrigger = "grace_timer"
 	case <-ctx.Done():
+		o.PreparedDirectTrigger = "context_done"
 	}
 	o.Phases = append(o.Phases, PhaseKill)
 	killErr := p.cmd.Process.Kill()
+	o.PrivateStderrCloseInitiated = true
 	closeErr := p.privateStderr.Close()
 	<-p.done
 	o.Death = p.death
