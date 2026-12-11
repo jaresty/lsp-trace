@@ -17,6 +17,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install pinned Pi MCP adapter runtime
         run: npm install --prefix "$HOME/.pi/agent/npm" --no-save pi-mcp-adapter@2.32.1 @earendil-works/pi-coding-agent@0.84.1 @earendil-works/pi-ai@0.84.1 typebox@1.3.3
+      - name: Enforce active no-ps policy
+        run: |
+          python3 scripts/test-no-ps.py -v
+          python3 scripts/check-no-ps.py
       - name: Check formatting
         run: ./scripts/check-go-format.sh
       - name: Check Python syntax

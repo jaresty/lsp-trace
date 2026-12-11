@@ -1,5 +1,7 @@
 # lsp-trace
 
+[Program C qualification policy](qualification/program-c/ACTIVE-POLICY.md): new live process-tree memory qualification is unavailable. The frozen Gonum modules and their recorded commands are historical evidence, not run instructions.
+
 ## Start a folder census
 
 ```sh
