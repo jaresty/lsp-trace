@@ -426,6 +426,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			files["member02.go"] += "func " + name + "() {}\n"
 		}
 	}
+	if os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" {
+		files = map[string]string{"go.mod": files["go.mod"], "member00.go": files["member00.go"], "member01.go": files["member01.go"], "member02.go": files["member02.go"]}
+	}
 	setEnumerationBoundaryFiles(files)
 
 	for k, v := range files {

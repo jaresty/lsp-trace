@@ -124,8 +124,13 @@ func TestBarePartitionCorruptPrefix(t *testing.T) {
 	runMixedRelationshipFixture(t, "process")
 }
 func TestPartitionCandidateABC(t *testing.T) {
-	t.Setenv("CENSUS_TEST_CANDIDATE_ABC", "1")
-	runMixedRelationshipFixture(t, "process")
+	for _, size := range []string{"one", "multi"} {
+		t.Run(size, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_CANDIDATE_ABC", "1")
+			t.Setenv("CENSUS_TEST_ABC_SIZE", size)
+			runMixedRelationshipFixture(t, "process")
+		})
+	}
 }
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
@@ -1581,7 +1586,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	} else if mode == "process-sparse600" && os.Getenv("CENSUS_REQUIRE_SPARSE600_RESUME") == "1" {
 		n, _ := os.ReadDir(starts)
 		t.Fatalf("strict resumable Start: wanted READY_NEXT_RANGE after one peer, got status=%q peers=%d err=%v", yielded.Status, len(n), e)
-	} else if mode == "process" && os.Getenv(enumFixture) == "" || mode == "process-sparse48" {
+	} else if mode == "process" && os.Getenv(enumFixture) == "" && os.Getenv("CENSUS_TEST_ABC_SIZE") != "one" || mode == "process-sparse48" {
 		t.Fatal("bare two-range start did not yield", e, string(raw), diag.String())
 	}
 	if verifyEnumerationBoundary(t, ws, files, raw, e, diag.String(), logDir) {
@@ -1683,6 +1688,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e, diag.String())
 	}
 	ranges := 2
+	if os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" {
+		ranges = 1
+	}
 	if sources > 0 {
 		ranges = (sources + 16) / 16
 	}
@@ -1734,6 +1742,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			if i < 0 || docs != min(16, sources+1-i*16) {
 				t.Fatal("wrong document requests", i, docs)
+			}
+		} else if ranges == 1 {
+			if docs != len(files) {
+				t.Fatal("incomplete single range", docs, len(files))
 			}
 		} else if docs == 1 {
 			if mode == "process" && !seenDocs[(&url.URL{Scheme: "file", Path: filepath.Join(ws, "price.go")}).String()] {
@@ -1810,6 +1822,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	verifyScopedRanges(t, ws, home, files, issued, raw, variant)
+	if os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" {
+		peers, err := os.ReadDir(starts)
+		if err != nil || len(peers) != 1 {
+			t.Fatal("spent operation started another peer", peers, err)
+		}
+	}
 }
 
 // An accepted claim whose semantic body fails must not be repaired by replay.

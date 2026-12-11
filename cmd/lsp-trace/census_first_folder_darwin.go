@@ -17,14 +17,15 @@ import (
 )
 
 func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore, st ai.InventoryJobStatus, construct censusInventoryConstruction, out, diag io.Writer) (bool, int) {
-	// Up to eight members fit the source quote even if all eight require a
-	// maximum-sized directional re-read. Keep that existing single-window path.
-	if st.Enumeration != nil && (st.NeedsMembershipPages() || st.Enumeration.Counts.Regular > 8 || !is.SingleIndexFits(st.Enumeration.CommittedSegmentBytes)) && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
+	// Only Start has the live index returned by enumeration of this newly
+	// created job. Reopening a recorded owner never selects a new workflow.
+	bareStart := o.FolderInvocation && st.HasLiveFolderIndex()
+	if st.Enumeration != nil && (bareStart || st.NeedsMembershipPages() || st.Enumeration.Counts.Regular > 8 || !is.SingleIndexFits(st.Enumeration.CommittedSegmentBytes)) && !st.Enumeration.UnknownRemainder && st.Enumeration.Counts.Selected > 0 && st.Enumeration.Counts.Regular == st.Enumeration.Counts.Selected+st.Enumeration.Counts.NotSource && st.Enumeration.Counts.Unavailable == 0 && st.Enumeration.Counts.UnsupportedKind == 0 {
 		p, proof, e := s.IndexedFolderOwner(ctx, st)
 		if e != nil {
 			return true, writeFolderClaimFailure(diag, st.RunID, e)
 		}
-		if p.Count() > 1 || p.NeedsClaimedReplay() {
+		if p.NeedsClaimedReplay() || p.Count() > 1 {
 			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
 
 			if !o.TimeoutExplicit {

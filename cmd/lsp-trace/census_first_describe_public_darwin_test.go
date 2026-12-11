@@ -372,7 +372,7 @@ func TestFirstDescribePublic(t *testing.T) {
 						Target, Node         string
 						DocumentSymbolWireID int64
 					}
-					if json.Unmarshal(input.Trace, &trace) != nil || trace.Target != input.LeadID || trace.Node == "" || trace.DocumentSymbolWireID <= 0 {
+					if json.Unmarshal(input.Trace, &trace) != nil || input.LeadID != "range-000000-"+trace.Target || trace.Node == "" || trace.DocumentSymbolWireID <= 0 {
 						t.Fatal("wrong selected identity", trace)
 					}
 					file := filepath.Base(input.Unit.URI)
@@ -405,7 +405,7 @@ func TestFirstDescribePublic(t *testing.T) {
 							t.Fatal("mixed root isolation failed")
 						}
 					} else {
-						checkRootRequestPacket(t, prompt, input.Trace, input.LeadID, trace.Node)
+						checkRootRequestPacket(t, prompt, input.Trace, trace.Target, trace.Node)
 					}
 					traces[file] = input.Trace
 					if mode == "isolated" && len(traces) == 2 {

@@ -255,6 +255,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	var observedSteps []step
 	seen := map[string]bool{}
 	n := 2
+	if os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" {
+		n = 1
+	}
 	if variant == "" || variant == "corrupt-view" || strings.HasPrefix(variant, "heavy") {
 		n = 4
 	}
@@ -675,7 +678,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		} else {
 			raw = call("submit", answer, 0)
 		}
-		if !freshExport && n >= 4 && (n < 45 || phase == "Describe" && prior.Sequence < n) { // Simulate losing the whole submit reply after the process exits.
+		if !freshExport && (n >= 4 || os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" && phase == "Describe") && (n < 45 || phase == "Describe" && prior.Sequence < n) { // Simulate losing the whole submit reply after the process exits.
 			raw = call("current_task", nil, 0)
 			if stale, e := attempt("submit", answer, 0); e == nil || len(stale) != 0 {
 				t.Fatal("stale submit accepted")
@@ -869,7 +872,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_ABC_SIZE=" + os.Getenv("CENSUS_TEST_ABC_SIZE"), "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -924,6 +927,10 @@ func TestScopedMixedCopy(t *testing.T) {
 		n = 4
 	}
 	ranges := 2
+	one := os.Getenv("CENSUS_TEST_ABC_SIZE") == "one"
+	if one {
+		n, ranges = 1, 1
+	}
 	sources, roots := numberedFolder(os.Getenv("SCOPED_ARM"))
 	if roots > 0 {
 		n = roots
@@ -983,11 +990,18 @@ func TestScopedMixedCopy(t *testing.T) {
 	if os.Getenv("SCOPED_ARM") == "scoped" {
 		if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" {
 			cases := map[string]int{}
+			seenCandidates := map[string]int{}
 			for _, r := range d.PartitionAccounting.Ranges {
 				if r.Candidates == nil {
 					t.Fatal("unknown range")
 				}
 				for _, c := range r.Candidates.Rows {
+					if c.Path == "member02.go" {
+						seenCandidates[c.Name]++
+						if c.Name != "C16" && (c.Outcome != "QUERIED_NOT_CONFIRMED" || c.Reason != "NO_ITEM" || c.Evidence != "") {
+							t.Fatal("wrong checked candidate", c)
+						}
+					}
 					switch c.Name {
 					case "LocalRun":
 						for anchor, id := range d.EvidenceIDs {
@@ -1006,6 +1020,14 @@ func TestScopedMixedCopy(t *testing.T) {
 					}
 				}
 			}
+			for i := 1; i <= 15; i++ {
+				if seenCandidates[fmt.Sprintf("B%02d", i)] != 1 {
+					t.Fatalf("missing or duplicate candidate B%02d", i)
+				}
+			}
+			if len(seenCandidates) != 16 || seenCandidates["C16"] != 1 {
+				t.Fatal("candidate denominator changed", seenCandidates)
+			}
 			if cases["A"] != 1 || cases["B"] != 1 || cases["C"] != 1 {
 				t.Fatalf("inventory-only candidate cases: %v", cases)
 			}
@@ -1021,7 +1043,7 @@ func TestScopedMixedCopy(t *testing.T) {
 				}
 			}
 		}
-		if !observed["member00.go"] || !observed["price.go"] {
+		if !observed["member00.go"] || !one && !observed["price.go"] {
 			t.Fatalf("missing confirmed partition candidates: %v", observed)
 		}
 	}
@@ -1054,6 +1076,9 @@ func TestScopedMixedCopy(t *testing.T) {
 		names = append(names, fmt.Sprintf("member%02d.go", i))
 	}
 	names = append(names, "price.go")
+	if one {
+		names = []string{"go.mod", "member00.go", "member01.go", "member02.go"}
+	}
 	if roots > 0 {
 		names = []string{"go.mod"}
 		for k := 0; k < sources; k++ {
