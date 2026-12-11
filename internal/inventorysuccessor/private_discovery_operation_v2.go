@@ -470,6 +470,20 @@ func (op PrivateDiscoveryOperationV2) ResponseFacts() sessionruntime.PrivateDisc
 	return op.state.observation.ResponseFacts
 }
 
+// RangeCandidates releases only the exact partition observation after Complete.
+func (op PrivateDiscoveryOperationV2) RangeCandidates(observation string) sessionruntime.FolderCandidateObservation {
+	s := op.state
+	if s == nil {
+		return sessionruntime.FolderCandidateObservation{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if observation == "" || observation != s.partitionReceipt || !s.completed || s.executionErr != nil || s.observation.Failed || !s.observation.CleanupJoined {
+		return sessionruntime.FolderCandidateObservation{}
+	}
+	return s.observation.Candidates
+}
+
 // SuppliedDocuments exposes only data from a successfully closed discovery
 // lifetime after Complete has verified its accounting head. It is not a grant,
 // native result, execution authorization or caller-identity authentication.

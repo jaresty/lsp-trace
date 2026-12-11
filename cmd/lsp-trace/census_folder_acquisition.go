@@ -286,6 +286,37 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		if err != nil {
 			return err
 		}
+		if selected != nil {
+			rows := make([]sessionruntime.FolderCandidate, 0)
+			partial := !discovery.Complete
+			for _, r := range discovery.EnumerationSymbols {
+				if r.Kind != 6 && r.Kind != 9 && r.Kind != 12 {
+					continue
+				}
+				if len(rows) == sessionruntime.MaxFolderCandidateRows {
+					partial = true
+					break
+				}
+				if r.FileOrdinal < 0 || r.FileOrdinal >= len(discovery.FileLedger.Entries) {
+					return sessionruntime.ErrPrivateDiscovery
+				}
+				path := discovery.FileLedger.Entries[r.FileOrdinal].Identity
+				var uri string
+				for _, f := range files {
+					if f.Path == path {
+						uri = f.URI
+						break
+					}
+				}
+				if uri == "" {
+					return sessionruntime.ErrPrivateDiscovery
+				}
+				rows = append(rows, sessionruntime.FolderCandidate{Ordinal: r.Ordinal, FileOrdinal: r.FileOrdinal, Kind: r.Kind, Path: path, URI: uri, Name: r.Name, Outcome: r.PrepareOutcome, Reason: r.PrepareReason, Declaration: r.DeclarationRange, Selection: r.SelectionRange})
+			}
+			if err := s.StageFolderCandidates(rows, partial); err != nil {
+				return err
+			}
+		}
 		if !discovery.Complete {
 			// A partition with successful enumeration but zero returned symbols has
 			// no relation work. Do not reinterpret it as semantic completeness.

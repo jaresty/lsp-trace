@@ -72,6 +72,7 @@ type PrivateDiscoveryConstruction struct {
 }
 type PrivateDiscoveryMember struct{ Path, URI, LanguageID string }
 type PrivateDiscoveryObservation struct {
+	Candidates        FolderCandidateObservation `json:"-"`
 	OwnedMethods      PrivateDiscoveryOwnedMethods
 	CleanupJoined     bool
 	Failed            bool
@@ -627,6 +628,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	ctx = context.WithValue(ctx, privateDiscoveryContextKey{}, w)
 	w.ctx = ctx
+	var candidates FolderCandidateObservation
 	var suppliedDocuments PrivateDiscoverySuppliedDocuments
 	defer func() {
 		if w.capture != nil && !w.capture.close(ctx) {
@@ -644,6 +646,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 		observation.ResponseFacts = w.responseFactsSnapshot()
 		if err != nil || observation.Failed || !observation.CleanupJoined {
+			observation.Candidates = FolderCandidateObservation{}
 			observation.SuppliedDocuments = PrivateDiscoverySuppliedDocuments{}
 			observation.OwnedMethods = PrivateDiscoveryOwnedMethods{}
 		}
@@ -683,7 +686,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		child := w.child
 		w.mu.Unlock()
 		joined = joined && (child == nil || child.cleanupJoined())
-		observation = PrivateDiscoveryObservation{CleanupJoined: joined, Failed: err != nil || failed || !joined, SuppliedDocuments: suppliedDocuments}
+		observation = PrivateDiscoveryObservation{CleanupJoined: joined, Failed: err != nil || failed || !joined, SuppliedDocuments: suppliedDocuments, Candidates: candidates}
 		if !observation.Failed {
 			observation.OwnedMethods = w.takeOwnedMethods(c.CapturePartitionCalls)
 			w.mu.Lock()
@@ -721,6 +724,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	service.End()
 	if err == nil {
 		suppliedDocuments = surface.suppliedDocumentsSnapshot()
+		candidates = surface.candidates
 	}
 	stop := m.Stop(ctx, started.SessionID, "private-discovery")
 	if stop.Failure != "" {
@@ -732,6 +736,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 // PrivateDiscoverySession exposes no Manager, underlying transport, grouping,
 // prepared handoff, native target or other proof-producing operation.
 type PrivateDiscoverySession struct {
+	candidates      FolderCandidateObservation
 	client          privateDiscoveryClient
 	members         []PrivateDiscoveryMember
 	mu              sync.Mutex
