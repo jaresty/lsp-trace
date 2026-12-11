@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"lsp-trace/internal/publication"
@@ -25,7 +26,14 @@ type partitionSelected struct {
 	Schema, Grant, Previous, Disposition string
 	At                                   int64
 }
+
+// In-memory, one-use payload ceiling. No opener from retained grant bytes.
+type candidateObservationDebit struct {
+	used atomic.Bool
+	cap  countersV2
+}
 type localPendingJournal struct {
+	observation      candidateObservationDebit
 	root             *publication.Root
 	marker, selected string
 	grantID          string // already computed for the selected predecessor
@@ -95,6 +103,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	pending, _ := json.Marshal(selected)
 	localGrantName, localStateName := initialSelectorV2(j), currentSelectorV2(j)
 	p := &localPendingJournal{root: root, marker: localGrantName, selected: localStateName, grantID: selected.Grant, grant: grant, pending: pending, issued: now, deadline: b.Deadline, boundary: hook}
+	p.observation.cap = charge // bounded by the already prepaid, nonrenewable tranche
 	if e = p.step(ctx, "before-marker"); e != nil {
 		return op, e
 	}

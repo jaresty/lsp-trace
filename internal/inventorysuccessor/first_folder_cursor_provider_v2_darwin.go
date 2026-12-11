@@ -143,12 +143,16 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		if e != nil || len(raw) > 1<<20 || candidates != nil && len(raw) > folderPriorObservationMax {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
 		}
-		_, e = publication.PublishBoundFile(root, "observation.json", raw, func(got []byte) error {
-			if !bytes.Equal(got, raw) {
-				return ErrDiscoveryProvenance
-			}
-			return nil
-		})
+		if candidates != nil {
+			e = op.state.firstPending.observation.publish(root, raw, nil)
+		} else {
+			_, e = publication.PublishBoundFile(root, "observation.json", raw, func(got []byte) error {
+				if !bytes.Equal(got, raw) {
+					return ErrDiscoveryProvenance
+				}
+				return nil
+			})
+		}
 		if e = errors.Join(e, root.Close()); e != nil {
 			return e
 		}
