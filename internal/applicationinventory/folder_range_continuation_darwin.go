@@ -12,6 +12,7 @@ import (
 )
 
 type FrozenRangeManifest struct {
+	Candidate              *is.CandidateBoundary `json:"-"`
 	committed              []byte
 	successor              *RangeYieldOwner
 	Snapshot               is.FrozenRangeSnapshot
@@ -129,6 +130,12 @@ func restoreRangeCapture(ctx context.Context, r *publication.Root, m FrozenRange
 }
 func (s DurableStore) ClaimNextRange(ctx context.Context, run, expected string, r *publication.Root) (m FrozenRangeManifest, x is.CapturedRangePrefix, c *FolderRangeCapture, proof publication.BoundFileCommit, err error) {
 	h, b, e := s.headContext(ctx, run)
+	if e == nil && h.Candidate != nil {
+		bound, opts, q, err := s.claimCandidate(ctx, run, expected, h, b)
+		m.Candidate = &bound
+		m.Options = opts
+		return m, x, nil, q, err
+	}
 	if e != nil || cat.NativeDigestV3(b) != expected || h.TwoRange == nil || (h.TwoRange.Stage != "NEXT_1" && h.TwoRange.Stage != "NEXT") || h.Status != "CLAIMED" || time.Now().UnixNano() >= h.TwoRange.Deadline {
 		return m, x, nil, proof, ErrDurableInventory
 	}

@@ -76,6 +76,15 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				}
 				return true, writePrep(out, s.Directory, st.RunID, head, false)
 			}
+			var held *is.CommittedCursorTransferError
+			if errors.As(e, &held) && held.CandidateBoundary().Cursor != "" {
+				raw, _ := json.Marshal(o)
+				head, err := s.YieldCandidate(ctx, st.RunID, held, raw)
+				if err != nil {
+					return true, writeClaimedFolderFailure(diag, st.RunID, "candidate_yield")
+				}
+				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
+			}
 			if e != nil {
 				return true, folderAcquisitionFailure(diag, st.RunID, p, len(done), e)
 			}
@@ -241,6 +250,29 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 	m, x, c, proof, e := s.ClaimNextRange(ctx, run, head, root)
 	if e != nil {
 		return fail(e)
+	}
+	if m.Candidate != nil {
+		b, opts := *m.Candidate, m.Options
+		var o censusCLIOptions
+		if json.Unmarshal(opts, &o) != nil {
+			return fail(ai.ErrDurableInventory)
+		}
+		end := time.Unix(0, b.Deadline)
+		mk, svc := folderRangeCallbacks(o, run, construct, end)
+		err := is.ExecuteCandidateSuccessor(ctx, s.Root, run, b, proof, mk, svc, func(bound context.Context, c is.RangeCapture, plan string) error {
+			return ai.VerifyCandidateCapture(bound, root, run, plan, c)
+		})
+		if err != nil {
+			reason := "Successor verification or receipt not confirmed; no replay."
+			var stage is.CandidateRefusal
+			if errors.As(err, &stage) {
+				reason = stage.Error()
+			}
+			_ = json.NewEncoder(diag).Encode(map[string]string{"Status": "SUCCESSOR_SPENT", "Reason": reason})
+			return 1
+		}
+		_ = json.NewEncoder(out).Encode(map[string]string{"Status": "CANDIDATE_SUFFIX_EXECUTED"})
+		return 0
 	}
 	var o censusCLIOptions
 	if json.Unmarshal(m.Options, &o) != nil {

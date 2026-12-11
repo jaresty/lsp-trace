@@ -32,13 +32,14 @@ func TestBareCandidatePrefixHold(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
 }
-func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runErr error, diag string) {
+func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runErr error, diag string, env []string) {
 	t.Helper()
-	if runErr == nil || len(raw) != 0 {
-		t.Fatalf("creator advertised a successor: err=%v", runErr)
+	var issued struct {
+		Head       string
+		Operations map[string][]string
 	}
-	if !strings.Contains(diag, `"Reason":"SINGLE_WINDOW_GRANT_SPENT"`) {
-		t.Fatal("missing committed hold diagnostic", diag)
+	if runErr != nil || json.Unmarshal(raw, &issued) != nil || len(issued.Operations["next-range"]) != 8 {
+		t.Fatalf("creator handoff: %v %s %s", runErr, raw, diag)
 	}
 	t.Logf("creator refusal: %s", diag)
 	var cursor string
@@ -213,61 +214,14 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Fatal("invalid fresh status", string(status))
 	}
 	for k := range view.Operations {
-		if k != "status" {
+		if k != "status" && k != "next-range" {
 			t.Fatal("unexpected advertised activity", k)
 		}
 	}
-	if view.Head == "" {
+	if view.Head != issued.Head || view.Status != "READY_NEXT_RANGE" || fmt.Sprint(view.Operations["next-range"]) != fmt.Sprint(issued.Operations["next-range"]) {
 		t.Fatal("missing outer head", string(status))
 	}
-	refuse := func(label, head string) {
-		t.Helper()
-		a := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census", "durable", "next-range", s.Run, head, "--store", start.StatusOperation[6]}
-		c := exec.CommandContext(ctx, exe, a...)
-		c.Env = cmd.Env
-		out, err := c.Output()
-		if err == nil || ctx.Err() != nil || len(out) != 0 {
-			t.Fatalf("%s unexpectedly advanced: %s %v", label, out, err)
-		}
-	}
-	if t.Name() != "TestBareFirstIntervalReceipt" {
-		refuse("held", view.Head)
-		stale := view.Head[:len(view.Head)-1] + "0"
-		if stale == view.Head {
-			stale = view.Head[:len(view.Head)-1] + "1"
-		}
-		refuse("stale", stale)
-		sourcePath := filepath.Join(ws, "member00.go")
-		originalSource := read(sourcePath)
-		if err = os.WriteFile(sourcePath, append(bytes.Clone(originalSource), '\n'), 0600); err != nil {
-			t.Fatal(err)
-		}
-		refuse("changed source", view.Head)
-		if err = os.WriteFile(sourcePath, originalSource, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(b, read(cursor)) {
-			t.Fatal("refusal changed held cursor")
-		}
-		bad := bytes.Replace(b, []byte("CANDIDATE_HELD"), []byte("BATCH_READY"), 1)
-		if err = os.WriteFile(cursor, bad, 0600); err != nil {
-			t.Fatal(err)
-		}
-		refuse("tampered inner phase", view.Head)
-		if !bytes.Equal(read(cursor), bad) {
-			t.Fatal("tampered head advanced")
-		}
-		if err = os.WriteFile(cursor, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-		refuse("restored replay", view.Head)
-		if !bytes.Equal(b, read(cursor)) {
-			t.Fatal("replay changed head")
-		}
-		t.Logf("fresh status: %s; held/stale/source-drift/tampered/restored next-range refused", view.Status)
-	} else {
-		t.Logf("fresh status (no execution): %s head=%s", view.Status, view.Head)
-	}
+	t.Logf("fresh status (no execution): %s head=%s", view.Status, view.Head)
 	logs, e := os.ReadDir(logDir)
 	if e != nil || len(logs) != 1 {
 		t.Fatal("expected one peer", logs, e)
@@ -294,4 +248,105 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Fatal("expected 16 prepares", n)
 	}
 	t.Log("one source, 19 frozen rows, first 16 prepares; 1 confirmed, 15 NO_ITEM, 3 unqueried")
+	invoke := func(head string) ([]byte, error) {
+		args := append([]string(nil), issued.Operations["next-range"][1:]...)
+		args[4] = head
+		c := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, args...)...)
+		c.Env = env
+		return c.CombinedOutput()
+	}
+	if _, e := invoke("sha256:" + strings.Repeat("0", 64)); e == nil {
+		t.Fatal("accepted stale")
+	}
+	afterStale, err := os.ReadDir(logDir)
+	if err != nil || len(afterStale) != 1 || !bytes.Equal(b, read(cursor)) {
+		t.Fatal("stale invocation changed prefix or started peer")
+	}
+	t.Log("stale: refused before startup")
+	if t.Name() == "TestBareCandidatePrefixHold" {
+		p := filepath.Join(ws, "member00.go")
+		if e := os.WriteFile(p, append(read(p), '\n'), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	result, err := invoke(issued.Head)
+	t.Logf("fresh B: %s err=%v", result, err)
+	logs2, _ := os.ReadDir(logDir)
+	if t.Name() == "TestBareCandidatePrefixHold" {
+		if err == nil {
+			t.Fatal("accepted drift")
+		}
+	} else {
+		if err != nil || len(logs2) != 2 {
+			t.Fatal("successor", err, len(logs2), string(result))
+		}
+	}
+	var lines []uint32
+	for _, file := range logs2 {
+		if file.Name() == logs[0].Name() {
+			continue
+		}
+		var qs []peerRequest
+		journal := read(filepath.Join(logDir, file.Name()))
+		t.Logf("successor peer journal %s", journal)
+		if json.Unmarshal(journal, &qs) != nil {
+			t.Fatal("B journal")
+		}
+		for _, q := range qs {
+			if q.Method == "textDocument/prepareCallHierarchy" {
+				var p lsp.PrepareCallHierarchyParams
+				if json.Unmarshal(q.Params, &p) != nil {
+					t.Fatal("prepare params")
+				}
+				lines = append(lines, p.Position.Line)
+			}
+		}
+	}
+	t.Log("B prepare lines", lines)
+	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || t.Name() == "TestBareFirstIntervalReceipt" && fmt.Sprint(lines) != "[17 18 19]" {
+		t.Fatal("wrong B prepares", lines)
+	}
+	var final struct {
+		Phase, CandidateReceipt string
+		CandidateOffset, Spent  uint64
+		Charged                 [14]uint64
+	}
+	if json.Unmarshal(read(cursor), &final) != nil || final.Charged != s.Charged || final.Spent != 1 {
+		t.Fatal("outer allocation changed")
+	}
+	if t.Name() == "TestBareFirstIntervalReceipt" && (final.Phase != "CANDIDATE_SUFFIX_CHECKED" || final.CandidateOffset != 19 || len(final.CandidateReceipt) != 64) {
+		t.Fatal("missing completed suffix", final)
+	}
+	if t.Name() == "TestBareCandidatePrefixHold" && final.Phase != "CANDIDATE_SUCCESSOR_SPENT" {
+		t.Fatal("unexpected drift checkpoint", final)
+	}
+	t.Log("final cursor", final.Phase, "receipt", final.CandidateReceipt)
+	if _, e := invoke(issued.Head); e == nil {
+		t.Fatal("replayed")
+	}
+	logs3, _ := os.ReadDir(logDir)
+	if len(logs3) != len(logs2) {
+		t.Fatal("replay started peer")
+	}
+	t.Log("replay: refused without new peer")
+	if t.Name() == "TestBareFirstIntervalReceipt" {
+		fresh := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, start.StatusOperation[1:]...)...)
+		fresh.Env = env
+		v, err := fresh.Output()
+		var st struct {
+			Status, Head, TaskID string
+			Operations           map[string][]string
+			Enumeration          struct{ InventoryPublished bool }
+		}
+		if err != nil || json.Unmarshal(v, &st) != nil || st.Head == issued.Head || st.TaskID != "" || st.Enumeration.InventoryPublished || len(st.Operations) != 1 || st.Operations["status"] == nil {
+			t.Fatal("unexpected post-suffix publication or operation", string(v), err)
+		}
+		seal := exec.CommandContext(ctx, exe, "-test.run=^TestFirstDescribeProcess$", "--", "census", "durable", "seal", s.Run, st.Head, "--store", start.StatusOperation[6])
+		seal.Env = env
+		out, err := seal.CombinedOutput()
+		if err == nil || ctx.Err() != nil {
+			t.Fatal("unqualified seal", string(out), err)
+		}
+		t.Logf("post-suffix status=%s inventory_published=false seal refused: %s", st.Status, out)
+	}
 }

@@ -88,6 +88,22 @@ func TestClaimedCandidatePrepare(t *testing.T) {
 	run(16, 19, true)
 }
 
+func TestSuccessorShortenedListNeverPreparesPrefix(t *testing.T) {
+	root := t.TempDir()
+	f := testSource(root, "a.go")
+	client := &fakeDiscoveryClient{documentSupported: true, callSupported: true, symbols: map[string][]lsp.DocumentSymbol{f.URI: {sym("A", 12, 1, 0)}}}
+	denied := errors.New("changed count")
+	_, err := (DiscoveryAdapter{Workspace: root, Files: StaticFiles{f}, Supplier: &candidateTestSupplier{}, Client: client, Limits: DiscoveryLimits{MaxPrepareCandidates: 16}, RequireBoundInterval: true, OverflowURI: f.URI, ClaimOverflow: func(_ context.Context, _ string, count int) (int, int, error) {
+		if count != 1 {
+			t.Fatal(count)
+		}
+		return 0, 0, denied
+	}}).Discover(context.Background(), SessionIdentity{"ready", 2})
+	if !errors.Is(err, denied) || len(client.prepareRequests) != 0 {
+		t.Fatal(err, client.prepareRequests)
+	}
+}
+
 func TestCandidateFirstNoBackfill(t *testing.T) {
 	root := t.TempDir()
 	f := testSource(root, "a.go")

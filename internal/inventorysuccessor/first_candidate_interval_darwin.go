@@ -10,11 +10,16 @@ import (
 // Its durable projection is an interval receipt, never authority to restart.
 type firstIntervalKey struct{}
 type firstInterval struct {
-	Head, URI, Set string
-	Count, End     int
-	deadline       time.Time
+	Head, URI, Set  string
+	Count, End      int
+	deadline        time.Time
+	successor, used bool
 }
 
+func CandidateContinuationRequired(ctx context.Context) bool {
+	p, _ := ctx.Value(firstIntervalKey{}).(*firstInterval)
+	return p != nil && p.successor
+}
 func FirstCandidateInterval(ctx context.Context) (string, func(context.Context, string, int) (int, int, error)) {
 	p, _ := ctx.Value(firstIntervalKey{}).(*firstInterval)
 	if p == nil {
@@ -23,6 +28,13 @@ func FirstCandidateInterval(ctx context.Context) (string, func(context.Context, 
 	return p.URI, p.claim
 }
 func (p *firstInterval) claim(ctx context.Context, set string, count int) (int, int, error) {
+	if p.successor {
+		if ctx.Err() != nil || !time.Now().Before(p.deadline) || p.used || set != p.Set || count != p.Count {
+			return 0, 0, ErrDiscoveryProvenance
+		}
+		p.used = true
+		return p.End, p.Count, nil
+	}
 	if ctx.Err() != nil || !time.Now().Before(p.deadline) || p.Set != "" || !hashV2(set) || count <= 16 {
 		return 0, 0, ErrDiscoveryProvenance
 	}

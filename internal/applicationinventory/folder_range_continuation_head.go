@@ -49,6 +49,9 @@ func (x twoRangeHead) valid() bool {
 }
 func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
+	if c := h.Candidate; c != nil {
+		return e == nil && h.Status == "CLAIMED" && !c.Spent && time.Now().UnixNano() < c.Deadline && cat.NativeDigestV3(b) == expected
+	}
 	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
 }
 

@@ -100,6 +100,8 @@ type DiscoveryAdapter struct {
 	// exceeds the first window. Other files (including go.mod) retain their ledger.
 	ClaimOverflow func(context.Context, string, int) (int, int, error)
 	OverflowURI   string
+	// On resumption even a shortened provider list must pass the original set check.
+	RequireBoundInterval bool
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
@@ -276,6 +278,20 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 		}
 		sort.SliceStable(flat, func(i, j int) bool { return documentSymbolKey(flat[i]) < documentSymbolKey(flat[j]) })
 		claim := a.ClaimCandidates
+		if a.RequireBoundInterval {
+			if a.ClaimOverflow == nil || a.OverflowURI == "" || a.Limits.MaxPrepareCandidates != 16 {
+				return out, errors.New("missing successor interval")
+			}
+			if file.URI == a.OverflowURI {
+				claim = a.ClaimOverflow
+			} else {
+				for _, v := range flat {
+					if callableSymbolKind(v.Kind) {
+						return out, errors.New("callable outside successor interval")
+					}
+				}
+			}
+		}
 		if claim == nil && a.ClaimOverflow != nil && file.URI == a.OverflowURI && end == 16 {
 			n := 0
 			for i, v := range flat {
@@ -502,7 +518,7 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 			}
 		}
 	}
-	if a.ClaimCandidates != nil && !claimed {
+	if (a.ClaimCandidates != nil || a.RequireBoundInterval) && !claimed {
 		return out, errors.New("candidate enumeration unavailable")
 	}
 	out.Accounting.SymbolDenominator = symbolOrdinal

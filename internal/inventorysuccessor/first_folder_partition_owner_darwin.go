@@ -305,6 +305,7 @@ type CommittedCursorTransferError struct {
 	cause       error
 	phase       string
 	next, spent uint64
+	candidate   CandidateBoundary
 }
 
 func (e *CommittedCursorTransferError) Error() string { return e.cause.Error() }
@@ -351,7 +352,12 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 		}
 		p.progress.Next = s.Next
 		if s.Phase == "CANDIDATE_HELD" {
-			return done, &CommittedCursorTransferError{errCandidateWindowSpent, s.Phase, s.Next, s.Spent}
+			if !hashV2(s.CandidateHold.Order) || s.CandidateHold.CheckedEnd != 16 || s.CandidateHold.Count <= 16 || s.CandidateHold.Count > 32 {
+				return done, &CommittedCursorTransferError{cause: errCandidateWindowSpent, phase: s.Phase, next: s.Next, spent: s.Spent}
+			}
+			raw, _ := json.Marshal(s)
+			b := CandidateBoundary{Cursor: digest(raw), Deadline: s.CandidateHold.Deadline, Frozen: construction.FrozenDigests, Caps: construction.FrozenReadCaps}
+			return done, &CommittedCursorTransferError{errCandidateWindowSpent, s.Phase, s.Next, s.Spent, b}
 		}
 		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}
 		{
@@ -370,7 +376,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			cancel()
 			if err != nil {
 				if refused, ok := err.(interface{ TransferByteRefusalOrdinal() int }); ok && refused.TransferByteRefusalOrdinal() == part.Ordinal {
-					return done, &CommittedCursorTransferError{err, s.Phase, s.Next, s.Spent}
+					return done, &CommittedCursorTransferError{err, s.Phase, s.Next, s.Spent, CandidateBoundary{}}
 				}
 				return done, err
 			}

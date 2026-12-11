@@ -86,6 +86,7 @@ func (x nativePrepHead) validDeadlines() bool {
 }
 
 type durableInventoryHead struct {
+	Candidate                                            *candidateHead                 `json:",omitempty"`
 	PreparedAudit                                        *is.PreparedTerminalAudit      `json:",omitempty"`
 	TerminalReceipt                                      *publication.StoredObject      `json:",omitempty"`
 	TerminalHandoff                                      *publication.StoredObject      `json:",omitempty"`
