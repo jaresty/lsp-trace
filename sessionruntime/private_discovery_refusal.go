@@ -4,11 +4,39 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"lsp-trace/internal/managedprocess"
 )
 
+type cleanupDeadlineSample struct {
+	Available   bool  `json:"available"`
+	RemainingNS int64 `json:"remaining_ns"`
+}
+
+type cleanupTiming struct {
+	AcquisitionReturn cleanupDeadlineSample `json:"acquisition_return"`
+	ShutdownEntry     cleanupDeadlineSample `json:"shutdown_entry"`
+	ShutdownExit      cleanupDeadlineSample `json:"shutdown_exit"`
+}
+
+func sampleCleanupDeadline(deadline time.Time) cleanupDeadlineSample {
+	if deadline.IsZero() {
+		return cleanupDeadlineSample{}
+	}
+	return cleanupDeadlineSample{true, time.Until(deadline).Nanoseconds()}
+}
+
+func (t *cleanupTiming) shutdown(ctx context.Context, shutdown func(context.Context) error) error {
+	deadline, _ := ctx.Deadline()
+	t.ShutdownEntry = sampleCleanupDeadline(deadline)
+	err := shutdown(ctx)
+	t.ShutdownExit = sampleCleanupDeadline(deadline)
+	return err
+}
+
 type PrivateCleanupDiagnostic struct {
+	Timing      cleanupTiming                       `json:"timing,omitzero"`
 	FirstFailed string                              `json:"first_failed"`
 	Helper      managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
 }

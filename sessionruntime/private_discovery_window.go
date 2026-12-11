@@ -683,8 +683,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		return observation, e
 	}
 	w.manager = m
+	var timing cleanupTiming
 	defer func() {
-		first := privateCleanupPrefix(m.Shutdown, ctx, func() int { return int(m.Census().Workers) })
+		first := privateCleanupPrefix(func(ctx context.Context) error { return timing.shutdown(ctx, m.Shutdown) }, ctx, func() int { return int(m.Census().Workers) })
 		w.mu.Lock()
 		failed := w.failed || w.ownedCallFailed
 		child := w.child
@@ -695,7 +696,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 		joined := first == ""
 		if !joined {
-			d := PrivateCleanupDiagnostic{FirstFailed: first, Helper: managedprocess.DarwinHelperSnapshot(backend)}
+			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, Helper: managedprocess.DarwinHelperSnapshot(backend)}
 			w.mu.Lock()
 			w.cleanupDiagnostic = d
 			w.mu.Unlock()
@@ -734,7 +735,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	w.bindOwnedContext(metadata, started.SessionID, started.Generation, c.Start.Profile.Workspace().String())
 	surface := &PrivateDiscoverySession{client: privateDiscoveryClient{m: m, w: w, id: started.SessionID, generation: started.Generation, deadline: effectiveDeadline, metadata: metadata}, members: append([]PrivateDiscoveryMember(nil), c.Members...), supplied: make(map[string]bool)}
 	service := trace.StartRegion(ctx, "folder.peer.service")
-	err = surface.finalize(consume(ctx, surface))
+	err = consume(ctx, surface)
+	timing.AcquisitionReturn = sampleCleanupDeadline(effectiveDeadline)
+	err = surface.finalize(err)
 	service.End()
 	if err == nil {
 		suppliedDocuments = surface.suppliedDocumentsSnapshot()
