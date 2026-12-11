@@ -245,18 +245,24 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 			defs = append(defs, g)
 		}
 	}
+	partition, err := w.RootPartition(i)
+	if err != nil {
+		return zero, err
+	}
 	trace, err := json.Marshal(struct {
-		Target, Node, LeadID           string
-		DownDepth, UpDepth             int
-		DocumentSymbolWireID           int64
-		Contributions                  []rg.PairContribution
-		Predecessors                   []programc.FolderOccurrencePredecessor
-		Outgoing, Incoming             []acquisition.Expansion
-		OutgoingStatus, IncomingStatus acquisition.ExpansionStatus
-		SharedPartitionArcs            []graphkernel.Arc
-		ReferenceGaps                  []referenceGap
-		DefinitionGaps                 []acquisition.DefinitionGap
-	}{target, node.ID, lead, t.Requested.DownDepth, t.Requested.UpDepth, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs})
+		Target, Node, LeadID               string
+		DownDepth, UpDepth                 int
+		DocumentSymbolWireID               int64
+		Contributions                      []rg.PairContribution
+		Predecessors                       []programc.FolderOccurrencePredecessor
+		Outgoing, Incoming                 []acquisition.Expansion
+		OutgoingStatus, IncomingStatus     acquisition.ExpansionStatus
+		SharedPartitionArcs                []graphkernel.Arc
+		ReferenceGaps                      []referenceGap
+		DefinitionGaps                     []acquisition.DefinitionGap
+		RootPartition                      programc.PartitionMathPrivate
+		OutgoingFrontier, IncomingFrontier []string
+	}{target, node.ID, lead, t.Requested.DownDepth, t.Requested.UpDepth, wireID, rows, preds, t.Outgoing.Expansions, t.Incoming.Expansions, t.Outgoing.Status, t.Incoming.Status, w.Graph, gaps, defs, partition, t.Outgoing.FrontierIDs, t.Incoming.FrontierIDs})
 	if err != nil || len(trace) > 1<<20 {
 		return zero, ErrSelectedConsumerV3
 	}
