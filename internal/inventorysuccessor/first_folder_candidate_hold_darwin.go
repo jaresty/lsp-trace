@@ -31,6 +31,10 @@ var errCandidateWindowSpent = errors.New("candidate prefix retained; original pa
 // ordered rows and their actual dispositions; Capture binds the result of the
 // original range transfer. Runtime contains no durable-publication currencies.
 type candidateRangeHold struct {
+	AdmittedHead                   string `json:",omitempty"`
+	Order                          string `json:",omitempty"`
+	CheckedEnd                     int    `json:",omitempty"`
+	Count                          int    `json:",omitempty"`
 	Grant, Completion, Observation string
 	Deadline                       int64
 	Runtime                        sessionruntime.PrivateDiscoveryLimits

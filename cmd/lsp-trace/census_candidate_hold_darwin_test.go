@@ -24,6 +24,10 @@ import (
 
 const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
+func TestBareFirstIntervalReceipt(t *testing.T) {
+	t.Setenv(candidateHoldFixture, "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBareCandidatePrefixHold(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
@@ -75,6 +79,22 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 	b := read(cursor)
 	if json.Unmarshal(b, &s) != nil || s.Phase != "CANDIDATE_HELD" || s.Next != 0 || s.Spent != 1 || s.Limit != 1 || s.Charged != is.NewInventoryNativeProfileV1().Allocation || s.Charged != s.Ceiling {
 		t.Fatalf("not an open prepaid prefix: %s", b)
+	}
+	if t.Name() == "TestBareFirstIntervalReceipt" {
+		var bound struct {
+			CandidateHold struct {
+				AdmittedHead, Order string
+				CheckedEnd, Count   int
+			}
+		}
+		if err := json.Unmarshal(b, &bound); err != nil {
+			t.Fatal(err)
+		}
+		v := bound.CandidateHold
+		if len(v.AdmittedHead) != 71 || len(v.Order) != 71 || v.CheckedEnd != 16 || v.Count != 19 {
+			t.Fatalf("missing pre-prepare interval receipt: %+v", v)
+		}
+		t.Logf("predecessor=%s order=%s admitted=[0,%d) count=%d", v.AdmittedHead, v.Order, v.CheckedEnd, v.Count)
 	}
 	h := s.CandidateHold
 	if !h.Runtime.Valid() || h.Runtime.Requests >= is.NewInventoryNativeProfileV1().Limits.Requests || !h.Capture.Ref.Valid() || h.Capture.InlineEmpty || h.Capture.Observation != h.Observation {
@@ -202,40 +222,44 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatalf("%s unexpectedly advanced: %s %v", label, out, err)
 		}
 	}
-	refuse("held", view.Head)
-	stale := view.Head[:len(view.Head)-1] + "0"
-	if stale == view.Head {
-		stale = view.Head[:len(view.Head)-1] + "1"
+	if t.Name() != "TestBareFirstIntervalReceipt" {
+		refuse("held", view.Head)
+		stale := view.Head[:len(view.Head)-1] + "0"
+		if stale == view.Head {
+			stale = view.Head[:len(view.Head)-1] + "1"
+		}
+		refuse("stale", stale)
+		sourcePath := filepath.Join(ws, "member00.go")
+		originalSource := read(sourcePath)
+		if err = os.WriteFile(sourcePath, append(bytes.Clone(originalSource), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+		refuse("changed source", view.Head)
+		if err = os.WriteFile(sourcePath, originalSource, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(b, read(cursor)) {
+			t.Fatal("refusal changed held cursor")
+		}
+		bad := bytes.Replace(b, []byte("CANDIDATE_HELD"), []byte("BATCH_READY"), 1)
+		if err = os.WriteFile(cursor, bad, 0600); err != nil {
+			t.Fatal(err)
+		}
+		refuse("tampered inner phase", view.Head)
+		if !bytes.Equal(read(cursor), bad) {
+			t.Fatal("tampered head advanced")
+		}
+		if err = os.WriteFile(cursor, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		refuse("restored replay", view.Head)
+		if !bytes.Equal(b, read(cursor)) {
+			t.Fatal("replay changed head")
+		}
+		t.Logf("fresh status: %s; held/stale/source-drift/tampered/restored next-range refused", view.Status)
+	} else {
+		t.Logf("fresh status (no execution): %s head=%s", view.Status, view.Head)
 	}
-	refuse("stale", stale)
-	sourcePath := filepath.Join(ws, "member00.go")
-	originalSource := read(sourcePath)
-	if err = os.WriteFile(sourcePath, append(bytes.Clone(originalSource), '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
-	refuse("changed source", view.Head)
-	if err = os.WriteFile(sourcePath, originalSource, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(b, read(cursor)) {
-		t.Fatal("refusal changed held cursor")
-	}
-	bad := bytes.Replace(b, []byte("CANDIDATE_HELD"), []byte("BATCH_READY"), 1)
-	if err = os.WriteFile(cursor, bad, 0600); err != nil {
-		t.Fatal(err)
-	}
-	refuse("tampered inner phase", view.Head)
-	if !bytes.Equal(read(cursor), bad) {
-		t.Fatal("tampered head advanced")
-	}
-	if err = os.WriteFile(cursor, b, 0600); err != nil {
-		t.Fatal(err)
-	}
-	refuse("restored replay", view.Head)
-	if !bytes.Equal(b, read(cursor)) {
-		t.Fatal("replay changed head")
-	}
-	t.Logf("fresh status: %s; held/stale/source-drift/tampered/restored next-range refused", view.Status)
 	logs, e := os.ReadDir(logDir)
 	if e != nil || len(logs) != 1 {
 		t.Fatal("expected one peer", logs, e)
@@ -243,6 +267,9 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 	var requests []peerRequest
 	if json.Unmarshal(read(filepath.Join(logDir, logs[0].Name())), &requests) != nil {
 		t.Fatal("bad peer journal")
+	}
+	if t.Name() == "TestBareFirstIntervalReceipt" {
+		t.Logf("creator peer journal %s", read(filepath.Join(logDir, logs[0].Name())))
 	}
 	n := 0
 	for _, q := range requests {

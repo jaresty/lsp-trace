@@ -39,14 +39,29 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			return e
 		}
 		construction.CapturePartitionCalls = true
-		digest, runtime := PrivateDiscoveryConstructionIdentityV2(construction)
-		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: digest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
+		memberDigest, runtime := PrivateDiscoveryConstructionIdentityV2(construction)
+		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: memberDigest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
 		attempt := hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", q.state.Run, q.state.Plan, q.state.Next))
 		setup := trace.StartRegion(ctx, "folder.range.provision-and-reserve")
 		op, e := provisionLocalFolder(ctx, root, b, attempt, true, nil)
 		setup.End()
 		if e != nil {
 			return errors.Join(e, root.Close())
+		}
+		var interval firstInterval
+		if q.checkpoint != nil && q.holdTransfer != nil {
+			predecessor, err := json.Marshal(q.state)
+			if err != nil {
+				return errors.Join(err, root.Close())
+			}
+			interval.Head = digest(predecessor)
+			interval.deadline = b.Deadline
+			for _, f := range files {
+				if f.LanguageID == "go" && f.Path != "go.mod" {
+					interval.URI = f.URI
+				}
+			}
+			ctx = context.WithValue(ctx, firstIntervalKey{}, &interval)
 		}
 		runErr := op.Execute(ctx, construction, discover)
 		finish := trace.StartRegion(ctx, "folder.range.complete")
@@ -164,6 +179,12 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		if singleCandidateSource(files) && q.state.Limit == 1 && candidates != nil && slices.ContainsFunc(candidates.Rows, func(r pa.Candidate) bool { return r.Outcome == "NOT_QUERIED" && r.Reason == "CANDIDATE_LIMIT" }) {
 			var err error
 			hold, err = q.captureHeldPrefix(ctx, op)
+			if err == nil && interval.checked(candidates) {
+				hold.AdmittedHead = interval.Head
+				hold.Order = interval.Set
+				hold.CheckedEnd = interval.End
+				hold.Count = interval.Count
+			}
 			if err != nil {
 				return err
 			}

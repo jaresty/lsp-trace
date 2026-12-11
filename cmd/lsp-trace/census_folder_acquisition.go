@@ -282,7 +282,8 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 			candidateLimit = min(o.MaxBatchTargets, o.MaxNodes, captureset.MaxTargets)
 			client = mixedFolderDiscovery{s}
 		}
-		discovery, err := (censusacquisition.DiscoveryAdapter{Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxPrepareCandidates: candidateLimit, MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
+		uri, claim := inventorysuccessor.FirstCandidateInterval(ctx)
+		discovery, err := (censusacquisition.DiscoveryAdapter{ClaimOverflow: claim, OverflowURI: uri, Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxPrepareCandidates: candidateLimit, MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
 		if err != nil {
 			return err
 		}

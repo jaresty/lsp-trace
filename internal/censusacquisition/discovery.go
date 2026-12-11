@@ -96,6 +96,10 @@ type DiscoveryAdapter struct {
 	// ClaimCandidates, if set, must consume the exact durable predecessor and
 	// return its paid half-open interval. Called once, before any prepare.
 	ClaimCandidates func(ctx context.Context, set string, count int) (start, end int, err error)
+	// ClaimOverflow applies only to the named source when its callable count
+	// exceeds the first window. Other files (including go.mod) retain their ledger.
+	ClaimOverflow func(context.Context, string, int) (int, int, error)
+	OverflowURI   string
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
@@ -271,7 +275,23 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 			continue
 		}
 		sort.SliceStable(flat, func(i, j int) bool { return documentSymbolKey(flat[i]) < documentSymbolKey(flat[j]) })
-		if a.ClaimCandidates != nil {
+		claim := a.ClaimCandidates
+		if claim == nil && a.ClaimOverflow != nil && file.URI == a.OverflowURI && end == 16 {
+			n := 0
+			for i, v := range flat {
+				if a.Limits.MaxSymbols > 0 && i >= a.Limits.MaxSymbols {
+					break
+				}
+				if callableSymbolKind(v.Kind) {
+					n++
+				}
+				if n > end {
+					claim = a.ClaimOverflow
+					break
+				}
+			}
+		}
+		if claim != nil {
 			owner, ok := a.Supplier.(interface{ SuppliedDigest(string) ([32]byte, bool) })
 			if !ok {
 				return out, errors.New("missing supplied source owner")
@@ -307,7 +327,7 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 				}
 				count++
 			}
-			start, end, err = a.ClaimCandidates(ctx, fmt.Sprintf("sha256:%x", h.Sum(nil)), count)
+			start, end, err = claim(ctx, fmt.Sprintf("sha256:%x", h.Sum(nil)), count)
 			if err != nil {
 				return out, err
 			}
