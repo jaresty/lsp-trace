@@ -36,9 +36,10 @@ func (t *cleanupTiming) shutdown(ctx context.Context, shutdown func(context.Cont
 }
 
 type PrivateCleanupDiagnostic struct {
-	Timing      cleanupTiming                       `json:"timing,omitzero"`
-	FirstFailed string                              `json:"first_failed"`
-	Helper      managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
+	ChildCondition string                              `json:"child_condition,omitempty"`
+	Timing         cleanupTiming                       `json:"timing,omitzero"`
+	FirstFailed    string                              `json:"first_failed"`
+	Helper         managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
 }
 
 func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Context, workers func() int) string {
@@ -249,8 +250,25 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 		if c != (PrivateCleanupDiagnostic{}) {
 			return false
 		}
-	case "manager_shutdown", "context", "workers", "child":
+	case "manager_shutdown", "context", "workers", "child", "indexed_stop":
 		if !d.CleanupUncertain {
+			return false
+		}
+	default:
+		return false
+	}
+	switch c.ChildCondition {
+	case "":
+	case "unavailable":
+		if c.FirstFailed != "child" && c.FirstFailed != "indexed_stop" {
+			return false
+		}
+	case "session_unretired":
+		if c.FirstFailed != "indexed_stop" {
+			return false
+		}
+	case "reap_incomplete", "resources_not_closed", "stderr_delivery_error", "reap_error", "resource_error", "death_unconfirmed", "direct_census_mismatch", "observed_survivor":
+		if c.FirstFailed != "child" {
 			return false
 		}
 	default:

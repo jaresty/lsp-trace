@@ -455,17 +455,41 @@ func (c *privateDiscoveryChild) Close() managedprocess.ResourceObservation {
 	defer c.observationMu.Unlock()
 	return c.resources
 }
-func (c *privateDiscoveryChild) cleanupJoined() bool {
+func (c *privateDiscoveryChild) cleanupJoined() bool { return c.cleanupCondition() == "" }
+
+// cleanupCondition reads the stored observations once, in join decision order.
+func (c *privateDiscoveryChild) cleanupCondition() string {
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
 	death, group := c.teardown.Death, c.teardown.Census
-	joined := death.Reap.Kind == managedprocess.ReapComplete && c.resources.Kind == managedprocess.ResourcesClosed && death.StderrDelivery.Err == nil
-	if c.preparedDirect != nil {
-		return joined && death.Reap.Err == nil && c.resources.Err == nil &&
-			(death.Kind == managedprocess.DeathExited || death.Kind == managedprocess.DeathSignaled) &&
-			group == (managedprocess.GroupCensusObservation{NotChecked: true}) && !c.preparedDirect.KnownGroupSurvivor()
+	switch {
+	case death.Reap.Kind != managedprocess.ReapComplete:
+		return "reap_incomplete"
+	case c.resources.Kind != managedprocess.ResourcesClosed:
+		return "resources_not_closed"
+	case death.StderrDelivery.Err != nil:
+		return "stderr_delivery_error"
 	}
-	return joined && !group.NotChecked && group.Bounded && !group.Truncated && group.Err == nil && group.Members == 0
+	if c.preparedDirect != nil {
+		switch {
+		case death.Reap.Err != nil:
+			return "reap_error"
+		case c.resources.Err != nil:
+			return "resource_error"
+		case death.Kind != managedprocess.DeathExited && death.Kind != managedprocess.DeathSignaled:
+			return "death_unconfirmed"
+		case group != (managedprocess.GroupCensusObservation{NotChecked: true}):
+			if group.Members > 0 {
+				return "observed_survivor"
+			}
+			return "direct_census_mismatch"
+		case c.preparedDirect.KnownGroupSurvivor():
+			return "observed_survivor"
+		}
+	} else if group.NotChecked || !group.Bounded || group.Truncated || group.Err != nil || group.Members != 0 {
+		return "unavailable"
+	}
+	return ""
 }
 func (c *privateDiscoveryChild) Observe() managedprocess.SurvivorObservation {
 	if o, ok := c.wireChild.(interface {
@@ -697,17 +721,28 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		child := w.child
 		backend := w.backendCtx
 		w.mu.Unlock()
-		if first == "" && child != nil && !child.cleanupJoined() {
-			first = "child"
+		var condition string
+		if first == "" && child != nil {
+			if unmet := child.cleanupCondition(); unmet != "" {
+				first = "child"
+				if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
+					condition = unmet
+				}
+			}
 		}
 		// Direct teardown alone cannot prove an acknowledged STOP: the manager
 		// releases the session only after successful lifecycle completion.
-		if first == "" && c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup && (child == nil || child.preparedDirect == nil || m.Census().Sessions != 0) {
-			first = "indexed_stop"
+		if first == "" && c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
+			switch {
+			case child == nil || child.preparedDirect == nil:
+				first, condition = "indexed_stop", "unavailable"
+			case m.Census().Sessions != 0:
+				first, condition = "indexed_stop", "session_unretired"
+			}
 		}
 		joined := first == ""
 		if !joined {
-			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, Helper: managedprocess.DarwinHelperSnapshot(backend)}
+			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, ChildCondition: condition, Helper: managedprocess.DarwinHelperSnapshot(backend)}
 			w.mu.Lock()
 			w.cleanupDiagnostic = d
 			w.mu.Unlock()
