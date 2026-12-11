@@ -161,6 +161,17 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 			linkCandidateEvidence(d.PartitionAccounting, ev)
 		}
 	}
+	// Evidence matching above needs the private URI. Only the detached export
+	// rows lose it; their frozen member path, ordinals and digest remain.
+	if a := d.PartitionAccounting; a != nil {
+		for _, r := range a.Ranges {
+			if r.Candidates != nil {
+				for i := range r.Candidates.Rows {
+					r.Candidates.Rows[i].URI = ""
+				}
+			}
+		}
+	}
 	for _, decision := range []struct {
 		groups   []cat.NativeGroupV3
 		reviewed bool

@@ -40,11 +40,13 @@ type Selection struct {
 
 // Candidate identifies an enumerated callable, not a selected target or a group.
 type Candidate struct {
-	Evidence                         string `json:",omitempty"` // portable inventory only; no execution authority
-	FileOrdinal, Ordinal, Kind       int
-	Path, URI, Name, Outcome, Reason string
-	Declaration, Selection           lsp.Range
-	SourceDigest                     [32]byte
+	Evidence                   string `json:",omitempty"` // portable inventory only; no execution authority
+	FileOrdinal, Ordinal, Kind int
+	Path                       string
+	URI                        string `json:",omitempty"` // private locator; omitted from portable rows
+	Name, Outcome, Reason      string
+	Declaration, Selection     lsp.Range
+	SourceDigest               [32]byte
 }
 
 // A missing Candidates block is legacy/unknown. A present empty block is an observation.
