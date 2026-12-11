@@ -13,6 +13,7 @@ import (
 	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
+	"lsp-trace/internal/lspwire"
 	"lsp-trace/internal/scopejob"
 
 	"net/url"
@@ -29,7 +30,7 @@ import (
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
 func TestIndexedStderrRefusal(t *testing.T) {
-	for _, mode := range []string{"burst", "held"} {
+	for _, mode := range []string{"burst", "held", "no-ack", "failed-exit"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("INDEXED_STDERR_FIXTURE", mode)
 			t.Setenv(candidateHoldFixture, "1")
@@ -228,7 +229,30 @@ func TestPartitionCommandPeer(t *testing.T) {
 		}
 	}
 	wire := mixedRangeWire(t, ws, &issued, os.Getenv("PARTITION_PEER_DATA"))
-	go func() { _, _ = io.Copy(wire.Stdin(), os.Stdin); wire.Stdin().Close() }()
+	go func() {
+		defer wire.Stdin().Close()
+		if mode != "failed-exit" {
+			_, _ = io.Copy(wire.Stdin(), os.Stdin)
+			return
+		}
+		r, w := lspwire.NewReader(os.Stdin, lspwire.DefaultLimits()), lspwire.NewWriter(wire.Stdin(), lspwire.DefaultLimits())
+		for {
+			m, err := r.Read()
+			if err != nil {
+				return
+			}
+			if m.Method == "shutdown" {
+				if os.Stdin.Close() != nil {
+					os.Exit(2)
+				}
+				_ = w.Write(m)
+				return
+			}
+			if w.Write(m) != nil {
+				return
+			}
+		}
+	}()
 	finished := make(chan struct{})
 	go func() { io.Copy(os.Stdout, wire.Stdout()); close(finished) }()
 	<-wire.done
@@ -254,7 +278,7 @@ func TestPartitionCommandPeer(t *testing.T) {
 			time.Sleep(5 * time.Second) // natural cleanup must not complete
 		}
 	}
-	if mode == "held" {
+	if mode == "held" || mode == "failed-exit" {
 		time.Sleep(5 * time.Second)
 	}
 	if mode == "exit" {
@@ -522,10 +546,22 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
-	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" {
+	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" || mode == "no-ack" || mode == "failed-exit" {
 		peers, err := os.ReadDir(starts)
 		if err != nil || len(peers) != 1 {
 			t.Fatal("expected exactly one peer")
+		}
+		read, exit, close := "MATCHED_SUCCESS", "SUCCEEDED", "SUCCEEDED"
+		if mode == "failed-exit" {
+			exit, close = "FAILED", "NOT_ATTEMPTED"
+		}
+		if mode == "no-ack" {
+			read, exit, close = "TIMEOUT", "NOT_ATTEMPTED", "NOT_ATTEMPTED"
+		}
+		for key, want := range map[string]string{"shutdown_read": read, "exit_write": exit, "early_stdin_close": close} {
+			if !strings.Contains(diag.String(), `"`+key+`":"`+want+`"`) {
+				t.Errorf("%s: want %s; diagnostic=%s", key, want, diag.String())
+			}
 		}
 		want := "reader_closed"
 		if mode == "burst" {

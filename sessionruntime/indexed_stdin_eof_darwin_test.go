@@ -1,6 +1,7 @@
 package sessionruntime
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"lsp-trace/internal/lspwire"
@@ -34,14 +35,30 @@ func TestIndexedEOFPeer(t *testing.T) {
 		os.Exit(24)
 	}
 	io.WriteString(os.Stderr, "stdin-eof;known-suffix")
-	if mode == "stubborn" {
+	if mode == "stubborn" || mode == "close-failed" {
 		time.Sleep(time.Minute)
 	}
 	os.Exit(0)
 }
 
+// Force the *local* close to fail after forwarding the complete exit frame.
+// The fixture bypasses the managed close-once cache, not the exit write.
+type preclosedExitWire struct{ wireChild }
+
+func (c preclosedExitWire) Stdin() io.WriteCloser { return preclosedExitWriter{c.wireChild.Stdin()} }
+
+type preclosedExitWriter struct{ io.WriteCloser }
+
+func (w preclosedExitWriter) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	if err == nil && bytes.Contains(p[:n], []byte(`"method":"exit"`)) {
+		err = w.WriteCloser.Close()
+	}
+	return n, err
+}
+
 func TestIndexedStdinEOF(t *testing.T) {
-	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused"} {
+	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed"} {
 		t.Run(mode, func(t *testing.T) {
 			w := refusal53Window()
 			if mode == "exit-write-refused" {
@@ -59,13 +76,18 @@ func TestIndexedStdinEOF(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			p, s := backend.Start(ctx, mp.Spec{Path: "__managedprocess_helper__", Args: []string{"-test.run=^TestIndexedEOFPeer$"}, Env: []string{"INDEXED_EOF_PEER=" + mode}})
+			// A race-instrumented fixture must not add its default one-second
+			// exit sleep to the cooperative peer's shutdown behavior.
+			p, s := backend.Start(ctx, mp.Spec{Path: "__managedprocess_helper__", Args: []string{"-test.run=^TestIndexedEOFPeer$"}, Env: []string{"INDEXED_EOF_PEER=" + mode, "GORACE=atexit_sleep_ms=0"}})
 			if s.Kind != mp.StartStarted {
 				t.Fatal(s)
 			}
 			w.ctx = ctx
 			w.indexedOrdinaryAckWait = true
 			c := &privateDiscoveryChild{wireChild: p, window: w, preparedDirect: p}
+			if mode == "close-failed" {
+				c.wireChild = preclosedExitWire{p}
+			}
 			w.child = c
 			m := &Manager{limits: Limits{MaxObservations: 4}, wire: lspwire.DefaultLimits()}
 			ack := m.gracefulShutdownWithResponsePrivateV2(c, lspwire.NewPendingObserved(2, nil), 1, nil)
@@ -79,6 +101,15 @@ func TestIndexedStdinEOF(t *testing.T) {
 			out := c.Teardown(ctx)
 			resources := c.Close()
 			d := p.Wait()
+			var diagnostic PrivateCleanupDiagnostic
+			condition := c.cleanupDiagnosticObserved(&diagnostic)
+			if mode == "close-failed" {
+				if diagnostic.ShutdownRead != ShutdownMatchedPrivateV2 || diagnostic.ExitWrite != CleanupSucceededPrivateV2 || diagnostic.EarlyStdinClose != CleanupFailedPrivateV2 || condition != "stderr_delivery_error" || resources.Kind != mp.ResourcesClosed {
+					t.Fatalf("early close failure: %+v condition=%s", diagnostic, condition)
+				}
+				t.Logf("local early close=%s, later condition=%s", diagnostic.EarlyStdinClose, condition)
+				return
+			}
 			data := string(d.Stderr.Bytes)
 			joined := c.cleanupJoined()
 			t.Logf("ack=%t exit=%t stderr=%q cause=%q trigger=%q forcedClose=%t joined=%t reap=%s resources=%s", ack.acknowledged, ack.exitNotified, data, d.StderrDelivery.PrivateStderrCause, out.PreparedDirectTrigger, out.PrivateStderrCloseInitiated, joined, d.Reap.Kind, resources.Kind)

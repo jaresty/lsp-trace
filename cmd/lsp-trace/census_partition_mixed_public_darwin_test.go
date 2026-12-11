@@ -128,6 +128,9 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if e != nil || m.Method == "exit" {
 				return
 			}
+			if m.Method == "shutdown" && os.Getenv("INDEXED_STDERR_FIXTURE") == "no-ack" {
+				continue
+			}
 			if dir := os.Getenv("CENSUS_TEST_SUPPLY_HASH_DIR"); dir != "" && m.Method == "textDocument/didOpen" {
 				var q struct{ TextDocument struct{ URI, Text string } }
 				if json.Unmarshal(m.Params, &q) != nil {

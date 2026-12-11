@@ -3950,6 +3950,7 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 }
 
 type shutdownObservation struct {
+	earlyClose   CleanupStepPrivateV2
 	acknowledged bool
 	exitNotified bool
 	facts        LifecycleCleanupObservationPrivateV2
@@ -3961,7 +3962,24 @@ func (m *Manager) gracefulShutdown(child wireChild, pending *lspwire.Pending, ge
 	return m.gracefulShutdownWithResponsePrivateV2(child, pending, generation, nil)
 }
 
-func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending *lspwire.Pending, generation uint64, budget *acceptedShutdownResponsePrivateV2) shutdownObservation {
+func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending *lspwire.Pending, generation uint64, budget *acceptedShutdownResponsePrivateV2) (observed shutdownObservation) {
+	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
+		defer func() {
+			s := IndexedShutdownDiagnostic{ShutdownRead: observed.facts.ShutdownRead, ExitWrite: observed.facts.ExitWrite, EarlyStdinClose: observed.earlyClose}
+			if s.ShutdownRead == "" {
+				s.ShutdownRead = notAttempted
+			}
+			if s.ExitWrite == "" {
+				s.ExitWrite = notAttempted
+			}
+			if s.EarlyStdinClose == "" {
+				s.EarlyStdinClose = notAttempted
+			}
+			dc.observationMu.Lock()
+			dc.shutdown = s
+			dc.observationMu.Unlock()
+		}()
+	}
 	if private, ok := child.(*privateProviderWindowChild); ok {
 		return m.privateProviderWindowShutdown(private, pending, generation)
 	}
@@ -3983,7 +4001,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		}
 	})
 	rawIO := &shutdownRawIOPrivateV2{}
-	observed := shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
+	observed = shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
 	if budget != nil {
 		observed.facts.ResponseBudgetSource = "PRIVATE_V2"
 		observed.facts.DeclaredResponseBudget = budget.budget.duration
@@ -4132,7 +4150,12 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	if observed.exitNotified {
 		observed.facts.ExitWrite = CleanupSucceededPrivateV2
 		if indexedDirect != nil {
-			indexedDirect.ClosePreparedDirectStdin()
+			if attempted, ok := indexedDirect.ClosePreparedDirectStdin(); attempted {
+				observed.earlyClose = CleanupFailedPrivateV2
+				if ok {
+					observed.earlyClose = CleanupSucceededPrivateV2
+				}
+			}
 		}
 	}
 	return observed

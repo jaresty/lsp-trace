@@ -35,7 +35,32 @@ func (t *cleanupTiming) shutdown(ctx context.Context, shutdown func(context.Cont
 	return err
 }
 
+// IndexedShutdownDiagnostic describes local operations only, not peer EOF.
+type IndexedShutdownDiagnostic struct {
+	ShutdownRead    ShutdownReadPrivateV2 `json:"shutdown_read,omitempty"`
+	ExitWrite       CleanupStepPrivateV2  `json:"exit_write,omitempty"`
+	EarlyStdinClose CleanupStepPrivateV2  `json:"early_stdin_close,omitempty"`
+}
+
+const notAttempted = "NOT_ATTEMPTED"
+
+func (s IndexedShutdownDiagnostic) valid() bool {
+	switch s.ShutdownRead {
+	case ShutdownMatchedPrivateV2:
+		switch s.ExitWrite {
+		case CleanupFailedPrivateV2:
+			return s.EarlyStdinClose == notAttempted
+		case CleanupSucceededPrivateV2:
+			return s.EarlyStdinClose == CleanupSucceededPrivateV2 || s.EarlyStdinClose == CleanupFailedPrivateV2 || s.EarlyStdinClose == notAttempted
+		}
+	case notAttempted, ShutdownTimeoutPrivateV2, ShutdownCancelledPrivateV2, ShutdownUnexpectedPrivateV2, ShutdownReadFailedPrivateV2, ShutdownCountLimitPrivateV2, ShutdownByteLimitPrivateV2:
+		return s.ExitWrite == notAttempted && s.EarlyStdinClose == notAttempted
+	}
+	return false
+}
+
 type PrivateCleanupDiagnostic struct {
+	IndexedShutdownDiagnostic
 	PreparedDirectTrigger       string                              `json:"prepared_direct_trigger,omitempty"`
 	PrivateStderrCloseInitiated bool                                `json:"private_stderr_close_initiated,omitempty"`
 	StderrDeliveryCause         string                              `json:"stderr_delivery_cause,omitempty"`
@@ -259,6 +284,13 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 		}
 	default:
 		return false
+	}
+	if s := c.IndexedShutdownDiagnostic; s != (IndexedShutdownDiagnostic{}) {
+		childRefusal := c.FirstFailed == "child" && c.ChildCondition != ""
+		unretired := c.FirstFailed == "indexed_stop" && c.ChildCondition == "session_unretired"
+		if (!childRefusal && !unretired) || !s.valid() {
+			return false
+		}
 	}
 	switch c.PreparedDirectTrigger {
 	case "":

@@ -338,6 +338,7 @@ type privateDiscoveryChild struct {
 	wireChild
 	window                  *privateDiscoveryWindow
 	observationMu           sync.Mutex
+	shutdown                IndexedShutdownDiagnostic
 	preparedDirect          *managedprocess.Process // exact concrete child only
 	teardownOnce, closeOnce sync.Once
 	teardown                managedprocess.TeardownObservation
@@ -473,6 +474,7 @@ func (c *privateDiscoveryChild) cleanupConditionObserved(cause *string) string {
 func (c *privateDiscoveryChild) cleanupDiagnosticObserved(d *PrivateCleanupDiagnostic) string {
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
+	d.IndexedShutdownDiagnostic = c.shutdown
 	death, group := c.teardown.Death, c.teardown.Census
 	switch {
 	case death.Reap.Kind != managedprocess.ReapComplete:
@@ -744,11 +746,14 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		var condition string
 		var d PrivateCleanupDiagnostic
 		if first == "" && child != nil {
-			var observed PrivateCleanupDiagnostic
-			if unmet := child.cleanupDiagnosticObserved(&observed); unmet != "" {
+			unmet := child.cleanupDiagnosticObserved(&d)
+			if !c.IndexedOrdinaryAckWait || !c.PreparedDirectCleanup {
+				d = PrivateCleanupDiagnostic{}
+			}
+			if unmet != "" {
 				first = "child"
 				if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
-					condition, d = unmet, observed
+					condition = unmet
 				}
 			}
 		}

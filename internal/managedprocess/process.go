@@ -514,10 +514,14 @@ func (p *Process) Teardown(ctx context.Context) TeardownObservation {
 
 // ClosePreparedDirectStdin releases only the owned input pipe. Close reports
 // its cached result at the resource boundary; this does not observe peer EOF.
-func (p *Process) ClosePreparedDirectStdin() {
+func (p *Process) ClosePreparedDirectStdin() (attempted, succeeded bool) {
 	if p.localDarwin && p.privateWindow != nil && p.stdin != nil {
-		p.privateStdinOnce.Do(func() { p.privateStdinErr = p.stdin.Close() })
+		p.privateStdinOnce.Do(func() {
+			p.privateStdinErr = p.stdin.Close()
+			attempted, succeeded = true, p.privateStdinErr == nil
+		})
 	}
+	return
 }
 
 func (p *Process) Close() ResourceObservation {

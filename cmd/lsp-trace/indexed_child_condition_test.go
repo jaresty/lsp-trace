@@ -69,6 +69,11 @@ func TestIndexedChildConditionCLI(t *testing.T) {
 			if err != nil || got.Retry || got.Stage != censusresult.StageDiscovery || got.PrivateDiscoveryRefusal == nil || *got.PrivateDiscoveryRefusal != d {
 				t.Fatal("changed diagnostic envelope", err)
 			}
+			for _, field := range []string{`"shutdown_read"`, `"exit_write"`, `"early_stdin_close"`} {
+				if bytes.Contains(raw, []byte(field)) {
+					t.Fatalf("legacy or unrelated diagnostic contains %s", field)
+				}
+			}
 			if tc.condition == "" {
 				if bytes.Contains(raw, []byte(`"child_condition"`)) {
 					t.Fatal("legacy condition not omitted")
