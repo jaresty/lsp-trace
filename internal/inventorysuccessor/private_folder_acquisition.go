@@ -18,6 +18,9 @@ func OpenLocalFolderDiscoveryV1(ctx context.Context, root *publication.Root, b P
 	return provisionLocalFolder(ctx, root, b, attempt, false, nil)
 }
 func provisionLocalFolder(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, first bool, boundary func(string) error) (PrivateDiscoveryOperationV2, error) {
+	return provisionLocalFolderRange(ctx, root, b, attempt, first, boundary, false)
+}
+func provisionLocalFolderRange(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, first bool, boundary func(string) error, split bool) (PrivateDiscoveryOperationV2, error) {
 	// This is the existing CLI partition enclosure, not a new larger grant.
 	ceiling := sessionruntime.PrivateDiscoveryLimits{SourceBytes: 16 * (1<<20 + 1), RequestBytes: 32 << 20, ResponseBytes: 16 << 20, WireBytes: 48 << 20, RetainedBytes: 512 << 20, Work: 1 << 32, Messages: 256, Requests: 128, FrameBytes: 1 << 20, HeaderBytes: 8192}
 	if ctx == nil || ctx.Err() != nil || root == nil || !hashV2(attempt) || b.Ordinal != 0 || b.Limits != ceiling || b.PolicyDigest != "" {
@@ -46,7 +49,7 @@ func provisionLocalFolder(ctx context.Context, root *publication.Root, b Private
 		return PrivateDiscoveryOperationV2{}, err
 	}
 	if first {
-		return firstPendingPartition(ctx, root, b, attempt, j, job, auth, now, charge, boundary)
+		return firstPendingPartition(ctx, root, b, attempt, j, job, auth, now, charge, boundary, split)
 	}
 	v := PrivateManagedInputVerificationV2{Records: 4096, Bytes: 64 << 20, Work: 16384}
 	init := trace.StartRegion(ctx, "folder.range.initialize-ready")

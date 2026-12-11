@@ -381,6 +381,9 @@ func (op PrivateDiscoveryOperationV2) Execute(ctx context.Context, c sessionrunt
 			return err
 		}
 	}
+	if p := s.firstPending; p != nil && p.firstLimits.Valid() {
+		c.Limits = p.firstLimits
+	}
 	observation, e := sessionruntime.RunPrivateDiscovery(ctx, c, consume)
 	s.mu.Lock()
 	s.executed = true

@@ -159,6 +159,10 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			return nil
 		}
 		var g struct {
+			Schema        string
+			RuntimeShares struct {
+				First, Successor sessionruntime.PrivateDiscoveryLimits
+			}
 			Authorization []byte
 			Tranche       struct {
 				WriteBytes uint64 `json:"write_bytes"`
@@ -173,6 +177,10 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		}
 		if json.Unmarshal(vraw, &g) != nil || json.Unmarshal(g.Authorization, &a) != nil || a.MaxWindows != 1 || a.Expires != h.Deadline || g.Tranche.WriteBytes == 0 || a.Ceiling.WriteBytes != g.Tranche.WriteBytes {
 			t.Fatal("bad grant", string(g.Authorization))
+		}
+		first, next := g.RuntimeShares.First, g.RuntimeShares.Successor
+		if g.Schema != "lsp-trace.partition-range-grant.v2" || !first.Valid() || !next.Valid() || first.Requests+next.Requests != is.NewInventoryNativeProfileV1().Limits.Requests || h.Runtime.Requests >= first.Requests {
+			t.Fatal("missing preissued disjoint runtime shares or A did not pay its requests", first, next, h.Runtime)
 		}
 		grantOK = true
 		t.Logf("single window: write tranche=%d, original deadline=%d", g.Tranche.WriteBytes, h.Deadline)

@@ -43,7 +43,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: memberDigest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
 		attempt := hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", q.state.Run, q.state.Plan, q.state.Next))
 		setup := trace.StartRegion(ctx, "folder.range.provision-and-reserve")
-		op, e := provisionLocalFolder(ctx, root, b, attempt, true, nil)
+		op, e := provisionLocalFolderRange(ctx, root, b, attempt, true, nil, q.checkpoint != nil && q.holdTransfer != nil && q.state.Limit == 1 && singleCandidateSource(files))
 		setup.End()
 		if e != nil {
 			return errors.Join(e, root.Close())

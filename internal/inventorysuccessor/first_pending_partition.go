@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 )
 
 // Private prototype for a newly claimed partition child root. The marker is
@@ -21,6 +22,7 @@ type partitionOriginalGrant struct {
 	Binding            PrivateDiscoveryBindingV2
 	Job, Authorization []byte
 	Tranche            countersV2
+	RuntimeShares      *candidateRuntimeShares `json:",omitempty"`
 }
 type partitionSelected struct {
 	Schema, Grant, Previous, Disposition string
@@ -33,6 +35,7 @@ type candidateObservationDebit struct {
 	cap  countersV2
 }
 type localPendingJournal struct {
+	firstLimits      sessionruntime.PrivateDiscoveryLimits
 	observation      candidateObservationDebit
 	root             *publication.Root
 	marker, selected string
@@ -88,14 +91,21 @@ func verifyPartitionGrant(raw []byte) bool {
 	}
 	domain := "local-folder-acquisition.v1/"
 	decision := hashLabelV2(domain + "invocation-consent/" + g.Attempt)
-	return g.Schema == "lsp-trace.partition-original-grant.v1" && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == b.Deadline.UnixNano() && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
+	schemaOK := g.Schema == "lsp-trace.partition-original-grant.v1" && g.RuntimeShares == nil || g.Schema == "lsp-trace.partition-range-grant.v2" && g.RuntimeShares != nil && *g.RuntimeShares == splitCandidateRuntime(b.Limits)
+	return schemaOK && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == b.Deadline.UnixNano() && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
 }
-func firstPendingPartition(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, j jobV2, job, auth []byte, now time.Time, charge countersV2, hook func(string) error) (op PrivateDiscoveryOperationV2, err error) {
+func firstPendingPartition(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, j jobV2, job, auth []byte, now time.Time, charge countersV2, hook func(string) error, split bool) (op PrivateDiscoveryOperationV2, err error) {
 	bad := ErrPrivateDiscoveryOperationV2
 	if e := root.VisitNamesBounded(1, func(string) error { return bad }); e != nil {
 		return op, e
 	}
-	grant, e := json.Marshal(partitionOriginalGrant{"lsp-trace.partition-original-grant.v1", attempt, now.UnixNano(), b, job, auth, charge})
+	g := partitionOriginalGrant{"lsp-trace.partition-original-grant.v1", attempt, now.UnixNano(), b, job, auth, charge, nil}
+	if split {
+		shares := splitCandidateRuntime(b.Limits)
+		g.Schema = "lsp-trace.partition-range-grant.v2"
+		g.RuntimeShares = &shares
+	}
+	grant, e := json.Marshal(g)
 	if e != nil || !verifyPartitionGrant(grant) {
 		return op, bad
 	}
@@ -103,6 +113,9 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	pending, _ := json.Marshal(selected)
 	localGrantName, localStateName := initialSelectorV2(j), currentSelectorV2(j)
 	p := &localPendingJournal{root: root, marker: localGrantName, selected: localStateName, grantID: selected.Grant, grant: grant, pending: pending, issued: now, deadline: b.Deadline, boundary: hook}
+	if split {
+		p.firstLimits = g.RuntimeShares.First
+	}
 	p.observation.cap = charge // bounded by the already prepaid, nonrenewable tranche
 	if e = p.step(ctx, "before-marker"); e != nil {
 		return op, e
