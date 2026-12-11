@@ -261,11 +261,15 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		}
 		end := time.Unix(0, b.Deadline)
 		mk, svc := folderRangeCallbacks(o, run, construct, end)
-		var sealHead string
+		var sealHead, nextHead string
 		err := is.ExecuteCandidateSuccessor(ctx, s.Root, run, b, proof, mk, svc, func(bound context.Context, c is.RangeCapture, plan string) error {
 			return ai.VerifyCandidateCapture(bound, root, run, plan, c)
-		}, func(bound context.Context, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, row []pa.Candidate) ([]publication.StoredObject, error) {
-			return ai.StageCandidateOriginal(bound, root, run, c, owner, row)
+		}, func(bound context.Context, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, row []pa.Candidate, priorBytes int) ([]publication.StoredObject, error) {
+			return ai.StageCandidateOriginal(bound, root, run, c, owner, row, priorBytes)
+		}, func(bound context.Context, handoff is.CandidateBatchHandoff) error {
+			var e error
+			nextHead, e = s.AdvanceCandidate(bound, run, handoff)
+			return e
 		}, func(bound context.Context, owner is.CandidateSealOwner) error {
 			work, err := s.Root.OpenPrivateChild("first-folder-"+run, true)
 			if err != nil {
@@ -294,6 +298,9 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 			}
 			_ = json.NewEncoder(diag).Encode(map[string]string{"Status": "SUCCESSOR_SPENT", "Reason": reason})
 			return 1
+		}
+		if nextHead != "" {
+			return writeRangeContinuation(out, s.Directory, run, nextHead)
 		}
 		if sealHead != "" {
 			_ = json.NewEncoder(out).Encode(map[string]any{"Status": "READY_CANDIDATE_SEAL", "Head": sealHead, "Operations": map[string][]string{"seal": censusOwnerArgv(s.Directory, "seal", run, sealHead)}})

@@ -9,9 +9,12 @@ type candidateRuntimeShares struct {
 }
 
 func splitCandidateRuntime(l sessionruntime.PrivateDiscoveryLimits) candidateRuntimeShares {
+	return partitionCandidateRuntime(l, 4)
+}
+func partitionCandidateRuntime(l sessionruntime.PrivateDiscoveryLimits, divisor uint64) candidateRuntimeShares {
 	pair := candidateRuntimeShares{l, l}
 	a, b := &pair.First, &pair.Successor
-	split := func(x, y *uint64) { *y = *x / 4; *x -= *y }
+	split := func(x, y *uint64) { *y = *x / divisor; *x -= *y }
 	split(&a.SourceBytes, &b.SourceBytes)
 	split(&a.RequestBytes, &b.RequestBytes)
 	split(&a.ResponseBytes, &b.ResponseBytes)

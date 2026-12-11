@@ -16,7 +16,7 @@ import (
 // StageCandidateOriginal transfers only the current operation's owned batch.
 // Leave A's body allowance fully charged; spend at most half the unused body
 // slice on B's transfer, leaving the other half for bounded verification.
-func StageCandidateOriginal(ctx context.Context, r *publication.Root, run string, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, rows []pa.Candidate) ([]publication.StoredObject, error) {
+func StageCandidateOriginal(ctx context.Context, r *publication.Root, run string, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, rows []pa.Candidate, priorBytes int) ([]publication.StoredObject, error) {
 	var zero []publication.StoredObject
 	raw, e := readCaptureReceipt(ctx, r, run, 0, c)
 	var rec rangeReceipt
@@ -48,7 +48,10 @@ func StageCandidateOriginal(ctx context.Context, r *publication.Root, run string
 		return zero, e
 	}
 	refs := make([]publication.StoredObject, 0, len(rows))
-	remaining := left / 2
+	remaining := left/2 - priorBytes
+	if remaining <= 0 {
+		return zero, ErrDurableInventory
+	}
 	for i, row := range rows {
 		target := summary.ID(i)
 		lead := fmt.Sprintf("range-%06d-suffix-%d-%s", 0, row.Ordinal, target)

@@ -23,6 +23,23 @@ type CandidateBoundary struct {
 	Caps     [16]uint32
 }
 
+type candidateSuffixReceipt struct {
+	Grant, Predecessor, Order string
+	Start                     int
+	Rows                      []pa.Candidate
+	Original                  *publication.StoredObject              `json:",omitempty"`
+	Originals                 []publication.StoredObject             `json:",omitempty"`
+	Remaining                 *sessionruntime.PrivateDiscoveryLimits `json:",omitempty"`
+	Previous                  string                                 `json:",omitempty"`
+}
+
+// CandidateBatchHandoff is issued only after the checked cursor CAS.
+type CandidateBatchHandoff struct{ run, outer, checked string }
+
+func (p CandidateBatchHandoff) Bound(run string) (string, string, bool) {
+	return p.outer, p.checked, p.run != "" && p.run == run
+}
+
 type CandidateRefusal string
 
 func (e CandidateRefusal) Error() string { return string(e) }
@@ -58,7 +75,7 @@ func candidateIdentityFits(c sessionruntime.PrivateDiscoveryConstruction) bool {
 	return true
 }
 func (e *CommittedCursorTransferError) CandidateBoundary() CandidateBoundary { return e.candidate }
-func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error, stage func(context.Context, RangeCapture, sessionruntime.PrivateDiscoveryOwnedMethods, []pa.Candidate) ([]publication.StoredObject, error), finish func(context.Context, CandidateSealOwner) error) error {
+func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error, stage func(context.Context, RangeCapture, sessionruntime.PrivateDiscoveryOwnedMethods, []pa.Candidate, int) ([]publication.StoredObject, error), advance func(context.Context, CandidateBatchHandoff) error, finish func(context.Context, CandidateSealOwner) error) error {
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, b.Deadline))
 	defer cancel()
 	root, k, old, newRaw, e := proof.Take(ctx)
@@ -89,11 +106,14 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	key := "inventory-folder-cursor-v2-" + run + ".json"
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, key, 8192)
 	var s folderCursorState
-	if e != nil || digest(raw) != b.Cursor || json.Unmarshal(raw, &s) != nil || s.Phase != "CANDIDATE_HELD" || s.Run != run || s.Limit != 1 || s.Next != 0 || s.Spent != 1 || s.Charged != s.Ceiling || s.Ceiling != NewInventoryNativeProfileV1().Allocation {
+	if e != nil || digest(raw) != b.Cursor || json.Unmarshal(raw, &s) != nil || (s.Phase != "CANDIDATE_HELD" && s.Phase != "CANDIDATE_BATCH_CHECKED") || s.Run != run || s.Limit != 1 || s.Next != 0 || s.Spent != 1 || s.Charged != s.Ceiling || s.Ceiling != NewInventoryNativeProfileV1().Allocation {
 		return errors.New("candidate checkpoint mismatch")
 	}
 	h := s.CandidateHold
 	prior := s
+	prior.CandidateOffset = 0
+	prior.CandidateReceipt = ""
+	prior.CandidateReceiptBytes = 0
 	prior.Phase = "CLAIMED"
 	prior.CandidateHold = candidateRangeHold{}
 	prev, _ := json.Marshal(prior)
@@ -148,6 +168,33 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	if e = capture(ctx, h.Capture, s.Plan); e != nil {
 		return fmt.Errorf("candidate original capture: %w", e)
 	}
+	var previous candidateSuffixReceipt
+	start := h.CheckedEnd
+	limits := g.RuntimeShares.Successor
+	if s.Phase == "CANDIDATE_BATCH_CHECKED" {
+		ref := publication.StoredObject{ID: s.CandidateReceipt, Bytes: s.CandidateReceiptBytes}
+		if !ref.Valid() || ref.Bytes > folderPriorObservationMax {
+			return ErrDiscoveryProvenance
+		}
+		data, e := publication.ReadObject(r, "candidate-suffix-", ref)
+		if e != nil || json.Unmarshal(data, &previous) != nil || previous.Remaining == nil || previous.Grant != h.Grant || previous.Order != h.Order || previous.Start != h.CheckedEnd || s.CandidateOffset >= uint64(h.Count) || s.CandidateOffset != uint64(previous.Start+len(previous.Rows)) || len(previous.Rows)%16 != 0 || len(previous.Rows) == 0 {
+			return ErrDiscoveryProvenance
+		}
+		start = int(s.CandidateOffset)
+		interval.End = start
+		if g.Schema != "lsp-trace.partition-range-grant.v3" {
+			return ErrDiscoveryProvenance
+		}
+		for n := 0; n < len(previous.Rows); n += 16 {
+			limits = partitionCandidateRuntime(limits, 2).Successor
+		}
+		if limits != *previous.Remaining {
+			return ErrDiscoveryProvenance
+		}
+		if !limits.Valid() {
+			return ErrDiscoveryProvenance
+		}
+	}
 	c, e := makeC(0, members)
 	if e != nil {
 		return e
@@ -175,7 +222,11 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	}
 	// A no-replace witness also strands a previously consumed grant if stale
 	// selected-head bytes are restored. Never remove it or reuse its grant key.
-	marker, err := publication.PublishBoundFile(child, "candidate-successor-spent.json", []byte(b.Cursor), func(v []byte) error {
+	markerName := "candidate-successor-spent.json"
+	if start != h.CheckedEnd {
+		markerName = fmt.Sprintf("candidate-successor-%d-spent.json", start)
+	}
+	marker, err := publication.PublishBoundFile(child, markerName, []byte(b.Cursor), func(v []byte) error {
 		if !bytes.Equal(v, []byte(b.Cursor)) {
 			return ErrDiscoveryProvenance
 		}
@@ -186,11 +237,14 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	}
 	interval.successor = true
 	ctx = context.WithValue(ctx, firstIntervalKey{}, &interval)
-	c.Limits = g.RuntimeShares.Successor
-	end := min(h.Count, h.CheckedEnd+16)
+	c.Limits = limits
+	end := min(h.Count, start+16)
 	var remaining *sessionruntime.PrivateDiscoveryLimits
 	if end < h.Count {
-		shares := splitCandidateRuntime(c.Limits)
+		if g.Schema != "lsp-trace.partition-range-grant.v3" {
+			return CandidateRefusal("legacy grant has no repeated batch authority")
+		}
+		shares := partitionCandidateRuntime(c.Limits, 2)
 		if !shares.First.Valid() || !shares.Successor.Valid() {
 			return ErrDiscoveryProvenance
 		}
@@ -209,7 +263,7 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	if !ok || !interval.used || len(rows) != h.Count {
 		return CandidateRefusal("candidate suffix observation incomplete")
 	}
-	for i := h.CheckedEnd; i < end; i++ {
+	for i := start; i < end; i++ {
 		v := rows[i]
 		prior := o.Candidates.Rows[i]
 		if v.SourceDigest != prior.SourceDigest || v.URI != prior.URI || v.Selection != prior.Selection || !(v.Outcome == "QUERIED_NOT_CONFIRMED" && v.Reason == "NO_ITEM" || v.Outcome == "CONFIRMED") {
@@ -220,7 +274,7 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	var originals []publication.StoredObject
 	var confirmed []pa.Candidate
 	if b.Join {
-		for _, row := range rows[h.CheckedEnd:end] {
+		for _, row := range rows[start:end] {
 			if row.Outcome != "CONFIRMED" {
 				continue
 			}
@@ -230,7 +284,18 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 			if stage == nil {
 				return ErrDiscoveryProvenance
 			}
-			refs, e := stage(ctx, h.Capture, op.state.observation.OwnedMethods, confirmed)
+			priorBytes := 0
+			priorRefs := previous.Originals
+			if previous.Original != nil {
+				priorRefs = []publication.StoredObject{*previous.Original}
+			}
+			for _, ref := range priorRefs {
+				if !ref.Valid() || ref.Bytes > 1<<20-priorBytes {
+					return ErrDiscoveryProvenance
+				}
+				priorBytes += ref.Bytes
+			}
+			refs, e := stage(ctx, h.Capture, op.state.observation.OwnedMethods, confirmed, priorBytes)
 			if e != nil {
 				return fmt.Errorf("successor originals: %w", e)
 			}
@@ -244,14 +309,18 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 			}
 		}
 	}
-	receipt, err := json.Marshal(struct {
-		Grant, Predecessor, Order string
-		Start                     int
-		Rows                      []pa.Candidate
-		Original                  *publication.StoredObject              `json:",omitempty"`
-		Originals                 []publication.StoredObject             `json:",omitempty"`
-		Remaining                 *sessionruntime.PrivateDiscoveryLimits `json:",omitempty"`
-	}{h.Grant, b.Cursor, h.Order, h.CheckedEnd, rows[h.CheckedEnd:end], original, originals, remaining})
+	allRows := append(previous.Rows, rows[start:end]...)
+	if previous.Original != nil {
+		previous.Originals = append(previous.Originals, *previous.Original)
+	}
+	if len(previous.Originals) > 0 {
+		if original != nil {
+			originals = append(originals, *original)
+			original = nil
+		}
+		originals = append(previous.Originals, originals...)
+	}
+	receipt, err := json.Marshal(candidateSuffixReceipt{Grant: h.Grant, Predecessor: b.Cursor, Order: h.Order, Start: h.CheckedEnd, Rows: allRows, Original: original, Originals: originals, Remaining: remaining, Previous: s.CandidateReceipt})
 	if err != nil || len(receipt) > folderPriorObservationMax {
 		return ErrDiscoveryProvenance
 	}
@@ -271,7 +340,11 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 		return err
 	}
 	if remaining != nil {
-		return CandidateRefusal("middle batch checked; no funded next head")
+		_, _, _, verified, e := checkpoint.Take(ctx)
+		if e != nil || !bytes.Equal(verified, checked) || advance == nil {
+			return ErrDiscoveryProvenance
+		}
+		return advance(ctx, CandidateBatchHandoff{run, digest(newRaw), digest(verified)})
 	}
 	if finish == nil {
 		return ErrDiscoveryProvenance

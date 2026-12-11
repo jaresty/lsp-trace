@@ -163,7 +163,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 
 func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 	if c := h.Candidate; c != nil {
-		if (c.SealSpent && !c.Handoff.Valid()) || (c.Handoff.Valid() && (!c.Join || !c.Spent || c.Handoff.Bytes > 32768)) || h.Phase != "FirstFolderPartitionsV2" || (h.Status != "CLAIMED" && !(h.Status == "LINKED" && c.SealSpent && h.FirstFolderLink != nil)) || h.NativePrep != nil || h.TwoRange != nil || len(c.Cursor) != 71 || c.Deadline <= 0 || len(c.Options) == 0 || len(c.Options) > 8192 || c.Debit != candidateControl || h.Used < c.Debit {
+		if (c.SealSpent && !c.Handoff.Valid()) || (c.Handoff.Valid() && (!c.Join || !c.Spent || c.Handoff.Bytes > 32768)) || h.Phase != "FirstFolderPartitionsV2" || (h.Status != "CLAIMED" && !(h.Status == "LINKED" && c.SealSpent && h.FirstFolderLink != nil)) || h.NativePrep != nil || h.TwoRange != nil || len(c.Cursor) != 71 || c.Deadline <= 0 || len(c.Options) == 0 || len(c.Options) > 8192 || (c.Debit < candidateControl || c.Debit%candidateControl != 0) || h.Used < c.Debit {
 			return false
 		}
 		h.Used -= c.Debit

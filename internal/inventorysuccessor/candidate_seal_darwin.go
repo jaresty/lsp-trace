@@ -8,6 +8,7 @@ import (
 	"lsp-trace/internal/censussourceplan"
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 	"time"
 )
 
@@ -46,7 +47,7 @@ func (o CandidateSealOwner) Freeze(ctx context.Context, ctrl *publication.Root, 
 // Keep the selected range/order and every identity field. Only observed outcomes
 // may differ between the prior unqueried suffix and its checked interval.
 func joinCandidateRows(a *pa.CandidateCoverage, h candidateRangeHold, suffix []pa.Candidate) (*pa.CandidateCoverage, error) {
-	if a == nil || a.Partial || h.CheckedEnd != 16 || len(a.Rows) != h.Count || len(suffix) != h.Count-h.CheckedEnd || len(suffix) < 1 || len(suffix) > 16 {
+	if a == nil || a.Partial || h.CheckedEnd != 16 || len(a.Rows) != h.Count || len(suffix) != h.Count-h.CheckedEnd || len(suffix) < 1 || len(suffix) > sessionruntime.MaxFolderCandidateRows {
 		return nil, ErrDiscoveryProvenance
 	}
 	rows := append([]pa.Candidate(nil), a.Rows...)

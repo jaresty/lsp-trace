@@ -92,6 +92,7 @@ func verifyPartitionGrant(raw []byte) bool {
 	domain := "local-folder-acquisition.v1/"
 	decision := hashLabelV2(domain + "invocation-consent/" + g.Attempt)
 	schemaOK := g.Schema == "lsp-trace.partition-original-grant.v1" && g.RuntimeShares == nil || g.Schema == "lsp-trace.partition-range-grant.v2" && g.RuntimeShares != nil && *g.RuntimeShares == splitCandidateRuntime(b.Limits)
+	schemaOK = schemaOK || g.Schema == "lsp-trace.partition-range-grant.v3" && g.RuntimeShares != nil && *g.RuntimeShares == partitionCandidateRuntime(b.Limits, 2)
 	return schemaOK && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == b.Deadline.UnixNano() && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
 }
 func firstPendingPartition(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, j jobV2, job, auth []byte, now time.Time, charge countersV2, hook func(string) error, split bool) (op PrivateDiscoveryOperationV2, err error) {
@@ -101,8 +102,8 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	}
 	g := partitionOriginalGrant{"lsp-trace.partition-original-grant.v1", attempt, now.UnixNano(), b, job, auth, charge, nil}
 	if split {
-		shares := splitCandidateRuntime(b.Limits)
-		g.Schema = "lsp-trace.partition-range-grant.v2"
+		shares := partitionCandidateRuntime(b.Limits, 2)
+		g.Schema = "lsp-trace.partition-range-grant.v3"
 		g.RuntimeShares = &shares
 	}
 	grant, e := json.Marshal(g)

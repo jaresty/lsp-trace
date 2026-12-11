@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	ai "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/lsp"
 	pa "lsp-trace/internal/partitionaccounting"
@@ -30,9 +31,40 @@ func candidateFixtureCount() int {
 	}
 	return 19
 }
+func TestAbandonPaidCandidateClaim(t *testing.T) {
+	dir := os.Getenv("TEST_CLAIM_ONLY_STORE")
+	if dir == "" {
+		t.Skip("fresh claim-only process")
+	}
+	r, e := publication.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	child, e := r.OpenPrivateChild("durable", false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer child.Close()
+	s := ai.DurableStore{Root: r, Directory: dir}
+	_, _, _, _, e = s.ClaimNextRange(context.Background(), os.Getenv("TEST_CLAIM_RUN"), os.Getenv("TEST_CLAIM_HEAD"), child)
+	if e != nil {
+		t.Fatal(e)
+	}
+}
+func TestMiddleClaimDamage(t *testing.T) {
+	for _, mode := range []string{"receipt", "drift", "abandon"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(candidateHoldFixture, "1")
+			t.Setenv("CENSUS_TEST_35", "1")
+			runMixedRelationshipFixture(t, "process")
+		})
+	}
+}
 func TestThreeCandidateBatches(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	t.Setenv("CENSUS_TEST_35", "1")
+	t.Setenv("CENSUS_TEST_B17", "1")
 	runMixedRelationshipFixture(t, "process")
 }
 func TestMultiSuffixOriginals(t *testing.T) {
@@ -218,7 +250,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal("bad grant", string(g.Authorization))
 		}
 		first, next := g.RuntimeShares.First, g.RuntimeShares.Successor
-		if g.Schema != "lsp-trace.partition-range-grant.v2" || !first.Valid() || !next.Valid() || first.Requests+next.Requests != is.NewInventoryNativeProfileV1().Limits.Requests || h.Runtime.Requests >= first.Requests {
+		if g.Schema != "lsp-trace.partition-range-grant.v3" || !first.Valid() || !next.Valid() || first.Requests+next.Requests != is.NewInventoryNativeProfileV1().Limits.Requests || h.Runtime.Requests >= first.Requests {
 			t.Fatal("missing preissued disjoint runtime shares or A did not pay its requests", first, next, h.Runtime)
 		}
 		grantOK = true
@@ -384,8 +416,74 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &receipt) != nil || receipt.Start != 16 || len(receipt.Rows) != 16 || receipt.Remaining == nil || !receipt.Remaining.Valid() {
 			t.Fatal("missing paid middle receipt")
 		}
-		t.Log("verified 32 checked; remaining share is not a C permit")
-		return
+		var next struct {
+			Head       string
+			Operations map[string][]string
+		}
+		if json.Unmarshal(result, &next) != nil || len(next.Operations["next-range"]) != 8 {
+			t.Fatalf("C unadvertised: %s", result)
+		}
+		damage := strings.HasPrefix(t.Name(), "TestMiddleClaimDamage/")
+		if damage && filepath.Base(t.Name()) == "abandon" {
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestAbandonPaidCandidateClaim$")
+			cmd.Env = append(env, "TEST_CLAIM_ONLY_STORE="+start.StatusOperation[6], "TEST_CLAIM_RUN="+s.Run, "TEST_CLAIM_HEAD="+next.Head)
+			if raw, e := cmd.CombinedOutput(); e != nil {
+				t.Fatal(e, string(raw))
+			}
+		} else if damage {
+			path := filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")
+			if filepath.Base(t.Name()) == "drift" {
+				path = filepath.Join(ws, "member00.go")
+			}
+			if e := os.WriteFile(path, append(read(path), 32), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+		raw, e := invoke(next.Head)
+		peers, _ := os.ReadDir(logDir)
+		t.Logf("fresh C peers=%d reply=%s", len(peers), raw)
+		if damage {
+			if e == nil {
+				t.Fatal("accepted damaged middle claim")
+			}
+			if _, re := invoke(next.Head); re == nil {
+				t.Fatal("damaged claim replayed")
+			}
+			again, _ := os.ReadDir(logDir)
+			if len(again) != len(peers) {
+				t.Fatal("extra peer after replay")
+			}
+			return
+		}
+		if e != nil || len(peers) != 3 {
+			t.Fatal("C execution", e)
+		}
+		var cLines []uint32
+		for _, p := range peers {
+			if p.Name() == logs2[0].Name() || p.Name() == logs2[1].Name() {
+				continue
+			}
+			var qs []peerRequest
+			if json.Unmarshal(read(filepath.Join(logDir, p.Name())), &qs) != nil {
+				t.Fatal("C journal")
+			}
+			for _, q := range qs {
+				if q.Method == "textDocument/prepareCallHierarchy" {
+					var arg lsp.PrepareCallHierarchyParams
+					if json.Unmarshal(q.Params, &arg) != nil {
+						t.Fatal("invalid C prepare")
+					}
+					cLines = append(cLines, arg.Position.Line)
+				}
+			}
+		}
+		t.Log("C prepares", cLines)
+		if fmt.Sprint(cLines) != "[33 34 35]" {
+			t.Fatal("wrong C prepares")
+		}
+		if _, e := invoke(next.Head); e == nil {
+			t.Fatal("C claim replayed")
+		}
 	}
 	if t.Name() != "TestBareCandidatePrefixHold" {
 		fresh := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, start.StatusOperation[1:]...)...)
@@ -528,7 +626,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		}
 		verifyScopedRanges(t, home, ws, map[string]string{"member00.go": string(read(filepath.Join(ws, "member00.go")))}, nil, out, "candidate-export", advertisedExportRun{start.StatusOperation[6], dest, driver})
 		files, e := os.ReadDir(logDir)
-		if e != nil || len(files) != 2 {
+		if e != nil || len(files) != (candidateFixtureCount()+15)/16 {
 			t.Fatal("unexpected third peer", e)
 		}
 		var inv struct{ PartitionAccounting pa.Coverage }
@@ -536,7 +634,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal("missing range")
 		}
 		vrows := inv.PartitionAccounting.Ranges[0].Candidates
-		if vrows == nil || vrows.Partial || len(vrows.Rows) != 19 {
+		if vrows == nil || vrows.Partial || len(vrows.Rows) != candidateFixtureCount() {
 			t.Fatal("wrong denominator")
 		}
 		for i, row := range vrows.Rows {
@@ -553,6 +651,6 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 				t.Fatal("suffix shares evidence")
 			}
 		}
-		t.Logf("standalone 19 verified rows / 2 peers; %s", dest)
+		t.Logf("standalone %d verified rows / %d peers; %s", len(vrows.Rows), len(files), dest)
 	}
 }

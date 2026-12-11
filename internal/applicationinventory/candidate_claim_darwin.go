@@ -30,6 +30,33 @@ func (s DurableStore) YieldCandidate(ctx context.Context, run string, live *is.C
 	raw, e := s.change(ctx, old, h)
 	return cat.NativeDigestV3(raw), e
 }
+func (s DurableStore) AdvanceCandidate(ctx context.Context, run string, handoff is.CandidateBatchHandoff) (string, error) {
+	expected, cursor, ok := handoff.Bound(run)
+	if !ok {
+		return "", ErrDurableInventory
+	}
+	h, old, e := s.headContext(ctx, run)
+	c := h.Candidate
+	if e != nil || c == nil || !c.Spent || !c.Join || c.Handoff.Valid() || c.SealSpent || cat.NativeDigestV3(old) != expected || len(cursor) != 71 || c.Cursor == cursor || time.Now().UnixNano() >= c.Deadline || !debitCandidateBatch(&h) {
+		return "", ErrDurableInventory
+	}
+	c.Cursor = cursor
+	c.Spent = false
+	if !retainedAcquisitionHeadValid(h) {
+		return "", ErrDurableInventory
+	}
+	v, e := s.change(ctx, old, h)
+	return cat.NativeDigestV3(v), e
+}
+func debitCandidateBatch(h *durableInventoryHead) bool {
+	if h.Candidate == nil || h.acquisitionRemaining() < candidateControl || h.Used > ^uint64(0)/32-candidateControl || h.Candidate.Debit > h.Used {
+		return false
+	}
+	h.Candidate.Debit += candidateControl
+	h.Used += candidateControl
+	h.Work = h.Used * 32
+	return true
+}
 func (s DurableStore) claimCandidate(ctx context.Context, run, expected string, h durableInventoryHead, old []byte) (b is.CandidateBoundary, opts []byte, p publication.BoundFileCommit, err error) {
 	c := h.Candidate
 	if c.Spent || cat.NativeDigestV3(old) != expected || time.Now().UnixNano() >= c.Deadline {
