@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"lsp-trace/internal/censusacquisition"
+	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 	"slices"
 )
 
@@ -58,12 +60,16 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 		return w, 0, e
 	}
 	var o struct {
+		Candidates                                 *pa.CandidateCoverage
 		Schema, Run, Plan, Denominator, Completion string
 		Ordinal                                    int
 		Members                                    []censusacquisition.SourceFile
 		DocumentSymbols                            []string
 	}
 	if digest(raw) != x.Observation || json.Unmarshal(raw, &o) != nil || o.Schema != "lsp-trace.partition-observation.v2" || o.Run != s.Run || o.Plan != s.Plan.Identity || o.Denominator != s.Den || o.Completion != x.Completion || o.Ordinal != i || len(o.Members) != len(page.Members) || len(o.DocumentSymbols) != len(o.Members) {
+		return w, 0, bad
+	}
+	if !validFrozenCandidates(o.Candidates, page) {
 		return w, 0, bad
 	}
 	w = FinalRangeWitness{Run: s.Run, Ordinal: i, Prefix: prefix, Page: ref, PrefixRevision: rev, PageRevision: pr, Observation: x.Observation, Completion: x.Completion, Captured: x.Captured}
@@ -80,6 +86,24 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 		}
 	}
 	return w, caps, nil
+}
+func validFrozenCandidates(c *pa.CandidateCoverage, page frozenRangePage) bool {
+	if c == nil {
+		return true
+	}
+	if len(c.Rows) > sessionruntime.MaxFolderCandidateRows {
+		return false
+	}
+	for i, r := range c.Rows {
+		if r.Ordinal < 0 || i > 0 && c.Rows[i-1].Ordinal >= r.Ordinal || r.FileOrdinal < 0 || r.FileOrdinal >= len(page.Members) {
+			return false
+		}
+		m := page.Members[r.FileOrdinal]
+		if r.Path != m.File.Path || r.URI != m.File.URI || r.SourceDigest == ([32]byte{}) || r.SourceDigest != m.Digest {
+			return false
+		}
+	}
+	return true
 }
 func (p FolderPartitionsV2) readAuditWitness(ctx context.Context, i int) (w FinalRangeWitness, b []byte, e error) {
 	bad := ErrDiscoveryProvenance

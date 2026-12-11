@@ -1,14 +1,9 @@
 package sessionruntime
 
-import "lsp-trace/internal/lsp"
+import pa "lsp-trace/internal/partitionaccounting"
 
 // FolderCandidate is a producer observation, not authority to query a target.
-type FolderCandidate struct {
-	FileOrdinal, Ordinal, Kind       int
-	Path, URI, Name, Outcome, Reason string
-	Declaration, Selection           lsp.Range
-	SourceDigest                     [32]byte
-}
+type FolderCandidate = pa.Candidate
 
 // A zero observation is unknown, unlike an observed empty range. Rows are
 // copied on both sides of the window; a caller cannot revise frozen evidence.

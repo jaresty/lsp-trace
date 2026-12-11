@@ -122,6 +122,7 @@ func (p FolderPartitionsV2) projectController(ctx context.Context, done []Partit
 			return e
 		}
 		var rec struct {
+			Candidates                                 *pa.CandidateCoverage
 			SelectionPartial                           bool
 			Selections                                 []pa.Selection
 			Schema, Run, Plan, Denominator, Completion string
@@ -137,6 +138,10 @@ func (p FolderPartitionsV2) projectController(ctx context.Context, done []Partit
 		}
 		observationBytes += uint64(len(raw))
 		part := pa.Range{Ordinal: i, Completion: rec.Completion, Selections: rec.Selections, SelectionPartial: rec.SelectionPartial, Calls: rec.Calls, ObservedQueries: rec.ObservedQueries}
+		if rec.Candidates != nil {
+			part.Candidates = rec.Candidates
+			part.Observation = d.observation
+		}
 		for j, f := range rec.Members {
 			eligible := p.eligible[f.URI]
 			if fromWitness {

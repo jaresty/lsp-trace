@@ -37,11 +37,28 @@ type Selection struct {
 	Span       lsp.Range
 	Operation  uint64
 }
+
+// Candidate identifies an enumerated callable, not a selected target or a group.
+type Candidate struct {
+	FileOrdinal, Ordinal, Kind       int
+	Path, URI, Name, Outcome, Reason string
+	Declaration, Selection           lsp.Range
+	SourceDigest                     [32]byte
+}
+
+// A missing Candidates block is legacy/unknown. A present empty block is an observation.
+type CandidateCoverage struct {
+	Partial bool
+	Rows    []Candidate
+}
+
 type Range struct {
-	SelectionPartial bool        `json:",omitempty"`
-	Selections       []Selection `json:",omitempty"`
-	Calls            []Call      `json:",omitempty"`
-	ObservedQueries  []Query     `json:",omitempty"`
+	Candidates       *CandidateCoverage `json:",omitempty"`
+	Observation      string             `json:",omitempty"`
+	SelectionPartial bool               `json:",omitempty"`
+	Selections       []Selection        `json:",omitempty"`
+	Calls            []Call             `json:",omitempty"`
+	ObservedQueries  []Query            `json:",omitempty"`
 	Ordinal          int
 	Completion       string
 	Members          []Member

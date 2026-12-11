@@ -316,6 +316,26 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 			if err := s.StageFolderCandidates(rows, partial); err != nil {
 				return err
 			}
+			// A successfully supplied range can contain callable rows yet have no
+			// target. Preserve its observed negative results without acquiring a
+			// batch or treating document, transport, or deadline failures as empty.
+			if len(discovery.Targets) == 0 && len(rows) > 0 && ctx.Err() == nil && len(discovery.IncompleteCauses) == 0 {
+				negativeOnly := true
+				for _, f := range discovery.FileLedger.Entries {
+					negativeOnly = negativeOnly && f.Disposition == censusacquisition.FileProcessed
+				}
+				for _, f := range discovery.ProviderFailures {
+					negativeOnly = negativeOnly && f.Stage == "PREPARE_CALL_HIERARCHY" && f.Code == "UNAVAILABLE"
+				}
+				for _, r := range discovery.EnumerationSymbols {
+					if r.Kind == 6 || r.Kind == 9 || r.Kind == 12 {
+						negativeOnly = negativeOnly && (r.PrepareReason == "NO_ITEM" || r.PrepareReason == "CANDIDATE_LIMIT")
+					}
+				}
+				if negativeOnly {
+					return nil
+				}
+			}
 		}
 		if !discovery.Complete {
 			// A partition with successful enumeration but zero returned symbols has

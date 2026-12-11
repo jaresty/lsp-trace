@@ -122,9 +122,14 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 				selections = append(selections, pa.Selection{File: f.Path, Name: v.Name, Span: v.Span, Operation: v.RequestID})
 			}
 		}
+		var candidates *pa.CandidateCoverage
+		if rows, partial, observed := op.state.observation.Candidates.Read(); observed {
+			candidates = &pa.CandidateCoverage{Rows: rows, Partial: partial}
+		}
 		record := struct {
-			SelectionPartial                           bool           `json:",omitempty"`
-			Selections                                 []pa.Selection `json:",omitempty"`
+			Candidates                                 *pa.CandidateCoverage `json:",omitempty"`
+			SelectionPartial                           bool                  `json:",omitempty"`
+			Selections                                 []pa.Selection        `json:",omitempty"`
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
@@ -132,9 +137,9 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			UnavailableDefinitions                     []PartitionDefinitionGap
 			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
+		}{candidates, owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
-		if e != nil || len(raw) > 1<<20 {
+		if e != nil || len(raw) > 1<<20 || candidates != nil && len(raw) > folderPriorObservationMax {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
 		}
 		_, e = publication.PublishBoundFile(root, "observation.json", raw, func(got []byte) error {
