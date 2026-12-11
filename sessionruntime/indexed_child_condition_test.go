@@ -15,7 +15,12 @@ func TestIndexedDirectConditionOrder(t *testing.T) {
 	c.resources.Err = e
 	check := func(want string) {
 		t.Helper()
-		if got := c.cleanupCondition(); got != want {
+		var cause string
+		got := c.cleanupConditionObserved(&cause)
+		if (want == "stderr_delivery_error" && cause != "unknown") || (want != "stderr_delivery_error" && cause != "") {
+			t.Fatalf("unexpected cause %q for %q", cause, want)
+		}
+		if got != want {
 			t.Fatalf("condition = %q, want %q", got, want)
 		}
 	}

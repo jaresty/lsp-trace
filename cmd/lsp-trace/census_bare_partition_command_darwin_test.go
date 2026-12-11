@@ -28,6 +28,18 @@ import (
 )
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
+func TestIndexedStderrRefusal(t *testing.T) {
+	for _, mode := range []string{"burst", "held"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("INDEXED_STDERR_FIXTURE", mode)
+			t.Setenv(candidateHoldFixture, "1")
+			t.Setenv("CENSUS_TEST_35", "1")
+			t.Setenv("CENSUS_TEST_B17", "1")
+			runMixedRelationshipFixture(t, "process")
+		})
+	}
+}
+
 func TestExplicit64PacketBareCommand(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-packets-capped")
 }
@@ -205,6 +217,16 @@ func TestPartitionCommandPeer(t *testing.T) {
 		t.Fatal(e)
 	}
 	var issued []folderInventoryReply
+	mode := os.Getenv("INDEXED_STDERR_FIXTURE")
+	if mode == "burst" || mode == "normal" {
+		n := 1
+		if mode == "burst" {
+			n = 65536
+		}
+		if wrote, err := os.Stderr.Write(make([]byte, n)); err != nil || wrote != n {
+			os.Exit(2)
+		}
+	}
 	wire := mixedRangeWire(t, ws, &issued, os.Getenv("PARTITION_PEER_DATA"))
 	go func() { _, _ = io.Copy(wire.Stdin(), os.Stdin); wire.Stdin().Close() }()
 	finished := make(chan struct{})
@@ -230,6 +252,14 @@ func TestPartitionCommandPeer(t *testing.T) {
 		}
 		if len(entries) == 2 {
 			time.Sleep(5 * time.Second) // natural cleanup must not complete
+		}
+	}
+	if mode == "held" {
+		time.Sleep(5 * time.Second)
+	}
+	if mode == "exit" {
+		if _, err := os.Stderr.Write([]byte{0}); err != nil {
+			os.Exit(2)
 		}
 	}
 	os.Exit(0)
@@ -492,6 +522,20 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
+	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" {
+		peers, err := os.ReadDir(starts)
+		if err != nil || len(peers) != 1 {
+			t.Fatal("expected exactly one peer")
+		}
+		want := "reader_closed"
+		if mode == "burst" {
+			want = "reader_admission_denied"
+		}
+		if e == nil || !strings.Contains(diag.String(), `"first_failed":"child"`) || !strings.Contains(diag.String(), `"child_condition":"stderr_delivery_error"`) || !strings.Contains(diag.String(), `"stderr_delivery_cause":"`+want+`"`) {
+			t.Fatalf("missing formatted stderr refusal: %s", want)
+		}
+		return
+	}
 	if os.Getenv(candidateHoldFixture) == "1" {
 		verifyCandidateHold(t, home, logDir, ws, raw, e, diag.String(), cmd.Env)
 		return

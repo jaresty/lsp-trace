@@ -459,6 +459,11 @@ func (c *privateDiscoveryChild) cleanupJoined() bool { return c.cleanupCondition
 
 // cleanupCondition reads the stored observations once, in join decision order.
 func (c *privateDiscoveryChild) cleanupCondition() string {
+	var ignored string
+	return c.cleanupConditionObserved(&ignored)
+}
+
+func (c *privateDiscoveryChild) cleanupConditionObserved(cause *string) string {
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
 	death, group := c.teardown.Death, c.teardown.Census
@@ -468,6 +473,12 @@ func (c *privateDiscoveryChild) cleanupCondition() string {
 	case c.resources.Kind != managedprocess.ResourcesClosed:
 		return "resources_not_closed"
 	case death.StderrDelivery.Err != nil:
+		switch death.StderrDelivery.PrivateStderrCause {
+		case "reader_admission_denied", "reader_closed":
+			*cause = death.StderrDelivery.PrivateStderrCause
+		default:
+			*cause = "unknown"
+		}
 		return "stderr_delivery_error"
 	}
 	if c.preparedDirect != nil {
@@ -721,12 +732,13 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		child := w.child
 		backend := w.backendCtx
 		w.mu.Unlock()
-		var condition string
+		var condition, stderrCause string
 		if first == "" && child != nil {
-			if unmet := child.cleanupCondition(); unmet != "" {
+			var cause string
+			if unmet := child.cleanupConditionObserved(&cause); unmet != "" {
 				first = "child"
 				if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
-					condition = unmet
+					condition, stderrCause = unmet, cause
 				}
 			}
 		}
@@ -742,7 +754,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 		joined := first == ""
 		if !joined {
-			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, ChildCondition: condition, Helper: managedprocess.DarwinHelperSnapshot(backend)}
+			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, ChildCondition: condition, StderrDeliveryCause: stderrCause, Helper: managedprocess.DarwinHelperSnapshot(backend)}
 			w.mu.Lock()
 			w.cleanupDiagnostic = d
 			w.mu.Unlock()

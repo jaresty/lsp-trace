@@ -78,8 +78,10 @@ type ReapObservation struct {
 }
 
 type StreamDeliveryObservation struct {
-	Err      error
-	Category string
+	// PrivateStderrCause is producer evidence, not a classification of joined teardown errors.
+	PrivateStderrCause string `json:"-"`
+	Err                error
+	Category           string
 }
 
 type DeathObservation struct {
@@ -308,8 +310,10 @@ func (m *Manager) start(ctx context.Context, spec Spec, stdoutWriter io.Writer) 
 	if stderrPipe != nil {
 		p.privateStderrDone = make(chan struct{})
 		go func() {
-			err := window.copyStderr(stderrPipe, stderrDelivery)
+			var cause string
+			err := window.copyStderrObserved(stderrPipe, stderrDelivery, &cause)
 			stderrDelivery.mu.Lock()
+			stderrDelivery.privateStderrCause = cause
 			stderrDelivery.err = errors.Join(stderrDelivery.err, err)
 			stderrDelivery.mu.Unlock()
 			close(p.privateStderrDone)
@@ -546,9 +550,10 @@ func deathFromWait(cmd *exec.Cmd, err error, stderr StderrObservation) DeathObse
 }
 
 type deliveryWriter struct {
-	mu     sync.Mutex
-	writer io.Writer
-	err    error
+	privateStderrCause string
+	mu                 sync.Mutex
+	writer             io.Writer
+	err                error
 }
 
 func (w *deliveryWriter) Write(p []byte) (int, error) {
@@ -579,7 +584,7 @@ func (w *deliveryWriter) snapshot() StreamDeliveryObservation {
 	if errors.Is(w.err, os.ErrClosed) || errors.Is(w.err, io.ErrClosedPipe) {
 		category = "CLOSED"
 	}
-	return StreamDeliveryObservation{Err: w.err, Category: category}
+	return StreamDeliveryObservation{Err: w.err, Category: category, PrivateStderrCause: w.privateStderrCause}
 }
 
 type boundedBuffer struct {

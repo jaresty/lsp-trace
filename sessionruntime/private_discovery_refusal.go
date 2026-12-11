@@ -36,10 +36,11 @@ func (t *cleanupTiming) shutdown(ctx context.Context, shutdown func(context.Cont
 }
 
 type PrivateCleanupDiagnostic struct {
-	ChildCondition string                              `json:"child_condition,omitempty"`
-	Timing         cleanupTiming                       `json:"timing,omitzero"`
-	FirstFailed    string                              `json:"first_failed"`
-	Helper         managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
+	StderrDeliveryCause string                              `json:"stderr_delivery_cause,omitempty"`
+	ChildCondition      string                              `json:"child_condition,omitempty"`
+	Timing              cleanupTiming                       `json:"timing,omitzero"`
+	FirstFailed         string                              `json:"first_failed"`
+	Helper              managedprocess.DarwinHelperEvidence `json:"latest_helper,omitzero"`
 }
 
 func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Context, workers func() int) string {
@@ -252,6 +253,15 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 		}
 	case "manager_shutdown", "context", "workers", "child", "indexed_stop":
 		if !d.CleanupUncertain {
+			return false
+		}
+	default:
+		return false
+	}
+	switch c.StderrDeliveryCause {
+	case "": // Legacy diagnostic.
+	case "reader_admission_denied", "reader_closed", "unknown":
+		if c.ChildCondition != "stderr_delivery_error" {
 			return false
 		}
 	default:

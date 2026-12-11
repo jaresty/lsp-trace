@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -126,6 +127,11 @@ func (m *Manager) PrivateProviderWindowReadStderr(ctx context.Context, p Private
 	return b.readStderr(src, dst)
 }
 func (b *privateProviderWindow) readStderr(src io.Reader, dst []byte) (int, error) {
+	var cause string
+	return b.readStderrObserved(src, dst, &cause)
+}
+
+func (b *privateProviderWindow) readStderrObserved(src io.Reader, dst []byte, cause *string) (int, error) {
 	b.mu.Lock()
 	n := len(dst)
 	if n > PrivateProviderStderrScratch {
@@ -136,6 +142,9 @@ func (b *privateProviderWindow) readStderr(src io.Reader, dst []byte) (int, erro
 	}
 	if !time.Now().Before(b.deadline) || b.ctx.Err() != nil {
 		n = 0
+		*cause = "unknown"
+	} else if n == 0 && len(dst) > 0 {
+		*cause = "reader_admission_denied"
 	}
 	b.stderr -= n
 	b.mu.Unlock()
@@ -144,11 +153,16 @@ func (b *privateProviderWindow) readStderr(src io.Reader, dst []byte) (int, erro
 	}
 	got, e := src.Read(dst[:n])
 	if got < 0 || got > n {
+		*cause = "unknown"
 		return 0, ErrPrivateProviderWindow
 	}
 	if e != nil {
 		if errors.Is(e, io.EOF) {
 			return got, io.EOF
+		}
+		*cause = "unknown"
+		if errors.Is(e, os.ErrClosed) || errors.Is(e, io.ErrClosedPipe) {
+			*cause = "reader_closed"
 		}
 		return got, ErrPrivateProviderWindow
 	}
@@ -158,16 +172,23 @@ func (b *privateProviderWindow) readStderr(src io.Reader, dst []byte) (int, erro
 // copyStderr clips before every pipe read, reserves before delivery, and never
 // refunds ambiguous/short reads. Its sole join belongs to Process.reap.
 func (b *privateProviderWindow) copyStderr(src io.ReadCloser, dst io.Writer) error {
+	var cause string
+	return b.copyStderrObserved(src, dst, &cause)
+}
+
+func (b *privateProviderWindow) copyStderrObserved(src io.ReadCloser, dst io.Writer, cause *string) error {
 	defer src.Close()
 	var storage [PrivateProviderStderrScratch]byte
 	for {
-		got, err := b.readStderr(src, storage[:])
+		got, err := b.readStderrObserved(src, storage[:], cause)
 		if got > 0 {
 			written, e := dst.Write(storage[:got])
 			if e != nil {
+				*cause = "unknown" // Sink failure wins even when Read also returned an error.
 				return e
 			}
 			if written != got {
+				*cause = "unknown"
 				return io.ErrShortWrite
 			}
 		}
