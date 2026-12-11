@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/censussourceplan"
@@ -19,11 +20,12 @@ const folderCursorSchema = "lsp-trace.first-folder-partition-cursor.v2"
 var errFolderCeiling = errors.New("partition lifetime ceiling exhausted")
 
 type folderCursorState struct {
-	CandidateReceiptBytes                                                      int    `json:",omitempty"`
-	CandidateReceipt                                                           string `json:",omitempty"` // digest of cumulative checked-prefix evidence
-	CandidateSet                                                               string `json:",omitempty"` // digest of source identity and ordered candidate identities
-	CandidateCount, CandidateOffset, CandidateEnd                              uint64 `json:",omitempty"`
-	PageControl, VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64 `json:",omitempty"`
+	CandidateHold                                                              candidateRangeHold `json:",omitzero"`
+	CandidateReceiptBytes                                                      int                `json:",omitempty"`
+	CandidateReceipt                                                           string             `json:",omitempty"` // digest of cumulative checked-prefix evidence
+	CandidateSet                                                               string             `json:",omitempty"` // digest of source identity and ordered candidate identities
+	CandidateCount, CandidateOffset, CandidateEnd                              uint64             `json:",omitempty"`
+	PageControl, VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64             `json:",omitempty"`
 	Schema, Run, Plan, Denominator, Phase                                      string
 	Next, Spent                                                                uint64
 	Limit                                                                      uint64
@@ -40,6 +42,7 @@ type folderRangeClaim struct {
 	proof            publication.BoundFileCommit
 	state            folderCursorState
 	completionCaller context.Context
+	holdTransfer     RangeCaptureFunc
 }
 
 func newFolderCursorV2(root *publication.Root, run, denominator string, plan censussourceplan.Plan, limit uint64, ceiling [14]uint64, indexRead ...uint64) (*folderCursorV2, folderCursorState, error) {
@@ -281,6 +284,12 @@ func (c *folderCursorV2) reserveCandidateBatch(ctx context.Context, s folderCurs
 // A failed, canceled or interrupted effect leaves CLAIMED on disk. A copy of
 // the claim shares Take's one-shot bit. No stored state can reconstruct it.
 func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Context, []censusacquisition.SourceFile) error) (folderCursorState, error) {
+	return q.consumeWithHold(ctx, effect, nil)
+}
+
+// A held prefix uses the same already-paid completion CAS as an ordinary
+// range. Neither a second Take nor a second outer allocation is available.
+func (q folderRangeClaim) consumeWithHold(ctx context.Context, effect func(context.Context, []censusacquisition.SourceFile) error, hold *candidateRangeHold) (folderCursorState, error) {
 	if q.owner == nil || effect == nil {
 		return folderCursorState{}, ErrPrivateDiscoveryOperationV2
 	}
@@ -297,14 +306,19 @@ func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Conte
 	if e := effect(ctx, slices.Clone(p.Members)); e != nil {
 		return folderCursorState{}, e
 	}
-	s.Next++
-	s.Phase = "READY"
-	total := q.owner.windowTotal
-	if total == 0 {
-		total = len(q.owner.plan.Partitions)
-	}
-	if s.Next == uint64(total) {
-		s.Phase = "DONE"
+	if hold != nil && *hold != (candidateRangeHold{}) {
+		s.Phase = "CANDIDATE_HELD"
+		s.CandidateHold = *hold
+	} else {
+		s.Next++
+		s.Phase = "READY"
+		total := q.owner.windowTotal
+		if total == 0 {
+			total = len(q.owner.plan.Partitions)
+		}
+		if s.Next == uint64(total) {
+			s.Phase = "DONE"
+		}
 	}
 	raw, _ := json.Marshal(s)
 	// Only the already-paid completion CAS can borrow the admitted caller.
@@ -312,6 +326,14 @@ func (q folderRangeClaim) consume(ctx context.Context, effect func(context.Conte
 	commitCtx := ctx
 	if q.completionCaller != nil {
 		commitCtx = q.completionCaller
+	}
+	if s.Phase == "CANDIDATE_HELD" {
+		var cancel context.CancelFunc
+		commitCtx, cancel = context.WithDeadline(ctx, time.Unix(0, s.CandidateHold.Deadline))
+		defer cancel()
+		if len(raw) > 8192 {
+			return folderCursorState{}, ErrDiscoveryProvenance
+		}
 	}
 	_, e = publication.CommitBoundFile(commitCtx, r, k, old, raw)
 	if e != nil {

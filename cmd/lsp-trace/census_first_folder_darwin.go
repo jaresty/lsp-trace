@@ -295,6 +295,13 @@ func folderAcquisitionFailure(diag io.Writer, run string, p is.FolderPartitionsV
 		_ = json.NewEncoder(diag).Encode(d)
 		return 1
 	}
+	var checkpoint *is.CommittedCursorTransferError
+	if errors.As(e, &checkpoint) {
+		if phase, next, spent := checkpoint.CursorCheckpoint(); phase == "CANDIDATE_HELD" {
+			_ = json.NewEncoder(diag).Encode(map[string]any{"schema_version": "lsp-trace.folder-candidate-hold.v1", "RunID": run, "Status": "CANDIDATE_PREFIX_RETAINED", "Reason": "SINGLE_WINDOW_GRANT_SPENT", "Next": next, "Spent": spent, "Action": "STOP", "retry": false})
+			return 1
+		}
+	}
 	if errors.Is(e, ai.ErrRangeCaptureSpent) {
 		_ = json.NewEncoder(diag).Encode(map[string]any{"ConfirmedProgress": p.ConfirmedProgress(), "retry": false, "RunID": run, "Operation": "range_capture", "Status": "UNCERTAIN_SPENT", "Action": "STOP"})
 		return 1

@@ -298,7 +298,8 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	return p.service(ctx, c, s, 0, p.Count(), construct, discover, transfer)
 }
 
-// CommittedCursorTransferError carries the checkpoint observed before transfer.
+// CommittedCursorTransferError identifies a committed cursor checkpoint at
+// the transfer boundary. A held candidate prefix has already been transferred.
 // It is not a fresh read of the cursor and says nothing about later writes.
 type CommittedCursorTransferError struct {
 	cause       error
@@ -334,6 +335,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 		}
 		p.progress.Spent = q.state.Spent
 		q.completionCaller = p.cursorCompletionCaller
+		q.holdTransfer = transfer
 		var op PrivateDiscoveryOperationV2
 		var gaps []PartitionDefinitionGap
 		capture := func(uri string, pos lsp.Position) error {
@@ -348,6 +350,9 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			return done, e
 		}
 		p.progress.Next = s.Next
+		if s.Phase == "CANDIDATE_HELD" {
+			return done, &CommittedCursorTransferError{errCandidateWindowSpent, s.Phase, s.Next, s.Spent}
+		}
 		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}
 		{
 			if p.digests != nil {

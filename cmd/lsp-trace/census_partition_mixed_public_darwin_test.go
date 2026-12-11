@@ -163,6 +163,27 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if variant != "" && m.Method == "textDocument/documentSymbol" && (bytes.Contains(m.Params, []byte(f.checkout)) || bytes.Contains(m.Params, []byte(uri("member01.go")))) {
 				v = []any{}
 			}
+			if os.Getenv(candidateHoldFixture) == "1" && bytes.Contains(m.Params, []byte(uri("member00.go"))) {
+				switch m.Method {
+				case "textDocument/documentSymbol":
+					rows := v.([]lsp.DocumentSymbol)
+					for line := uint32(2); line <= 19; line++ {
+						s := lsp.Position{Line: line, Character: 5}
+						rows = append(rows, lsp.DocumentSymbol{Name: fmt.Sprintf("B%02d", line), Kind: 12, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 13}}, SelectionRange: lsp.Range{Start: s, End: lsp.Position{Line: line, Character: 8}}})
+					}
+					v = rows
+				case "textDocument/prepareCallHierarchy":
+					var q lsp.PrepareCallHierarchyParams
+					if json.Unmarshal(m.Params, &q) != nil {
+						return
+					}
+					if q.Position.Line != 1 {
+						v = []lsp.CallHierarchyItem{}
+					}
+				case "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
+					v = []any{}
+				}
+			}
 			if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" && bytes.Contains(m.Params, []byte(uri("member02.go"))) {
 				switch m.Method {
 				case "textDocument/documentSymbol":
@@ -428,6 +449,13 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	}
 	if os.Getenv("CENSUS_TEST_ABC_SIZE") == "one" {
 		files = map[string]string{"go.mod": files["go.mod"], "member00.go": files["member00.go"], "member01.go": files["member01.go"], "member02.go": files["member02.go"]}
+	}
+	if os.Getenv(candidateHoldFixture) == "1" {
+		body := "package checkout\nfunc LocalRun() int { return 1234567 }\n"
+		for i := 2; i <= 19; i++ {
+			body += fmt.Sprintf("func B%02d() {}\n", i)
+		}
+		files = map[string]string{"go.mod": files["go.mod"], "member00.go": body}
 	}
 	setEnumerationBoundaryFiles(files)
 

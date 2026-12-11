@@ -22,7 +22,8 @@ func (q folderRangeClaim) consumeDiscovery(ctx context.Context, construction ses
 }
 func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, construction sessionruntime.PrivateDiscoveryConstruction, discover func(context.Context, *sessionruntime.PrivateDiscoverySession) error, gaps *[]PartitionDefinitionGap) (folderCursorState, PrivateDiscoveryOperationV2, error) {
 	var observed PrivateDiscoveryOperationV2
-	next, e := q.consume(ctx, func(ctx context.Context, files []censusacquisition.SourceFile) error {
+	var hold candidateRangeHold
+	next, e := q.consumeWithHold(ctx, func(ctx context.Context, files []censusacquisition.SourceFile) error {
 		if discover == nil || !construction.CaptureOwnedMethods || construction.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing {
 			return ErrPrivateDiscoveryOperationV2
 		}
@@ -152,9 +153,16 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			return e
 		}
 		op.state.partitionReceipt = hashLabelV2(string(raw))
+		if singleCandidateSource(files) && q.state.Limit == 1 && candidates != nil && slices.ContainsFunc(candidates.Rows, func(r pa.Candidate) bool { return r.Outcome == "NOT_QUERIED" && r.Reason == "CANDIDATE_LIMIT" }) {
+			var err error
+			hold, err = q.captureHeldPrefix(ctx, op)
+			if err != nil {
+				return err
+			}
+		}
 		observed = op
 		return nil
-	})
+	}, &hold)
 	if e != nil {
 		return folderCursorState{}, PrivateDiscoveryOperationV2{}, e
 	}

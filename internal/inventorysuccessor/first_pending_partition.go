@@ -28,6 +28,7 @@ type partitionSelected struct {
 type localPendingJournal struct {
 	root             *publication.Root
 	marker, selected string
+	grantID          string // already computed for the selected predecessor
 	grant, pending   []byte
 	issued, deadline time.Time
 	boundary         func(string) error
@@ -93,7 +94,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	selected := partitionSelected{"lsp-trace.partition-selected.v1", digest(grant), noneV2, "PENDING", now.UnixNano()}
 	pending, _ := json.Marshal(selected)
 	localGrantName, localStateName := initialSelectorV2(j), currentSelectorV2(j)
-	p := &localPendingJournal{root: root, marker: localGrantName, selected: localStateName, grant: grant, pending: pending, issued: now, deadline: b.Deadline, boundary: hook}
+	p := &localPendingJournal{root: root, marker: localGrantName, selected: localStateName, grantID: selected.Grant, grant: grant, pending: pending, issued: now, deadline: b.Deadline, boundary: hook}
 	if e = p.step(ctx, "before-marker"); e != nil {
 		return op, e
 	}

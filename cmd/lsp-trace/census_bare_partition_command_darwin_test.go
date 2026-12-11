@@ -492,6 +492,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	raw, e := cmd.Output()
+	if os.Getenv(candidateHoldFixture) == "1" {
+		verifyCandidateHold(t, home, logDir, ws, raw, e, diag.String())
+		return
+	}
 	if freshTerminal || os.Getenv("CENSUS_513") != "" {
 		var v struct {
 			Status, Head string
