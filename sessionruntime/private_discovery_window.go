@@ -697,6 +697,11 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		if first == "" && child != nil && !child.cleanupJoined() {
 			first = "child"
 		}
+		// Direct teardown alone cannot prove an acknowledged STOP: the manager
+		// releases the session only after successful lifecycle completion.
+		if first == "" && c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup && (child == nil || child.preparedDirect == nil || m.Census().Sessions != 0) {
+			first = "indexed_stop"
+		}
 		joined := first == ""
 		if !joined {
 			d := PrivateCleanupDiagnostic{Timing: timing, FirstFailed: first, Helper: managedprocess.DarwinHelperSnapshot(backend)}

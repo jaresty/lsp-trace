@@ -15,6 +15,16 @@ func TestPreparedDirectCleanupRejectsKnownSurvivor(t *testing.T) {
 	if !c.cleanupJoined() {
 		t.Fatal("direct cleanup refused without a positive survivor observation")
 	}
+	c.teardown.Death.Reap.Kind = ""
+	if c.cleanupJoined() {
+		t.Fatal("direct cleanup accepted missing reap completion")
+	}
+	c.teardown.Death.Reap.Kind = managedprocess.ReapComplete
+	c.resources.Kind = ""
+	if c.cleanupJoined() {
+		t.Fatal("direct cleanup accepted missing resource closure")
+	}
+	c.resources.Kind = managedprocess.ResourcesClosed
 	c.teardown.Census.Members = 1
 	if c.cleanupJoined() {
 		t.Fatal("known positive group-survivor evidence was masked by not-checked result")

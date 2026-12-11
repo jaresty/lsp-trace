@@ -45,11 +45,8 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			p.RestrictVerificationDeadline(minTimeForFolder(end, o.durableDeadline))
 			indexedRange := makeRange
 			if bareStart && !o.TimeoutExplicit {
-				indexedRange = func(ordinal int, members []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
-					c, err := makeRange(ordinal, members)
-					c.IndexedOrdinaryAckWait = true
-					return c, err
-				}
+				o.IndexedCheckpoint = true
+				indexedRange = indexedCheckpointRange(makeRange)
 			}
 			done, e := p.ExecuteStart(ctx, proof, indexedRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
 				raw, err := json.Marshal(o)
@@ -198,6 +195,17 @@ func writeFolderClaimFailure(w io.Writer, run string, err error) int {
 	return 1
 }
 
+type checkpointRangeFactory = func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error)
+
+func indexedCheckpointRange(base checkpointRangeFactory) checkpointRangeFactory {
+	return func(i int, members []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
+		c, err := base(i, members)
+		c.IndexedOrdinaryAckWait = true
+		c.PreparedDirectCleanup = true
+		return c, err
+	}
+}
+
 func folderRangeCallbacks(o censusCLIOptions, run string, construct censusInventoryConstruction, end time.Time) (func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error) {
 	return func(ordinal int, m []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
 			c, e := construct(ai.InventoryNativeBatchV1{RunID: run, Workspace: o.Workspace, Ordinal: ordinal, Members: m, FirstFolder: true}, end, nil)
@@ -269,6 +277,9 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		}
 		end := time.Unix(0, b.Deadline)
 		mk, svc := folderRangeCallbacks(o, run, construct, end)
+		if o.IndexedCheckpoint {
+			mk = indexedCheckpointRange(mk)
+		}
 		var sealHead, nextHead string
 		err := is.ExecuteCandidateSuccessor(ctx, s.Root, run, b, proof, mk, svc, func(bound context.Context, c is.RangeCapture, plan string) error {
 			return ai.VerifyCandidateCapture(bound, root, run, plan, c)

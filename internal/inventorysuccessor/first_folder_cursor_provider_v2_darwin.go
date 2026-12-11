@@ -184,6 +184,8 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 				hold.Order = interval.Set
 				hold.CheckedEnd = interval.End
 				hold.Count = interval.Count
+			} else if err == nil && construction.IndexedOrdinaryAckWait && construction.PreparedDirectCleanup {
+				return ErrDiscoveryProvenance
 			}
 			if err != nil {
 				return err
