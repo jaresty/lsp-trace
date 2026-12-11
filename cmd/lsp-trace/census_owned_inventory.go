@@ -141,7 +141,11 @@ func censusOwnerViewFromStatus(s ai.DurableStore, ctx context.Context, st ai.Inv
 	if st.Phase == "FirstFolderPartitionsV2" {
 		v.Capability = "SPENT_OR_IN_PROGRESS_NO_REPLAY"
 		v.Qualification = "Partition reservation is not authority to replay or evidence of publication."
-		if s.PreparedOrdinalReady(ctx, run, st.Head) {
+		if st.CandidateSealReady {
+			v.Status = "READY_CANDIDATE_SEAL"
+			v.Capability = "EXACT_CANDIDATE_SEAL"
+			v.Operations["seal"] = censusOwnerArgv(s.Directory, "seal", run, st.Head)
+		} else if s.PreparedOrdinalReady(ctx, run, st.Head) {
 			v.Status = "READY_PREPARED_RANGE"
 			v.Capability = "EXACT_PREPARED_RANGE"
 			v.Qualification = "Exact-head admission; service may refuse after paid lookup. No replay or publication."
@@ -659,6 +663,9 @@ func runCensusOwnerOperationWithFactory(args []string, input io.Reader, out, dia
 	case "acquire":
 		e = censusAcquireInventoryBatch(ctx, s, run, args[2], construct, s)
 	case "seal":
+		if handled, code := sealCandidateRange(ctx, s, run, args[2], out, fail); handled {
+			return code
+		}
 		var task ai.DurableTask
 		task, e = s.Seal(ctx, run, args[2])
 		e = errors.Join(e, root.Close())

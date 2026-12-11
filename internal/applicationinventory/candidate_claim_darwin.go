@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	is "lsp-trace/internal/inventorysuccessor"
+	"lsp-trace/internal/lsp"
+	pa "lsp-trace/internal/partitionaccounting"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	"time"
@@ -19,7 +21,7 @@ func (s DurableStore) YieldCandidate(ctx context.Context, run string, live *is.C
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, b.Deadline))
 	defer cancel()
-	h.Candidate = &candidateHead{Cursor: b.Cursor, Deadline: b.Deadline, Frozen: b.Frozen, Caps: b.Caps, Options: options, Debit: candidateControl}
+	h.Candidate = &candidateHead{Join: b.Join, Eligible: b.Eligible, Cursor: b.Cursor, Deadline: b.Deadline, Frozen: b.Frozen, Caps: b.Caps, Options: options, Debit: candidateControl}
 	h.Used += candidateControl
 	h.Work = h.Used * 32
 	if !retainedAcquisitionHeadValid(h) {
@@ -41,9 +43,17 @@ func (s DurableStore) claimCandidate(ctx context.Context, run, expected string, 
 		return b, nil, p, ErrDurableInventory
 	}
 	p, e = publication.CommitBoundFile(ctx, s.Root, inventoryHeadName(run), old, raw)
-	return is.CandidateBoundary{Cursor: c.Cursor, Deadline: c.Deadline, Frozen: c.Frozen, Caps: c.Caps}, c.Options, p, e
+	return is.CandidateBoundary{Join: c.Join, Eligible: c.Eligible, Cursor: c.Cursor, Deadline: c.Deadline, Frozen: c.Frozen, Caps: c.Caps}, c.Options, p, e
 }
 func VerifyCandidateCapture(ctx context.Context, r *publication.Root, run, plan string, c is.RangeCapture) error {
+	return verifyCandidateOriginals(ctx, r, run, plan, c, nil, nil)
+}
+func CandidateOriginals(ctx context.Context, r *publication.Root, run, plan string, c is.RangeCapture, rows []pa.Candidate) (int64, error) {
+	var end int64
+	err := verifyCandidateOriginals(ctx, r, run, plan, c, rows, &end)
+	return end, err
+}
+func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, plan string, c is.RangeCapture, rows []pa.Candidate, expiry *int64) error {
 	if !c.Ref.Valid() || c.Ref.Bytes > 16384 {
 		return ErrDurableInventory
 	}
@@ -52,17 +62,60 @@ func VerifyCandidateCapture(ctx context.Context, r *publication.Root, run, plan 
 	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != run || rec.Plan != plan || rec.Ordinal != 0 || rec.Members != c.Members || rec.Observation != c.Observation || rec.Used != c.Used {
 		return ErrDurableInventory
 	}
+	matched := map[int]bool{}
 	total := 0
 	for _, slot := range rec.Slots {
 		if slot.Unavailable != "" {
+			if rows != nil {
+				return ErrDurableInventory
+			}
 			continue
 		}
 		if !slot.Source.Valid() || slot.Source.Bytes > 1<<20-total {
 			return ErrDurableInventory
 		}
 		total += slot.Source.Bytes
-		if _, e := publication.ReadObject(r, "inventory-preparation-source-", slot.Source); e != nil {
+		data, e := publication.ReadObject(r, "inventory-preparation-source-", slot.Source)
+		if e != nil {
 			return e
+		}
+		if rows != nil {
+			var original struct {
+				Run, Lead, RequestID string
+				Trace                json.RawMessage
+				Unit                 struct {
+					ID, URI, SourceDigest        string
+					DisplayRange, SelectionRange lsp.Range
+				}
+			}
+			if json.Unmarshal(data, &original) != nil || original.Run != run || original.Lead != slot.Lead || original.RequestID == "" || original.Unit.ID != cat.NativeDigestV3(original.Trace) {
+				return ErrDurableInventory
+			}
+			var trace struct{ Target, LeadID string }
+			if json.Unmarshal(original.Trace, &trace) != nil || trace.Target == "" || trace.LeadID != slot.Lead || is.PartitionLeadID(0, trace.Target) != slot.Lead {
+				return ErrDurableInventory
+			}
+			found := -1
+			for i, v := range rows {
+				if v.Outcome == "CONFIRMED" && v.URI == original.Unit.URI && fmt.Sprintf("sha256:%x", v.SourceDigest) == original.Unit.SourceDigest && v.Declaration == original.Unit.DisplayRange && v.Selection == original.Unit.SelectionRange {
+					if found != -1 {
+						return ErrDurableInventory
+					}
+					found = i
+				}
+			}
+			if found < 0 || matched[found] {
+				return ErrDurableInventory
+			}
+			matched[found] = true
+		}
+	}
+	if expiry != nil {
+		*expiry = rec.Deadline
+		for i, v := range rows {
+			if v.Outcome == "CONFIRMED" && !matched[i] {
+				return ErrDurableInventory
+			}
 		}
 	}
 	rec.Slots = nil

@@ -259,8 +259,28 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		}
 		end := time.Unix(0, b.Deadline)
 		mk, svc := folderRangeCallbacks(o, run, construct, end)
+		var sealHead string
 		err := is.ExecuteCandidateSuccessor(ctx, s.Root, run, b, proof, mk, svc, func(bound context.Context, c is.RangeCapture, plan string) error {
 			return ai.VerifyCandidateCapture(bound, root, run, plan, c)
+		}, func(bound context.Context, owner is.CandidateSealOwner) error {
+			work, err := s.Root.OpenPrivateChild("first-folder-"+run, true)
+			if err != nil {
+				return err
+			}
+			defer work.Close()
+			ctrl, err := work.OpenPrivateChild("folder-controller", true)
+			if err != nil {
+				return err
+			}
+			defer ctrl.Close()
+			q := applicationCoordinatorQuote(1, 0)
+			bounds := [14]uint64{q.LogicalBytes, q.ReadHashBytes, q.WriteBytes, q.Records, q.ParserBytes, q.ProviderRequests, q.ProviderMessages, q.Work, q.ActiveNS, q.Calls, q.RequestBytes, q.ResponseBytes, q.WireBytes, q.OutputBytes}
+			ref, expected, err := owner.Freeze(bound, ctrl, bounds)
+			if err != nil {
+				return err
+			}
+			sealHead, err = s.BindCandidateSeal(bound, run, expected, ref)
+			return err
 		})
 		if err != nil {
 			reason := "Successor verification or receipt not confirmed; no replay."
@@ -270,6 +290,10 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 			}
 			_ = json.NewEncoder(diag).Encode(map[string]string{"Status": "SUCCESSOR_SPENT", "Reason": reason})
 			return 1
+		}
+		if sealHead != "" {
+			_ = json.NewEncoder(out).Encode(map[string]any{"Status": "READY_CANDIDATE_SEAL", "Head": sealHead, "Operations": map[string][]string{"seal": censusOwnerArgv(s.Directory, "seal", run, sealHead)}})
+			return 0
 		}
 		_ = json.NewEncoder(out).Encode(map[string]string{"Status": "CANDIDATE_SUFFIX_EXECUTED"})
 		return 0

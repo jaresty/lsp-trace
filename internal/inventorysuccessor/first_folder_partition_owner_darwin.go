@@ -357,6 +357,12 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			}
 			raw, _ := json.Marshal(s)
 			b := CandidateBoundary{Cursor: digest(raw), Deadline: s.CandidateHold.Deadline, Frozen: construction.FrozenDigests, Caps: construction.FrozenReadCaps}
+			b.Join = true
+			for i, f := range part.Members {
+				if p.eligible[f.URI] {
+					b.Eligible |= 1 << i
+				}
+			}
 			return done, &CommittedCursorTransferError{errCandidateWindowSpent, s.Phase, s.Next, s.Spent, b}
 		}
 		d := PartitionExecutionV2{Ordinal: part.Ordinal, operation: op, observation: op.state.partitionReceipt, completion: op.CompletionEvidence().record.identity}

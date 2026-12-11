@@ -28,6 +28,10 @@ func TestBareFirstIntervalReceipt(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
 }
+func TestCandidateSealTamperedSuffix(t *testing.T) {
+	t.Setenv(candidateHoldFixture, "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBareCandidatePrefixHold(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
@@ -329,7 +333,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Fatal("replay started peer")
 	}
 	t.Log("replay: refused without new peer")
-	if t.Name() == "TestBareFirstIntervalReceipt" {
+	if t.Name() != "TestBareCandidatePrefixHold" {
 		fresh := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, start.StatusOperation[1:]...)...)
 		fresh.Env = env
 		v, err := fresh.Output()
@@ -338,15 +342,75 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			Operations           map[string][]string
 			Enumeration          struct{ InventoryPublished bool }
 		}
-		if err != nil || json.Unmarshal(v, &st) != nil || st.Head == issued.Head || st.TaskID != "" || st.Enumeration.InventoryPublished || len(st.Operations) != 1 || st.Operations["status"] == nil {
+		if err != nil || json.Unmarshal(v, &st) != nil || st.Head == issued.Head || st.TaskID != "" || st.Enumeration.InventoryPublished || len(st.Operations) != 2 || st.Operations["status"] == nil || st.Status != "READY_CANDIDATE_SEAL" || len(st.Operations["seal"]) != 8 {
 			t.Fatal("unexpected post-suffix publication or operation", string(v), err)
+		}
+		if t.Name() == "TestCandidateSealTamperedSuffix" {
+			f := filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")
+			data := read(f)
+			data[0] ^= 1
+			if e := os.WriteFile(f, data, 0600); e != nil {
+				t.Fatal(e)
+			}
 		}
 		seal := exec.CommandContext(ctx, exe, "-test.run=^TestFirstDescribeProcess$", "--", "census", "durable", "seal", s.Run, st.Head, "--store", start.StatusOperation[6])
 		seal.Env = env
 		out, err := seal.CombinedOutput()
-		if err == nil || ctx.Err() != nil {
-			t.Fatal("unqualified seal", string(out), err)
+		if t.Name() == "TestCandidateSealTamperedSuffix" {
+			if err == nil || ctx.Err() != nil {
+				t.Fatal("accepted tampered receipt", err)
+			}
+			t.Log("tampered suffix refused before controller")
+			return
 		}
-		t.Logf("post-suffix status=%s inventory_published=false seal refused: %s", st.Status, out)
+		if err != nil {
+			t.Fatal("seal failed", err, string(out))
+		}
+		var first struct{ Phase, Status, RunID string }
+		if json.Unmarshal(out, &first) != nil || first.Phase != "Describe" || first.Status != "PENDING" {
+			t.Fatal("missing Describe", string(out))
+		}
+		t.Log("fresh range seal issued grounded Describe")
+		dest := t.ArtifactDir()
+		if base := os.Getenv("CENSUS_STRICT_EXPORT_ARTIFACTS"); base != "" {
+			dest, err = os.MkdirTemp(base, "candidate-inventory-")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		driver := func(args []string, in []byte) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, args[1:]...)...)
+			cmd.Env = env
+			cmd.Stdin = bytes.NewReader(in)
+			var diag bytes.Buffer
+			cmd.Stderr = &diag
+			raw, e := cmd.Output()
+			if diag.Len() > 0 {
+				t.Logf("semantic child diagnostic: %s", diag.Bytes())
+			}
+			return raw, e
+		}
+		if _, e := driver([]string{"lsp-trace", "census", "durable", "seal", s.Run, st.Head, "--store", start.StatusOperation[6]}, nil); e == nil {
+			t.Fatal("replayed seal")
+		}
+		verifyScopedRanges(t, home, ws, map[string]string{"member00.go": string(read(filepath.Join(ws, "member00.go")))}, nil, out, "candidate-export", advertisedExportRun{start.StatusOperation[6], dest, driver})
+		files, e := os.ReadDir(logDir)
+		if e != nil || len(files) != 2 {
+			t.Fatal("unexpected third peer", e)
+		}
+		var inv struct{ PartitionAccounting pa.Coverage }
+		if json.Unmarshal(read(filepath.Join(dest, "inventory.json")), &inv) != nil || len(inv.PartitionAccounting.Ranges) != 1 {
+			t.Fatal("missing range")
+		}
+		vrows := inv.PartitionAccounting.Ranges[0].Candidates
+		if vrows == nil || vrows.Partial || len(vrows.Rows) != 19 {
+			t.Fatal("wrong denominator")
+		}
+		for i, row := range vrows.Rows {
+			if row.Selection.Start.Line != uint32(i+1) || i == 0 && (row.Outcome != "CONFIRMED" || row.Evidence == "") || i > 0 && (row.Outcome != "QUERIED_NOT_CONFIRMED" || row.Reason != "NO_ITEM" || row.Evidence != "") {
+				t.Fatal("incorrect portable row", i, row)
+			}
+		}
+		t.Logf("standalone 19 rows / 1 linked original / 18 NO_ITEM / 2 peers; %s", dest)
 	}
 }

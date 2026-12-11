@@ -1,16 +1,23 @@
 package applicationinventory
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"lsp-trace/internal/publication"
+)
 
 // Bound in the exact outer run head. A spent head has no recovery operation.
 type candidateHead struct {
-	Cursor   string
-	Deadline int64
-	Frozen   [16][32]byte
-	Caps     [16]uint32
-	Options  json.RawMessage
-	Spent    bool
-	Debit    uint64
+	Join      bool                     `json:",omitempty"`
+	Eligible  uint16                   `json:",omitempty"`
+	Handoff   publication.StoredObject `json:",omitzero"`
+	SealSpent bool                     `json:",omitempty"`
+	Cursor    string
+	Deadline  int64
+	Frozen    [16][32]byte
+	Caps      [16]uint32
+	Options   json.RawMessage
+	Spent     bool
+	Debit     uint64
 }
 
 // Bounded outer head transactions, original marker/selector and observation,

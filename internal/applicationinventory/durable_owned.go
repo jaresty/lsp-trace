@@ -62,6 +62,7 @@ type AcquisitionFundingStatus struct {
 	LifetimeLimitBytes, LifetimeRemainingBytes                        *uint64
 }
 type InventoryJobStatus struct {
+	CandidateSealReady                            bool                      `json:"-"`
 	AcquisitionFunding                            *AcquisitionFundingStatus `json:",omitempty"`
 	folderIndex                                   *is.FolderMembershipIndex
 	FirstFolderLink                               *FirstFolderLink          `json:",omitempty"`
@@ -368,6 +369,9 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 		status = t.Status
 	}
 	result = InventoryJobStatus{Schema: "lsp-trace.inventory-job-status.v1", RunID: run, Head: cat.NativeDigestV3(raw), Phase: h.Phase, Status: status, JobExpiry: "NONE", Used: h.Used, Limit: h.Limit, Packets: h.Packets, Admissions: count, TaskID: task}
+	if c := h.Candidate; c != nil {
+		result.CandidateSealReady = h.Status == "CLAIMED" && c.Join && c.Spent && c.Handoff.Valid() && !c.SealSpent && time.Now().UnixNano() < c.Deadline
+	}
 	if h.Phase == "FirstFolderPartitionsV2" && h.FirstFolderLink != nil {
 		if !s.verifyPartitionTask(ctx, h) {
 			return InventoryJobStatus{}, ErrDurableInventory

@@ -28,6 +28,9 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 	if e != nil || h.Status != "CLAIMED" || h.Phase != "FirstFolderPartitionsV2" || !h.folderPacketAvailable(true) {
 		return ErrDurableInventory
 	}
+	if h.Candidate != nil && (!h.Candidate.SealSpent || f.proof.PreparedOwner() != run) {
+		return ErrDurableInventory
+	}
 	if h.TerminalHandoff != nil && (!h.TerminalHandoffSpent || f.proof.PreparedOwner() != run) {
 		return ErrDurableInventory
 	}
@@ -69,7 +72,7 @@ func (s DurableStore) preparedPartitionActivated(ctx context.Context, child dura
 	defer root.Close()
 	owner := DurableStore{Root: root, Directory: dir}
 	h, _, err := owner.headContext(ctx, child.PreparedPartitionOwner)
-	if err != nil || h.Status != "LINKED" || h.TerminalHandoff == nil || !h.TerminalHandoffSpent || h.FirstFolderLink == nil {
+	if err != nil || h.Status != "LINKED" || (!(h.TerminalHandoff != nil && h.TerminalHandoffSpent) && !(h.Candidate != nil && h.Candidate.SealSpent)) || h.FirstFolderLink == nil {
 		return false
 	}
 	l := h.FirstFolderLink
@@ -114,7 +117,7 @@ func (s DurableStore) verifyPartitionTaskForChild(ctx context.Context, h durable
 	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe" && first.Phase != "PrepareInputs") || (first.Role != "interpreter" && !(first.Phase == "PrepareInputs" && first.Role == "controller" && first.FolderPrep != nil && first.FolderPrep.Next == 0 && first.incremental())) || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
 		return false
 	}
-	if h.TerminalHandoff != nil && first.PreparedPartitionOwner != h.RunID {
+	if (h.TerminalHandoff != nil || h.Candidate != nil) && first.PreparedPartitionOwner != h.RunID {
 		return false
 	}
 	if first.AcceptanceDeadline == 0 && h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd {

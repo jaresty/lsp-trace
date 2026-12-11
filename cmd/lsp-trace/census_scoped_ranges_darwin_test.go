@@ -398,6 +398,12 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 				}
 				seen[in.LeadID] = true
 				described++
+				if variant == "candidate-export" {
+					if !strings.Contains(in.Unit.Body, "func LocalRun() int { return 1234567 }") {
+						t.Fatal("unexpected source", in.Unit.Body)
+					}
+					answer = dw.EncodeAdapterResultV2(`{"verdict":"COMPLETE","target_role":"LocalRun supplies a constant integer","consumer_need":{"status":"UNRESOLVED","value":""},"provided_behavior":{"value":"Returns the literal 1234567 without arguments","consumer_relative":false},"boundary_contribution":"The retained Go declaration defines a local value-returning function","limitations":["The retained declaration does not identify a consumer"]}`)
+				}
 				t.Logf("Describe evidence=%s lead=%s bytes=%d", file, in.LeadID, len(data))
 			} else {
 				r := 0
@@ -843,6 +849,17 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		p := filepath.Join(export[0].dest, "inventory.json")
 		if e := os.WriteFile(p, b, 0600); e != nil {
 			t.Fatal(e)
+		}
+		if variant == "candidate-export" {
+			var again struct{ InventoryPath string }
+			if json.Unmarshal(call("result", nil, 0), &again) != nil || again.InventoryPath != result.InventoryPath {
+				t.Fatal("fresh result path changed")
+			}
+			reopened, e := os.ReadFile(again.InventoryPath)
+			if e != nil || !bytes.Equal(reopened, b) {
+				t.Fatal("fresh result bytes changed", e)
+			}
+			t.Log("fresh result byte-identical")
 		}
 		t.Logf("materialized inventory original=%s preserved=%s bytes=%d", result.InventoryPath, p, len(b))
 		return

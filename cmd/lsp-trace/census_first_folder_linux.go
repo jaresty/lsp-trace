@@ -10,6 +10,9 @@ func firstFolderStart(context.Context, censusCLIOptions, ai.DurableStore, ai.Inv
 	return false, 0
 }
 
+func sealCandidateRange(context.Context, ai.DurableStore, string, string, io.Writer, func(error) int) (bool, int) {
+	return false, 0
+}
 func consumeAdvertisedRange(_ context.Context, _ ai.DurableStore, _, _ string, _ censusInventoryConstruction, _, _ io.Writer, fail func(error) int) int {
 	return fail(ai.ErrDurableInventory)
 }

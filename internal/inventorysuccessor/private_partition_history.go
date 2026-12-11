@@ -20,6 +20,7 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	}
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "inventory-folder-cursor-v2-"+run+".json", 8192)
 	var c struct {
+		CandidateReceipt                                                                               string
 		Schema, Run, Plan, Denominator, Phase                                                          string
 		PageControl, IntegrityWindows, PeakIntegrityWindow, Next, Spent, Limit, VerifiedIndexReadBytes uint64
 		Charged, Ceiling                                                                               [14]uint64
@@ -64,6 +65,12 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		appendPartitionDigest(io.MultiWriter(historical, final), int(i), sealedPartitionRange{observation, rec.Receipt, rec.Members})
 	}
 
+	if c.CandidateReceipt != "" {
+		if c.Next != 1 || !hashV2("sha256:"+c.CandidateReceipt) || producer != hashLabelV2("candidate-completion.v1/"+finishPartitionDigest(final)+"/"+c.CandidateReceipt) {
+			return false
+		}
+		return verifyPartitionControllerHead(ctx, r, run, den, c.Plan, 0, controller, charge)
+	}
 	var controllerOrdinal uint64
 	switch producer {
 	case finishPartitionDigest(historical):

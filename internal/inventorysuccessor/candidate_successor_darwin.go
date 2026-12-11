@@ -15,6 +15,8 @@ import (
 )
 
 type CandidateBoundary struct {
+	Eligible uint16 `json:",omitempty"`
+	Join     bool   `json:",omitempty"`
 	Cursor   string
 	Deadline int64
 	Frozen   [16][32]byte
@@ -56,7 +58,7 @@ func candidateIdentityFits(c sessionruntime.PrivateDiscoveryConstruction) bool {
 	return true
 }
 func (e *CommittedCursorTransferError) CandidateBoundary() CandidateBoundary { return e.candidate }
-func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error) error {
+func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error, finish func(context.Context, CandidateSealOwner) error) error {
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, b.Deadline))
 	defer cancel()
 	root, k, old, newRaw, e := proof.Take(ctx)
@@ -220,6 +222,21 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	s.CandidateOffset = uint64(h.Count)
 	s.CandidateReceipt, s.CandidateReceiptBytes = ref.ID, ref.Bytes
 	checked, _ := json.Marshal(s)
-	_, err = publication.CommitBoundFile(ctx, r, key, spent, checked)
-	return err
+	checkpoint, err := publication.CommitBoundFile(ctx, r, key, spent, checked)
+	if err != nil || !b.Join {
+		return err
+	}
+	if finish == nil {
+		return ErrDiscoveryProvenance
+	}
+	_, _, _, verified, err := checkpoint.Take(ctx)
+	if err != nil || !bytes.Equal(verified, checked) {
+		return ErrDiscoveryProvenance
+	}
+	op.state.owner = &PrivateDiscoveryOwnerV2{k: &kernelV2{root: child}}
+	op.state.attempt = attempt
+	op.state.completed = true
+	op.state.partitionReceipt = h.Observation
+	op.state.completion = &completionRecord{identity: digest(verified)}
+	return finish(ctx, CandidateSealOwner{op: op, outer: digest(newRaw), checked: digest(verified), run: run, root: r, bound: b, cap: h.Capture, suffix: ref})
 }
