@@ -123,6 +123,10 @@ func TestBarePartitionCorruptPrefix(t *testing.T) {
 	t.Setenv("CENSUS_TEST_BETWEEN_RANGES", "corrupt")
 	runMixedRelationshipFixture(t, "process")
 }
+func TestPartitionCandidateABC(t *testing.T) {
+	t.Setenv("CENSUS_TEST_CANDIDATE_ABC", "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
 func TestFourRootLimitDuringCompletion(t *testing.T) {

@@ -74,6 +74,31 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 			}
 		}
 	}
+	if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" {
+		prepared := map[uint32]int{}
+		for _, batch := range issued {
+			for _, q := range batch {
+				if q.method != "textDocument/prepareCallHierarchy" {
+					continue
+				}
+				var p lsp.PrepareCallHierarchyParams
+				if err := json.Unmarshal(q.params, &p); err != nil {
+					t.Fatal(err)
+				}
+				if filepath.Base(p.TextDocument.URI) == "member02.go" {
+					prepared[p.Position.Line]++
+				}
+			}
+		}
+		for i := uint32(1); i <= 15; i++ {
+			if prepared[i] != 1 {
+				t.Fatalf("line %d: expected exactly one prepare, got %v", i, prepared)
+			}
+		}
+		if len(prepared) != 15 {
+			t.Fatalf("unexpected prepare: %v", prepared)
+		}
+	}
 	freshExport := len(export) == 1
 	if !freshExport {
 		for method, enabled := range map[string]bool{"callHierarchy/outgoingCalls": variant != "scoped-down-zero", "textDocument/definition": variant != "scoped-down-zero", "callHierarchy/incomingCalls": variant != "scoped-up-zero", "textDocument/references": variant != "scoped-up-zero"} {
@@ -819,8 +844,18 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 		t.Logf("materialized inventory original=%s preserved=%s bytes=%d", result.InventoryPath, p, len(b))
 		return
 	}
+	if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" {
+		var again struct{ InventoryPath string }
+		if err := json.Unmarshal(call("result", nil, 0), &again); err != nil || again.InventoryPath != result.InventoryPath {
+			t.Fatal("fresh result changed", err)
+		}
+		replay, err := os.ReadFile(again.InventoryPath)
+		if err != nil || !bytes.Equal(b, replay) {
+			t.Fatal("fresh result changed inventory bytes", err)
+		}
+	}
 	t.Logf("copied standalone inventory: %d bytes", len(b))
-	path := filepath.Join(t.TempDir(), "inventory.json")
+	path := filepath.Join(t.ArtifactDir(), "inventory.json")
 	if e = os.WriteFile(path, b, 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -834,7 +869,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -944,6 +979,51 @@ func TestScopedMixedCopy(t *testing.T) {
 		t.Logf("self-contained v2: %d bytes", len(b))
 	} else if json.Unmarshal(b, &d) != nil {
 		t.Fatal("invalid copy")
+	}
+	if os.Getenv("SCOPED_ARM") == "scoped" {
+		if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" {
+			cases := map[string]int{}
+			for _, r := range d.PartitionAccounting.Ranges {
+				if r.Candidates == nil {
+					t.Fatal("unknown range")
+				}
+				for _, c := range r.Candidates.Rows {
+					switch c.Name {
+					case "LocalRun":
+						for anchor, id := range d.EvidenceIDs {
+							if c.Outcome == "CONFIRMED" && c.Evidence != "" && c.Evidence == id && d.Explanation.Items[anchor].File == c.Path && d.MixedTraces[anchor].Node != "" {
+								cases["A"]++
+							}
+						}
+					case "B01":
+						if c.Outcome == "QUERIED_NOT_CONFIRMED" && c.Reason == "NO_ITEM" && c.Evidence == "" {
+							cases["B"]++
+						}
+					case "C16":
+						if c.Outcome == "NOT_QUERIED" && c.Reason == "CANDIDATE_LIMIT" && c.Evidence == "" {
+							cases["C"]++
+						}
+					}
+				}
+			}
+			if cases["A"] != 1 || cases["B"] != 1 || cases["C"] != 1 {
+				t.Fatalf("inventory-only candidate cases: %v", cases)
+			}
+		}
+		observed := map[string]bool{}
+		for _, r := range d.PartitionAccounting.Ranges {
+			if r.Candidates == nil || r.Observation == "" {
+				t.Fatalf("missing partition candidate observation at %d", r.Ordinal)
+			}
+			for _, row := range r.Candidates.Rows {
+				if row.Outcome == "CONFIRMED" && row.SourceDigest != ([32]byte{}) {
+					observed[row.Path] = true
+				}
+			}
+		}
+		if !observed["member00.go"] || !observed["price.go"] {
+			t.Fatalf("missing confirmed partition candidates: %v", observed)
+		}
 	}
 	if d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")

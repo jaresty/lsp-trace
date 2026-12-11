@@ -163,6 +163,23 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if variant != "" && m.Method == "textDocument/documentSymbol" && (bytes.Contains(m.Params, []byte(f.checkout)) || bytes.Contains(m.Params, []byte(uri("member01.go")))) {
 				v = []any{}
 			}
+			if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" && bytes.Contains(m.Params, []byte(uri("member02.go"))) {
+				switch m.Method {
+				case "textDocument/documentSymbol":
+					var symbols []lsp.DocumentSymbol
+					for i := 1; i <= 16; i++ {
+						name := fmt.Sprintf("B%02d", i)
+						if i == 16 {
+							name = "C16"
+						}
+						line := uint32(i)
+						symbols = append(symbols, lsp.DocumentSymbol{Name: name, Kind: 12, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 13}}, SelectionRange: lsp.Range{Start: lsp.Position{Line: line, Character: 5}, End: lsp.Position{Line: line, Character: 8}}})
+					}
+					v = symbols
+				case "textDocument/prepareCallHierarchy":
+					v = []lsp.CallHierarchyItem{}
+				}
+			}
 			if variant != "" && m.Method == "textDocument/definition" && bytes.Contains(m.Params, []byte(x)) {
 				r := folderInventoryItem(y, "price").SelectionRange
 				v = []lsp.Location{{URI: y, Range: &r}, {URI: y, Range: &r}}
@@ -399,6 +416,15 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			t.Fatal("pinned input changed", digest)
 		}
 		t.Log("frozen file map SHA256", digest)
+	}
+	if os.Getenv("CENSUS_TEST_CANDIDATE_ABC") == "1" {
+		for i := 1; i <= 16; i++ {
+			name := fmt.Sprintf("B%02d", i)
+			if i == 16 {
+				name = "C16"
+			}
+			files["member02.go"] += "func " + name + "() {}\n"
+		}
 	}
 	setEnumerationBoundaryFiles(files)
 

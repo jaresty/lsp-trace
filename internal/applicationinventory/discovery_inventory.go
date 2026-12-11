@@ -10,6 +10,7 @@ import (
 	pa "lsp-trace/internal/partitionaccounting"
 	"regexp"
 
+	is "lsp-trace/internal/inventorysuccessor"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 )
@@ -108,6 +109,19 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 		ReviewMode: c.ReviewMode, ReviewIdentity: c.ReviewIdentity, ProposalRevision: p.Revision, ReviewedRevision: c.Revision,
 		PartitionAccounting: r.PartitionAccounting, UntouchedGaps: r.UntouchedGaps, Dispositions: r.Dispositions, Groups: []discoveryGroup{}, EvidenceIDs: map[string]string{},
 	}
+	// Detach the portable rows before adding evidence references; never edit the receipt.
+	if a := d.PartitionAccounting; a != nil {
+		cp := *a
+		cp.Ranges = append([]pa.Range(nil), a.Ranges...)
+		for i, r := range cp.Ranges {
+			if r.Candidates != nil {
+				rows := *r.Candidates
+				rows.Rows = append([]pa.Candidate(nil), rows.Rows...)
+				cp.Ranges[i].Candidates = &rows
+			}
+		}
+		d.PartitionAccounting = &cp
+	}
 	x := &d.Explanation
 	x.Items = map[string]portableItem{}
 	x.ProposedGroups = []portableGroup{}
@@ -124,6 +138,7 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 			if ev.ID == "" || members[ev.ID].Anchor != "" || len(ev.MixedTrace) == 0 || cat.NativeDigestV3(ev.MixedTrace) != ev.Unit.ID {
 				return nil, ErrDurableInventory
 			}
+			linkCandidateEvidence(d.PartitionAccounting, ev)
 			members[ev.ID] = discoveryMember{Anchor: fmt.Sprintf("item-%d", i+1), Evidence: ev.ID}
 			continue
 		}
@@ -143,6 +158,7 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 				d.MixedTraces = map[string]json.RawMessage{}
 			}
 			d.MixedTraces[anchor] = ev.MixedTrace
+			linkCandidateEvidence(d.PartitionAccounting, ev)
 		}
 	}
 	for _, decision := range []struct {
@@ -240,6 +256,43 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 		return nil, ErrDurableInventory
 	}
 	return raw, nil
+}
+
+// Link only the exact selected source from the retained range trace, not a name or file match.
+func linkCandidateEvidence(a *pa.Coverage, ev cat.SelectedEvidenceV3) {
+	if a == nil {
+		return
+	}
+	var trace struct{ LeadID, Target string }
+	if json.Unmarshal(ev.MixedTrace, &trace) != nil || trace.Target == "" {
+		return
+	}
+	u := ev.Unit
+	for i := range a.Ranges {
+		r := &a.Ranges[i]
+		if r.Candidates == nil || r.Observation == "" || trace.LeadID != is.PartitionLeadID(r.Ordinal, trace.Target) {
+			continue
+		}
+		var match *pa.Candidate
+		for j := range r.Candidates.Rows {
+			c := &r.Candidates.Rows[j]
+			if c.Outcome != "CONFIRMED" || c.URI != u.URI || fmt.Sprintf("sha256:%x", c.SourceDigest) != u.SourceDigest {
+				continue
+			}
+			d, s := c.Declaration, c.Selection
+			if d.Start.Line != u.DisplayRange.Start.Line || d.Start.Character != u.DisplayRange.Start.Character || d.End.Line != u.DisplayRange.End.Line || d.End.Character != u.DisplayRange.End.Character || s.Start.Line != u.SelectionRange.Start.Line || s.Start.Character != u.SelectionRange.Start.Character || s.End.Line != u.SelectionRange.End.Line || s.End.Character != u.SelectionRange.End.Character {
+				continue
+			}
+			if match != nil {
+				return
+			}
+			match = c
+		}
+		if match != nil {
+			match.Evidence = ev.ID
+		}
+		return
+	}
 }
 
 func projectEvidenceItem(ev cat.SelectedEvidenceV3) (portableItem, error) {

@@ -95,7 +95,7 @@ func validFrozenCandidates(c *pa.CandidateCoverage, page frozenRangePage) bool {
 		return false
 	}
 	for i, r := range c.Rows {
-		if r.Ordinal < 0 || i > 0 && c.Rows[i-1].Ordinal >= r.Ordinal || r.FileOrdinal < 0 || r.FileOrdinal >= len(page.Members) {
+		if r.Evidence != "" || r.Ordinal < 0 || i > 0 && c.Rows[i-1].Ordinal >= r.Ordinal || r.FileOrdinal < 0 || r.FileOrdinal >= len(page.Members) {
 			return false
 		}
 		m := page.Members[r.FileOrdinal]

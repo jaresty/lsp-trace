@@ -32,7 +32,7 @@ func (s *PrivateDiscoverySession) StageFolderCandidates(rows []FolderCandidate, 
 	}
 	bytes := uint64(64)
 	for i, row := range rows {
-		if row.Ordinal < 0 || row.FileOrdinal < 0 || i > 0 && rows[i-1].Ordinal >= row.Ordinal || len(row.Name)+len(row.Path)+len(row.URI)+len(row.Outcome)+len(row.Reason) > 8192 {
+		if row.Evidence != "" || row.Ordinal < 0 || row.FileOrdinal < 0 || i > 0 && rows[i-1].Ordinal >= row.Ordinal || len(row.Name)+len(row.Path)+len(row.URI)+len(row.Outcome)+len(row.Reason) > 8192 {
 			return ErrPrivateDiscovery
 		}
 		bytes += uint64(256 + len(row.Name) + len(row.Path) + len(row.URI) + len(row.Outcome) + len(row.Reason))

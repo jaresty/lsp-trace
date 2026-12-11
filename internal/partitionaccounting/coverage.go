@@ -40,6 +40,7 @@ type Selection struct {
 
 // Candidate identifies an enumerated callable, not a selected target or a group.
 type Candidate struct {
+	Evidence                         string `json:",omitempty"` // portable inventory only; no execution authority
 	FileOrdinal, Ordinal, Kind       int
 	Path, URI, Name, Outcome, Reason string
 	Declaration, Selection           lsp.Range
