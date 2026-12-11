@@ -72,6 +72,7 @@ type PrivateDiscoveryConstruction struct {
 }
 type PrivateDiscoveryMember struct{ Path, URI, LanguageID string }
 type PrivateDiscoveryObservation struct {
+	candidateResidual *candidateRuntimeResidual
 	Candidates        FolderCandidateObservation `json:"-"`
 	OwnedMethods      PrivateDiscoveryOwnedMethods
 	CleanupJoined     bool
@@ -649,6 +650,8 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			observation.Candidates = FolderCandidateObservation{}
 			observation.SuppliedDocuments = PrivateDiscoverySuppliedDocuments{}
 			observation.OwnedMethods = PrivateDiscoveryOwnedMethods{}
+		} else if candidates.data != nil && c.OrdinaryLinuxPolicy == (managedprocess.OrdinaryLinuxQuoteV1{}) {
+			observation.candidateResidual = w.snapshotCandidateRuntimeResidual()
 		}
 		if err != nil {
 			err = w.refusalErrorFrom(err, PrivateDiscoveryUnknownStage, false)
