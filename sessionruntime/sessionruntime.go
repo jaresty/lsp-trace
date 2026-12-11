@@ -3993,7 +3993,9 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		return observed
 	}
 	observed.facts.ShutdownWrite = CleanupSucceededPrivateV2
-	remaining := 250 * time.Millisecond
+	const ordinaryAckWait = 250 * time.Millisecond
+	remaining := ordinaryAckWait
+	var indexedAckDeadline time.Time
 	var cancelled <-chan struct{}
 	if budget != nil {
 		remaining = time.Until(budget.deadline)
@@ -4006,6 +4008,13 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		deadline, _ := dc.window.ctx.Deadline()
 		remaining = max(time.Duration(0), time.Until(deadline))
 		cancelled = dc.window.ctx.Done()
+		if dc.window.indexedOrdinaryAckWait && budget == nil {
+			// Keep the original window for teardown. Only the reply wait uses
+			// the ordinary allowance, leaving half of a short residual for cleanup.
+			now := time.Now()
+			remaining = min(ordinaryAckWait, max(time.Duration(0), deadline.Sub(now))/2)
+			indexedAckDeadline = now.Add(remaining)
+		}
 	}
 	observed.facts.EffectiveResponseReadBudget = remaining
 	if budget != nil {
@@ -4076,6 +4085,9 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	}()
 	// Reader setup/scheduling must not restart the accepted absolute allowance.
 	timerDuration := remaining
+	if !indexedAckDeadline.IsZero() {
+		timerDuration = time.Until(indexedAckDeadline)
+	}
 	if budget != nil {
 		timerDuration = time.Until(budget.deadline)
 	}

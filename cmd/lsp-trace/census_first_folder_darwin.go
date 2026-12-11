@@ -43,7 +43,15 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			var freezer *ai.RangeYieldOwner
 			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
 			p.RestrictVerificationDeadline(minTimeForFolder(end, o.durableDeadline))
-			done, e := p.ExecuteStart(ctx, proof, makeRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
+			indexedRange := makeRange
+			if bareStart && !o.TimeoutExplicit {
+				indexedRange = func(ordinal int, members []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {
+					c, err := makeRange(ordinal, members)
+					c.IndexedOrdinaryAckWait = true
+					return c, err
+				}
+			}
+			done, e := p.ExecuteStart(ctx, proof, indexedRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
 				raw, err := json.Marshal(o)
 				if err != nil {
 					return err

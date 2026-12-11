@@ -42,9 +42,11 @@ type FolderMixedDepths struct {
 	Down, Up int
 }
 type PrivateDiscoveryConstruction struct {
-	FolderDepths   FolderMixedDepths
-	FrozenDigests  [16][32]byte // all zero is the historical, non-resumed route
-	FrozenReadCaps [16]uint32   // zero preserves the legacy full-size per-read bound
+	// IndexedOrdinaryAckWait bounds only the graceful reply on a fresh indexed folder start.
+	IndexedOrdinaryAckWait bool
+	FolderDepths           FolderMixedDepths
+	FrozenDigests          [16][32]byte // all zero is the historical, non-resumed route
+	FrozenReadCaps         [16]uint32   // zero preserves the legacy full-size per-read bound
 	// OrdinaryLinuxPolicy is a new, explicit logical policy binding. Zero retains
 	// legacy semantics; nonzero must be matched by a successor committed permit.
 	OrdinaryLinuxPolicy managedprocess.OrdinaryLinuxQuoteV1
@@ -83,30 +85,31 @@ type PrivateDiscoveryObservation struct {
 
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
-	folderDepths      FolderMixedDepths
-	expectedDigests   map[string][32]byte
-	readCaps          map[string]uint32
-	ownedMethods      *privateDiscoveryOwnedMethods
-	ownedReleased     bool
-	ownedCallFailed   bool
-	mu                sync.Mutex
-	ctx               context.Context
-	limits, remaining PrivateDiscoveryLimits
-	failed            bool
-	retainedSpend     PrivateDiscoveryRetainedSpend
-	cleanupDiagnostic PrivateCleanupDiagnostic
-	refusal           PrivateDiscoveryRefusal
-	manager           *Manager
-	child             *privateDiscoveryChild
-	backendCtx        context.Context
-	expectedSpec      managedprocess.Spec
-	backendOwner      *managedprocess.Manager
-	backendProfile    managedprocess.PrivateProviderWindowProfile
-	backendPaid       bool
-	preparedDirect    bool
-	ordinaryLinux     managedprocess.OrdinaryLinuxQuoteV1
-	responseFacts     *PrivateDiscoveryResponseFacts
-	capture           *privateDiscoveryCapture
+	folderDepths           FolderMixedDepths
+	expectedDigests        map[string][32]byte
+	readCaps               map[string]uint32
+	ownedMethods           *privateDiscoveryOwnedMethods
+	ownedReleased          bool
+	ownedCallFailed        bool
+	mu                     sync.Mutex
+	ctx                    context.Context
+	limits, remaining      PrivateDiscoveryLimits
+	failed                 bool
+	retainedSpend          PrivateDiscoveryRetainedSpend
+	cleanupDiagnostic      PrivateCleanupDiagnostic
+	refusal                PrivateDiscoveryRefusal
+	manager                *Manager
+	child                  *privateDiscoveryChild
+	backendCtx             context.Context
+	expectedSpec           managedprocess.Spec
+	backendOwner           *managedprocess.Manager
+	backendProfile         managedprocess.PrivateProviderWindowProfile
+	backendPaid            bool
+	indexedOrdinaryAckWait bool
+	preparedDirect         bool
+	ordinaryLinux          managedprocess.OrdinaryLinuxQuoteV1
+	responseFacts          *PrivateDiscoveryResponseFacts
+	capture                *privateDiscoveryCapture
 	// Preparation uncertainty exists independently of a capture owner, the
 	// first functional refusal and accounting poison. It is monotonic.
 	capturePreparationUncertain          bool
@@ -611,7 +614,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	w := &privateDiscoveryWindow{folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
+	w := &privateDiscoveryWindow{indexedOrdinaryAckWait: c.IndexedOrdinaryAckWait, folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
 	w.retainedSpend.Initial = remaining.RetainedBytes
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {
