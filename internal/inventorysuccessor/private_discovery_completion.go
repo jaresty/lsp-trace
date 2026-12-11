@@ -14,17 +14,21 @@ import (
 // The private record is allocated only after exact OBSERVED readback in Complete.
 type DiscoveryCompletion struct{ record *completionRecord }
 type RangeCapture struct {
-	suffixOriginal publication.StoredObject
-	suffixLead     string
-	InlineEmpty    bool `json:",omitempty"`
-	Ref            publication.StoredObject
-	Used           uint64
-	Observation    string
-	Members        string
+	originalCount int
+	originals     [16]struct {
+		Prefix string
+		Ref    publication.StoredObject
+	}
+	InlineEmpty bool `json:",omitempty"`
+	Ref         publication.StoredObject
+	Used        uint64
+	Observation string
+	Members     string
 }
 
-func (r RangeCapture) CandidateOriginal() (string, publication.StoredObject) {
-	return r.suffixLead, r.suffixOriginal
+func (r RangeCapture) CandidateOriginalCount() int { return r.originalCount }
+func (r RangeCapture) CandidateOriginal(i int) (string, publication.StoredObject) {
+	return r.originals[i].Prefix, r.originals[i].Ref
 }
 func (c DiscoveryCompletion) PartitionRun() string {
 	if c.record == nil || c.record.coverage == nil {

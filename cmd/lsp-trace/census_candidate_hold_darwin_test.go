@@ -24,14 +24,23 @@ import (
 
 const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
+func TestMultiSuffixOriginals(t *testing.T) {
+	t.Setenv(candidateHoldFixture, "1")
+	t.Setenv("CENSUS_TEST_B17", "1")
+	t.Setenv("CENSUS_TEST_B18", "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestConfirmedSuccessorBoundary(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	t.Setenv("CENSUS_TEST_B17", "1")
 	runMixedRelationshipFixture(t, "process")
 }
 func TestSuccessorOriginalDamage(t *testing.T) {
-	for _, mode := range []string{"missing", "tampered", "swapped"} {
+	for _, mode := range []string{"missing", "tampered", "swapped", "pair-swap", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "pair-swap" || mode == "duplicate" {
+				t.Setenv("CENSUS_TEST_B18", "1")
+			}
 			t.Setenv(candidateHoldFixture, "1")
 			t.Setenv("CENSUS_TEST_B17", "1")
 			runMixedRelationshipFixture(t, "process")
@@ -326,7 +335,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Logf("B traversal requests (not root prepares): %v", traversal)
 	}
 	t.Log("B prepare lines", lines)
-	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || t.Name() == "TestBareFirstIntervalReceipt" && fmt.Sprint(lines) != "[17 18 19]" {
+	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || t.Name() != "TestBareCandidatePrefixHold" && fmt.Sprint(lines) != "[17 18 19]" {
 		t.Fatal("wrong B prepares", lines)
 	}
 	var final struct {
@@ -373,12 +382,32 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			}
 		}
 		if strings.HasPrefix(t.Name(), "TestSuccessorOriginalDamage/") {
-			var rec struct{ Original publication.StoredObject }
-			if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &rec) != nil || !rec.Original.Valid() {
+			var rec struct {
+				Original  publication.StoredObject
+				Originals []publication.StoredObject
+			}
+			if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &rec) != nil {
 				t.Fatal("missing original ref")
+			}
+			multi := os.Getenv("CENSUS_TEST_B18") == "1"
+			if multi {
+				if len(rec.Originals) != 2 || rec.Originals[0] == rec.Originals[1] {
+					t.Fatal("missing distinct originals")
+				}
+				rec.Original = rec.Originals[0]
+			}
+			if !rec.Original.Valid() {
+				t.Fatal("invalid original")
 			}
 			p := filepath.Join(filepath.Dir(capPath), "inventory-preparation-source-"+rec.Original.ID+".json")
 			switch filepath.Base(t.Name()) {
+			case "pair-swap", "duplicate":
+				q := filepath.Join(filepath.Dir(capPath), "inventory-preparation-source-"+rec.Originals[1].ID+".json")
+				a, b := read(p), read(q)
+				err = os.WriteFile(p, b, 0600)
+				if err == nil && filepath.Base(t.Name()) == "pair-swap" {
+					err = os.WriteFile(q, a, 0600)
+				}
 			case "missing":
 				err = os.Remove(p)
 			case "tampered":
@@ -485,13 +514,18 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal("wrong denominator")
 		}
 		for i, row := range vrows.Rows {
-			confirmed := i == 0 || i == 16 && os.Getenv("CENSUS_TEST_B17") == "1"
+			confirmed := i == 0 || i == 17 && os.Getenv("CENSUS_TEST_B18") == "1" || i == 16 && os.Getenv("CENSUS_TEST_B17") == "1"
 			if row.Selection.Start.Line != uint32(i+1) || confirmed && (row.Outcome != "CONFIRMED" || row.Evidence == "") || !confirmed && (row.Outcome != "QUERIED_NOT_CONFIRMED" || row.Reason != "NO_ITEM" || row.Evidence != "") {
 				t.Fatal("incorrect portable row", i, row)
 			}
 		}
 		if os.Getenv("CENSUS_TEST_B17") == "1" && vrows.Rows[0].Evidence == vrows.Rows[16].Evidence {
 			t.Fatal("roots share evidence")
+		}
+		if os.Getenv("CENSUS_TEST_B18") == "1" {
+			if vrows.Rows[17].Evidence == vrows.Rows[16].Evidence || vrows.Rows[17].Evidence == vrows.Rows[0].Evidence {
+				t.Fatal("suffix shares evidence")
+			}
 		}
 		t.Logf("standalone 19 verified rows / 2 peers; %s", dest)
 	}

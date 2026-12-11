@@ -398,7 +398,8 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 			prefix = r.Ref
 			forecastRange += rec.Forecast
 			previous = r.Used
-			if prefix, ref := r.CandidateOriginal(); ref.Valid() {
+			for k := 0; k < r.CandidateOriginalCount(); k++ {
+				prefix, ref := r.CandidateOriginal(k)
 				if ref.Bytes > 1<<20 || b.Reserve(ctx, uint64(ref.Bytes)*8+4096) != nil {
 					return nil, 0, ErrDurableInventory
 				}

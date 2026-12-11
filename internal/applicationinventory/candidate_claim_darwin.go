@@ -65,8 +65,8 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 	matched := map[int]bool{}
 	total := 0
 	slots := rec.Slots
-	prefix, ref := c.CandidateOriginal()
-	if ref.Valid() {
+	for i := 0; i < c.CandidateOriginalCount(); i++ {
+		prefix, ref := c.CandidateOriginal(i)
 		slots = append(slots, rangeSlot{Lead: prefix, Source: ref})
 	}
 	for idx, slot := range slots {
@@ -101,7 +101,8 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 				return ErrDurableInventory
 			}
 			expected := is.PartitionLeadID(0, trace.Target)
-			if idx == len(rec.Slots) {
+			prefix := slot.Lead
+			if idx >= len(rec.Slots) {
 				slot.Lead += trace.Target
 				expected = slot.Lead
 			}
@@ -120,7 +121,7 @@ func verifyCandidateOriginals(ctx context.Context, r *publication.Root, run, pla
 					found = i
 				}
 			}
-			if found < 0 || matched[found] || ref.Valid() && (found >= 16) != (idx == len(rec.Slots)) || idx == len(rec.Slots) && fmt.Sprintf("range-%06d-suffix-%d-", 0, rows[found].Ordinal) != prefix {
+			if found < 0 || matched[found] || c.CandidateOriginalCount() > 0 && (found >= 16) != (idx >= len(rec.Slots)) || idx >= len(rec.Slots) && fmt.Sprintf("range-%06d-suffix-%d-", 0, rows[found].Ordinal) != prefix {
 				return ErrDurableInventory
 			}
 			matched[found] = true

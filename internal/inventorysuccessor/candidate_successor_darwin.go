@@ -58,7 +58,7 @@ func candidateIdentityFits(c sessionruntime.PrivateDiscoveryConstruction) bool {
 	return true
 }
 func (e *CommittedCursorTransferError) CandidateBoundary() CandidateBoundary { return e.candidate }
-func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error, stage func(context.Context, RangeCapture, sessionruntime.PrivateDiscoveryOwnedMethods, pa.Candidate) (publication.StoredObject, error), finish func(context.Context, CandidateSealOwner) error) error {
+func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run string, b CandidateBoundary, proof publication.BoundFileCommit, makeC func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error), discover func([]censusacquisition.SourceFile, func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error, capture func(context.Context, RangeCapture, string) error, stage func(context.Context, RangeCapture, sessionruntime.PrivateDiscoveryOwnedMethods, []pa.Candidate) ([]publication.StoredObject, error), finish func(context.Context, CandidateSealOwner) error) error {
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, b.Deadline))
 	defer cancel()
 	root, k, old, newRaw, e := proof.Take(ctx)
@@ -207,30 +207,40 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 		}
 	}
 	var original *publication.StoredObject
+	var originals []publication.StoredObject
+	var confirmed []pa.Candidate
 	if b.Join {
 		for _, row := range rows[h.CheckedEnd:] {
 			if row.Outcome != "CONFIRMED" {
 				continue
 			}
-			if original != nil || stage == nil {
-				return CandidateRefusal("successor singleton capture unavailable")
-			}
-			ref, e := stage(ctx, h.Capture, op.state.observation.OwnedMethods, row)
-			if e != nil {
-				return fmt.Errorf("successor original: %w", e)
-			}
-			if !ref.Valid() {
+			confirmed = append(confirmed, row)
+		}
+		if len(confirmed) > 0 {
+			if stage == nil {
 				return ErrDiscoveryProvenance
 			}
-			original = &ref
+			refs, e := stage(ctx, h.Capture, op.state.observation.OwnedMethods, confirmed)
+			if e != nil {
+				return fmt.Errorf("successor originals: %w", e)
+			}
+			if len(refs) != len(confirmed) {
+				return ErrDiscoveryProvenance
+			}
+			if len(refs) == 1 {
+				original = &refs[0]
+			} else {
+				originals = refs
+			}
 		}
 	}
 	receipt, err := json.Marshal(struct {
 		Grant, Predecessor, Order string
 		Start                     int
 		Rows                      []pa.Candidate
-		Original                  *publication.StoredObject `json:",omitempty"`
-	}{h.Grant, b.Cursor, h.Order, h.CheckedEnd, rows[h.CheckedEnd:], original})
+		Original                  *publication.StoredObject  `json:",omitempty"`
+		Originals                 []publication.StoredObject `json:",omitempty"`
+	}{h.Grant, b.Cursor, h.Order, h.CheckedEnd, rows[h.CheckedEnd:], original, originals})
 	if err != nil || len(receipt) > folderPriorObservationMax {
 		return ErrDiscoveryProvenance
 	}

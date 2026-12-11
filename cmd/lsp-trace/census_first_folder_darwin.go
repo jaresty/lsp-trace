@@ -264,7 +264,7 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 		var sealHead string
 		err := is.ExecuteCandidateSuccessor(ctx, s.Root, run, b, proof, mk, svc, func(bound context.Context, c is.RangeCapture, plan string) error {
 			return ai.VerifyCandidateCapture(bound, root, run, plan, c)
-		}, func(bound context.Context, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, row pa.Candidate) (publication.StoredObject, error) {
+		}, func(bound context.Context, c is.RangeCapture, owner sessionruntime.PrivateDiscoveryOwnedMethods, row []pa.Candidate) ([]publication.StoredObject, error) {
 			return ai.StageCandidateOriginal(bound, root, run, c, owner, row)
 		}, func(bound context.Context, owner is.CandidateSealOwner) error {
 			work, err := s.Root.OpenPrivateChild("first-folder-"+run, true)

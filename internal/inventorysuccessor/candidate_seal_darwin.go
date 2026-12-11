@@ -120,6 +120,7 @@ func ConsumeCandidateSeal(ctx context.Context, proof publication.BoundFileCommit
 	h := s.CandidateHold
 	data, e := publication.ReadObject(r, "candidate-suffix-", m.Suffix)
 	var suffix struct {
+		Originals                 []publication.StoredObject
 		Grant, Predecessor, Order string
 		Start                     int
 		Original                  *publication.StoredObject
@@ -156,17 +157,28 @@ func ConsumeCandidateSeal(ctx context.Context, proof publication.BoundFileCommit
 		return CandidateRefusal("candidate identity, original or outcome unavailable")
 	}
 	cap := h.Capture
+	refs := suffix.Originals
+	if suffix.Original != nil {
+		if len(refs) != 0 {
+			return ErrDiscoveryProvenance
+		}
+		refs = []publication.StoredObject{*suffix.Original}
+	}
+	seen := map[string]bool{}
 	for _, row := range suffix.Rows {
 		if row.Outcome != "CONFIRMED" {
 			continue
 		}
-		if cap.suffixOriginal.Valid() || suffix.Original == nil || !suffix.Original.Valid() || suffix.Original.Bytes > 1<<20 {
+		i := cap.originalCount
+		if i >= len(refs) || i >= len(cap.originals) || !refs[i].Valid() || refs[i].Bytes > 1<<20 || seen[refs[i].ID] {
 			return ErrDiscoveryProvenance
 		}
-		cap.suffixOriginal = *suffix.Original
-		cap.suffixLead = fmt.Sprintf("range-%06d-suffix-%d-", 0, row.Ordinal)
+		seen[refs[i].ID] = true
+		cap.originalCount++
+		cap.originals[i].Ref = refs[i]
+		cap.originals[i].Prefix = fmt.Sprintf("range-%06d-suffix-%d-", 0, row.Ordinal)
 	}
-	if suffix.Original != nil && !cap.suffixOriginal.Valid() {
+	if len(refs) != cap.originalCount {
 		return ErrDiscoveryProvenance
 	}
 	expiry, e := check(ctx, cap, s.Plan, joined.Rows)
