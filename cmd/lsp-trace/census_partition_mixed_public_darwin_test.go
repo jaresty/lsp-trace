@@ -180,6 +180,13 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					if q.Position.Line != 1 {
 						v = []lsp.CallHierarchyItem{}
 					}
+					if q.Position.Line == 17 && os.Getenv("CENSUS_TEST_B17") == "1" {
+						item := folderInventoryItem(x, "price")
+						item.Name = "B17"
+						item.Range = lsp.Range{Start: lsp.Position{Line: 17}, End: lsp.Position{Line: 17, Character: 13}}
+						item.SelectionRange = lsp.Range{Start: q.Position, End: lsp.Position{Line: 17, Character: 8}}
+						v = []lsp.CallHierarchyItem{item}
+					}
 				case "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 					v = []any{}
 				}

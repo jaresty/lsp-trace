@@ -24,6 +24,11 @@ import (
 
 const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
+func TestConfirmedSuccessorBoundary(t *testing.T) {
+	t.Setenv(candidateHoldFixture, "1")
+	t.Setenv("CENSUS_TEST_B17", "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestBareFirstIntervalReceipt(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	runMixedRelationshipFixture(t, "process")
@@ -356,6 +361,19 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		seal := exec.CommandContext(ctx, exe, "-test.run=^TestFirstDescribeProcess$", "--", "census", "durable", "seal", s.Run, st.Head, "--store", start.StatusOperation[6])
 		seal.Env = env
 		out, err := seal.CombinedOutput()
+		if t.Name() == "TestConfirmedSuccessorBoundary" {
+			var suffix struct{ Rows []pa.Candidate }
+			if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &suffix) != nil || len(suffix.Rows) != 3 || suffix.Rows[0].Name != "B17" || suffix.Rows[0].Outcome != "CONFIRMED" || suffix.Rows[1].Reason != "NO_ITEM" || suffix.Rows[2].Reason != "NO_ITEM" {
+				t.Fatal("missing authenticated B17 row", suffix)
+			}
+			var refusal struct{ Status string }
+			peers, e := os.ReadDir(logDir)
+			if err == nil || ctx.Err() != nil || json.Unmarshal(out, &refusal) != nil || refusal.Status != "REFUSED_OR_UNCERTAIN" || e != nil || len(peers) != 2 || fmt.Sprint(lines) != "[17 18 19]" || final.Phase != "CANDIDATE_SUFFIX_CHECKED" || final.CandidateOffset != 19 || suffix.Rows[0].Selection != o.Candidates.Rows[16].Selection || suffix.Rows[0].SourceDigest != source {
+				t.Fatal("unqualified seal or unbound suffix", err, string(out), lines)
+			}
+			t.Logf("confirmed B17 checked; seal refusal: %s", out)
+			return
+		}
 		if t.Name() == "TestCandidateSealTamperedSuffix" {
 			if err == nil || ctx.Err() != nil {
 				t.Fatal("accepted tampered receipt", err)
