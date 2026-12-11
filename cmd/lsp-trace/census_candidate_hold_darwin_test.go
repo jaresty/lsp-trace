@@ -24,6 +24,17 @@ import (
 
 const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
+func candidateFixtureCount() int {
+	if os.Getenv("CENSUS_TEST_35") == "1" {
+		return 35
+	}
+	return 19
+}
+func TestThreeCandidateBatches(t *testing.T) {
+	t.Setenv(candidateHoldFixture, "1")
+	t.Setenv("CENSUS_TEST_35", "1")
+	runMixedRelationshipFixture(t, "process")
+}
 func TestMultiSuffixOriginals(t *testing.T) {
 	t.Setenv(candidateHoldFixture, "1")
 	t.Setenv("CENSUS_TEST_B17", "1")
@@ -134,7 +145,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		Completion string
 		Candidates *pa.CandidateCoverage
 	}
-	if hash(obs) != h.Observation || json.Unmarshal(obs, &o) != nil || o.Completion != h.Completion || o.Candidates == nil || len(o.Candidates.Rows) != 19 {
+	if hash(obs) != h.Observation || json.Unmarshal(obs, &o) != nil || o.Completion != h.Completion || o.Candidates == nil || len(o.Candidates.Rows) != candidateFixtureCount() {
 		t.Fatal("unbound candidate receipt")
 	}
 	source := sha256.Sum256(read(filepath.Join(ws, "member00.go")))
@@ -274,7 +285,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 	if n != 16 {
 		t.Fatal("expected 16 prepares", n)
 	}
-	t.Log("one source, 19 frozen rows, first 16 prepares; 1 confirmed, 15 NO_ITEM, 3 unqueried")
+	t.Logf("one source, %d frozen rows; 16 prepares (1 confirmed, 15 NO_ITEM)", len(o.Candidates.Rows))
 	invoke := func(head string) ([]byte, error) {
 		args := append([]string(nil), issued.Operations["next-range"][1:]...)
 		args[4] = head
@@ -304,7 +315,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 			t.Fatal("accepted drift")
 		}
 	} else {
-		if err != nil || len(logs2) != 2 {
+		if (err != nil && t.Name() != "TestThreeCandidateBatches") || len(logs2) != 2 {
 			t.Fatal("successor", err, len(logs2), string(result))
 		}
 	}
@@ -335,7 +346,7 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Logf("B traversal requests (not root prepares): %v", traversal)
 	}
 	t.Log("B prepare lines", lines)
-	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || t.Name() != "TestBareCandidatePrefixHold" && fmt.Sprint(lines) != "[17 18 19]" {
+	if t.Name() == "TestBareCandidatePrefixHold" && len(lines) != 0 || candidateFixtureCount() == 19 && t.Name() != "TestBareCandidatePrefixHold" && fmt.Sprint(lines) != "[17 18 19]" {
 		t.Fatal("wrong B prepares", lines)
 	}
 	var final struct {
@@ -361,6 +372,21 @@ func verifyCandidateHold(t *testing.T, home, logDir, ws string, raw []byte, runE
 		t.Fatal("replay started peer")
 	}
 	t.Log("replay: refused without new peer")
+	if candidateFixtureCount() == 35 {
+		if final.Phase != "CANDIDATE_BATCH_CHECKED" || final.CandidateOffset != 32 || fmt.Sprint(lines) != "[17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32]" {
+			t.Fatal("wrong middle checkpoint", final, lines)
+		}
+		var receipt struct {
+			Start     int
+			Rows      []pa.Candidate
+			Remaining *sessionruntime.PrivateDiscoveryLimits
+		}
+		if json.Unmarshal(read(filepath.Join(filepath.Dir(cursor), "candidate-suffix-"+final.CandidateReceipt+".json")), &receipt) != nil || receipt.Start != 16 || len(receipt.Rows) != 16 || receipt.Remaining == nil || !receipt.Remaining.Valid() {
+			t.Fatal("missing paid middle receipt")
+		}
+		t.Log("verified 32 checked; remaining share is not a C permit")
+		return
+	}
 	if t.Name() != "TestBareCandidatePrefixHold" {
 		fresh := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, start.StatusOperation[1:]...)...)
 		fresh.Env = env

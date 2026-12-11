@@ -352,7 +352,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 		}
 		p.progress.Next = s.Next
 		if s.Phase == "CANDIDATE_HELD" {
-			if !hashV2(s.CandidateHold.Order) || s.CandidateHold.CheckedEnd != 16 || s.CandidateHold.Count <= 16 || s.CandidateHold.Count > 32 {
+			if !hashV2(s.CandidateHold.Order) || s.CandidateHold.CheckedEnd != 16 || s.CandidateHold.Count <= 16 || s.CandidateHold.Count > sessionruntime.MaxFolderCandidateRows {
 				return done, &CommittedCursorTransferError{cause: errCandidateWindowSpent, phase: s.Phase, next: s.Next, spent: s.Spent}
 			}
 			raw, _ := json.Marshal(s)

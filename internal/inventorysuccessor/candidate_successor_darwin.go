@@ -97,7 +97,7 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	prior.Phase = "CLAIMED"
 	prior.CandidateHold = candidateRangeHold{}
 	prev, _ := json.Marshal(prior)
-	if h.AdmittedHead != digest(prev) || h.Deadline != b.Deadline || h.CheckedEnd != 16 || h.Count <= 16 || h.Count > 32 || !hashV2(h.Order) {
+	if h.AdmittedHead != digest(prev) || h.Deadline != b.Deadline || h.CheckedEnd != 16 || h.Count <= 16 || h.Count > sessionruntime.MaxFolderCandidateRows || !hashV2(h.Order) {
 		return errors.New("candidate prefix mismatch")
 	}
 	child, e := r.OpenPrivateChild("partition-"+run+"-000000", false)
@@ -187,6 +187,16 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	interval.successor = true
 	ctx = context.WithValue(ctx, firstIntervalKey{}, &interval)
 	c.Limits = g.RuntimeShares.Successor
+	end := min(h.Count, h.CheckedEnd+16)
+	var remaining *sessionruntime.PrivateDiscoveryLimits
+	if end < h.Count {
+		shares := splitCandidateRuntime(c.Limits)
+		if !shares.First.Valid() || !shares.Successor.Valid() {
+			return ErrDiscoveryProvenance
+		}
+		c.Limits = shares.First
+		remaining = &shares.Successor
+	}
 	// Only this CAS winner can construct the operation. Its terminal record is
 	// the range cursor, not another grant or a second PENDING journal.
 	binding := g.Binding
@@ -199,7 +209,7 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	if !ok || !interval.used || len(rows) != h.Count {
 		return CandidateRefusal("candidate suffix observation incomplete")
 	}
-	for i := h.CheckedEnd; i < len(rows); i++ {
+	for i := h.CheckedEnd; i < end; i++ {
 		v := rows[i]
 		prior := o.Candidates.Rows[i]
 		if v.SourceDigest != prior.SourceDigest || v.URI != prior.URI || v.Selection != prior.Selection || !(v.Outcome == "QUERIED_NOT_CONFIRMED" && v.Reason == "NO_ITEM" || v.Outcome == "CONFIRMED") {
@@ -210,7 +220,7 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 	var originals []publication.StoredObject
 	var confirmed []pa.Candidate
 	if b.Join {
-		for _, row := range rows[h.CheckedEnd:] {
+		for _, row := range rows[h.CheckedEnd:end] {
 			if row.Outcome != "CONFIRMED" {
 				continue
 			}
@@ -238,9 +248,10 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 		Grant, Predecessor, Order string
 		Start                     int
 		Rows                      []pa.Candidate
-		Original                  *publication.StoredObject  `json:",omitempty"`
-		Originals                 []publication.StoredObject `json:",omitempty"`
-	}{h.Grant, b.Cursor, h.Order, h.CheckedEnd, rows[h.CheckedEnd:], original, originals})
+		Original                  *publication.StoredObject              `json:",omitempty"`
+		Originals                 []publication.StoredObject             `json:",omitempty"`
+		Remaining                 *sessionruntime.PrivateDiscoveryLimits `json:",omitempty"`
+	}{h.Grant, b.Cursor, h.Order, h.CheckedEnd, rows[h.CheckedEnd:end], original, originals, remaining})
 	if err != nil || len(receipt) > folderPriorObservationMax {
 		return ErrDiscoveryProvenance
 	}
@@ -249,12 +260,18 @@ func ExecuteCandidateSuccessor(ctx context.Context, r *publication.Root, run str
 		return err
 	}
 	s.Phase = "CANDIDATE_SUFFIX_CHECKED"
-	s.CandidateOffset = uint64(h.Count)
+	if remaining != nil {
+		s.Phase = "CANDIDATE_BATCH_CHECKED"
+	}
+	s.CandidateOffset = uint64(end)
 	s.CandidateReceipt, s.CandidateReceiptBytes = ref.ID, ref.Bytes
 	checked, _ := json.Marshal(s)
 	checkpoint, err := publication.CommitBoundFile(ctx, r, key, spent, checked)
 	if err != nil || !b.Join {
 		return err
+	}
+	if remaining != nil {
+		return CandidateRefusal("middle batch checked; no funded next head")
 	}
 	if finish == nil {
 		return ErrDiscoveryProvenance

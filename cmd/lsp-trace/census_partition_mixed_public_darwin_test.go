@@ -167,7 +167,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				switch m.Method {
 				case "textDocument/documentSymbol":
 					rows := v.([]lsp.DocumentSymbol)
-					for line := uint32(2); line <= 19; line++ {
+					for line := uint32(2); line <= uint32(candidateFixtureCount()); line++ {
 						s := lsp.Position{Line: line, Character: 5}
 						rows = append(rows, lsp.DocumentSymbol{Name: fmt.Sprintf("B%02d", line), Kind: 12, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 13}}, SelectionRange: lsp.Range{Start: s, End: lsp.Position{Line: line, Character: 8}}})
 					}
@@ -459,7 +459,7 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	}
 	if os.Getenv(candidateHoldFixture) == "1" {
 		body := "package checkout\nfunc LocalRun() int { return 1234567 }\n"
-		for i := 2; i <= 19; i++ {
+		for i := 2; i <= candidateFixtureCount(); i++ {
 			body += fmt.Sprintf("func B%02d() {}\n", i)
 		}
 		files = map[string]string{"go.mod": files["go.mod"], "member00.go": body}

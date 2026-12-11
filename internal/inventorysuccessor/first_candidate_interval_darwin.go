@@ -33,7 +33,7 @@ func (p *firstInterval) claim(ctx context.Context, set string, count int) (int, 
 			return 0, 0, ErrDiscoveryProvenance
 		}
 		p.used = true
-		return p.End, p.Count, nil
+		return p.End, min(p.Count, p.End+16), nil
 	}
 	if ctx.Err() != nil || !time.Now().Before(p.deadline) || p.Set != "" || !hashV2(set) || count <= 16 {
 		return 0, 0, ErrDiscoveryProvenance
