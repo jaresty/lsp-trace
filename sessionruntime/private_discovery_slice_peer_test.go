@@ -342,8 +342,9 @@ func TestDecodeFolderPrepareMatchesUnmarshal(t *testing.T) {
 func TestPrivateDiscoverySlicePeer(t *testing.T) {
 	var setup uint64
 	calibrated := false
-	for _, short := range []bool{false, true} {
-		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+	for _, mode := range []string{"funded", "short", "frozen_census"} {
+		short := mode == "short"
+		t.Run(mode, func(t *testing.T) {
 			c, digests := suppliedDigestConstruction(t, 1)
 			f := c.Members[0]
 			p := newSlicePeer(f.URI)
@@ -351,6 +352,7 @@ func TestPrivateDiscoverySlicePeer(t *testing.T) {
 			c.NewStarter = func() (Starter, error) { return oneChildStarter{p}, nil }
 			c.CaptureOwnedMethods = true
 			c.CaptureCallDirections = PrivateCallsIncoming | PrivateCallsOutgoing
+			c.FrozenCensusTraffic = mode == "frozen_census"
 			if short {
 				if !calibrated {
 					t.Fatal("P3 NOT EVALUATED: missing setup calibration")
@@ -381,7 +383,11 @@ func TestPrivateDiscoverySlicePeer(t *testing.T) {
 					spend := w.retainedSpend
 					w.mu.Unlock()
 					slots := spend.Slice
-					if slots.MixedPrepare.Charges != 1 || slots.MixedOutgoing.Charges != 1 || slots.MixedIncoming.Charges != 1 || slots.DirectPrepare != (PrivateDiscoverySliceBucket{}) || !slots.valid(spend.SlicePreDispatch) {
+					wantCharges := uint64(1)
+					if c.FrozenCensusTraffic {
+						wantCharges = 0
+					}
+					if slots.MixedPrepare.Charges != wantCharges || slots.MixedOutgoing.Charges != wantCharges || slots.MixedIncoming.Charges != wantCharges || slots.DirectPrepare != (PrivateDiscoverySliceBucket{}) || !slots.valid(spend.SlicePreDispatch) {
 						return fmt.Errorf("mixed wire attribution: %+v total %d", slots, spend.SlicePreDispatch)
 					}
 				}

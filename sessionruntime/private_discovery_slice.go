@@ -370,7 +370,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
 	charges := []privateDiscoveryCharge{{&w.remaining.RetainedBytes, 64 * size}, {&w.remaining.Work, 128 * size}}
-	if w.frozenCensusTraffic && consumer == directSelector && q.Method == "textDocument/prepareCallHierarchy" {
+	if w.frozenCensusTraffic {
 		// Omit the reservation itself: Charges counts retained debits, not sends.
 		charges = charges[1:]
 	}

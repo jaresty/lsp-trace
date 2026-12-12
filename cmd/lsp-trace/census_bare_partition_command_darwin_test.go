@@ -749,15 +749,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				return
 			}
-			if hundredConfirmedFixture() {
-				// All confirmed prepare results were reused. The independent retained-byte
-				// reservation refuses later outgoing work before the range can be sealed.
-				if e == nil || err != nil || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" || !strings.Contains(diag.String(), `"mixed_prepare":{"hits":100}`) || !strings.Contains(diag.String(), `"site":"slice_pre_dispatch"`) || !strings.Contains(diag.String(), `"currency":"retained_bytes"`) {
-					t.Fatalf("late refusal: child=%v cursor=%+v %s", e, cs, &diag)
+			if os.Getenv("CENSUS_TEST_OVERSIZE_OUTGOING") == "1" {
+				if e == nil || err != nil || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" || !strings.Contains(diag.String(), `"first_rpc_failure":{"operation":"callHierarchy/outgoingCalls"`) || !strings.Contains(diag.String(), `"mixed_prepare":{"hits":100}`) || !strings.Contains(diag.String(), `"slice_pre_dispatch":0`) {
+					t.Fatalf("oversize reply: child=%v cursor=%+v diagnostics=%s", e, cs, &diag)
 				}
 				for _, path := range []string{filepath.Join(own.Store, "partition-"+own.RunID+"-000001"), filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"), filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation.json")} {
-					if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
-						t.Fatalf("unexpected artifact %s: %v", path, statErr)
+					if _, e := os.Stat(path); !os.IsNotExist(e) {
+						t.Fatalf("unexpected artifact %s: %v", path, e)
 					}
 				}
 				return
@@ -805,7 +803,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 			}
 			payload := obs
-			if candidateFixtureCount() == 129 && oe == nil {
+			if (candidateFixtureCount() == 129 || hundredConfirmedFixture()) && oe == nil {
 				payload = readDenseObservation(t, filepath.Join(own.Store, "partition-"+own.RunID+"-000000"), obs)
 			}
 			if parseErr := json.Unmarshal(payload, &ob); oe != nil || parseErr != nil || len(ob.Candidates.Rows) != candidateFixtureCount() || ob.Completion == "" {
@@ -817,7 +815,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					name = "LocalRun"
 				}
 				outcome, reason := "QUERIED_NOT_CONFIRMED", "NO_ITEM"
-				if i == 0 || i == 16 {
+				if hundredConfirmedFixture() || i == 0 || i == 16 {
 					outcome, reason = "CONFIRMED", ""
 				}
 				if row.Ordinal != i || row.Name != name || row.Outcome != outcome || row.Reason != reason || row.SourceDigest != sha256.Sum256([]byte(files["member00.go"])) {
@@ -851,6 +849,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			if err != nil || json.Unmarshal(status, &current) != nil || json.Unmarshal(raw, &v) != nil || current.Status != "READY_NEXT_RANGE" || current.RunID != own.RunID || len(current.Head) != 71 || !slices.Equal(current.Operations["next-range"], v.Operations["next-range"]) || len(current.Operations["next-range"]) != 8 || current.Operations["next-range"][5] != current.Head {
 				t.Fatalf("read-only status: %v %s", err, status)
+			}
+			after, readErr := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
+			if _, statErr := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(statErr) || readErr != nil || !bytes.Equal(after, cursor) {
+				t.Fatalf("status changed cursor or created p1: %v %v", readErr, statErr)
 			}
 			t.Logf("p0 run=%s receipt=%x observation=%x unchanged prepare head=%s prepares=%d providers=%d cursor=%+v status=%s", own.RunID, sha256.Sum256(receipt), sha256.Sum256(obs), lines[1], want, len(peers), cs, current.Status)
 			return

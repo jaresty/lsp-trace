@@ -25,7 +25,10 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 		{"strict_request", false, true, true, directSelector, "historical"},
 		{"configured_request", true, false, true, directSelector, "historical"},
 		{"transport", true, true, true, directSelector, "transport"},
-		{"non_census", true, true, false, directSelector, "request"},
+		{"non_census_request", true, true, false, directSelector, "request"},
+		{"non_census", true, true, false, directSelector, ""},
+		{"non_census_mixed", true, true, false, mixedAcquisition, ""},
+		{"mixed_work", true, true, true, mixedAcquisition, "work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := suppliedDigestConstruction(t, 1)
@@ -81,7 +84,7 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 				}
 				sp := w.retainedSpend
 				want := PrivateDiscoverySliceBucket{Charges: 1, Bytes: 64 * size}
-				if tc.census && tc.consumer == directSelector {
+				if tc.census {
 					want = PrivateDiscoverySliceBucket{}
 				}
 				if got := *sp.Slice.bucket(tc.consumer, q.Method); got != want || sp.SlicePreDispatch != want.Bytes || !sp.Slice.valid(sp.SlicePreDispatch) {

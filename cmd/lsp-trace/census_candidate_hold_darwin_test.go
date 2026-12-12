@@ -11,7 +11,13 @@ const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
 func hundredConfirmedFixture() bool { return os.Getenv("CENSUS_TEST_CONFIRMED_100") == "1" }
 
-func TestHundredConfirmedPartitionLateRefusal(t *testing.T) {
+func TestHundredConfirmedPartitionOversizeReply(t *testing.T) {
+	t.Setenv("CENSUS_TEST_OVERSIZE_OUTGOING", "1")
+	t.Setenv("CENSUS_TEST_CONFIRMED_100", "1")
+	runPartitionGroupFixture(t)
+}
+
+func TestHundredConfirmedPartitionReceipt(t *testing.T) {
 	t.Setenv("CENSUS_TEST_CONFIRMED_100", "1")
 	runPartitionGroupFixture(t)
 }

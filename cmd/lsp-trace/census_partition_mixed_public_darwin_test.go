@@ -343,6 +343,11 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				}
 			}
+			if os.Getenv("CENSUS_TEST_OVERSIZE_OUTGOING") == "1" && m.Method == "callHierarchy/outgoingCalls" {
+				item := folderInventoryItem(uri("member00.go"), "price")
+				item.Name = strings.Repeat("x", 65537)
+				v = []lsp.CallHierarchyOutgoingCall{{To: item}}
+			}
 			raw, e := json.Marshal(v)
 			if e != nil {
 				return

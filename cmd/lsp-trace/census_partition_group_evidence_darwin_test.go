@@ -182,7 +182,14 @@ func checkPartitionGroupEvidence(t *testing.T, store, run, logDir string, receip
 			Source            publication.StoredObject
 		}
 	}
-	if json.Unmarshal(object("folder-range-receipt-", rec.Receipt), &manifest) != nil || manifest.Run != run || manifest.Observation != rec.Observation || len(manifest.Slots) != 2 {
+	names := []string{"LocalRun", "B17"}
+	if hundredConfirmedFixture() {
+		names = names[:1]
+		for n := 2; n <= 100; n++ {
+			names = append(names, fmt.Sprintf("B%02d", n))
+		}
+	}
+	if json.Unmarshal(object("folder-range-receipt-", rec.Receipt), &manifest) != nil || manifest.Run != run || manifest.Observation != rec.Observation || len(manifest.Slots) != len(names) {
 		t.Fatal("bad partition receipt manifest", manifest)
 	}
 	ids := map[string]bool{}
@@ -192,7 +199,15 @@ func checkPartitionGroupEvidence(t *testing.T, store, run, logDir string, receip
 			Trace                json.RawMessage
 			Unit                 struct{ ID, Body string }
 		}
-		if json.Unmarshal(object("inventory-preparation-source-", s.Source), &original) != nil || s.Unavailable != "" || original.Run != run || original.Lead != s.Lead || original.RequestID == "" || ids[original.RequestID] || original.Unit.ID != "sha256:"+hash(original.Trace) || original.Unit.Body != []string{"func LocalRun() int { return 1234567 }", "func B17() {}"}[i] {
+		body := "func " + names[i] + "() {}"
+		if i == 0 {
+			body = "func LocalRun() int { return 1234567 }"
+		} else if names[i] == "B100" {
+			// The existing fixture supplies end character 13 even for B100.
+			// Bind the actual selected body; widening the range changes evidence.
+			body = "func B100() {"
+		}
+		if json.Unmarshal(object("inventory-preparation-source-", s.Source), &original) != nil || s.Unavailable != "" || original.Run != run || original.Lead != s.Lead || original.RequestID == "" || ids[original.RequestID] || original.Unit.ID != "sha256:"+hash(original.Trace) || original.Unit.Body != body {
 			t.Fatal("unbound original", i, s, original.Unit)
 		}
 		// The fixture's definitions point outside the admitted range. The
@@ -293,7 +308,7 @@ func checkPartitionGroupEvidence(t *testing.T, store, run, logDir string, receip
 	// is a lower bound even without pricing any other lifecycle or relation IO.
 	prepares := uint64(counts["textDocument/prepareCallHierarchy"])
 	payload := observation
-	if candidateFixtureCount() == 129 {
+	if candidateFixtureCount() == 129 || hundredConfirmedFixture() {
 		payload = readDenseObservation(t, filepath.Join(store, "partition-"+run+"-000000"), observation)
 		verifySavedDenseRow(t, store, run, len(payload), observation)
 	}
@@ -324,7 +339,12 @@ func checkPartitionGroupEvidence(t *testing.T, store, run, logDir string, receip
 		t.Fatal("provider lifecycle", counts)
 	}
 	m := "callHierarchy/outgoingCalls"
-	if counts["textDocument/definition"] != 2 || counts[m] != 2 || !directions[m]["B17"] || !directions[m]["LocalRun"] || counts["callHierarchy/incomingCalls"] != 0 {
+	if counts["textDocument/definition"] != len(names) || counts[m] != len(names) || counts["callHierarchy/incomingCalls"] != 0 {
 		t.Fatal("wrong hierarchy work for restricted definitions", directions, counts)
+	}
+	for _, name := range names {
+		if !directions[m][name] {
+			t.Fatalf("missing outgoing request for %s", name)
+		}
 	}
 }
