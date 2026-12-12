@@ -201,6 +201,11 @@ func (s *PrivateDiscoverySession) FolderSliceClient() acquisition.Client {
 
 // Only exposes supplies already admitted and paid for during this same discovery window.
 func (s *PrivateDiscoverySession) folderRetainedSupply(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
+	return s.withFolderSupply(ctx, ac, l, inlineFolderSupply)
+}
+
+// withFolderSupply keeps borrowed evidence inside the owner lock.
+func (s *PrivateDiscoverySession) withFolderSupply(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator, capture func(*privateDiscoveryWindow, *DocumentSupply, acquisition.Locator) (acquisition.Supply, error)) (acquisition.Supply, error) {
 	c := s.client
 	w := c.w
 	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !time.Now().Before(c.deadline) || ac.SessionID != c.id || ac.Generation != c.generation || ac.PositionEncoding != c.metadata.PositionEncoding || !s.admitURI(l.URI, l.LanguageID, true) {
@@ -215,6 +220,10 @@ func (s *PrivateDiscoverySession) folderRetainedSupply(ctx context.Context, ac a
 	if src == nil || src.SessionID != c.id || src.Generation != c.generation || src.URI != l.URI {
 		return acquisition.Supply{}, ErrPrivateDiscovery
 	}
+	return capture(w, src, l)
+}
+
+func inlineFolderSupply(w *privateDiscoveryWindow, src *DocumentSupply, l acquisition.Locator) (acquisition.Supply, error) {
 	n := uint64(len(src.Content)+len(src.Params)+len(src.URI)+len(src.SessionID)+4096) * 8
 	if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, n}, privateDiscoveryCharge{&w.remaining.Work, n}) {
 		return acquisition.Supply{}, ErrPrivateDiscovery
