@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,6 +146,26 @@ func TestPartitionCandidateABC(t *testing.T) {
 		})
 	}
 }
+
+// The driver and scripted peer are test processes; the census owner is not.
+func TestOrdinaryDocumentReceipt(t *testing.T) {
+	binary := os.Getenv("CENSUS_TEST_ORDINARY_CLI")
+	if binary == "" {
+		t.Skip("requires separately built untagged cmd/lsp-trace")
+	}
+	info, err := buildinfo.ReadFile(binary)
+	if !filepath.IsAbs(binary) || err != nil || info.Path != "lsp-trace/cmd/lsp-trace" {
+		t.Fatalf("expected absolute production CLI path: %q (%v)", binary, err)
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-tags" && setting.Value != "" {
+			t.Fatalf("expected untagged CLI, got %q", setting.Value)
+		}
+	}
+	t.Setenv("CENSUS_TEST_RECEIPT_LARGE", "1")
+	runPartitionGroupFixture(t)
+}
+
 func TestBarePartitionCommand(t *testing.T)       { runMixedRelationshipFixture(t, "process") }
 func TestFourRootIncrementalCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-four") }
 func TestFourRootLimitDuringCompletion(t *testing.T) {
@@ -407,7 +428,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			args = append(args, "--completion-byte-limit", "106000000")
 		}
 	}
-	cmd := exec.CommandContext(ctx, creator, append(args, ws)...)
+	ownerCommand := func(binary string, argv []string) *exec.Cmd {
+		if t.Name() == "TestOrdinaryDocumentReceipt" {
+			return exec.CommandContext(ctx, os.Getenv("CENSUS_TEST_ORDINARY_CLI"), argv[2:]...)
+		}
+		return exec.CommandContext(ctx, binary, argv...)
+	}
+	cmd := ownerCommand(creator, append(args, ws))
 	variant := "scoped"
 	if mode != "process" {
 		variant = ""
@@ -597,6 +624,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	raw, e := invoke(cmd)
+	if t.Name() == "TestOrdinaryDocumentReceipt" && e != nil {
+		t.Fatalf("ordinary census begin: %v stdout=%s stderr=%s", e, raw, &diag)
+	}
 	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "paired" || mode == "acquisition-only" || mode == "held" {
 		want := `"acquisition":{"outcome":"succeeded"}`
 		if mode != "held" {
@@ -695,7 +725,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if json.Unmarshal(raw, &v) != nil || len(v.Operations["next-range"]) != 8 {
 					t.Fatalf("missing p0: %s", raw)
 				}
-				x := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, v.Operations["next-range"][1:]...)...)
+				x := ownerCommand(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, v.Operations["next-range"][1:]...))
 				x.Env = cmd.Env
 				x.Stderr = &diag
 				raw, e = invoke(x)
@@ -876,7 +906,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
 				t.Fatal(own)
 			}
-			x := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+			x := ownerCommand(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...))
 			x.Env = cmd.Env
 			status, err := x.Output()
 			var current struct {
@@ -895,7 +925,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if err := os.Remove(page); err != nil {
 					t.Fatal(err)
 				}
-				check := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+				check := ownerCommand(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...))
 				check.Env = cmd.Env
 				reply, err := check.Output()
 				var refused struct {

@@ -5,8 +5,12 @@ package inventorysuccessor
 import (
 	"context"
 	"lsp-trace/internal/publication"
+	"lsp-trace/sessionruntime"
 )
 
-func claimedDocumentContext(ctx context.Context, _ *publication.Root, _ bool) context.Context {
+func claimedDocumentContext(ctx context.Context, root *publication.Root, frozen bool) context.Context {
+	if frozen {
+		return sessionruntime.WithClaimedDocumentRoot(ctx, root)
+	}
 	return ctx
 }

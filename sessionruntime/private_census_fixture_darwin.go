@@ -10,7 +10,7 @@ import (
 )
 
 func WithClaimedDocumentFixture(ctx context.Context, root *publication.Root) context.Context {
-	ctx = context.WithValue(ctx, claimedDocumentKey{}, root)
+	ctx = WithClaimedDocumentRoot(ctx, root)
 	mode := os.Getenv("CENSUS_FIXTURE_PRECAS_DOCUMENT")
 	if mode == "" {
 		return ctx
