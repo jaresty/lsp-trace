@@ -289,8 +289,8 @@ func (w *privateDiscoveryWindow) sentResponseFacts(i int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.responseFacts != nil && i >= 0 && i < int(w.responseFacts.Count) {
-		w.responseFacts.Records[i].Sent = true
-		w.responseFacts.Records[i].SentAt = at
+		w.responseFacts.record(i).Sent = true
+		w.responseFacts.record(i).SentAt = at
 	}
 }
 func (w *privateDiscoveryWindow) classifyResponseFacts(i int, err error) {
@@ -320,7 +320,7 @@ func (w *privateDiscoveryWindow) classifyResponseFacts(i int, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.responseFacts != nil && i >= 0 && i < int(w.responseFacts.Count) {
-		w.responseFacts.Records[i].Classification = c
+		w.responseFacts.record(i).Classification = c
 	}
 }
 func privateEncoding(value *string) (PrivateDiscoveryEncoding, PrivateDiscoveryEncodingOrigin) {

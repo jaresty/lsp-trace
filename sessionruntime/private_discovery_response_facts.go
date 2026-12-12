@@ -42,17 +42,17 @@ func PrivateDiscoverySummarize(d PrivateDiscoveryResponseFacts) (PrivateDiscover
 		s.Returned++
 	}
 	for i := 0; i < int(d.Count); i++ {
-		if d.Records[i].Capture.Artifact != 0 {
-			add(d.Records[i])
+		if r := d.record(i); r.Capture.Artifact != 0 {
+			add(*r)
 		}
 	}
 	for i := int(d.Count) - 1; i >= 0; i-- {
-		if d.Records[i].Correlation.Method == PrivateMethodPrepareCallHierarchy {
-			add(d.Records[i])
+		if r := d.record(i); r.Correlation.Method == PrivateMethodPrepareCallHierarchy {
+			add(*r)
 		}
 	}
 	for i := int(d.Count) - 1; i >= 0; i-- {
-		add(d.Records[i])
+		add(*d.record(i))
 	}
 	s.Omitted = s.Total - uint16(s.Returned)
 	s.RetentionTruncated = d.Truncated
@@ -60,7 +60,7 @@ func PrivateDiscoverySummarize(d PrivateDiscoveryResponseFacts) (PrivateDiscover
 	return s, nil
 }
 func (s PrivateDiscoveryResponseSummary) Valid() bool {
-	if s.Returned > 2 || s.Total > 128 || uint16(s.Returned) > s.Total || s.Omitted != s.Total-uint16(s.Returned) || s.Truncated != (s.RetentionTruncated || s.Omitted != 0) || !s.Available && (s.Total != 0 || s.Returned != 0 || s.Truncated) {
+	if s.Returned > 2 || uint16(s.Returned) > s.Total || s.Omitted != s.Total-uint16(s.Returned) || s.Truncated != (s.RetentionTruncated || s.Omitted != 0) || !s.Available && (s.Total != 0 || s.Returned != 0 || s.Truncated) {
 		return false
 	}
 	d := PrivateDiscoveryResponseFacts{Available: s.Available, Context: s.Context, Count: uint16(s.Returned)}
@@ -178,7 +178,17 @@ type PrivateDiscoveryResponseRecord struct {
 	Selected        lspwire.ResponseFacts               `json:"selected"`
 	Capture         PrivateCaptureRecord                `json:"capture"`
 }
+
+// Consumers carry ordinals, not references into the resizable suffix.
+func (d *PrivateDiscoveryResponseFacts) record(i int) *PrivateDiscoveryResponseRecord {
+	if i < len(d.Records) {
+		return &d.Records[i]
+	}
+	return &(*d.extra)[i-len(d.Records)]
+}
+
 type PrivateDiscoveryResponseFacts struct {
+	extra     *[]PrivateDiscoveryResponseRecord
 	Context   PrivateDiscoverySessionContext                                   `json:"context"`
 	Available bool                                                             `json:"available"`
 	Truncated bool                                                             `json:"truncated"`
@@ -187,14 +197,19 @@ type PrivateDiscoveryResponseFacts struct {
 }
 
 func (d PrivateDiscoveryResponseFacts) Valid() bool {
-	if !d.Context.valid() || !d.Available && d.Context != (PrivateDiscoverySessionContext{}) || int(d.Count) > len(d.Records) {
+	capacity := len(d.Records)
+	if d.extra != nil {
+		capacity += len(*d.extra)
+	}
+	if !d.Context.valid() || !d.Available && d.Context != (PrivateDiscoverySessionContext{}) || int(d.Count) > capacity {
 		return false
 	}
 	if !d.Available && (d.Truncated || d.Count != 0) {
 		return false
 	}
 	var captureIDs [2]bool
-	for i, r := range d.Records {
+	for i := 0; i < max(len(d.Records), int(d.Count)); i++ {
+		r := *d.record(i)
 		if i >= int(d.Count) {
 			if r != (PrivateDiscoveryResponseRecord{}) {
 				return false
@@ -235,12 +250,16 @@ func (d PrivateDiscoveryResponseFacts) MarshalJSON() ([]byte, error) {
 	if !d.Valid() {
 		return nil, errors.New("invalid private response facts")
 	}
+	records := d.Records[:min(int(d.Count), len(d.Records))]
+	if d.extra != nil {
+		records = append(records[:len(records):len(records)], (*d.extra)...)
+	}
 	return json.Marshal(struct {
 		Context   PrivateDiscoverySessionContext   `json:"context"`
 		Available bool                             `json:"available"`
 		Truncated bool                             `json:"truncated"`
 		Records   []PrivateDiscoveryResponseRecord `json:"records"`
-	}{d.Context, d.Available, d.Truncated, d.Records[:d.Count]})
+	}{d.Context, d.Available, d.Truncated, records})
 }
 
 // Charge all fixed stores and eight bounded value-copy handoffs before Starter
@@ -267,19 +286,37 @@ func (w *privateDiscoveryWindow) beginResponseFacts(context ...PrivateDiscoveryC
 		return -1, false
 	}
 	d := w.responseFacts
-	if int(d.Count) == len(d.Records) {
-		d.Truncated = true
-		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
-		return -1, false
+	if int(d.Count) >= len(d.Records) {
+		if !w.partitionOnlyRecovery || !w.indexedOrdinaryAckWait || d.Count == ^uint16(0) {
+			d.Truncated = true
+			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
+			return -1, false
+		}
+		offset := int(d.Count) - len(d.Records)
+		if d.extra == nil || offset == cap(*d.extra) {
+			capacity := min(max(1, 2*offset), int(^uint16(0))-len(d.Records))
+			// Prepay the entire new backing and copy handoffs; no old allocation is refunded.
+			cost := 8 * (uint64(capacity)*uint64(unsafe.Sizeof(PrivateDiscoveryResponseRecord{})) + uint64(unsafe.Sizeof([]PrivateDiscoveryResponseRecord{})))
+			if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, cost}, privateDiscoveryCharge{&w.remaining.Work, cost}) {
+				return -1, false
+			}
+			next := make([]PrivateDiscoveryResponseRecord, offset, capacity)
+			if d.extra != nil {
+				copy(next, *d.extra)
+			}
+			d.extra = &next
+		}
+		*d.extra = (*d.extra)[:offset+1]
 	}
 	i := int(d.Count)
 	d.Count++
-	d.Records[i].Ordinal = uint16(i + 1)
+	r := d.record(i)
+	r.Ordinal = uint16(i + 1)
 	if w.capture != nil {
-		d.Records[i].Capture = PrivateCaptureRecord{Status: CaptureNotCaptured, Reason: CaptureNotSelected}
+		r.Capture = PrivateCaptureRecord{Status: CaptureNotCaptured, Reason: CaptureNotSelected}
 	}
 	if len(context) == 1 && context[0].valid() {
-		d.Records[i].Correlation = context[0]
+		r.Correlation = context[0]
 	}
 	return i, true
 }
@@ -289,7 +326,7 @@ func (w *privateDiscoveryWindow) observeResponseFacts(i int, f *privateDiscovery
 	if w.responseFacts == nil || i < 0 || i >= int(w.responseFacts.Count) || !f.owned(w) {
 		return
 	}
-	r := &w.responseFacts.Records[i]
+	r := w.responseFacts.record(i)
 	if disposition == PrivateResponseSelected {
 		r.Selected = f.facts
 		r.SelectedRead = f.stages
@@ -318,7 +355,12 @@ func (w *privateDiscoveryWindow) responseFactsSnapshot() PrivateDiscoveryRespons
 	if w.responseFacts == nil {
 		return PrivateDiscoveryResponseFacts{}
 	}
-	return *w.responseFacts
+	d := *w.responseFacts
+	if d.extra != nil {
+		records := append([]PrivateDiscoveryResponseRecord(nil), (*d.extra)...)
+		d.extra = &records
+	}
+	return d
 }
 
 // ResponseFacts returns an independent fixed value, including after finalization.
