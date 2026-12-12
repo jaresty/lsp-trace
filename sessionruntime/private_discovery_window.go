@@ -106,6 +106,7 @@ type privateDiscoveryWindow struct {
 	backendOwner           *managedprocess.Manager
 	backendProfile         managedprocess.PrivateProviderWindowProfile
 	backendPaid            bool
+	partitionOnlyRecovery  bool
 	indexedOrdinaryAckWait bool
 	preparedDirect         bool
 	ordinaryLinux          managedprocess.OrdinaryLinuxQuoteV1
@@ -664,7 +665,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	w := &privateDiscoveryWindow{indexedOrdinaryAckWait: c.IndexedOrdinaryAckWait, folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
+	w := &privateDiscoveryWindow{partitionOnlyRecovery: c.PartitionOnlyRecovery, indexedOrdinaryAckWait: c.IndexedOrdinaryAckWait, folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
 	w.retainedSpend.Initial = remaining.RetainedBytes
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {

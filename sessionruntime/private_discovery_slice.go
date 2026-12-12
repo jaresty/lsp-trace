@@ -352,7 +352,12 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	maxBytes := min(uint64(q.MaxBytes), w.limits.FrameBytes, w.remaining.ResponseBytes)
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
-	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAttributedLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, bucket, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 * size}, privateDiscoveryCharge{&w.remaining.Work, 128 * size})
+	charges := []privateDiscoveryCharge{{&w.remaining.RetainedBytes, 64 * size}, {&w.remaining.Work, 128 * size}}
+	if w.partitionOnlyRecovery && w.indexedOrdinaryAckWait && consumer == directSelector && q.Method == "textDocument/prepareCallHierarchy" {
+		// Omit the reservation itself: Charges counts retained debits, not sends.
+		charges = charges[1:]
+	}
+	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAttributedLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, bucket, charges...)
 	w.mu.Unlock()
 	if !ok {
 		return nil, ErrPrivateDiscovery
