@@ -25,6 +25,7 @@ type censusDocumentWriter struct {
 	originals censusDocuments
 	bindings  []censusDiskBinding
 	failed    bool
+	readCost uint64
 }
 
 func censusPageName(key [32]byte, i int) string {
@@ -84,7 +85,7 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 	}
 	w := s.client.w
 	w.mu.Lock()
-	paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(20*n + 3*objects)}, privateDiscoveryCharge{&w.remaining.RetainedBytes, uint64(2*n + 64)})
+	paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(20*n + 3*objects) + censusReferenceReadCost(b.Bytes) + censusOriginalReadCost(ref.Size)}, privateDiscoveryCharge{&w.remaining.RetainedBytes, uint64(2*n + 64)})
 	w.mu.Unlock()
 	if !paid {
 		return acquisition.Supply{}, ErrPrivateDiscovery
@@ -102,6 +103,7 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 	if err = publishCensusRecord(ctx, d.root, censusReferenceName(b.Digest), out.Observation); err != nil {
 		return acquisition.Supply{}, err
 	}
+	d.readCost += censusReferenceReadCost(b.Bytes)+censusOriginalReadCost(ref.Size)
 	d.bindings = append(d.bindings, b)
 	return out, nil
 }
@@ -122,6 +124,74 @@ func (d *censusDocumentWriter) checkDelivery(r *acquisition.Result) error {
 	return nil
 }
 
+type censusProbeKey struct{}
+type censusProbeScope struct {
+	writer    *censusDocumentWriter
+	request   acquisition.AcquisitionContext
+	uri, language string
+ expected censusDiskBinding
+}
+
+// These costs cover the bounded file read (including its sentinel), copy,
+// digest and decoding. Capture and detached replay must use the same quote.
+func censusReferenceReadCost(n int) uint64 { return uint64(8*n + 1) }
+func censusOriginalReadCost(n int) uint64  { return uint64(8*n + (n+censusPageBytes-1)/censusPageBytes) }
+
+// FrozenLocationBinding resolves evidence only within a scheduled frozen probe.
+// The middle result selects the compact lane even on failure: never downgrade a
+// bad reference to inline evidence. This method cannot issue a wire operation.
+func (s *PrivateDiscoverySession) FrozenLocationBinding(ctx context.Context, ac acquisition.AcquisitionContext, supply acquisition.Supply) (binding OwnedDocumentBinding, compact bool, err error) {
+	if ctx == nil {
+		return binding, false, nil
+	}
+	scope, ok := ctx.Value(censusProbeKey{}).(censusProbeScope)
+	if !ok {
+		return binding, false, nil
+	}
+	d := scope.writer
+	if d.failed || len(supply.Observation) == 0 || len(supply.Observation) > censusPageBytes || ac != scope.request || scope.uri != supply.URI || scope.language != supply.LanguageID || scope.expected.Bytes!=len(supply.Observation) {
+		d.failed = true
+		return binding, true, ErrPrivateDiscovery
+	}
+	l := acquisition.Locator{URI: supply.URI, LanguageID: supply.LanguageID}
+	_, err = s.withFolderSupply(ctx, ac, l, func(w *privateDiscoveryWindow, live *DocumentSupply, _ acquisition.Locator) (acquisition.Supply, error) {
+		bad := acquisition.Supply{}
+		if !w.frozenCensusTraffic || !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(8*len(supply.Observation)) + uint64(len(d.bindings))*64}) {
+			return bad, ErrPrivateDiscovery
+		}
+		key := scope.expected
+		if sha256.Sum256(supply.Observation)!=key.Digest{return bad,ErrPrivateDiscovery}
+		installed := false
+		for _, b := range d.bindings {
+			if b == key {
+				installed = true
+				break
+			}
+		}
+		var ref censusRequestV1
+		if !installed || json.Unmarshal(supply.Observation, &ref) != nil || ref.Request != ac || ref.Locator.URI != l.URI || ref.Locator.LanguageID != l.LanguageID || ref.Size < 1 || ref.Size > censusOriginalMax {
+			return bad, ErrPrivateDiscovery
+		}
+		cost := censusReferenceReadCost(key.Bytes) + censusOriginalReadCost(ref.Size)
+		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, cost + uint64(ref.Size)*3}) {
+			return bad, ErrPrivateDiscovery
+		}
+		doc, e := replayCensusRecord(ctx, d.root, key, ac, ref.Locator, &cost)
+		if e != nil {
+			return bad, e
+		}
+		if doc.Classification != "LSP_SUPPLIED" || doc.Classification != live.Classification || doc.Method != live.Method || doc.DocumentVersion <= 0 || doc.DocumentVersion != live.DocumentVersion || !bytes.Equal(doc.Params, live.Params) || !bytes.Equal(doc.Content, live.Content) {
+			return bad, ErrPrivateDiscovery
+		}
+		binding = OwnedDocumentBinding{URI: doc.URI, Version: doc.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(doc.Content))}
+		return bad, nil
+	})
+	if err != nil {
+		d.failed = true
+	}
+	return binding, true, err
+}
+
 // replayCensusRecord needs only a borrowed, pinned partition root and binding.
 // Prepay read, sentinel, copy, digest and decode before each bounded IO stage.
 func replayCensusRecord(ctx context.Context, r *publication.Root, b censusDiskBinding, ac acquisition.AcquisitionContext, l acquisition.Locator, work *uint64) (*DocumentSupply, error) {
@@ -132,7 +202,7 @@ func replayCensusRecord(ctx context.Context, r *publication.Root, b censusDiskBi
 		*work -= n
 		return true
 	}
-	if b.Bytes <= 0 || b.Bytes > censusPageBytes || !pay(uint64(8*b.Bytes+1)) {
+	if b.Bytes <= 0 || b.Bytes > censusPageBytes || !pay(censusReferenceReadCost(b.Bytes)) {
 		return nil, ErrPrivateDiscovery
 	}
 	ref, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, censusReferenceName(b.Digest), int64(b.Bytes))
@@ -143,7 +213,7 @@ func replayCensusRecord(ctx context.Context, r *publication.Root, b censusDiskBi
 	if len(ref) != b.Bytes || sha256.Sum256(ref) != b.Digest || json.Unmarshal(ref, &x) != nil || x.Size <= 0 || x.Size > censusOriginalMax {
 		return nil, ErrPrivateDiscovery
 	}
-	if !pay(uint64(8*x.Size + (x.Size+censusPageBytes-1)/censusPageBytes)) {
+	if !pay(censusOriginalReadCost(x.Size)) {
 		return nil, ErrPrivateDiscovery
 	}
 	raw := make([]byte, 0, x.Size)

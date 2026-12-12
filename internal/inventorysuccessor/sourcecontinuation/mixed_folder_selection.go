@@ -171,11 +171,18 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 			return ErrSelectedConsumerV3
 		}
 		matched := false
-		for _, supply := range r.Supplies {
-			var d sessionruntime.DocumentSupply
-			if supply.URI == s.URI && json.Unmarshal(supply.Observation, &d) == nil && d.SessionID == s.SessionID && d.Generation == s.Generation && d.DocumentVersion == s.DocumentVersion && bytes.Equal(d.Content, s.Content) {
-				matched = true
-				break
+		if owner.FrozenDocumentManifest() != nil {
+			if i >= len(r.Supplies) {
+				return ErrSelectedConsumerV3
+			}
+			matched = owner.MatchFrozenSelectedOriginal(i, r.Request.Context, t.Requested.Locator, r.Supplies[i], s)
+		} else {
+			for _, supply := range r.Supplies {
+				var d sessionruntime.DocumentSupply
+				if supply.URI == s.URI && json.Unmarshal(supply.Observation, &d) == nil && d.SessionID == s.SessionID && d.Generation == s.Generation && d.DocumentVersion == s.DocumentVersion && bytes.Equal(d.Content, s.Content) {
+					matched = true
+					break
+				}
 			}
 		}
 		if !matched {

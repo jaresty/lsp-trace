@@ -77,7 +77,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			}
 			ctx = context.WithValue(ctx, firstIntervalKey{}, &interval)
 		}
-		runErr := op.Execute(ctx, construction, discover)
+		runErr := op.Execute(claimedDocumentContext(ctx, root, ordinary), construction, discover)
 		finish := trace.StartRegion(ctx, "folder.range.complete")
 		finishErr := op.Complete(ctx)
 		finish.End()
@@ -160,10 +160,11 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			*q.usage = partitionTraversalUsage{partitionTraversalMode, op.state.firstPending.grantID, op.state.observation.TraversalRequests, op.state.observation.TraversalMessages}
 		}
 		record := struct {
-			Traversal                                  *partitionTraversalUsage `json:",omitempty"`
-			Candidates                                 *pa.CandidateCoverage    `json:",omitempty"`
-			SelectionPartial                           bool                     `json:",omitempty"`
-			Selections                                 []pa.Selection           `json:",omitempty"`
+			Documents                                  *sessionruntime.FrozenDocumentManifest `json:",omitempty"`
+			Traversal                                  *partitionTraversalUsage               `json:",omitempty"`
+			Candidates                                 *pa.CandidateCoverage                  `json:",omitempty"`
+			SelectionPartial                           bool                                   `json:",omitempty"`
+			Selections                                 []pa.Selection                         `json:",omitempty"`
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
@@ -171,7 +172,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			UnavailableDefinitions                     []PartitionDefinitionGap
 			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{q.usage, candidates, owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
+		}{owned.FrozenDocumentManifest(), q.usage, candidates, owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
 		paged := construction.FrozenCensusTraffic && candidates != nil && (len(raw) > folderPriorObservationMax || len(candidates.Rows) > sessionruntime.MaxFolderCandidateRows)
 		if e != nil || len(raw) > observationTotalMax || candidates != nil && len(raw) > folderPriorObservationMax && !paged {

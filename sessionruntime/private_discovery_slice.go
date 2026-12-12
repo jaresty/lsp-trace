@@ -72,7 +72,7 @@ func decodeFolderPrepare(r json.RawMessage) ([]lsp.CallHierarchyItem, error) {
 // RunFolderMixed retains the coordinator result by transfer, not reconstruction.
 // The result is released once, only through the completed discovery owner.
 func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate) error {
-	return s.runFolderMixed(ctx, q, probe, nil)
+	return s.runFolderMixed(ctx, q, probe, claimedDocumentWriter(ctx))
 }
 
 // Ordinary callers cannot opt into detached evidence before partition receipts
@@ -117,6 +117,13 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	}
 	client := s.FolderSliceClient()
 	if store != nil {
+		if probe == nil {
+			return ErrPrivateDiscovery
+		}
+		next := probe
+		probe = func(ctx context.Context, ac acquisition.AcquisitionContext, supply acquisition.Supply, method string, pos lsp.Position, b, m int) (acquisition.DefinitionObservation, error) {
+			n:=len(supply.Observation);w.mu.Lock();paid:=n>0 && n<=censusPageBytes && w.reserveLocked(PrivateDiscoveryAccounting,privateDiscoveryCharge{&w.remaining.Work,uint64(n)+64},privateDiscoveryCharge{&w.remaining.RetainedBytes,64});w.mu.Unlock();if !paid{store.failed=true;return acquisition.DefinitionObservation{},ErrPrivateDiscovery};scope:=censusProbeScope{store,ac,supply.URI,supply.LanguageID,censusDiskBinding{sha256.Sum256(supply.Observation),n}};return next(context.WithValue(ctx,censusProbeKey{},scope), ac, supply, method, pos, b, m)
+		}
 		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
 			return store.capture(ctx, s, ac, l)
 		})
@@ -125,10 +132,14 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	if e != nil {
 		return e
 	}
+	var manifest *FrozenDocumentManifest
 	if store != nil {
 		if err := store.checkDelivery(&r); err != nil {
 			return err
 		}
+	}
+	if store != nil {
+		manifest, e = store.seal(ctx,s); if e != nil { return e }
 	}
 	if err := r.CheckFolderDeliveryPrivate(); err != nil {
 		return err
@@ -138,6 +149,8 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	if w.failed || w.ownedReleased || ctx.Err() != nil {
 		return ErrPrivateDiscovery
 	}
+	if manifest != nil { o.selectedOriginals = &frozenSelectedOriginals{bindings: store.bindings,originals:store.originals} }
+	o.documentManifest = manifest
 	o.mixed = &r
 	return nil
 }

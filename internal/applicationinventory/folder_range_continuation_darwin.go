@@ -89,7 +89,7 @@ func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d 
 		return "", e
 	}
 	h := f.h
-	h.TwoRange = &twoRangeHead{Stage: "NEXT_1", Debit: h.TwoRange.Debit, Deadline: f.manifest.Deadline, Snapshot: f.ref, Prefix: ref}
+	h.TwoRange = &twoRangeHead{DocumentReadWork: x.Captured.DocumentReadWork, Stage: "NEXT_1", Debit: h.TwoRange.Debit, Deadline: f.manifest.Deadline, Snapshot: f.ref, Prefix: ref}
 	if len(f.manifest.Snapshot.Pages) > 0 {
 		h.TwoRange.Next = d.Ordinal + 1
 		h.TwoRange.Stage = "NEXT"

@@ -19,11 +19,12 @@ type RangeCapture struct {
 		Prefix string
 		Ref    publication.StoredObject
 	}
-	InlineEmpty bool `json:",omitempty"`
-	Ref         publication.StoredObject
-	Used        uint64
-	Observation string
-	Members     string
+	DocumentReadWork uint64 `json:",omitempty"`
+	InlineEmpty      bool   `json:",omitempty"`
+	Ref              publication.StoredObject
+	Used             uint64
+	Observation      string
+	Members          string
 }
 
 func (r RangeCapture) CandidateOriginalCount() int { return r.originalCount }

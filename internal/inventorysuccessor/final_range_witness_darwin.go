@@ -70,6 +70,19 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 			raw, aggregate, paged, e = expandObservation(ctx, child, stored, x.Observation, allowance)
 		}
 	}
+	if e == nil {
+		var header struct {
+			Documents *sessionruntime.FrozenDocumentManifest
+		}
+		e = json.Unmarshal(raw, &header)
+		if e == nil && header.Documents != nil {
+			if len(pay) != 1 || pay[0] == nil {
+				e = ErrDiscoveryProvenance
+			} else {
+				e = header.Documents.Verify(ctx, child, pay[0])
+			}
+		}
+	}
 	if e = errors.Join(e, child.Close()); e != nil {
 		return w, 0, e
 	}

@@ -14,6 +14,7 @@ import (
 // The on-disk field name TwoRange and NEXT_1/SPENT_1 are the legacy two-range
 // encoding. Paged chains require a positive Next and NEXT/SPENT instead.
 type twoRangeHead struct {
+	DocumentReadWork uint64              `json:",omitempty"`
 	Audit            *is.FinalRangeAudit `json:",omitempty"`
 	Next             int                 `json:",omitempty"`
 	Stage            string
@@ -47,12 +48,19 @@ func (x twoRangeHead) valid() bool {
 	}
 	return false
 }
+
+var verifyDocumentRangeStatus func(context.Context, DurableStore, string, twoRangeHead) error
+
 func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
 	if c := h.Candidate; c != nil {
 		return e == nil && h.Status == "CLAIMED" && !c.Spent && time.Now().UnixNano() < c.Deadline && cat.NativeDigestV3(b) == expected
 	}
-	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+	ready := e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+	if ready && h.TwoRange.DocumentReadWork != 0 {
+		return verifyDocumentRangeStatus != nil && verifyDocumentRangeStatus(ctx, s, run, *h.TwoRange) == nil
+	}
+	return ready
 }
 
 func (s DurableStore) NativePrepReady(ctx context.Context, run, expected string) bool {

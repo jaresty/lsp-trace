@@ -585,6 +585,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		for i := 2; i <= candidateFixtureCount(); i++ {
 			body += fmt.Sprintf("func B%02d() {}\n", i)
 		}
+		if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
+			body += "//" + strings.Repeat("x", 70000) + "\n"
+		}
 		files = map[string]string{"go.mod": files["go.mod"], "member00.go": body}
 		if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" {
 			for i := 1; i <= 16; i++ {

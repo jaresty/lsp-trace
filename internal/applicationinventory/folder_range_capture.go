@@ -253,7 +253,11 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	}
 	c.previous = ref
 	c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
-	return is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}, nil
+	result := is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}
+	if m := owner.FrozenDocumentManifest(); m != nil {
+		result.DocumentReadWork = m.ReadWork
+	}
+	return result, nil
 }
 
 func claimRange(ctx context.Context, root *publication.Root, name string, claim []byte) error {

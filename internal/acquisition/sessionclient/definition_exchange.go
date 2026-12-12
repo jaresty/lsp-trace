@@ -28,7 +28,12 @@ func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoveryS
 	if s == nil {
 		return errors.New("existing discovery session required")
 	}
-	probe := canonicalLocationProbe(func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
+	return s.RunFolderMixed(ctx, q, FolderLocationProbePrivate(s))
+}
+
+// FolderLocationProbePrivate executes an already scheduled query inside the existing discovery window.
+func FolderLocationProbePrivate(s *sessionruntime.PrivateDiscoverySession) acquisition.DefinitionProbePrivate {
+	return locationProbe(s, func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
 		p, e := s.FolderLocation(ctx, ac, source, method, pos, int(b), m)
 		if e != nil {
 			return p, mr.Result{}, e
@@ -39,17 +44,33 @@ func AcquireFolderMixed(ctx context.Context, s *sessionruntime.PrivateDiscoveryS
 		}
 		return p, locations, nil
 	})
-	return s.RunFolderMixed(ctx, q, probe)
 }
 
-func canonicalLocationProbe(observe func(context.Context, acquisition.AcquisitionContext, sessionruntime.OwnedDocumentBinding, string, lsp.Position, int64, int) (sessionruntime.OwnedMethodPair, mr.Result, error)) acquisition.DefinitionProbePrivate {
+type locationObserver func(context.Context, acquisition.AcquisitionContext, sessionruntime.OwnedDocumentBinding, string, lsp.Position, int64, int) (sessionruntime.OwnedMethodPair, mr.Result, error)
+
+func canonicalLocationProbe(observe locationObserver) acquisition.DefinitionProbePrivate {
+	return locationProbe(nil, observe)
+}
+func locationProbe(folder *sessionruntime.PrivateDiscoverySession, observe locationObserver) acquisition.DefinitionProbePrivate {
 	return func(ctx context.Context, ac acquisition.AcquisitionContext, s acquisition.Supply, method string, pos lsp.Position, capBytes, capMessages int) (acquisition.DefinitionObservation, error) {
-		var d sessionruntime.DocumentSupply
-		if json.Unmarshal(s.Observation, &d) != nil || d.URI != s.URI || d.SessionID != ac.SessionID || d.Generation != ac.Generation || d.Classification != "LSP_SUPPLIED" {
-			return acquisition.DefinitionObservation{}, errors.New("LOCATION_SOURCE_UNAVAILABLE")
+		var source sessionruntime.OwnedDocumentBinding
+		var compact bool
+		var err error
+		if folder != nil {
+			source, compact, err = folder.FrozenLocationBinding(ctx, ac, s)
+			if err != nil {
+				return acquisition.DefinitionObservation{}, errors.New("LOCATION_SOURCE_UNAVAILABLE")
+			}
 		}
-		source := sessionruntime.OwnedDocumentBinding{URI: d.URI, Version: d.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(d.Content))} // Reserve headroom for both canonical base64 encodings and keyed metadata before the effect.
-		wire := (capBytes - 8192 - 8*len(d.URI)) / 4
+		if !compact {
+			var d sessionruntime.DocumentSupply
+			if json.Unmarshal(s.Observation, &d) != nil || d.URI != s.URI || d.SessionID != ac.SessionID || d.Generation != ac.Generation || d.Classification != "LSP_SUPPLIED" {
+				return acquisition.DefinitionObservation{}, errors.New("LOCATION_SOURCE_UNAVAILABLE")
+			}
+			source = sessionruntime.OwnedDocumentBinding{URI: d.URI, Version: d.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(d.Content))}
+		}
+		// Reserve headroom for both canonical base64 encodings and keyed metadata before the effect.
+		wire := (capBytes - 8192 - 8*len(source.URI)) / 4
 		if wire < 1 {
 			return acquisition.DefinitionObservation{}, errors.New("LOCATION_EVIDENCE_BUDGET")
 		}

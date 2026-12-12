@@ -709,6 +709,19 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if ce != nil || json.Unmarshal(cursor, &cs) != nil || cs.Spent != 1 {
 				t.Fatalf("cursor: %v %s", ce, cursor)
 			}
+			if fault := os.Getenv("CENSUS_FIXTURE_PRECAS_DOCUMENT"); fault != "" {
+				want := map[string]string{"missing": "fixture: removed original page 1 before seal verification", "short": "fixture: pre-CAS verification one work unit short"}[fault]
+				if want == "" || !strings.Contains(diag.String(), want) || e == nil || err != nil || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" {
+					t.Fatalf("fault %s: %+v %v %s", fault, cs, e, &diag)
+				}
+				for _, path := range []string{"durable/folder-range-" + own.RunID + "-000000", "partition-" + own.RunID + "-000000/observation.json", "partition-" + own.RunID + "-000001"} {
+					if _, err := os.Stat(filepath.Join(own.Store, path)); !os.IsNotExist(err) {
+						t.Fatalf("unexpected %s: %v", path, err)
+					}
+				}
+				t.Logf("fault=%s cursor=%+v receipt/observation/p1 absent: %s", fault, cs, &diag)
+				return
+			}
 			if os.Getenv("PARTITION_GROUP_STALL_PREPARE") == "1" {
 				mark, me := os.ReadFile(logDir + ".stalled")
 				_, re := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
@@ -822,6 +835,29 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					t.Fatalf("p0 row %d: %+v", i, row)
 				}
 			}
+			if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
+				var anchor struct {
+					Documents struct {
+						SHA256 [32]byte
+						Bytes  int
+					}
+				}
+				dir := filepath.Join(own.Store, "partition-"+own.RunID+"-000000")
+				manifest, me := os.ReadFile(filepath.Join(dir, "census-document-manifest"))
+				if json.Unmarshal(payload, &anchor) != nil || me != nil || len(manifest) == 0 || len(manifest) != anchor.Documents.Bytes || sha256.Sum256(manifest) != anchor.Documents.SHA256 {
+					t.Fatalf("p0 manifest binding missing: bytes=%d error=%v", len(manifest), me)
+				}
+				record, re := os.ReadFile(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				var state struct {
+					Status      string
+					Observation string
+				}
+				if re == nil {
+					_ = json.Unmarshal(record, &state)
+				}
+				_, p1err := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001"))
+				t.Logf("p0 manifest=%x bytes=%d entries=%d observation=%x range-status=%s range-observation=%s p1-absent=%v", anchor.Documents.SHA256, len(manifest), len(manifest)/36, sha256.Sum256(obs), state.Status, state.Observation, os.IsNotExist(p1err))
+			}
 			if cs.Next != 1 || cs.Phase != "READY" {
 				t.Fatalf("p0 cursor: %+v", cs)
 			}
@@ -853,6 +889,27 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			after, readErr := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
 			if _, statErr := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(statErr) || readErr != nil || !bytes.Equal(after, cursor) {
 				t.Fatalf("status changed cursor or created p1: %v %v", readErr, statErr)
+			}
+			if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
+				page := checkNativeDocumentChain(t, own.Store, own.RunID, files["member00.go"])
+				if err := os.Remove(page); err != nil {
+					t.Fatal(err)
+				}
+				check := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+				check.Env = cmd.Env
+				reply, err := check.Output()
+				var refused struct {
+					Status     string
+					Operations map[string][]string
+				}
+				if err != nil || json.Unmarshal(reply, &refused) != nil || refused.Status == "READY_NEXT_RANGE" || refused.Operations["next-range"] != nil {
+					t.Fatalf("fresh status accepted missing receipted original: %v %s", err, reply)
+				}
+				again, err := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
+				if err != nil || !bytes.Equal(again, cursor) {
+					t.Fatal("read-only control changed cursor")
+				}
+				t.Logf("after removal: fresh status=%s, next-range absent, cursor still Next=1", refused.Status)
 			}
 			t.Logf("p0 run=%s receipt=%x observation=%x unchanged prepare head=%s prepares=%d providers=%d cursor=%+v status=%s", own.RunID, sha256.Sum256(receipt), sha256.Sum256(obs), lines[1], want, len(peers), cs, current.Status)
 			return
