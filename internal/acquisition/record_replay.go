@@ -197,7 +197,7 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 		blocked = "MAX_REQUESTS"
 	} else if c.result.Usage.EvidenceBytes >= l.MaxEvidenceBytes {
 		blocked = "EVIDENCE_BYTES"
-	} else if method == "textDocument/prepareCallHierarchy" && c.result.Usage.PrepareProbes >= MaxPrepareProbes {
+	} else if method == "textDocument/prepareCallHierarchy" && c.result.globalPrepareLimitReached() {
 		blocked = "MAX_PREPARE_PROBES"
 	}
 	var raw json.RawMessage

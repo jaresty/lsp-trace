@@ -35,7 +35,7 @@ func validateResultForPolicy(r Result, policy string) error {
 		return errors.New("missing target accounting")
 	}
 	u, l := r.Usage, r.Request.Limits
-	if u.Nodes != len(r.Graph.Nodes) || u.Nodes > l.MaxNodes || u.Requests > l.MaxRequests || u.EvidenceBytes > l.MaxEvidenceBytes || u.PathWork > l.MaxPathWork || u.PrepareProbes > MaxPrepareProbes || u.Requests < 0 || u.EvidenceBytes < 0 || u.PathWork < 0 {
+	if u.Nodes != len(r.Graph.Nodes) || u.Nodes > l.MaxNodes || u.Requests > l.MaxRequests || u.EvidenceBytes > l.MaxEvidenceBytes || u.PathWork > l.MaxPathWork || (!r.scopedFolderProbes() && u.PrepareProbes > MaxPrepareProbes) || u.Requests < 0 || u.EvidenceBytes < 0 || u.PathWork < 0 {
 		return errors.New("invalid shared usage")
 	}
 	nodes := map[string]graph.Node{}

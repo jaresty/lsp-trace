@@ -93,13 +93,14 @@ type Limits struct {
 }
 type Request struct {
 	// Native-only scheduling metadata; never accepted from a public manifest.
-	folderGroupWidth int
-	Mode             Mode               `json:"mode"`
-	Context          AcquisitionContext `json:"context"`
-	Root             Target             `json:"root"`
-	RequiredTargets  []Target           `json:"required_targets"`
-	Limits           Limits             `json:"limits"`
-	TopmostSiblings  bool               `json:"topmost_siblings,omitempty"`
+	folderGroupWidth  int
+	frozenFolderOwner bool               // Issued by the live private census owner; never decoded from wire.
+	Mode              Mode               `json:"mode"`
+	Context           AcquisitionContext `json:"context"`
+	Root              Target             `json:"root"`
+	RequiredTargets   []Target           `json:"required_targets"`
+	Limits            Limits             `json:"limits"`
+	TopmostSiblings   bool               `json:"topmost_siblings,omitempty"`
 	// Restrict-only declaration, populated by the closed private owner after
 	// Manager/source-policy equality validation. Never decoded from public input.
 	// Arrays copy with Request: callers cannot mutate a retained slice in flight.

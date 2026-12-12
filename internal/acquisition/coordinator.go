@@ -190,10 +190,30 @@ type DefinitionProbePrivate func(context.Context, AcquisitionContext, Supply, st
 
 // AcquireDefinitionProbePrivate runs the existing scheduler with a distinct, non-publishable evidence policy.
 func AcquireDefinitionProbePrivate(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
+	request.frozenFolderOwner = false
+	return acquireMixedPrivate(parent, client, request, probe)
+}
+
+func acquireMixedPrivate(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
 	if probe == nil || request.Mode != Slice {
 		return Result{}, errors.New("definition probe requires Slice")
 	}
 	return acquire(parent, client, request, probe)
+}
+
+// AcquireFrozenFolderPrivate is for the authenticated frozen census owner only.
+// The declaration and grouping are restrictions, not authority on their own.
+func AcquireFrozenFolderPrivate(ctx context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
+	request.frozenFolderOwner = request.folderGroupWidth != 0 && request.frozenQueryDeclarationPrivateV2 != nil
+	return acquireMixedPrivate(ctx, client, request, probe)
+}
+
+func (r Result) scopedFolderProbes() bool {
+	return r.Policy == definitionProbePolicy && r.Request.frozenFolderOwner && r.Request.folderGroupWidth != 0 && r.Request.frozenQueryDeclarationPrivateV2 != nil
+}
+
+func (r Result) globalPrepareLimitReached() bool {
+	return !r.scopedFolderProbes() && r.Usage.PrepareProbes >= MaxPrepareProbes
 }
 
 const MixedRelationPolicy = "SLICE_MIXED_RELATION_LAYERS_V1"
@@ -372,7 +392,7 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		blocked = "MAX_REQUESTS"
 	} else if c.result.Usage.EvidenceBytes >= l.MaxEvidenceBytes {
 		blocked = "EVIDENCE_BYTES"
-	} else if method == "textDocument/prepareCallHierarchy" && c.result.Usage.PrepareProbes >= MaxPrepareProbes {
+	} else if method == "textDocument/prepareCallHierarchy" && c.result.globalPrepareLimitReached() {
 		blocked = "MAX_PREPARE_PROBES"
 	}
 	if blocked == "" {
@@ -547,6 +567,7 @@ func (c *runner) resolve(t Target) Resolution {
 	} else {
 		position = lsp.Position{Line: *t.Locator.Line, Character: *t.Locator.Character}
 	}
+	localAttempts := 0
 	for delta := uint32(0); delta < MaxPrepareProbes; delta++ {
 		if delta > 0 {
 			if symbol == nil || t.referenceSelection != nil || position.Character == ^uint32(0) {
@@ -557,6 +578,7 @@ func (c *runner) resolve(t Target) Resolution {
 		if symbol != nil && !contains(symbol.Range, position) {
 			break
 		}
+		localAttempts++
 		params := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}, Position: position}
 		v, rec := c.invoke(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) {
 			if t.definitionLocation {
@@ -611,7 +633,7 @@ func (c *runner) resolve(t Target) Resolution {
 		}
 	}
 	r.Reason = "PREPARE_RETURNED_NO_ITEM"
-	if symbol != nil && c.result.Usage.PrepareProbes >= MaxPrepareProbes && position.Character < ^uint32(0) && contains(symbol.Range, lsp.Position{Line: position.Line, Character: position.Character + 1}) {
+	if symbol != nil && (c.result.globalPrepareLimitReached() || (t.referenceSelection == nil && localAttempts == MaxPrepareProbes)) && position.Character < ^uint32(0) && contains(symbol.Range, lsp.Position{Line: position.Line, Character: position.Character + 1}) {
 		r.Status = ResolutionBlocked
 		r.Reason = "MAX_PREPARE_PROBES"
 	}

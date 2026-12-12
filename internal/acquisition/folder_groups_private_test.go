@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +32,11 @@ func TestFolderGroupedDistinctTargets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := AcquireDefinitionProbePrivate(context.Background(), f, q, func(_ context.Context, _ AcquisitionContext, _ Supply, method string, _ lsp.Position, _, _ int) (DefinitionObservation, error) {
+			q, err = q.WithFrozenQueryDeclarationPrivateV2(declarationPrivateV2(t, []string{items[0].URI}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := AcquireFrozenFolderPrivate(context.Background(), f, q, func(_ context.Context, _ AcquisitionContext, _ Supply, method string, _ lsp.Position, _, _ int) (DefinitionObservation, error) {
 				raw := []byte(`[]`)
 				locations, fail := syntax.ParseRaw(method, raw, 1000)
 				if fail != nil {
@@ -61,28 +64,32 @@ func TestFolderGroupedDistinctTargets(t *testing.T) {
 				if v.Requested.ID != append([]Target{q.Root}, q.RequiredTargets...)[i].ID {
 					t.Fatalf("lost target order at %d", i)
 				}
-				if i >= MaxPrepareProbes {
-					if v.Resolution.Status != ResolutionBlocked || v.Admission != NotApplicable {
-						t.Fatalf("late target %d unexpectedly admitted: %v", i, v)
-					}
-					continue
-				}
 				if v.Admission != Admitted || v.Resolution.Identity == nil || v.Resolution.Identity.ID != node(items[i]).ID {
 					t.Fatalf("target %d: admission=%s resolution=%s prepare probes=%d", i, v.Admission, v.Resolution.Status, r.Usage.PrepareProbes)
 				}
 			}
-			if count <= MaxPrepareProbes {
-				if err := r.CheckFolderDeliveryPrivate(); err != nil {
-					t.Fatalf("qualified group transfer: %v", err)
-				}
+			if err := r.CheckFolderDeliveryPrivate(); err != nil || r.Usage.PrepareProbes != count {
+				t.Fatalf("group delivery: %v, probes=%d", err, r.Usage.PrepareProbes)
 			}
 			if count > MaxPrepareProbes {
-				if err := r.CheckFolderDeliveryPrivate(); err == nil || !strings.Contains(err.Error(), "folder target 65 (f065): BUDGET_BLOCKED/NOT_APPLICABLE") || r.Usage.PrepareProbes != MaxPrepareProbes {
-					t.Fatalf("late group transfer check: %v, probes=%d", err, r.Usage.PrepareProbes)
+				unscoped := r
+				unscoped.Request.frozenFolderOwner = false
+				if ValidateResult(unscoped) == nil {
+					t.Fatal("detached owner accepted excess probes")
 				}
 			}
 			if len(r.Graph.Edges) != 1 || len(r.EdgeObservations) == 0 || r.Graph.Edges[0].CallerNodeID != node(items[15]).ID || r.Graph.Edges[0].CalleeNodeID != node(items[16]).ID || r.EdgeObservations[0].RelationID != r.Graph.Edges[0].RelationID || r.EdgeObservations[0].RequestID == "" {
 				t.Fatalf("cross-boundary evidence: %d edges, %d observations", len(r.Graph.Edges), len(r.EdgeObservations))
+			}
+			for _, obs := range r.EdgeObservations {
+				i := slices.IndexFunc(r.Requests, func(rec RequestRecord) bool { return rec.ID == obs.RequestID })
+				if i < 0 {
+					t.Fatal("missing original", obs.RequestID)
+				}
+				rec := r.Requests[i]
+				if !rec.Attempted || !rec.CaptureComplete || rec.Outcome != "SUCCESS" || len(rec.Response) == 0 {
+					t.Fatalf("unbound edge observation %+v", obs)
+				}
 			}
 		})
 	}

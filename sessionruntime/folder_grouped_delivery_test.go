@@ -37,6 +37,7 @@ func TestFolderGroupedOwnedDelivery(t *testing.T) {
 			defer func() { peer.Close(); <-peer.done }()
 			starts := 0
 			c.NewStarter = func() (Starter, error) { starts++; return oneChildStarter{peer}, nil }
+			c.FrozenCensusTraffic = true
 			c.CaptureOwnedMethods = true
 			c.FolderDepths = FolderMixedDepths{Enabled: true}
 			confirmed := 0
@@ -65,6 +66,14 @@ func TestFolderGroupedOwnedDelivery(t *testing.T) {
 				if e != nil {
 					return e
 				}
+				decl, e := acquisition.NewFrozenQueryDeclarationPrivateV2([]string{f.URI})
+				if e != nil {
+					return e
+				}
+				q, e = q.WithFrozenQueryDeclarationPrivateV2(decl)
+				if e != nil {
+					return e
+				}
 				delivery = s.RunFolderMixed(ctx, q, func(context.Context, acquisition.AcquisitionContext, acquisition.Supply, string, lsp.Position, int, int) (acquisition.DefinitionObservation, error) {
 					panic("unexpected depth-zero exchange")
 				})
@@ -74,15 +83,16 @@ func TestFolderGroupedOwnedDelivery(t *testing.T) {
 				t.Fatalf("starts=%d confirmed=%d err=%v", starts, confirmed, err)
 			}
 			r, ok := out.OwnedMethods.TakeFolderMixed()
-			if count == 100 {
-				if delivery == nil || !strings.Contains(delivery.Error(), "folder target 65 (F065): BUDGET_BLOCKED/NOT_APPLICABLE") || ok {
-					t.Fatalf("late group: err=%v transferable=%t", delivery, ok)
-				}
-				t.Logf("confirmed=%d; transfer withheld: %v", confirmed, delivery)
-				return
-			}
 			if err != nil || !ok || !out.CleanupJoined || len(r.Targets) != count {
 				t.Fatalf("group transfer: err=%v delivery=%v joined=%t targets=%d", err, delivery, out.CleanupJoined, len(r.Targets))
+			}
+			if r.Usage.PrepareProbes != count {
+				t.Fatalf("prepare probes=%d want %d", r.Usage.PrepareProbes, count)
+			}
+			for i, target := range r.Targets {
+				if target.Admission != acquisition.Admitted || target.Resolution.Prepared == nil || target.Resolution.Prepared.Name != fmt.Sprintf("F%03d", i) {
+					t.Fatalf("target %d: %+v", i, target)
+				}
 			}
 			if _, ok := out.OwnedMethods.TakeFolderMixed(); ok {
 				t.Fatal("second transfer")

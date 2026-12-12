@@ -102,7 +102,11 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 	if !ok {
 		return ErrPrivateDiscovery
 	}
-	r, e := acquisition.AcquireDefinitionProbePrivate(ctx, s.FolderSliceClient(), q, probe)
+	acquire := acquisition.AcquireDefinitionProbePrivate
+	if w.frozenCensusTraffic {
+		acquire = acquisition.AcquireFrozenFolderPrivate
+	}
+	r, e := acquire(ctx, s.FolderSliceClient(), q, probe)
 	if e != nil {
 		return e
 	}

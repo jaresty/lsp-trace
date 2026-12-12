@@ -749,6 +749,19 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				return
 			}
+			if hundredConfirmedFixture() {
+				// All confirmed prepare results were reused. The independent retained-byte
+				// reservation refuses later outgoing work before the range can be sealed.
+				if e == nil || err != nil || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" || !strings.Contains(diag.String(), `"mixed_prepare":{"hits":100}`) || !strings.Contains(diag.String(), `"site":"slice_pre_dispatch"`) || !strings.Contains(diag.String(), `"currency":"retained_bytes"`) {
+					t.Fatalf("late refusal: child=%v cursor=%+v %s", e, cs, &diag)
+				}
+				for _, path := range []string{filepath.Join(own.Store, "partition-"+own.RunID+"-000001"), filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"), filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation.json")} {
+					if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+						t.Fatalf("unexpected artifact %s: %v", path, statErr)
+					}
+				}
+				return
+			}
 			if os.Getenv("CENSUS_TEST_EXPLICIT_TIMEOUT") == "1" { // Strict Darwin cleanup requires a bounded process-group observation; direct reap alone is insufficient.
 				_, re := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
 				_, oe := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation.json"))
@@ -759,6 +772,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				return
 			}
 			if os.Getenv("PARTITION_GROUP_INCOMPLETE_SAVE") == "1" {
+				if _, err := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(err) {
+					t.Fatal("unexpected p1", err)
+				}
 				dir := filepath.Join(own.Store, "partition-"+own.RunID+"-000000")
 				b, be := os.ReadFile(filepath.Join(dir, "observation.json"))
 				pages, pe := filepath.Glob(filepath.Join(dir, "observation-page-*"))

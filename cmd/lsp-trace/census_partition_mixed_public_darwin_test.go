@@ -132,6 +132,9 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			}
 		}()
 		limit := 128
+		if hundredConfirmedFixture() {
+			limit += 4 * candidateFixtureCount()
+		}
 		if os.Getenv("CENSUS_TEST_DENSE_COUNT") == "1" {
 			limit += candidateFixtureCount()
 		}
@@ -230,7 +233,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					if q.Position.Line != 1 {
 						v = []lsp.CallHierarchyItem{}
 					}
-					if q.Position.Line == 17 && os.Getenv("CENSUS_TEST_B17") == "1" || q.Position.Line == 18 && os.Getenv("CENSUS_TEST_B18") == "1" {
+					if hundredConfirmedFixture() && q.Position.Line >= 2 && q.Position.Line <= 100 || q.Position.Line == 17 && os.Getenv("CENSUS_TEST_B17") == "1" || q.Position.Line == 18 && os.Getenv("CENSUS_TEST_B18") == "1" {
 						item := folderInventoryItem(x, "price")
 						item.Name = fmt.Sprintf("B%02d", q.Position.Line)
 						item.Range = lsp.Range{Start: lsp.Position{Line: q.Position.Line}, End: lsp.Position{Line: q.Position.Line, Character: 13}}
