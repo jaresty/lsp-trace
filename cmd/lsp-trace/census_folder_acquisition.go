@@ -283,7 +283,7 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 			client = mixedFolderDiscovery{s}
 		}
 		uri, claim := inventorysuccessor.FirstCandidateInterval(ctx)
-		discovery, err := (censusacquisition.DiscoveryAdapter{RequireBoundInterval: inventorysuccessor.CandidateContinuationRequired(ctx), ClaimOverflow: claim, OverflowURI: uri, Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxPrepareCandidates: candidateLimit, MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
+		discovery, err := (censusacquisition.DiscoveryAdapter{PartitionCandidateGroups: selected != nil && o.PartitionOnlyRecovery, RequireBoundInterval: inventorysuccessor.CandidateContinuationRequired(ctx), ClaimOverflow: claim, OverflowURI: uri, Workspace: o.Workspace, Filters: censusacquisition.Filters{Includes: o.Includes, Excludes: o.Excludes}, Files: censusacquisition.StaticFiles(files), Supplier: censusPrivateDiscoverySupplier{s: s}, Client: client, Limits: censusacquisition.DiscoveryLimits{MaxPrepareCandidates: candidateLimit, MaxFiles: censusNativeSourcePartitionSize, MaxSymbols: o.MaxNodes, MaxDepth: censusMaxSourceDepth, MaxStringBytes: 1 << 20}}).Discover(ctx, censusacquisition.SessionIdentity{SessionID: s.SessionID(), Generation: s.Generation()})
 		if err != nil {
 			return err
 		}

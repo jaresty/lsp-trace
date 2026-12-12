@@ -88,6 +88,73 @@ func TestClaimedCandidatePrepare(t *testing.T) {
 	run(16, 19, true)
 }
 
+func TestPartitionCandidateGroups(t *testing.T) {
+	root := t.TempDir()
+	f := testSource(root, "a.go")
+	client := &fakeDiscoveryClient{documentSupported: true, callSupported: true, symbols: map[string][]lsp.DocumentSymbol{}, prepare: map[lsp.Position][]lsp.CallHierarchyItem{}}
+	var want []lsp.Position
+	for i := 0; i < 35; i++ {
+		name := fmt.Sprintf("B%02d", i+1)
+		if i == 0 {
+			name = "LocalRun"
+		}
+		line := uint32(i + 1)
+		s := sym(name, 12, line, 0)
+		client.symbols[f.URI] = append(client.symbols[f.URI], s)
+		want = append(want, s.SelectionRange.Start)
+		if i == 0 || i == 16 {
+			client.prepare[s.SelectionRange.Start] = []lsp.CallHierarchyItem{item(name, f.URI, 12, line, 0)}
+		}
+	}
+	a := DiscoveryAdapter{PartitionCandidateGroups: true, Workspace: root, Files: StaticFiles{f}, Supplier: &fakeSupplier{}, Client: client, Limits: DiscoveryLimits{MaxPrepareCandidates: 16}}
+	d, err := a.Discover(context.Background(), SessionIdentity{"ready", 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(client.prepareRequests, want) {
+		t.Fatalf("ordered prepares: got %d want %d: %v", len(client.prepareRequests), len(want), client.prepareRequests)
+	}
+	if len(d.EnumerationSymbols) != len(want) || len(d.Targets) != 2 {
+		t.Fatalf("rows=%d targets=%d", len(d.EnumerationSymbols), len(d.Targets))
+	}
+	for i, r := range d.EnumerationSymbols {
+		outcome, reason := "QUERIED_NOT_CONFIRMED", "NO_ITEM"
+		if i == 0 || i == 16 {
+			outcome, reason = "CONFIRMED", ""
+		}
+		if r.Ordinal != i || r.SelectionStart != want[i] || r.PrepareOutcome != outcome || r.PrepareReason != reason {
+			t.Fatalf("row %d: %+v", i, r)
+		}
+	}
+}
+
+func TestPartitionGroupsAcrossSources(t *testing.T) {
+	for _, limit := range []int{17, 35} {
+		root := t.TempDir()
+		f, g := testSource(root, "a.go"), testSource(root, "b.go")
+		c := &fakeDiscoveryClient{documentSupported: true, callSupported: true, symbols: map[string][]lsp.DocumentSymbol{}}
+		var want []lsp.Position
+		for i := 0; i < 35; i++ {
+			file := f
+			if i >= 11 {
+				file = g
+			}
+			s := sym(fmt.Sprintf("B%02d", i), 12, uint32(i+1), 0)
+			c.symbols[file.URI] = append(c.symbols[file.URI], s)
+			want = append(want, s.SelectionRange.Start)
+		}
+		d, e := (DiscoveryAdapter{PartitionCandidateGroups: true, Workspace: root, Files: StaticFiles{g, f}, Supplier: &fakeSupplier{}, Client: c, Limits: DiscoveryLimits{MaxPrepareCandidates: 16, MaxSymbols: limit}}).Discover(context.Background(), SessionIdentity{"ready", 2})
+		if e != nil || !slices.Equal(c.prepareRequests, want[:limit]) {
+			t.Fatalf("limit %d: %v %v", limit, e, c.prepareRequests)
+		}
+		for _, r := range d.EnumerationSymbols {
+			if r.Ordinal >= limit && r.PrepareReason != "SYMBOL_LIMIT" {
+				t.Fatal(r)
+			}
+		}
+	}
+}
+
 func TestSuccessorShortenedListNeverPreparesPrefix(t *testing.T) {
 	root := t.TempDir()
 	f := testSource(root, "a.go")

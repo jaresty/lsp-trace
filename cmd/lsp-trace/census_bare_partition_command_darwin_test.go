@@ -565,7 +565,35 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 		return
 	}
-	raw, e := cmd.Output()
+	invoke := func(c *exec.Cmd) ([]byte, error) {
+		if os.Getenv("PARTITION_GROUP_INTERRUPT") != "1" {
+			return c.Output()
+		}
+		var out bytes.Buffer
+		c.Stdout = &out
+		if err := c.Start(); err != nil {
+			return nil, err
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case err := <-done:
+				return out.Bytes(), err
+			case <-tick.C:
+				samples, _ := os.ReadFile(logDir + ".heads")
+				if bytes.Count(samples, []byte("\n")) == 16 {
+					if err := c.Process.Kill(); err != nil {
+						t.Fatal(err)
+					}
+					return nil, <-done
+				}
+			}
+		}
+	}
+	raw, e := invoke(cmd)
 	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" || mode == "no-ack" || mode == "failed-exit" {
 		peers, err := os.ReadDir(starts)
 		if err != nil || len(peers) != 1 {
@@ -600,8 +628,138 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		return
 	}
 	if os.Getenv(candidateHoldFixture) == "1" {
-		verifyCandidateHold(t, home, logDir, starts, ws, raw, e, diag.String(), cmd.Env)
-		return
+		if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" {
+			var own struct {
+				Store, RunID    string
+				StatusOperation []string
+			}
+			if err := json.NewDecoder(strings.NewReader(diag.String())).Decode(&own); err != nil {
+				t.Fatal(err)
+			}
+			var v struct {
+				Status     string
+				Operations map[string][]string
+			}
+			peers, err := os.ReadDir(starts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(peers) == 0 && e == nil {
+				if json.Unmarshal(raw, &v) != nil || len(v.Operations["next-range"]) != 8 {
+					t.Fatalf("missing p0: %s", raw)
+				}
+				x := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, v.Operations["next-range"][1:]...)...)
+				x.Env = cmd.Env
+				x.Stderr = &diag
+				raw, e = invoke(x)
+			}
+			peers, err = os.ReadDir(starts)
+			cursor, ce := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
+			var cs struct {
+				Phase       string
+				Next, Spent int
+			}
+			if ce != nil || json.Unmarshal(cursor, &cs) != nil || cs.Spent != 1 {
+				t.Fatalf("cursor: %v %s", ce, cursor)
+			}
+			samples, se := os.ReadFile(logDir + ".heads")
+			lines := strings.Fields(string(samples))
+			want := 35
+			if os.Getenv("PARTITION_GROUP_INTERRUPT") == "1" {
+				want = 16
+			}
+			if se != nil || len(lines) != 2*want {
+				t.Fatalf("want %d prepare samples: %v %s", want, se, samples)
+			}
+			for i := 0; i < want; i++ {
+				if lines[2*i] != strconv.Itoa(i+1) || lines[2*i+1] != lines[1] {
+					t.Fatalf("intermediate cursor or prepare order changed: %s", samples)
+				}
+			}
+			if os.Getenv("PARTITION_GROUP_INTERRUPT") == "1" {
+				_, ne := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				ee, ok := e.(*exec.ExitError)
+				if !ok || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || cs.Next != 0 || cs.Phase != "CLAIMED" || !os.IsNotExist(ne) || fmt.Sprintf("%x", sha256.Sum256(cursor)) != lines[1] {
+					t.Fatalf("interrupt: %v %+v receipt=%v", e, cs, ne)
+				}
+				if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
+					t.Fatal(own)
+				}
+				status := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+				status.Env = cmd.Env
+				b, err := status.Output()
+				if err != nil || json.Unmarshal(b, &v) != nil || len(v.Operations) != 1 || v.Operations["status"] == nil {
+					t.Fatalf("interrupted authority: %v %s", err, b)
+				}
+				return
+			}
+			if os.Getenv("PARTITION_GROUP_DROP_ACK") == "1" {
+				_, noReceipt := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				mark, me := os.ReadFile(logDir + ".dropped")
+				if err != nil || len(peers) != 1 || e == nil || me != nil || string(mark) != "shutdown" || !os.IsNotExist(noReceipt) || cs.Phase != "CLAIMED" || cs.Next != 0 {
+					t.Fatalf("dropped ACK: child=%v cursor=%+v receipt=%v mark=%v %s", e, cs, noReceipt, me, diag.String())
+				}
+				return
+			}
+			obs, oe := os.ReadFile(filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation.json"))
+			var ob struct {
+				Completion string
+				Candidates struct {
+					Rows []struct {
+						Ordinal               int
+						Name, Outcome, Reason string
+						SourceDigest          [32]byte
+					}
+				}
+			}
+			if oe != nil || json.Unmarshal(obs, &ob) != nil || len(ob.Candidates.Rows) != 35 || ob.Completion == "" {
+				t.Fatalf("p0 observation: %v %s", oe, obs)
+			}
+			for i, row := range ob.Candidates.Rows {
+				name := fmt.Sprintf("B%02d", i+1)
+				if i == 0 {
+					name = "LocalRun"
+				}
+				outcome, reason := "QUERIED_NOT_CONFIRMED", "NO_ITEM"
+				if i == 0 || i == 16 {
+					outcome, reason = "CONFIRMED", ""
+				}
+				if row.Ordinal != i || row.Name != name || row.Outcome != outcome || row.Reason != reason || row.SourceDigest != sha256.Sum256([]byte(files["member00.go"])) {
+					t.Fatalf("p0 row %d: %+v", i, row)
+				}
+			}
+			if cs.Next != 1 || cs.Phase != "READY" {
+				t.Fatalf("p0 cursor: %+v", cs)
+			}
+			if err != nil || len(peers) != 1 || e != nil {
+				t.Fatalf("p0 peers=%d err=%v child=%v: %s %s", len(peers), err, e, raw, diag.String())
+			}
+			receipt, err := os.ReadFile(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+			var rec struct {
+				Status string
+				Used   uint64
+			}
+			if err != nil || json.Unmarshal(receipt, &rec) != nil || rec.Status != "CAPTURED" || rec.Used == 0 {
+				t.Fatalf("missing p0 receipt: %v %s", err, receipt)
+			}
+			checkPartitionGroupEvidence(t, own.Store, own.RunID, logDir, receipt, obs)
+			if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
+				t.Fatal(own)
+			}
+			x := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...)...)
+			x.Env = cmd.Env
+			status, err := x.Output()
+			var current struct {
+				RunID, Head, Status string
+				Operations          map[string][]string
+			}
+			if err != nil || json.Unmarshal(status, &current) != nil || json.Unmarshal(raw, &v) != nil || current.Status != "READY_NEXT_RANGE" || current.RunID != own.RunID || len(current.Head) != 71 || !slices.Equal(current.Operations["next-range"], v.Operations["next-range"]) || len(current.Operations["next-range"]) != 8 || current.Operations["next-range"][5] != current.Head {
+				t.Fatalf("read-only status: %v %s", err, status)
+			}
+			t.Logf("p0 run=%s receipt=%x observation=%x unchanged prepare head=%s prepares=%d providers=%d cursor=%+v status=%s", own.RunID, sha256.Sum256(receipt), sha256.Sum256(obs), lines[1], want, len(peers), cs, current.Status)
+			return
+		}
+		t.Fatal("unexpected candidate fixture mode")
 	}
 	if freshTerminal || os.Getenv("CENSUS_513") != "" {
 		var v struct {

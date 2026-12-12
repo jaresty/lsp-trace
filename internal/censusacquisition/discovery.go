@@ -102,6 +102,9 @@ type DiscoveryAdapter struct {
 	OverflowURI   string
 	// On resumption even a shortened provider list must pass the original set check.
 	RequireBoundInterval bool
+	// PartitionCandidateGroups treats MaxPrepareCandidates as a group width
+	// under the caller's existing partition context, not as a resume point.
+	PartitionCandidateGroups bool
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
@@ -139,6 +142,9 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 	filesAttempted := 0
 	prepareCandidates := 0
 	start, end := 0, a.Limits.MaxPrepareCandidates
+	if a.PartitionCandidateGroups && (end < 1 || end > 16 || a.ClaimCandidates != nil || a.ClaimOverflow != nil || a.RequireBoundInterval) {
+		return out, errors.New("partition groups require a bounded width and no durable candidate interval")
+	}
 	claimed := false
 	if a.ClaimCandidates != nil && (len(files) != 1 || end <= 0 || end > 16) {
 		return out, errors.New("candidate claim requires one bounded file")
@@ -355,6 +361,9 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 		fileComplete := true
 		fileCanceled := false
 		for _, symbol := range flat {
+			if a.PartitionCandidateGroups && prepareCandidates == end {
+				start, end = end, end+a.Limits.MaxPrepareCandidates
+			}
 			ordinal := symbolOrdinal
 			symbolOrdinal++
 			identity := symbolIdentity(file, symbol, ordinal)

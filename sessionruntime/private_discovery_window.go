@@ -53,6 +53,7 @@ type PrivateDiscoveryConstruction struct {
 	// Bound into the execution fingerprint; retention spends the existing pools.
 	CaptureOwnedMethods   bool
 	CapturePartitionCalls bool // freeze bounded display observations at range completion
+	PartitionOnlyRecovery bool // No durable candidate prefix within this partition grant.
 	PreparedDirectCleanup bool // prepared nonterminal Darwin range; not group verification
 	CaptureCallDirections PrivateCallDirections
 	// This factory is invoked only inside the already reserved operation. It

@@ -123,10 +123,24 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 		defer close(f.done)
 		r := lspwire.NewReader(a, lspwire.DefaultLimits())
 		w := lspwire.NewWriter(d, lspwire.DefaultLimits())
+		// Keep the original selector inodes alive. A replace-and-restore CAS
+		// cannot masquerade as unchanged bytes or reuse a pinned inode.
+		var pinned []*os.File
+		defer func() {
+			for _, f := range pinned {
+				f.Close()
+			}
+		}()
 		for n := 0; n < 128; n++ {
 			m, e := r.Read()
 			if e != nil || m.Method == "exit" {
 				return
+			}
+			if m.Method == "shutdown" && os.Getenv("PARTITION_GROUP_DROP_ACK") == "1" {
+				if os.WriteFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".dropped", []byte("shutdown"), 0600) != nil {
+					return
+				}
+				continue
 			}
 			if m.Method == "shutdown" && os.Getenv("INDEXED_STDERR_FIXTURE") == "no-ack" {
 				continue
@@ -165,6 +179,9 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			}
 			if variant != "" && m.Method == "textDocument/documentSymbol" && (bytes.Contains(m.Params, []byte(f.checkout)) || bytes.Contains(m.Params, []byte(uri("member01.go")))) {
 				v = []any{}
+			}
+			if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" && m.Method == "textDocument/documentSymbol" && !bytes.Contains(m.Params, []byte(uri("member00.go"))) {
+				v = []lsp.DocumentSymbol{}
 			}
 			if os.Getenv(candidateHoldFixture) == "1" && bytes.Contains(m.Params, []byte(uri("member00.go"))) {
 				switch m.Method {
@@ -299,6 +316,53 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			}
 			if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Result: raw}) != nil {
 				return
+			}
+			if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" && (m.Method == "initialize" || m.Method == "shutdown" || m.Method == "textDocument/prepareCallHierarchy") {
+				var p lsp.PrepareCallHierarchyParams
+				if m.Method == "textDocument/prepareCallHierarchy" && json.Unmarshal(m.Params, &p) != nil {
+					return
+				}
+				cursors, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), "Library/Application Support/lsp-trace/census/durable-quota-v1/inventory-folder-cursor-v2-*.json"))
+				if err != nil || len(cursors) != 1 {
+					return
+				}
+				run := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(cursors[0]), "inventory-folder-cursor-v2-"), ".json")
+				selectors := []string{cursors[0], filepath.Join(filepath.Dir(cursors[0]), "inventory-run-"+run+".json")}
+				for i, path := range selectors {
+					if len(pinned) == i {
+						f, e := os.Open(path)
+						if e != nil {
+							return
+						}
+						pinned = append(pinned, f)
+					}
+					original, e := pinned[i].Stat()
+					current, ce := os.Stat(path)
+					if e != nil || ce != nil || !os.SameFile(original, current) {
+						os.Exit(5)
+					}
+				}
+				if m.Method != "textDocument/prepareCallHierarchy" {
+					continue
+				}
+				head, err := os.ReadFile(cursors[0])
+				if err != nil {
+					return
+				}
+				sample := fmt.Sprintf("%d %x\n", p.Position.Line, sha256.Sum256(head))
+				f, err := os.OpenFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".heads", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					return
+				}
+				_, err = f.WriteString(sample)
+				ce := f.Close()
+				if err != nil || ce != nil {
+					return
+				}
+				if os.Getenv("PARTITION_GROUP_INTERRUPT") == "1" && p.Position.Line == 16 {
+					_, _ = io.Copy(io.Discard, a)
+					return
+				}
 			}
 			f.mu.Lock()
 			f.replies = append(f.replies, folderInventoryReply{m.Method, m.Params, raw, string(m.ID)})
@@ -466,6 +530,11 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			body += fmt.Sprintf("func B%02d() {}\n", i)
 		}
 		files = map[string]string{"go.mod": files["go.mod"], "member00.go": body}
+		if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" {
+			for i := 1; i <= 16; i++ {
+				files[fmt.Sprintf("z%02d.go", i)] = "package checkout\n"
+			}
+		}
 	}
 	setEnumerationBoundaryFiles(files)
 

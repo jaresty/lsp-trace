@@ -41,11 +41,12 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			defer captureRoot.Close()
 			capture := ai.FolderRangeCapture{Root: captureRoot, Deadline: o.durableDeadline, ByteLimit: o.CompletionByteLimit, PacketLimit: o.CompletionPacketLimit}
 			var freezer *ai.RangeYieldOwner
+			o.PartitionOnlyRecovery = freshPartitionRecovery(o, bareStart)
 			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
 			p.RestrictVerificationDeadline(minTimeForFolder(end, o.durableDeadline))
 			indexedRange := makeRange
 			if bareStart && !o.TimeoutExplicit {
-				o.IndexedCheckpoint = true
+				o.IndexedCheckpoint = !o.PartitionOnlyRecovery
 				indexedRange = indexedCheckpointRange(makeRange)
 			}
 			done, e := p.ExecuteStart(ctx, proof, indexedRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
@@ -195,6 +196,12 @@ func writeFolderClaimFailure(w io.Writer, run string, err error) int {
 	return 1
 }
 
+// Only an ordinary start with a live index chooses this policy. Configured
+// acquisition and explicit budget/timeout routes retain their existing scope.
+func freshPartitionRecovery(o censusCLIOptions, liveOrdinary bool) bool {
+	return liveOrdinary && !o.TimeoutExplicit && !o.SemanticFlagsExplicit && !o.AcquisitionBytesExplicit && !o.AcquisitionQueriesExplicit && !o.AcquisitionBatchesExplicit && o.ConfigPath == "" && o.Server == "" && o.Profile == "" && o.ScopeJobBudgetPath == "" && o.CompletionPacketLimit == 0 && o.CompletionByteLimit == 0
+}
+
 type checkpointRangeFactory = func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error)
 
 func indexedCheckpointRange(base checkpointRangeFactory) checkpointRangeFactory {
@@ -216,6 +223,7 @@ func folderRangeCallbacks(o censusCLIOptions, run string, construct censusInvent
 			if c.FolderDepths.Enabled && c.FolderDepths != depths {
 				return c, is.ErrDiscoveryProvenance
 			}
+			c.PartitionOnlyRecovery = o.PartitionOnlyRecovery
 			c.FolderDepths = depths
 			return c, nil
 		}, func(files []censusacquisition.SourceFile, _ func(string, lsp.Position) error) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
