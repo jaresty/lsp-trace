@@ -79,6 +79,8 @@ func newPositionReplyPeer(uri string, beforeReply func(string), prepare json.Raw
 			switch q.Method {
 			case "initialize":
 				v = map[string]any{"capabilities": map[string]bool{"documentSymbolProvider": true, "callHierarchyProvider": true, "definitionProvider": true, "referencesProvider": true}}
+			case "textDocument/documentSymbol":
+				v = []any{}
 			case "textDocument/definition", "textDocument/references":
 				tag = q.Method
 				v = []any{map[string]any{"uri": uri, "range": c.Range}}
