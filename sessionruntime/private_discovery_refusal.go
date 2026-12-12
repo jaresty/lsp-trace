@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/managedprocess"
 )
 
@@ -85,6 +86,7 @@ func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Cont
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
+	Acquisition       acquisitionDiagnostic         `json:"acquisition,omitzero"`
 	CleanupDiagnostic PrivateCleanupDiagnostic      `json:"cleanup_diagnostic,omitzero"`
 	RetainedSpend     PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
 	Site              PrivateDiscoverySite          `json:"site,omitempty"`
@@ -272,6 +274,19 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 	return errors.New("invalid private discovery diagnostic")
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
+	a := d.Acquisition
+	switch a.Outcome {
+	case "", "succeeded":
+		if a.Stage != 0 || a.Cause != "" || a.FirstRPCFailure != (acquisitionRPCFailure{}) {
+			return false
+		}
+	case "failed":
+		if a.Stage > PrivateDiscoveryUnknownStage || !a.Cause.Valid() || a.FirstRPCFailure != (acquisitionRPCFailure{}) && (!knownAcquisitionOperation(a.FirstRPCFailure.Operation) || !a.FirstRPCFailure.Cause.Valid()) {
+			return false
+		}
+	default:
+		return false
+	}
 	c := d.CleanupDiagnostic
 	switch c.FirstFailed {
 	case "":
@@ -371,6 +386,52 @@ func (d PrivateDiscoveryRefusal) MarshalJSON() ([]byte, error) {
 	return json.Marshal(value(d))
 }
 
+// Acquisition describes only the consume boundary, not publication or cleanup.
+// Stage is populated from this window's first refusal, never a later Stop error.
+type acquisitionDiagnostic struct {
+	Outcome         string                       `json:"outcome,omitempty"`
+	Stage           PrivateDiscoveryRefusalStage `json:"stage,omitempty"`
+	FirstRPCFailure acquisitionRPCFailure        `json:"first_rpc_failure,omitzero"`
+	Cause           discoveryfailure.Cause       `json:"cause,omitempty"`
+}
+
+type acquisitionRPCFailure struct {
+	Operation string                 `json:"operation"`
+	Cause     discoveryfailure.Cause `json:"cause,omitempty"`
+}
+
+// Record the first observed failed RPC, not arbitrary request or error text.
+func (w *privateDiscoveryWindow) observeRPCFailure(method string, cause discoveryfailure.Cause) {
+	if !w.indexedOrdinaryAckWait || !w.preparedDirect || !knownAcquisitionOperation(method) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.acquisition.Outcome == "" && w.acquisition.FirstRPCFailure.Operation == "" && !w.refusal.Valid() {
+		w.acquisition.FirstRPCFailure = acquisitionRPCFailure{method, cause}
+	}
+}
+
+func knownAcquisitionOperation(method string) bool {
+	switch method {
+	case "textDocument/documentSymbol", "textDocument/prepareCallHierarchy", "textDocument/definition", "textDocument/references", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls":
+		return true
+	}
+	return false
+}
+
+func (w *privateDiscoveryWindow) snapshotConsume(err error) {
+	cause := discoveryfailure.FromError(err)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	d := acquisitionDiagnostic{Outcome: "succeeded"}
+	if err != nil || w.failed || w.ownedCallFailed || w.refusal.Valid() {
+		d = acquisitionDiagnostic{Outcome: "failed", Cause: cause, Stage: w.refusal.Stage}
+		d.FirstRPCFailure = w.acquisition.FirstRPCFailure
+	}
+	w.acquisition = d
+}
+
 type privateDiscoveryRefusalError struct{ diagnostic PrivateDiscoveryRefusal }
 
 func (e privateDiscoveryRefusalError) Error() string { return "private discovery enclosure refused" }
@@ -405,6 +466,9 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 		w.recordRefusalLocked(candidate)
 	}
 	d := w.refusal
+	if w.acquisition.Outcome != "" {
+		d.Acquisition = w.acquisition
+	}
 	if w.cleanupDiagnostic.FirstFailed != "" {
 		d.CleanupDiagnostic = w.cleanupDiagnostic
 	}

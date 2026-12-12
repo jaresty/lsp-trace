@@ -344,6 +344,12 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if e != nil {
 				return
 			}
+			if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); (mode == "paired" || mode == "acquisition-only") && m.Method == "textDocument/documentSymbol" {
+				if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Error: &lspwire.RPCError{Code: -32603, Message: "private-fixture-message"}}) != nil {
+					return
+				}
+				continue
+			}
 			if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Result: raw}) != nil {
 				return
 			}

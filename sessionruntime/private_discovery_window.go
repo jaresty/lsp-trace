@@ -101,6 +101,7 @@ type privateDiscoveryWindow struct {
 	messagesUsed, requestsUsed uint64
 	failed                     bool
 	retainedSpend              PrivateDiscoveryRetainedSpend
+	acquisition                acquisitionDiagnostic
 	cleanupDiagnostic          PrivateCleanupDiagnostic
 	refusal                    PrivateDiscoveryRefusal
 	manager                    *Manager
@@ -836,6 +837,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	service := trace.StartRegion(ctx, "folder.peer.service")
 	err = consume(ctx, surface)
 	timing.AcquisitionReturn = sampleCleanupDeadline(effectiveDeadline)
+	if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
+		w.snapshotConsume(err)
+	}
 	err = surface.finalize(err)
 	service.End()
 	if err == nil {
@@ -1010,6 +1014,7 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 	r := c.m.RoundTrip(ctx, req)
 	record = int(r.privateDiscoveryRecord) - 1
 	if r.Failure != session.Failure("") || r.ServerError != nil {
+		c.w.observeRPCFailure(method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
 		if method == "textDocument/prepareCallHierarchy" {
 			return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
 		}

@@ -378,6 +378,9 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 		req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: src.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content))}
 	}
 	r := c.m.RoundTrip(ctx, req)
+	if r.Failure != "" || r.ServerError != nil {
+		w.observeRPCFailure(q.Method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
+	}
 	if r.Failure != "" || r.ServerError != nil || r.Key.ID == 0 || r.Key.Generation != c.generation || len(r.Result) == 0 {
 		return nil, ErrPrivateDiscovery
 	}

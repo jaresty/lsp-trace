@@ -30,7 +30,7 @@ import (
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
 func TestIndexedStderrRefusal(t *testing.T) {
-	for _, mode := range []string{"burst", "held", "no-ack", "failed-exit"} {
+	for _, mode := range []string{"burst", "held", "no-ack", "failed-exit", "paired", "acquisition-only"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("INDEXED_STDERR_FIXTURE", mode)
 			t.Setenv(candidateHoldFixture, "1")
@@ -298,7 +298,7 @@ func TestPartitionCommandPeer(t *testing.T) {
 			time.Sleep(5 * time.Second) // natural cleanup must not complete
 		}
 	}
-	if mode == "held" || mode == "failed-exit" {
+	if mode == "held" || mode == "failed-exit" || mode == "paired" {
 		time.Sleep(5 * time.Second)
 	}
 	if mode == "exit" {
@@ -597,6 +597,50 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	raw, e := invoke(cmd)
+	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "paired" || mode == "acquisition-only" || mode == "held" {
+		want := `"acquisition":{"outcome":"succeeded"}`
+		if mode != "held" {
+			want = `"acquisition":{"outcome":"failed","first_rpc_failure":{"operation":"textDocument/documentSymbol","cause":"RPC_SERVER_ERROR"}}`
+		}
+		if !strings.Contains(diag.String(), want) || strings.Contains(diag.String(), "private-fixture-message") || e == nil || len(raw) != 0 {
+			t.Fatalf("acquisition refusal: %s", diag.String())
+		}
+		if strings.Contains(diag.String(), `"child_condition":"stderr_delivery_error"`) != (mode != "acquisition-only") {
+			t.Fatalf("cleanup outcome: %s", diag.String())
+		}
+		var own struct{ Store, RunID string }
+		dec := json.NewDecoder(strings.NewReader(diag.String()))
+		if dec.Decode(&own) != nil {
+			t.Fatal("missing owner")
+		}
+		var record struct {
+			Schema            string
+			ConfirmedProgress struct{ Next, Spent, Captured int }
+			Refusal           struct {
+				Stage            string
+				CleanupUncertain bool `json:"cleanup_uncertain"`
+			}
+		}
+		stage := "consume"
+		if mode == "held" {
+			stage = "cleanup"
+		}
+		if dec.Decode(&record) != nil || record.Schema != "lsp-trace.partition-refusal.v2" || record.ConfirmedProgress != (struct{ Next, Spent, Captured int }{0, 1, 0}) || record.Refusal.Stage != stage || record.Refusal.CleanupUncertain != (mode != "acquisition-only") {
+			t.Fatalf("refusal progress: %+v", record)
+		}
+		t.Logf("%s: %s; stage=%s cleanup_uncertain=%t next=0 spent=1 captured=0", mode, want, record.Refusal.Stage, record.Refusal.CleanupUncertain)
+		var cursor struct {
+			Phase       string
+			Spent, Next int
+		}
+		b, err := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
+		if err != nil || json.Unmarshal(b, &cursor) != nil || cursor.Phase != "CLAIMED" || cursor.Spent != 1 || cursor.Next != 0 {
+			t.Fatalf("cursor: %+v %v", cursor, err)
+		}
+		if mode != "held" {
+			return
+		}
+	}
 	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" || mode == "no-ack" || mode == "failed-exit" {
 		peers, err := os.ReadDir(starts)
 		if err != nil || len(peers) != 1 {

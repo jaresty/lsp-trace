@@ -48,6 +48,10 @@ func privateDiscoveryPrepareCauseError(cause discoveryfailure.Cause) error {
 // Map only source-known closed failures. A nonempty unrecognized Failure wins
 // over ServerError presence; it cannot silently become proof of a server error.
 func privateDiscoveryPrepareRPCFailure(failure session.Failure, serverError bool) error {
+	return privateDiscoveryPrepareCauseError(privateDiscoveryRPCCause(failure, serverError))
+}
+
+func privateDiscoveryRPCCause(failure session.Failure, serverError bool) discoveryfailure.Cause {
 	cause := discoveryfailure.Unknown
 	switch failure {
 	case session.RequestCancelled:
@@ -63,7 +67,7 @@ func privateDiscoveryPrepareRPCFailure(failure session.Failure, serverError bool
 			cause = discoveryfailure.RPCServer
 		}
 	}
-	return privateDiscoveryPrepareCauseError(cause)
+	return cause
 }
 
 // One static entry per closed category: a failed request allocates no wrapper
