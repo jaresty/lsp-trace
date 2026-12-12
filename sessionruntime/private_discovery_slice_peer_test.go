@@ -51,6 +51,9 @@ func newSlicePeerWithReplyGate(uri string, beforeReply func(string)) *slicePeer 
 	return newSelectorReplyPeer(uri, beforeReply, nil)
 }
 func newSelectorReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage) *slicePeer {
+	return newPositionReplyPeer(uri, beforeReply, prepare, nil)
+}
+func newPositionReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage, at func(lsp.Position) lsp.CallHierarchyItem) *slicePeer {
 	in, wi := io.Pipe()
 	out, wo := io.Pipe()
 	p := &slicePeer{discoveryPipeChild: &discoveryPipeChild{input: in, stdin: wi, stdout: out, output: wo}, done: make(chan struct{})}
@@ -85,6 +88,15 @@ func newSelectorReplyPeer(uri string, beforeReply func(string), prepare json.Raw
 					v = prepare
 				}
 				tag = "prep:M"
+				if at != nil {
+					var params lsp.PrepareCallHierarchyParams
+					if json.Unmarshal(q.Params, &params) != nil {
+						return
+					}
+					i := at(params.Position)
+					v = []lsp.CallHierarchyItem{i}
+					tag = "prep:" + i.Name
+				}
 			case "callHierarchy/outgoingCalls", "callHierarchy/incomingCalls":
 				var a struct {
 					Item lsp.CallHierarchyItem `json:"item"`

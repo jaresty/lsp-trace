@@ -231,12 +231,19 @@ func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.So
 // restrict-only membership lookup; it never reorders the frozen plan.
 func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile, restricted bool) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return censusFolderDiscoveryTo(o, files, nil, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery) error {
-		if len(d.Targets) == 0 || len(d.Targets) > o.MaxNodes || len(d.Targets) > o.MaxBatchTargets {
+		if len(d.Targets) == 0 || len(d.Targets) > o.MaxNodes || (!o.PartitionOnlyRecovery && len(d.Targets) > o.MaxBatchTargets) {
 			return errNativeCatalogBoundReached
 		}
 		b := censusacquisition.BatchRequest{Session: d.Session, Targets: d.Targets, UpDepth: o.UpDepth, DownDepth: o.DownDepth}
 		frame := 65536
-		q, e := b.AcquisitionManifest(acquisitionmanifest.Limits{MaxResponseBytes: &frame}).Request(acquisitionmanifest.SliceV3)
+		m := b.AcquisitionManifest(acquisitionmanifest.Limits{MaxResponseBytes: &frame})
+		var q acquisition.Request
+		var e error
+		if o.PartitionOnlyRecovery && len(d.Targets) > min(o.MaxBatchTargets, 64) {
+			q, e = m.FolderRequestPrivate(min(o.MaxBatchTargets, 64))
+		} else {
+			q, e = m.Request(acquisitionmanifest.SliceV3)
+		}
 		if e != nil {
 			return e
 		}

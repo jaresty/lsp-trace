@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,6 +27,45 @@ var errCapture = errors.New("EVIDENCE_BYTES")
 // ValidateRequest rejects malformed selectors before making any client calls.
 // Zero global count limits are meaningful: all affected work is accounted blocked.
 func ValidateRequest(r Request) error {
+	return validateRequest(r, false)
+}
+
+// WithFolderGroupsPrivate binds the width of one native partition, not a new grant.
+func (r Request) WithFolderGroupsPrivate(width int) (Request, error) {
+	if width < 1 || width > 64 {
+		return Request{}, errors.New("invalid folder group width")
+	}
+	r.folderGroupWidth = width
+	return r, r.ValidateFolderPrivate()
+}
+
+func (r Request) ValidateFolderPrivate() error { return validateRequest(r, r.folderGroupWidth != 0) }
+
+// CheckFolderDeliveryPrivate prevents a partial multi-group acquisition from being
+// transferred as the completed native partition. Single-group gap handling stays unchanged.
+func (r Result) CheckFolderDeliveryPrivate() error {
+	width := r.Request.folderGroupWidth
+	if width == 0 || len(r.Request.RequiredTargets) < width {
+		return nil
+	}
+	for i, t := range r.Targets {
+		if t.Admission != Admitted {
+			return fmt.Errorf("folder target %d (%s): %s/%s", i, t.Requested.ID, t.Resolution.Status, t.Admission)
+		}
+	}
+	// Depth frontiers and unbound relations are legitimate retained evidence;
+	// AcquisitionComplete is not a delivery-success predicate. Reject failed
+	// exchanges without discarding an otherwise verified bounded graph.
+	for _, call := range r.Requests {
+		switch call.Outcome {
+		case "FAILED", "CAPTURE_FAILED", "CAPTURE_INCOMPLETE", "BUDGET_BLOCKED":
+			return fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome)
+		}
+	}
+	return nil
+}
+
+func validateRequest(r Request, grouped bool) error {
 	if r.Mode != Slice && r.Mode != Incoming {
 		return errors.New("mode must be SLICE or INCOMING")
 	}
@@ -43,7 +84,10 @@ func ValidateRequest(r Request) error {
 	if r.Root.ID != "root" {
 		return errors.New("primary ID must be root")
 	}
-	if len(r.RequiredTargets) > 63 {
+	if grouped && (r.Mode != Slice || r.folderGroupWidth < 1 || r.folderGroupWidth > 64 || len(r.RequiredTargets) >= r.Limits.MaxNodes) {
+		return errors.New("invalid grouped folder partition")
+	}
+	if !grouped && len(r.RequiredTargets) > 63 {
 		return errors.New("at most 64 total targets")
 	}
 	seen := map[string]bool{}
@@ -159,7 +203,7 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 	if parent == nil || client == nil {
 		return Result{}, errors.New("context and client required")
 	}
-	if err := ValidateRequest(request); err != nil {
+	if err := validateRequest(request, probe != nil && request.folderGroupWidth != 0); err != nil {
 		return Result{}, err
 	}
 	ctx, cancel := context.WithTimeout(parent, request.Limits.Timeout)
@@ -190,6 +234,14 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 // Shared event interpreter: live acquisition invokes a client; validation
 // consumes retained normalized request records at the same operation boundary.
 // Neither this method nor the record interpreter calls Acquire/ValidateResult.
+func (r Request) resolutionGroups(targets []TargetResult) iter.Seq[[]TargetResult] {
+	width := r.folderGroupWidth
+	if width == 0 {
+		width = len(targets)
+	}
+	return slices.Chunk(targets, width)
+}
+
 func (c *runner) acquireEvidence() error {
 	request := c.result.Request
 	targets := append([]Target{request.Root}, request.RequiredTargets...)
@@ -198,8 +250,10 @@ func (c *runner) acquireEvidence() error {
 		c.members = append(c.members, map[string]bool{})
 		c.relations = append(c.relations, map[string]bool{})
 	}
-	for i := range c.result.Targets {
-		c.result.Targets[i].Resolution = c.resolve(c.result.Targets[i].Requested)
+	for group := range request.resolutionGroups(c.result.Targets) {
+		for i := range group {
+			group[i].Resolution = c.resolve(group[i].Requested)
+		}
 	}
 	// Root first; subsequent unique identities in stable lexical order. Aliases
 	// consume no extra node slots but retain distinct requested rows.

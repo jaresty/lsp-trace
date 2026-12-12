@@ -57,6 +57,17 @@ func val(p *int, fallback int) int {
 // Request is a prelaunch normalizer. Its context is a validation placeholder,
 // replaced only by exact host metadata in Execute, never caller authority.
 func (m Manifest) Request(mode operation.Name) (acquisition.Request, error) {
+	return m.request(mode, 0)
+}
+
+func (m Manifest) FolderRequestPrivate(width int) (acquisition.Request, error) {
+	if width < 1 {
+		return acquisition.Request{}, fmt.Errorf("invalid folder width")
+	}
+	return m.request(SliceV3, width)
+}
+
+func (m Manifest) request(mode operation.Name, width int) (acquisition.Request, error) {
 	r := acquisition.Request{Context: acquisition.AcquisitionContext{ID: "preflight", SessionID: "preflight", Generation: 1, PositionEncoding: "utf-16"}}
 	switch mode {
 	case Slice, SliceV3:
@@ -91,5 +102,8 @@ func (m Manifest) Request(mode operation.Name) (acquisition.Request, error) {
 	r.Limits = acquisition.Limits{MaxNodes: val(l.MaxNodes, 100), MaxRequests: val(l.MaxRequests, 1000), MaxEvidenceBytes: val(l.MaxEvidenceBytes, 4<<20), MaxPathWork: val(l.MaxPathWork, 100000), Timeout: time.Duration(timeout) * time.Millisecond, RequestTimeout: time.Duration(requestTimeout) * time.Millisecond, MaxResponseBytes: val(l.MaxResponseBytes, 4<<20), MaxMessages: val(l.MaxMessages, 64)}
 	// Expansion is output-contract gated by Execute. A bare manifest must retain
 	// the frozen v2/v3 acquisition behavior.
+	if width != 0 {
+		return r.WithFolderGroupsPrivate(width)
+	}
 	return r, acquisition.ValidateRequest(r)
 }

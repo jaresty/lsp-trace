@@ -73,7 +73,7 @@ func decodeFolderPrepare(r json.RawMessage) ([]lsp.CallHierarchyItem, error) {
 // The result is released once, only through the completed discovery owner.
 func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate) error {
 	w := s.client.w
-	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || q.Context != s.FolderAcquisitionContext() || acquisition.ValidateRequest(q) != nil {
+	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || q.Context != s.FolderAcquisitionContext() || q.ValidateFolderPrivate() != nil {
 		return ErrPrivateDiscovery
 	}
 	w.mu.Lock()
@@ -105,6 +105,9 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 	r, e := acquisition.AcquireDefinitionProbePrivate(ctx, s.FolderSliceClient(), q, probe)
 	if e != nil {
 		return e
+	}
+	if err := r.CheckFolderDeliveryPrivate(); err != nil {
+		return err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

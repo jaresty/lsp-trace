@@ -21,7 +21,7 @@ func ValidateResult(r Result) error {
 }
 
 func validateResultForPolicy(r Result, policy string) error {
-	if err := ValidateRequest(r.Request); err != nil {
+	if err := validateRequest(r.Request, policy == definitionProbePolicy && r.Request.folderGroupWidth != 0); err != nil {
 		return err
 	}
 	if err := r.Graph.ValidateReferences(); err != nil {
