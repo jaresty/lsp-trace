@@ -72,7 +72,16 @@ func decodeFolderPrepare(r json.RawMessage) ([]lsp.CallHierarchyItem, error) {
 // RunFolderMixed retains the coordinator result by transfer, not reconstruction.
 // The result is released once, only through the completed discovery owner.
 func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate) error {
+	return s.runFolderMixed(ctx, q, probe, nil)
+}
+
+// Ordinary callers cannot opt into detached evidence before partition receipts
+// cover the durable references. Keep the alternate supplier inside this package.
+func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate, store *censusDocumentWriter) error {
 	w := s.client.w
+	if store != nil && !w.frozenCensusTraffic {
+		return ErrPrivateDiscovery
+	}
 	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || q.Context != s.FolderAcquisitionContext() || q.ValidateFolderPrivate() != nil {
 		return ErrPrivateDiscovery
 	}
@@ -106,9 +115,20 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 	if w.frozenCensusTraffic {
 		acquire = acquisition.AcquireFrozenFolderPrivate
 	}
-	r, e := acquire(ctx, s.FolderSliceClient(), q, probe)
+	client := s.FolderSliceClient()
+	if store != nil {
+		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
+			return store.capture(ctx, s, ac, l)
+		})
+	}
+	r, e := acquire(ctx, client, q, probe)
 	if e != nil {
 		return e
+	}
+	if store != nil {
+		if err := store.checkDelivery(&r); err != nil {
+			return err
+		}
 	}
 	if err := r.CheckFolderDeliveryPrivate(); err != nil {
 		return err
