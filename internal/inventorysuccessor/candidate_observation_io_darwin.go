@@ -2,6 +2,8 @@ package inventorysuccessor
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"lsp-trace/internal/publication"
 )
 
@@ -22,8 +24,58 @@ func (d *candidateObservationDebit) publish(root *publication.Root, raw []byte, 
 	if !observationPayloadQuote(uint64(len(raw))).within(d.cap) {
 		return ErrDiscoveryProvenance
 	}
+	return publishObservationObject(root, "observation.json", raw, trace)
+}
+
+// Spend once for the whole page set; a failed prefix never replenishes the debit.
+func (d *candidateObservationDebit) publishPages(ctx context.Context, root *publication.Root, raw []byte) ([]byte, error) {
+	if !d.used.CompareAndSwap(false, true) {
+		return nil, ErrDiscoveryProvenance
+	}
+	manifest, parts, e := encodeObservationPages(raw)
+	if e != nil {
+		return nil, e
+	}
+	n := uint64(len(manifest) + len(raw))
+	objects := uint64(len(parts) + 1)
+	// Each object's existing two-pass publication quote, plus a bounded reopen,
+	// page/whole-payload hashing, equality and manifest validation. n is bounded
+	// by the codec before this arithmetic. Never issue a separate grant per page.
+	q := observationPayloadQuote(n)
+	q.ReadHashBytes += 2*(objects-1) + 8*n + objects
+	if !q.within(d.cap) {
+		return nil, ErrDiscoveryProvenance
+	}
+	seen := map[string]bool{}
+	for _, p := range parts {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		id := observationPageID(p)
+		if !seen[id] {
+			if e := publishObservationObject(root, "observation-page-"+id, p, nil); e != nil {
+				return nil, e
+			}
+			seen[id] = true
+		}
+	}
+	if e = publishObservationObject(root, "observation.json", manifest, nil); e != nil {
+		return nil, e
+	}
+	stored, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, root, "observation.json", int64(len(manifest)))
+	if e != nil || !bytes.Equal(stored, manifest) {
+		return nil, ErrDiscoveryProvenance
+	}
+	got, total, e := readStoredObservationPages(ctx, root, stored, sha256.Sum256(raw))
+	if e != nil || total != n || !bytes.Equal(got, raw) {
+		return nil, ErrDiscoveryProvenance
+	}
+	return stored, nil
+}
+
+func publishObservationObject(root *publication.Root, name string, raw []byte, trace publication.BoundFileTrace) error {
 	passes := 0
-	r, err := publication.PublishBoundFileWithTrace(root, "observation.json", raw, func(b []byte) error {
+	r, err := publication.PublishBoundFileWithTrace(root, name, raw, func(b []byte) error {
 		passes++
 		if passes > 2 || !bytes.Equal(b, raw) {
 			return ErrDiscoveryProvenance

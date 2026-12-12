@@ -37,12 +37,18 @@ func (s *PrivateDiscoverySession) SuppliedDigest(uri string) ([32]byte, bool) {
 	return [32]byte{}, false
 }
 
+// OrdinaryPartitionCandidateCapture reports immutable construction policy, not budget authority.
+func (s *PrivateDiscoverySession) OrdinaryPartitionCandidateCapture() bool {
+	w := s.client.w
+	return w != nil && w.frozenCensusTraffic
+}
+
 // StageFolderCandidates is one-shot, while the producer owns the active window.
 // Bind each row to the exact staged document; never reconstruct a digest from disk.
 func (s *PrivateDiscoverySession) StageFolderCandidates(rows []FolderCandidate, partial bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.candidates.data != nil || len(rows) > MaxFolderCandidateRows {
+	if s.closed || s.candidates.data != nil || len(rows) > MaxFolderCandidateRows && !s.OrdinaryPartitionCandidateCapture() {
 		return ErrPrivateDiscovery
 	}
 	bytes := uint64(64)
@@ -50,7 +56,11 @@ func (s *PrivateDiscoverySession) StageFolderCandidates(rows []FolderCandidate, 
 		if row.Evidence != "" || row.Ordinal < 0 || row.FileOrdinal < 0 || i > 0 && rows[i-1].Ordinal >= row.Ordinal || len(row.Name)+len(row.Path)+len(row.URI)+len(row.Outcome)+len(row.Reason) > 8192 {
 			return ErrPrivateDiscovery
 		}
-		bytes += uint64(256 + len(row.Name) + len(row.Path) + len(row.URI) + len(row.Outcome) + len(row.Reason))
+		cost := uint64(256 + len(row.Name) + len(row.Path) + len(row.URI) + len(row.Outcome) + len(row.Reason))
+		if cost > ^uint64(0)-bytes {
+			return ErrPrivateDiscovery
+		}
+		bytes += cost
 	}
 	w := s.client.w
 	if w == nil || !w.work(bytes) || !w.spend(&w.remaining.RetainedBytes, bytes) {

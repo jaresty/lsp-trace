@@ -19,20 +19,21 @@ const (
 // resourceHeadV2 is ACCOUNTING custody only. No field can express a workflow
 // checkpoint, source custody, candidate, Describe readiness or semantic stage.
 type resourceHeadV2 struct {
-	Schema                string     `json:"schema"`
-	Identity              string     `json:"identity"`
-	Job                   jobV2      `json:"job"`
-	Sequence              uint64     `json:"sequence"`
-	Previous              string     `json:"predecessor_resource_head"`
-	Authorization         string     `json:"authorization_identity"`
-	AuthorizationSelector string     `json:"authorization_selector"`
-	ReservationSelector   string     `json:"reservation_prefix_selector"`
-	Charged               countersV2 `json:"cumulative_charged"`
-	Windows               uint64     `json:"consumed_windows"`
-	Attempt               string     `json:"unresolved_attempt"`
-	Disposition           string     `json:"disposition"`
-	Event                 string     `json:"event"`
-	At                    int64      `json:"at_unix_nano"`
+	Usage                 *partitionTraversalUsage `json:"traversal_usage,omitempty"`
+	Schema                string                   `json:"schema"`
+	Identity              string                   `json:"identity"`
+	Job                   jobV2                    `json:"job"`
+	Sequence              uint64                   `json:"sequence"`
+	Previous              string                   `json:"predecessor_resource_head"`
+	Authorization         string                   `json:"authorization_identity"`
+	AuthorizationSelector string                   `json:"authorization_selector"`
+	ReservationSelector   string                   `json:"reservation_prefix_selector"`
+	Charged               countersV2               `json:"cumulative_charged"`
+	Windows               uint64                   `json:"consumed_windows"`
+	Attempt               string                   `json:"unresolved_attempt"`
+	Disposition           string                   `json:"disposition"`
+	Event                 string                   `json:"event"`
+	At                    int64                    `json:"at_unix_nano"`
 }
 
 // Limits are mandatory on EVERY invocation. Hard ceilings bound invocation
@@ -77,6 +78,9 @@ func validJobV2(j jobV2) bool {
 	return err == nil && len(raw) > 0 && copy.Identity == j.Identity
 }
 func validateResourceHeadV2(h resourceHeadV2) error {
+	if u := h.Usage; u != nil && (h.Job.Scope != PrivateDiscoveryScopeDigestV2() || h.Event != "OBSERVE" || u.Mode != partitionTraversalMode || u.Grant != h.Previous) {
+		return errRecordV2
+	}
 	if h.Schema != resourceHeadSchemaV2 || !validJobV2(h.Job) || h.Sequence == 0 || !linkV2(h.Previous) || !hashV2(h.Authorization) || h.AuthorizationSelector != recordSelectorV2(authorizationsNamespaceV2, h.Authorization) || !linkV2(h.Attempt) || h.At <= 0 {
 		return errRecordV2
 	}
@@ -448,6 +452,7 @@ func (k *kernelV2) reserve(ctx context.Context, j jobV2, expected, attempt strin
 	h.Windows = windows
 	h.Attempt = attempt
 	h.Disposition = "PENDING"
+	h.Usage = nil
 	h.Event = "RESERVE"
 	h.At = now
 	return k.commit(ctx, j, raw, h)
@@ -457,7 +462,7 @@ func (k *kernelV2) currentAuthorization(ctx context.Context, h resourceHeadV2, b
 	err := k.read(ctx, h.AuthorizationSelector, &a, b)
 	return a, err
 }
-func (k *kernelV2) observe(ctx context.Context, j jobV2, expected, attempt, disposition string, now int64, l verificationLimitsV2) (resourceHeadV2, error) {
+func (k *kernelV2) observe(ctx context.Context, j jobV2, expected, attempt, disposition string, now int64, l verificationLimitsV2, usage ...partitionTraversalUsage) (resourceHeadV2, error) {
 	if disposition != "OBSERVED" && disposition != "FAILED" && disposition != "INDETERMINATE" {
 		return resourceHeadV2{}, errRecordV2
 	}
@@ -488,6 +493,12 @@ func (k *kernelV2) observe(ctx context.Context, j jobV2, expected, attempt, disp
 	h.Sequence = seq
 	h.Previous = p.Identity
 	h.Disposition = disposition
+	if len(usage) > 1 {
+		return resourceHeadV2{}, errRecordV2
+	}
+	if len(usage) == 1 {
+		h.Usage = &usage[0]
+	}
 	h.Event = "OBSERVE"
 	h.At = now
 	return k.commit(ctx, j, raw, h)
@@ -529,6 +540,7 @@ func (k *kernelV2) renew(ctx context.Context, j jobV2, expected string, a author
 	h.Previous = p.Identity
 	h.Authorization = a.Identity
 	h.AuthorizationSelector = selector
+	h.Usage = nil
 	h.Event = "RENEW"
 	h.At = now
 	return k.commit(ctx, j, raw, h)

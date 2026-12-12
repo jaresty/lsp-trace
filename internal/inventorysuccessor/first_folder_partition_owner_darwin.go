@@ -330,7 +330,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			construction.FrozenReadCaps[i] = p.sizes[f.URI]
 			construction.FrozenDigests[i] = p.digests[f.URI]
 		}
-		q, e := c.reserve(ctx, s)
+		q, e := c.reserve(ctx, s, construction.FrozenCensusTraffic)
 		if e != nil {
 			return done, e
 		}
@@ -374,6 +374,9 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			bound, membership, ok := bindRangeTransfer(ctx, part.Ordinal, p.run, p.plan.Identity, d.observation, owner)
 			if !ok {
 				return done, ErrDiscoveryProvenance
+			}
+			if s.TraversalMode == partitionTraversalMode {
+				bound = context.WithValue(bound, traversalUsageKey{}, s.LastTraversal)
 			}
 			sourceCtx, cancel := context.WithDeadline(bound, op.state.binding.Deadline)
 			xfer := trace.StartRegion(sourceCtx, "folder.range.transfer")

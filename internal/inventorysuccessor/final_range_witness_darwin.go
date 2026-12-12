@@ -40,7 +40,7 @@ func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeS
 	}
 	return readAuditPage(ctx, r, s, x, prefix, rev, s.Pages[i])
 }
-func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte, ref publication.StoredObject) (w FinalRangeWitness, caps uint64, err error) {
+func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte, ref publication.StoredObject, pay ...func(uint64) error) (w FinalRangeWitness, caps uint64, err error) {
 	bad := ErrDiscoveryProvenance
 	i := x.Ordinal
 	if !ref.Valid() || ref.Bytes > folderRangePageMax {
@@ -55,26 +55,53 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 	if e != nil {
 		return w, 0, e
 	}
-	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, child, "observation.json", folderPriorObservationMax)
+	stored, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, child, "observation.json", folderPriorObservationMax)
+	var raw []byte
+	var aggregate uint64
+	var paged bool
+	if e == nil {
+		allowance := uint64(folderPriorObservationMax)
+		if len(pay) == 1 && pay[0] != nil {
+			allowance, e = admitPreparedObservation(stored, x.Observation, pay[0])
+			if e == nil {
+				raw, aggregate, paged, e = expandAuthenticatedObservation(ctx, child, stored, allowance)
+			}
+		} else {
+			raw, aggregate, paged, e = expandObservation(ctx, child, stored, x.Observation, allowance)
+		}
+	}
 	if e = errors.Join(e, child.Close()); e != nil {
 		return w, 0, e
 	}
 	var o struct {
+		Traversal                                  *partitionTraversalUsage
 		Candidates                                 *pa.CandidateCoverage
 		Schema, Run, Plan, Denominator, Completion string
 		Ordinal                                    int
 		Members                                    []censusacquisition.SourceFile
 		DocumentSymbols                            []string
 	}
-	if digest(raw) != x.Observation || json.Unmarshal(raw, &o) != nil || o.Schema != "lsp-trace.partition-observation.v2" || o.Run != s.Run || o.Plan != s.Plan.Identity || o.Denominator != s.Den || o.Completion != x.Completion || o.Ordinal != i || len(o.Members) != len(page.Members) || len(o.DocumentSymbols) != len(o.Members) {
+	if json.Unmarshal(raw, &o) != nil || o.Schema != "lsp-trace.partition-observation.v2" || o.Run != s.Run || o.Plan != s.Plan.Identity || o.Denominator != s.Den || o.Completion != x.Completion || o.Ordinal != i || len(o.Members) != len(page.Members) || len(o.DocumentSymbols) != len(o.Members) {
 		return w, 0, bad
 	}
-	if !validFrozenCandidates(o.Candidates, page) {
+	var traffic struct {
+		TraversalMode string
+		LastTraversal partitionTraversalUsage
+	}
+	if len(x.Cursor) > 0 && json.Unmarshal(x.Cursor, &traffic) != nil {
+		return w, 0, bad
+	}
+	if o.Traversal != nil || traffic.TraversalMode != "" {
+		if o.Traversal == nil || traffic.TraversalMode != partitionTraversalMode || o.Traversal.Mode != traffic.TraversalMode || !hashV2(o.Traversal.Grant) || traffic.LastTraversal != *o.Traversal {
+			return w, 0, bad
+		}
+	}
+	if !validateFrozenCandidateRows(o.Candidates, page, paged) {
 		return w, 0, bad
 	}
 	w = FinalRangeWitness{Run: s.Run, Ordinal: i, Prefix: prefix, Page: ref, PrefixRevision: rev, PageRevision: pr, Observation: x.Observation, Completion: x.Completion, Captured: x.Captured}
 	if !s.AuditV1 {
-		w.ObservationBytes = uint64(len(raw))
+		w.ObservationBytes = aggregate
 	}
 	for j, m := range page.Members {
 		if m.File != o.Members[j] || m.Digest == ([32]byte{}) || m.Size == 0 {
@@ -88,10 +115,14 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 	return w, caps, nil
 }
 func validFrozenCandidates(c *pa.CandidateCoverage, page frozenRangePage) bool {
+	return validateFrozenCandidateRows(c, page, false)
+}
+
+func validateFrozenCandidateRows(c *pa.CandidateCoverage, page frozenRangePage, paged bool) bool {
 	if c == nil {
-		return true
+		return !paged
 	}
-	if len(c.Rows) > sessionruntime.MaxFolderCandidateRows {
+	if !paged && len(c.Rows) > sessionruntime.MaxFolderCandidateRows {
 		return false
 	}
 	for i, r := range c.Rows {

@@ -198,7 +198,7 @@ func runCensusInventoryBridgeConfig(c censusInventoryBridgeConfig, stdout, stder
 	if len(members[ordinal].Members) == 0 || len(members[ordinal].Members) > 16 || !censusInventoryPartitionAvailable(c.Header, ordinal) {
 		return fail(errCensusInventoryPrivate)
 	}
-	construction := sessionruntime.PrivateDiscoveryConstruction{NewStarter: deps.newStarter, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: c.LanguageID, Process: c.Process}, Deadline: c.Deadline, Limits: c.Limits}
+	construction := sessionruntime.PrivateDiscoveryConstruction{FrozenCensusTraffic: true, NewStarter: deps.newStarter, Start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: c.LanguageID, Process: c.Process}, Deadline: c.Deadline, Limits: c.Limits}
 	for _, f := range members[ordinal].Members {
 		construction.Members = append(construction.Members, sessionruntime.PrivateDiscoveryMember{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID})
 	}
@@ -213,6 +213,7 @@ func runCensusInventoryBridgeConfig(c censusInventoryBridgeConfig, stdout, stder
 	if e != nil {
 		return fail(errCensusInventoryPrivate)
 	}
+	binding.BindFrozenCensusWork(construction, c.Attempt)
 	op, e := owner.ReservePartition(ctx, binding, c.Attempt)
 	if e != nil {
 		return fail(errCensusInventoryPrivate)

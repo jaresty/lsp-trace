@@ -20,24 +20,41 @@ const folderCursorSchema = "lsp-trace.first-folder-partition-cursor.v2"
 var errFolderCeiling = errors.New("partition lifetime ceiling exhausted")
 
 type folderCursorState struct {
-	CandidateHold                                                              candidateRangeHold `json:",omitzero"`
-	CandidateReceiptBytes                                                      int                `json:",omitempty"`
-	CandidateReceipt                                                           string             `json:",omitempty"` // digest of cumulative checked-prefix evidence
-	CandidateSet                                                               string             `json:",omitempty"` // digest of source identity and ordered candidate identities
-	CandidateCount, CandidateOffset, CandidateEnd                              uint64             `json:",omitempty"`
-	PageControl, VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64             `json:",omitempty"`
+	LastTraversal                                                              partitionTraversalUsage `json:",omitzero"`
+	TraversalMode                                                              string                  `json:",omitempty"`
+	TraversalRequests, TraversalMessages                                       uint64                  `json:",omitempty"`
+	CandidateHold                                                              candidateRangeHold      `json:",omitzero"`
+	CandidateReceiptBytes                                                      int                     `json:",omitempty"`
+	CandidateReceipt                                                           string                  `json:",omitempty"` // digest of cumulative checked-prefix evidence
+	CandidateSet                                                               string                  `json:",omitempty"` // digest of source identity and ordered candidate identities
+	CandidateCount, CandidateOffset, CandidateEnd                              uint64                  `json:",omitempty"`
+	PageControl, VerifiedIndexReadBytes, IntegrityWindows, PeakIntegrityWindow uint64                  `json:",omitempty"`
 	Schema, Run, Plan, Denominator, Phase                                      string
 	Next, Spent                                                                uint64
 	Limit                                                                      uint64
 	Charged, Ceiling                                                           [14]uint64
 }
 type folderCursorV2 struct {
+	freshlyPublished        bool
 	windowBase, windowTotal int
 	root                    *publication.Root
 	key                     string
 	plan                    censussourceplan.Plan
 }
+
+func (s folderCursorState) matchesTrafficCeiling(cap [14]uint64) bool {
+	switch s.TraversalMode {
+	case "":
+		return s.Ceiling == cap && s.LastTraversal == (partitionTraversalUsage{}) && s.TraversalMessages == 0 && s.TraversalRequests == 0
+	case partitionTraversalMode:
+		cap[5], cap[6] = 0, 0
+		return s.Ceiling == cap && s.Charged[5] == 0 && s.Charged[6] == 0 && s.LastTraversal.Mode == partitionTraversalMode && hashV2(s.LastTraversal.Grant) && s.LastTraversal.Requests <= s.TraversalRequests && s.LastTraversal.Messages <= s.TraversalMessages
+	}
+	return false
+}
+
 type folderRangeClaim struct {
+	usage            *partitionTraversalUsage
 	owner            *folderCursorV2
 	proof            publication.BoundFileCommit
 	state            folderCursorState
@@ -92,7 +109,7 @@ func publishFolderCursor(root *publication.Root, run, denominator string, plan c
 	if len(indexRead) == 1 || len(indexRead) == 3 {
 		s.VerifiedIndexReadBytes = indexRead[0]
 	}
-	c := &folderCursorV2{root: root, key: "inventory-folder-cursor-v2-" + run + ".json", plan: plan}
+	c := &folderCursorV2{freshlyPublished: true, root: root, key: "inventory-folder-cursor-v2-" + run + ".json", plan: plan}
 	raw, _ := json.Marshal(s)
 	_, e := publication.PublishBoundFile(root, c.key, raw, func(got []byte) error {
 		if !bytes.Equal(raw, got) {
@@ -109,7 +126,7 @@ func publishFolderCursor(root *publication.Root, run, denominator string, plan c
 // Reserve requires the exact durable predecessor, not merely the same ordinal.
 // The complete maximum allocation of one bounded operation is debited; no path
 // reverses the debit. Only the successful CAS owner can enter consume.
-func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (folderRangeClaim, error) {
+func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState, traversal ...bool) (folderRangeClaim, error) {
 	if c == nil || s.Schema != folderCursorSchema || s.Plan != c.plan.Identity || s.Phase != "READY" || s.Next < uint64(c.windowBase) || s.Next-uint64(c.windowBase) >= uint64(len(c.plan.Partitions)) || s.Next != s.Spent {
 		return folderRangeClaim{}, ErrPrivateDiscoveryOperationV2
 	}
@@ -117,7 +134,21 @@ func (c *folderCursorV2) reserve(ctx context.Context, s folderCursorState) (fold
 	if s.Spent >= s.Limit {
 		return folderRangeClaim{}, errFolderCeiling
 	}
-	for i, n := range NewInventoryNativeProfileV1().Allocation {
+	alloc := NewInventoryNativeProfileV1().Allocation
+	ordinary := len(traversal) == 1 && traversal[0]
+	if ordinary {
+		if s.TraversalMode == "" && s.Next == 0 && c.freshlyPublished {
+			s.TraversalMode = partitionTraversalMode
+			s.Ceiling[5], s.Ceiling[6] = 0, 0
+		}
+		if s.TraversalMode != partitionTraversalMode || s.Ceiling[5] != 0 || s.Ceiling[6] != 0 {
+			return folderRangeClaim{}, ErrDiscoveryProvenance
+		}
+		alloc[5], alloc[6] = 0, 0
+	} else if s.TraversalMode != "" {
+		return folderRangeClaim{}, ErrDiscoveryProvenance
+	}
+	for i, n := range alloc {
 		if s.Charged[i] > s.Ceiling[i] || n > s.Ceiling[i]-s.Charged[i] {
 			return folderRangeClaim{}, errFolderCeiling
 		}
@@ -316,6 +347,15 @@ func (q folderRangeClaim) consumeWithHold(ctx context.Context, effect func(conte
 	p := q.owner.plan.Partitions[s.Next-uint64(q.owner.windowBase)]
 	if e := effect(ctx, slices.Clone(p.Members)); e != nil {
 		return folderCursorState{}, e
+	}
+	if s.TraversalMode != "" {
+		u := q.usage
+		if u == nil || u.Mode != s.TraversalMode || !hashV2(u.Grant) || u.Requests > ^uint64(0)-s.TraversalRequests || u.Messages > ^uint64(0)-s.TraversalMessages {
+			return folderCursorState{}, ErrDiscoveryProvenance
+		}
+		s.TraversalRequests += u.Requests
+		s.TraversalMessages += u.Messages
+		s.LastTraversal = *u
 	}
 	if hold != nil && *hold != (candidateRangeHold{}) {
 		s.Phase = "CANDIDATE_HELD"

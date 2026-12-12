@@ -48,6 +48,7 @@ func custodyFundedConfig46(t *testing.T, h censusInventoryHeader, ordinals ...in
 	member, runtime := inv.PrivateDiscoveryConstructionIdentityV2(construction)
 	raw, _ := censusInventoryMarshal(h, 4<<20)
 	binding := inv.PrivateDiscoveryBindingV2{Revision: h.SourceRevision, PlanIdentity: h.Plan.Identity, DenominatorDigest: censusInventoryDigest(raw), MemberDigest: member, Workspace: h.Workspace, RuntimeFingerprint: runtime, Ordinal: ordinal, Deadline: c.Deadline, Limits: c.Limits}
+	binding.BindFrozenCensusWork(construction, c.Attempt)
 	d := censusInventoryDigest([]byte("synthetic-test-policy"))
 	seal := func(schema, s string) ([]byte, string) {
 		unsigned := []byte(s + "\n")
@@ -98,6 +99,17 @@ func TestCensusInventoryPrivatePartitionCustody46(t *testing.T) {
 		starts.Add(1)
 		return nil, errors.New("scripted pre-process failure")
 	}}
+	for _, field := range []string{"attempt", "head"} {
+		bad := a
+		if field == "attempt" {
+			bad.Attempt = censusInventoryDigest([]byte("not-authorized"))
+		} else {
+			bad.ExpectedHead = censusInventoryDigest([]byte("not-current"))
+		}
+		if custodyInvoke46(t, bad, deps) == 0 || starts.Load() != 0 {
+			t.Fatalf("%s mismatch dispatched", field)
+		}
+	}
 	if custodyInvoke46(t, a, deps) == 0 || starts.Load() != 1 {
 		t.Fatal("ASSERT_CUSTODY46_FIRST_FUNDED_CALLBACK", starts.Load())
 	}

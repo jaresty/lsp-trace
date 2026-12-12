@@ -37,9 +37,12 @@ func VerifyPreparedReviewHistory(ctx context.Context, r *publication.Root, run, 
 	}
 	current, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "inventory-folder-cursor-v2-"+run+".json", 8192)
 	var c struct {
-		Run, Plan, Denominator, Phase string
-		Next, Spent, Limit            uint64
-		Charged, Ceiling              [14]uint64
+		TraversalMode                        string
+		TraversalRequests, TraversalMessages uint64
+		LastTraversal                        partitionTraversalUsage
+		Run, Plan, Denominator, Phase        string
+		Next, Spent, Limit                   uint64
+		Charged, Ceiling                     [14]uint64
 	}
 	if e != nil || !bytes.Equal(current, t.Cursor) || json.Unmarshal(current, &c) != nil || c.Run != run || c.Plan != plan || c.Denominator != den || c.Phase != "DONE" || c.Next != count || c.Spent != count || c.Limit != count || c.Charged != c.Ceiling {
 		return false
@@ -51,11 +54,19 @@ func VerifyPreparedReviewHistory(ctx context.Context, r *publication.Root, run, 
 	defer dur.Close()
 	b, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, dur, fmt.Sprintf("folder-range-%s-%06d", run, t.Ordinal), 2048)
 	var rec struct {
+		Traversal                               partitionTraversalUsage
 		Status, Run, Plan, Observation, Members string
 		Ordinal                                 int
 		Receipt                                 publication.StoredObject
 	}
 	if e != nil || json.Unmarshal(b, &rec) != nil || rec.Status != "CAPTURED" || rec.Run != run || rec.Plan != plan || rec.Ordinal != t.Ordinal || rec.Observation != t.Observation || rec.Members != t.Captured.Members || rec.Receipt != t.Captured.Ref {
+		return false
+	}
+	if c.TraversalMode != "" {
+		if c.TraversalMode != partitionTraversalMode || rec.Traversal.Mode != c.TraversalMode || !hashV2(rec.Traversal.Grant) || rec.Traversal != c.LastTraversal || c.TraversalRequests < rec.Traversal.Requests || c.TraversalMessages < rec.Traversal.Messages || c.Charged[5] != 0 || c.Charged[6] != 0 {
+			return false
+		}
+	} else if rec.Traversal != (partitionTraversalUsage{}) || c.LastTraversal != (partitionTraversalUsage{}) || c.TraversalRequests != 0 || c.TraversalMessages != 0 {
 		return false
 	}
 	return verifyPartitionControllerHead(ctx, r, run, den, plan, count-1, controller, charge)

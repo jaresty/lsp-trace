@@ -34,7 +34,8 @@ type rangeSlot struct {
 	Source            publication.StoredObject
 }
 type rangeReceipt struct {
-	InlineEmpty            bool `json:",omitempty"`
+	Traversal              is.PartitionTraversalUsage `json:",omitzero"`
+	InlineEmpty            bool                       `json:",omitempty"`
 	Run, Plan, Observation string
 	Members                string
 	Ordinal                int
@@ -163,6 +164,7 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 			return zero, ErrDurableInventory
 		}
 		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3([]byte("null")))
+		rec.Traversal = is.RangeTraversalUsage(ctx)
 		rec.InlineEmpty = true
 		rec.Status = "EMPTY_RECEIPT"
 		preimage, _ := json.Marshal(rec)
@@ -320,6 +322,7 @@ func (c *FolderRangeCapture) rangeRecord(ordinal int, run, plan, obs string, amo
 }
 func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) (rangeReceipt, []byte, string, error) {
 	rec := c.rangeRecord(ordinal, run, plan, obs, amount, forecast, dl, members)
+	rec.Traversal = is.RangeTraversalUsage(ctx)
 	claim, _ := json.Marshal(rec)
 	name := fmt.Sprintf("folder-range-%s-%06d", run, ordinal)
 	if e := claimRange(ctx, c.Root, name, claim); e != nil {

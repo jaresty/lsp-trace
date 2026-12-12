@@ -3,25 +3,41 @@
 package main
 
 import (
+	"os"
 	"testing"
 )
 
 const candidateHoldFixture = "CENSUS_TEST_SINGLE_CANDIDATE_HOLD"
 
-func candidateFixtureCount() int { return 35 }
+func candidateFixtureCount() int {
+	if os.Getenv("CENSUS_TEST_DENSE_COUNT") == "1" {
+		return 129
+	}
+	return 35
+}
+
+func TestDensePartitionGroupReceipt(t *testing.T) {
+	t.Setenv("CENSUS_TEST_DENSE_COUNT", "1")
+	runPartitionGroupFixture(t)
+}
+
+func TestDensePartitionIncompleteSave(t *testing.T) {
+	t.Setenv("CENSUS_TEST_DENSE_COUNT", "1")
+	t.Setenv("PARTITION_GROUP_INCOMPLETE_SAVE", "1")
+	runPartitionGroupFixture(t)
+}
 
 func TestPartitionGroupAdmission(t *testing.T) {
-	if !freshPartitionRecovery(censusCLIOptions{}, true) || freshPartitionRecovery(censusCLIOptions{}, false) {
-		t.Fatal("expected live indexed start only")
-	}
-	for _, o := range []censusCLIOptions{{SemanticFlagsExplicit: true}, {TimeoutExplicit: true}, {AcquisitionBytesExplicit: true}, {AcquisitionQueriesExplicit: true}, {AcquisitionBatchesExplicit: true}, {CompletionPacketLimit: 1}, {CompletionByteLimit: 1}, {ConfigPath: "configured"}, {Profile: "configured"}, {Server: "configured"}, {ScopeJobBudgetPath: "configured"}} {
-		if freshPartitionRecovery(o, true) {
-			t.Fatalf("configured route opted in: %+v", o)
-		}
-	}
+	t.Setenv("CENSUS_TEST_DENSE_COUNT", "1")
+	t.Setenv("CENSUS_TEST_EXPLICIT_TIMEOUT", "1")
+	runPartitionGroupFixture(t)
 }
 
 func TestPartitionGroupReceipt(t *testing.T) { runPartitionGroupFixture(t) }
+func TestPartitionGroupStalledPrepare(t *testing.T) {
+	t.Setenv("PARTITION_GROUP_STALL_PREPARE", "1")
+	runPartitionGroupFixture(t)
+}
 func TestPartitionGroupShutdownTimeout(t *testing.T) {
 	t.Setenv("PARTITION_GROUP_DROP_ACK", "1")
 	runPartitionGroupFixture(t)

@@ -9,6 +9,31 @@ import (
 	"time"
 )
 
+// Work on copies until the exact-head CAS succeeds. Errors never buy reads;
+// after an indeterminate commit the durable spent window cannot be replayed.
+func debitPreparedPages(ctx context.Context, h *durableInventoryHead, working *is.PreparedTerminalAudit, claimed *[]byte, extra uint64, commit func(context.Context, durableInventoryHead, []byte) ([]byte, error)) error {
+	charge, ok := is.PreparedPageCharge(extra)
+	if !ok || h.PreparedAudit == nil || h.PreparedAudit == working || !h.PreparedAudit.Spent || !working.Spent || charge > h.acquisitionRemaining() || h.Used > ^uint64(0)/32-charge {
+		return ErrDurableInventory
+	}
+	next := *h
+	ledger := *h.PreparedAudit
+	ledger.PageDebit += charge
+	ledger.Debit += charge
+	next.PreparedAudit = &ledger
+	next.Used += charge
+	next.Work = next.Used * 32
+	b, e := commit(ctx, next, *claimed)
+	if e != nil {
+		return e
+	}
+	*h = next
+	*claimed = b
+	working.PageDebit += charge
+	working.Debit += charge
+	return nil
+}
+
 // Selection only. The command must still CAS this exact predecessor before IO.
 func (h durableInventoryHead) preparedTerminalAction() string {
 	if h.Status == "CLAIMED" && h.TerminalHandoff != nil && !h.TerminalHandoffSpent && (h.TerminalHandoffEnd == is.PreparedDescribeUntimedEnd || time.Now().UnixNano() < h.TerminalHandoffEnd) {
@@ -77,7 +102,12 @@ func (s DurableStore) VerifyPreparedWindow(ctx context.Context, run, head string
 	if e != nil {
 		return "", "", e
 	}
-	defer root.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = root.Close()
+		}
+	}()
 	var lim struct{ CompletionByteLimit, CompletionPacketLimit uint64 }
 	if json.Unmarshal(x.Options, &lim) != nil {
 		return "", "", bad
@@ -86,6 +116,16 @@ func (s DurableStore) VerifyPreparedWindow(ctx context.Context, run, head string
 	m.Snapshot.Run = run
 	m.Snapshot.Plan.Identity = x.Plan.Identity
 	index := is.PreparedIndex{Plan: x.Plan, Cursor: x.Cursor, Stage: x.Stage}
+	// Keep the spent predecessor's progress unchanged on supplementary claims.
+	// Until final publication only the debit is durable, never a partial advance.
+	progress := *a
+	a = &progress
+	var pay func(uint64) error
+	if x.OperationOnly && x.PreparedDirectCleanup && x.Cursor.RangePricing {
+		pay = func(extra uint64) error {
+			return debitPreparedPages(ctx, &h, a, &claimed, extra, s.commitPrep)
+		}
+	}
 	n := min(a.Remaining, uint64(is.PreparedAuditWindow()))
 	for range n {
 		ref := a.Link
@@ -97,11 +137,16 @@ func (s DurableStore) VerifyPreparedWindow(ctx context.Context, run, head string
 		if _, e = restoreRangeCapture(ctx, root, m, row); e != nil {
 			return "", "", e
 		}
-		if e = a.Advance(ctx, s.Root, run, "sha256:"+h.Enumeration.Last, index, row, rev); e != nil {
+		if e = a.Advance(ctx, s.Root, run, "sha256:"+h.Enumeration.Last, index, row, rev, pay); e != nil {
 			return "", "", e
 		}
 	}
+	closed = true
+	if e := root.Close(); e != nil {
+		return "", "", e
+	}
 	a.Spent = false
+	h.PreparedAudit = a
 	next, e := s.commitPrep(ctx, h, claimed)
 	if e != nil {
 		return "", "", e

@@ -10,8 +10,18 @@ import (
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/lspwire"
 	"lsp-trace/internal/prepareselector"
+	"math"
 	"time"
 )
+
+// admitsSliceExchange checks count policy only; ownership, work and byte
+// admission remain the responsibility of the exchange operation.
+func (w *privateDiscoveryWindow) admitsSliceExchange(retained int) bool {
+	if w.frozenCensusTraffic {
+		return retained < math.MaxInt
+	}
+	return retained < 128
+}
 
 // A single completed owner transaction; never reinterpret as a legacy directional triplet.
 type folderSliceExchange struct {
@@ -303,7 +313,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	}
 	w.mu.Lock()
 	owned := w.ownedMethods
-	if w.failed || w.ownedReleased || owned == nil || owned.directions&direction != direction || len(owned.sliceExchanges) >= 128 {
+	if w.failed || w.ownedReleased || owned == nil || owned.directions&direction != direction || !w.admitsSliceExchange(len(owned.sliceExchanges)) {
 		w.mu.Unlock()
 		return nil, ErrPrivateDiscovery
 	}
@@ -353,7 +363,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	maxMessages := min(uint64(q.MaxMessages), w.remaining.Messages)
 	size := maxBytes + uint64(len(q.Params)) + 4096
 	charges := []privateDiscoveryCharge{{&w.remaining.RetainedBytes, 64 * size}, {&w.remaining.Work, 128 * size}}
-	if w.partitionOnlyRecovery && w.indexedOrdinaryAckWait && consumer == directSelector && q.Method == "textDocument/prepareCallHierarchy" {
+	if w.frozenCensusTraffic && consumer == directSelector && q.Method == "textDocument/prepareCallHierarchy" {
 		// Omit the reservation itself: Charges counts retained debits, not sends.
 		charges = charges[1:]
 	}
@@ -373,7 +383,7 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if ctx.Err() != nil || w.failed || w.ownedReleased || owned.sources[uri] != src || len(owned.sliceExchanges) >= 128 {
+	if ctx.Err() != nil || w.failed || w.ownedReleased || owned.sources[uri] != src || !w.admitsSliceExchange(len(owned.sliceExchanges)) {
 		return nil, ErrPrivateDiscovery
 	}
 	owned.sliceExchanges = append(owned.sliceExchanges, folderSliceExchange{c.id, r.Key, q.Method, bytes.Clone(q.Params), bytes.Clone(r.Result), src})

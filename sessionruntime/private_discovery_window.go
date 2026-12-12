@@ -53,6 +53,7 @@ type PrivateDiscoveryConstruction struct {
 	// Bound into the execution fingerprint; retention spends the existing pools.
 	CaptureOwnedMethods   bool
 	CapturePartitionCalls bool // freeze bounded display observations at range completion
+	FrozenCensusTraffic   bool // Authorized frozen work; independent of cleanup and acknowledgement options.
 	PartitionOnlyRecovery bool // No durable candidate prefix within this partition grant.
 	PreparedDirectCleanup bool // prepared nonterminal Darwin range; not group verification
 	CaptureCallDirections PrivateCallDirections
@@ -76,42 +77,46 @@ type PrivateDiscoveryConstruction struct {
 type PrivateDiscoveryMember struct{ Path, URI, LanguageID string }
 type PrivateDiscoveryObservation struct {
 	candidateResidual *candidateRuntimeResidual
-	Candidates        FolderCandidateObservation `json:"-"`
-	OwnedMethods      PrivateDiscoveryOwnedMethods
-	CleanupJoined     bool
-	Failed            bool
-	ResponseFacts     PrivateDiscoveryResponseFacts
-	SuppliedDocuments PrivateDiscoverySuppliedDocuments
+	// Ordinary partition-only reservations, including nonrefundable failed attempts.
+	TraversalMessages, TraversalRequests uint64                     `json:"-"`
+	Candidates                           FolderCandidateObservation `json:"-"`
+	OwnedMethods                         PrivateDiscoveryOwnedMethods
+	CleanupJoined                        bool
+	Failed                               bool
+	ResponseFacts                        PrivateDiscoveryResponseFacts
+	SuppliedDocuments                    PrivateDiscoverySuppliedDocuments
 }
 
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
-	folderDepths           FolderMixedDepths
-	expectedDigests        map[string][32]byte
-	readCaps               map[string]uint32
-	ownedMethods           *privateDiscoveryOwnedMethods
-	ownedReleased          bool
-	ownedCallFailed        bool
-	mu                     sync.Mutex
-	ctx                    context.Context
-	limits, remaining      PrivateDiscoveryLimits
-	failed                 bool
-	retainedSpend          PrivateDiscoveryRetainedSpend
-	cleanupDiagnostic      PrivateCleanupDiagnostic
-	refusal                PrivateDiscoveryRefusal
-	manager                *Manager
-	child                  *privateDiscoveryChild
-	backendCtx             context.Context
-	expectedSpec           managedprocess.Spec
-	backendOwner           *managedprocess.Manager
-	backendProfile         managedprocess.PrivateProviderWindowProfile
-	backendPaid            bool
-	partitionOnlyRecovery  bool
-	indexedOrdinaryAckWait bool
-	preparedDirect         bool
-	ordinaryLinux          managedprocess.OrdinaryLinuxQuoteV1
-	responseFacts          *PrivateDiscoveryResponseFacts
-	capture                *privateDiscoveryCapture
+	folderDepths               FolderMixedDepths
+	expectedDigests            map[string][32]byte
+	readCaps                   map[string]uint32
+	ownedMethods               *privateDiscoveryOwnedMethods
+	ownedReleased              bool
+	ownedCallFailed            bool
+	mu                         sync.Mutex
+	ctx                        context.Context
+	limits, remaining          PrivateDiscoveryLimits
+	messagesUsed, requestsUsed uint64
+	failed                     bool
+	retainedSpend              PrivateDiscoveryRetainedSpend
+	cleanupDiagnostic          PrivateCleanupDiagnostic
+	refusal                    PrivateDiscoveryRefusal
+	manager                    *Manager
+	child                      *privateDiscoveryChild
+	backendCtx                 context.Context
+	expectedSpec               managedprocess.Spec
+	backendOwner               *managedprocess.Manager
+	backendProfile             managedprocess.PrivateProviderWindowProfile
+	backendPaid                bool
+	frozenCensusTraffic        bool
+	partitionOnlyRecovery      bool
+	indexedOrdinaryAckWait     bool
+	preparedDirect             bool
+	ordinaryLinux              managedprocess.OrdinaryLinuxQuoteV1
+	responseFacts              *PrivateDiscoveryResponseFacts
+	capture                    *privateDiscoveryCapture
 	// Preparation uncertainty exists independently of a capture owner, the
 	// first functional refusal and accounting poison. It is monotonic.
 	capturePreparationUncertain          bool
@@ -268,6 +273,22 @@ func (w *privateDiscoveryWindow) sourceLimitFor(uri string) int {
 	}
 	return int(n)
 }
+
+// For ordinary partition traversal the configured message width bounds each
+// operation, not the lifetime. Record lifetime debits independently of it.
+func (w *privateDiscoveryWindow) traversalCounter(field *uint64) *uint64 {
+	if !w.frozenCensusTraffic {
+		return nil
+	}
+	switch field {
+	case &w.remaining.Messages:
+		return &w.messagesUsed
+	case &w.remaining.Requests:
+		return &w.requestsUsed
+	}
+	return nil
+}
+
 func (w *privateDiscoveryWindow) quoteRequest(params int) bool {
 	if params < 0 || params > 64<<10 {
 		return false
@@ -665,7 +686,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	w := &privateDiscoveryWindow{partitionOnlyRecovery: c.PartitionOnlyRecovery, indexedOrdinaryAckWait: c.IndexedOrdinaryAckWait, folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
+	w := &privateDiscoveryWindow{frozenCensusTraffic: c.FrozenCensusTraffic, partitionOnlyRecovery: c.PartitionOnlyRecovery, indexedOrdinaryAckWait: c.IndexedOrdinaryAckWait, folderDepths: c.FolderDepths, ctx: ctx, limits: c.Limits, remaining: remaining, expectedSpec: c.Start.Process, ordinaryLinux: c.OrdinaryLinuxPolicy, preparedDirect: c.PreparedDirectCleanup}
 	w.retainedSpend.Initial = remaining.RetainedBytes
 	for i, cap := range c.FrozenReadCaps {
 		if cap == 0 {
@@ -701,6 +722,9 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			err = w.refusalErrorFrom(err, PrivateDiscoveryUnknownStage, true)
 		}
 		observation.ResponseFacts = w.responseFactsSnapshot()
+		w.mu.Lock()
+		observation.TraversalMessages, observation.TraversalRequests = w.messagesUsed, w.requestsUsed
+		w.mu.Unlock()
 		if err != nil || observation.Failed || !observation.CleanupJoined {
 			observation.Candidates = FolderCandidateObservation{}
 			observation.SuppliedDocuments = PrivateDiscoverySuppliedDocuments{}

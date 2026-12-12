@@ -457,6 +457,13 @@ func (w *privateDiscoveryWindow) canReserveAtLocked(site PrivateDiscoverySite, s
 			w.failLocked(PrivateDiscoveryRefusal{Stage: stage})
 			return false
 		}
+		if counter := w.traversalCounter(c.field); counter != nil {
+			if c.amount > *c.field || c.amount > ^uint64(0)-*counter {
+				w.failLocked(PrivateDiscoveryRefusal{Stage: stage})
+				return false
+			}
+			continue
+		}
 		if c.amount > *c.field {
 			d := PrivateDiscoveryRefusal{Stage: stage, Currency: currency, Requested: c.amount, Remaining: *c.field, AmountsAvailable: true}
 			if stage == PrivateDiscoveryAccounting && currency == PrivateDiscoveryRetainedBytes && (site == PrivateDiscoverySlicePreDispatch || site == PrivateDiscoverySemanticDecode) {
@@ -482,6 +489,10 @@ func (w *privateDiscoveryWindow) reserveAttributedLocked(site PrivateDiscoverySi
 		return false
 	}
 	for _, c := range charges {
+		if counter := w.traversalCounter(c.field); counter != nil {
+			*counter += c.amount
+			continue
+		}
 		*c.field -= c.amount
 		if c.field == &w.remaining.RetainedBytes && w.retainedSpend.Initial != 0 {
 			s := &w.retainedSpend

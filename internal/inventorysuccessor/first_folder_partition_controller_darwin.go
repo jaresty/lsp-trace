@@ -110,14 +110,26 @@ func (p FolderPartitionsV2) projectController(ctx context.Context, done []Partit
 		if p.preparedExpiry != nil {
 			limit = folderPriorObservationMax
 			if fromWitness {
-				if w.ObservationBytes == 0 || w.ObservationBytes > uint64(limit) {
+				if w.ObservationBytes == 0 || w.ObservationBytes > observationTotalMax+folderPriorObservationMax {
 					r.Close()
 					return ErrDiscoveryProvenance
 				}
 				limit = int64(w.ObservationBytes)
 			}
 		}
-		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "observation.json", limit)
+		objectLimit := limit
+		if fromWitness {
+			objectLimit = min(limit, folderPriorObservationMax)
+		}
+		stored, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "observation.json", objectLimit)
+		var raw []byte
+		var aggregate uint64
+		if e == nil {
+			raw, aggregate, _, e = expandObservation(ctx, r, stored, d.observation, uint64(limit))
+			if e == nil && fromWitness && p.preparedExpiry != nil && aggregate != w.ObservationBytes {
+				e = ErrDiscoveryProvenance
+			}
+		}
 		if e = errors.Join(e, r.Close()); e != nil {
 			return e
 		}
@@ -133,10 +145,10 @@ func (p FolderPartitionsV2) projectController(ctx context.Context, done []Partit
 			Calls                                      []pa.Call
 			ObservedQueries                            []pa.Query
 		}
-		if hashLabelV2(string(raw)) != d.observation || json.Unmarshal(raw, &rec) != nil || len(rec.DocumentSymbols) != len(rec.Members) || rec.Schema != "lsp-trace.partition-observation.v2" || rec.Run != p.run || rec.Ordinal != i || rec.Plan != p.plan.Identity || rec.Denominator != p.den || rec.Completion != d.completion || (!fromWitness && !slices.Equal(rec.Members, p.plan.Partitions[i-p.windowBase].Members)) {
+		if json.Unmarshal(raw, &rec) != nil || len(rec.DocumentSymbols) != len(rec.Members) || rec.Schema != "lsp-trace.partition-observation.v2" || rec.Run != p.run || rec.Ordinal != i || rec.Plan != p.plan.Identity || rec.Denominator != p.den || rec.Completion != d.completion || (!fromWitness && !slices.Equal(rec.Members, p.plan.Partitions[i-p.windowBase].Members)) {
 			return ErrDiscoveryProvenance
 		}
-		observationBytes += uint64(len(raw))
+		observationBytes += aggregate
 		part := pa.Range{Ordinal: i, Completion: rec.Completion, Selections: rec.Selections, SelectionPartial: rec.SelectionPartial, Calls: rec.Calls, ObservedQueries: rec.ObservedQueries}
 		if rec.Candidates != nil {
 			part.Candidates = rec.Candidates

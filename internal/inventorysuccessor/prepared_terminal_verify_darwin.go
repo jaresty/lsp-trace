@@ -11,7 +11,7 @@ import (
 // Verify one already captured row against the original content-addressed
 // index, not against a fresh workspace scan. The page retains membership
 // metadata only. Verification cannot supply a live discovery operation.
-func VerifyPreparedAuditRow(ctx context.Context, r *publication.Root, run, den string, index PreparedIndex, row CapturedRangePrefix, link publication.StoredObject, rev [32]byte, upper string) (FinalRangeWitness, uint64, int, string, string, error) {
+func VerifyPreparedAuditRow(ctx context.Context, r *publication.Root, run, den string, index PreparedIndex, row CapturedRangePrefix, link publication.StoredObject, rev [32]byte, upper string, pay ...func(uint64) error) (FinalRangeWitness, uint64, int, string, string, error) {
 	var z FinalRangeWitness
 	bad := ErrDiscoveryProvenance
 	if row.Ordinal < 0 || !hashV2(row.Completion) || !hashV2(row.Observation) || row.Captured.Observation != row.Observation {
@@ -43,7 +43,7 @@ func VerifyPreparedAuditRow(ctx context.Context, r *publication.Root, run, den s
 	if e != nil {
 		return z, 0, 0, "", "", e
 	}
-	w, src, e := readAuditPage(ctx, r, FrozenRangeSnapshot{Run: run, Den: den, Plan: censussourceplan.Plan{Identity: index.Plan.Identity}}, row, link, rev, ref)
+	w, src, e := readAuditPage(ctx, r, FrozenRangeSnapshot{Run: run, Den: den, Plan: censussourceplan.Plan{Identity: index.Plan.Identity}}, row, link, rev, ref, pay...)
 	if e != nil {
 		return z, 0, 0, "", "", e
 	}
@@ -66,11 +66,11 @@ func publishPreparedWitness(ctx context.Context, r *publication.Root, w FinalRan
 	}
 	return raw, nil
 }
-func (a *PreparedTerminalAudit) Advance(ctx context.Context, r *publication.Root, run, den string, index PreparedIndex, row CapturedRangePrefix, rev [32]byte) error {
+func (a *PreparedTerminalAudit) Advance(ctx context.Context, r *publication.Root, run, den string, index PreparedIndex, row CapturedRangePrefix, rev [32]byte, pay ...func(uint64) error) error {
 	if !a.Spent || a.Remaining == 0 || row.Ordinal != int(a.Remaining-1) {
 		return ErrDiscoveryProvenance
 	}
-	w, src, n, first, last, e := VerifyPreparedAuditRow(ctx, r, run, den, index, row, a.Link, rev, a.FirstPath)
+	w, src, n, first, last, e := VerifyPreparedAuditRow(ctx, r, run, den, index, row, a.Link, rev, a.FirstPath, pay...)
 	if e != nil {
 		return e
 	}

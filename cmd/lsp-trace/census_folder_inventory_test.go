@@ -45,6 +45,10 @@ func TestCensusFolderCrossFileSelectedOriginals(t *testing.T) {
 	runCensusFolderCrossFileInventory(t, nil, "SELECTED", false)
 }
 
+func TestPublicLocalAcquisitionTraffic(t *testing.T) {
+	runCensusFolderCrossFileInventory(t, nil, "ADMISSION", false)
+}
+
 func TestCensusFolderCrossFileOwnedAcquisition(t *testing.T) {
 	runCensusFolderCrossFileInventory(t, nil, "BOTH", false)
 }
@@ -78,6 +82,43 @@ func runCensusFolderCrossFileInventory(t *testing.T, extra []string, callMethod 
 	var out, diagnostics bytes.Buffer
 	args := append([]string{workspace, "--publication-root", store, "--machine"}, extra...)
 	code := runCensusWithDependencies(args, &out, &diagnostics, deps)
+	if callMethod == "ADMISSION" {
+		observed := wire.snapshot()
+		if len(observed) == 0 {
+			t.Fatal("no scripted peer traffic")
+		}
+		seen := 0
+		err := filepath.Walk(store, func(p string, info os.FileInfo, e error) error {
+			if e != nil {
+				return e
+			}
+			if info.IsDir() || info.Size() > 65536 {
+				return nil
+			}
+			raw, e := os.ReadFile(p)
+			if e != nil {
+				return e
+			}
+			var h struct {
+				Event, Disposition string
+				Usage              struct {
+					Mode, Grant        string
+					Requests, Messages uint64
+				} `json:"traversal_usage"`
+				Previous string `json:"predecessor_resource_head"`
+			}
+			if json.Unmarshal(raw, &h) == nil && h.Event == "OBSERVE" && h.Disposition == "OBSERVED" && h.Usage.Mode == inventorysuccessor.PartitionTraversalPolicy && h.Usage.Grant == h.Previous && h.Usage.Requests == uint64(len(observed)) && h.Usage.Messages >= 2*h.Usage.Requests {
+				seen++
+				t.Logf("verified observed traffic requests=%d messages=%d", h.Usage.Requests, h.Usage.Messages)
+			}
+			return nil
+		})
+		if err != nil || seen == 0 {
+			t.Fatalf("no verified traffic receipt: %d %v", seen, err)
+		}
+		<-caller
+		return
+	}
 	callerResult := <-caller
 	if code != 0 {
 		t.Fatalf("ASSERT_FOLDER_INVENTORY_CONTINUATION: FAIL code=%d stdout=%q stderr=%q caller=%v", code, out.String(), diagnostics.String(), callerResult.err)
@@ -140,7 +181,7 @@ func runCensusFolderCrossFileInventory(t *testing.T, extra []string, callMethod 
 		}
 		if h.Event == "OBSERVE" && h.Disposition == "OBSERVED" {
 			observedHeads++
-			if h.Windows != 1 || h.Charged.Requests != 128 {
+			if h.Windows != 1 || h.Charged.Requests != 0 {
 				t.Fatal("ASSERT_FOLDER_FRESH_EXECUTION_ACCOUNTING: changed ceiling/window", h)
 			}
 		}

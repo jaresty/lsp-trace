@@ -16,6 +16,10 @@ type candidateRuntimeResidual struct {
 func (w *privateDiscoveryWindow) snapshotCandidateRuntimeResidual() *candidateRuntimeResidual {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// Traversal counters are observations, not transferable unused request credit.
+	if w.frozenCensusTraffic {
+		return nil
+	}
 	const retained = 256
 	const work = 32 * retained
 	if w.failed || w.ownedCallFailed || w.capturePreparationUncertain || !w.backendPaid || w.ctx.Err() != nil || w.remaining.RetainedBytes < retained || w.remaining.Work < work {

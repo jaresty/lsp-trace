@@ -37,6 +37,8 @@ func TestLocalFolderOwnedCaptureBinding(t *testing.T) {
 			}
 			members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
 			b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2("plan"), DenominatorDigest: hashLabelV2("prepared"), MemberDigest: members, Workspace: path, RuntimeFingerprint: runtime, Deadline: deadline, Limits: limits}
+			c.FrozenCensusTraffic = true
+			b.BindFrozenCensusWork(c, hashLabelV2("owned binding"))
 			op, err := OpenLocalFolderDiscoveryV1(context.Background(), root, b, hashLabelV2("owned binding"))
 			if err != nil {
 				t.Fatal(err)
@@ -95,6 +97,11 @@ func TestLocalFolderAcquisitionFreshBoundAdmission(t *testing.T) {
 	members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
 	b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2("plan"), DenominatorDigest: hashLabelV2("verified preparation metadata"), MemberDigest: members, Workspace: path, RuntimeFingerprint: runtime, Deadline: deadline, Limits: limits}
 	attempt := hashLabelV2("fresh local invocation")
+	c.FrozenCensusTraffic = true
+	b.BindFrozenCensusWork(c, attempt)
+	if _, err := OpenLocalFolderDiscoveryV1(context.Background(), root, b, hashLabelV2("unbound attempt")); err == nil {
+		t.Fatal("unbound attempt admitted")
+	}
 	// Enlarging even one existing currency is not a local-consent operation.
 	tooLarge := b
 	tooLarge.Limits.Requests++
@@ -124,7 +131,7 @@ func TestLocalFolderAcquisitionFreshBoundAdmission(t *testing.T) {
 	t.Logf("local folder initialization plus reservation: storage reservations=%d retired=%d", after.Reservations-before.Reservations, after.RetirementReservedBytes-before.RetirementReservedBytes)
 	owner := op.state.owner
 	pending, err := owner.k.reopen(context.Background(), owner.job, owner.limits)
-	if err != nil || pending.Disposition != "PENDING" || pending.Windows != 1 || pending.Charged.ProviderRequests != 128 {
+	if err != nil || pending.Disposition != "PENDING" || pending.Windows != 1 || pending.Charged.ProviderRequests != 0 || pending.Charged.ProviderMessages != 0 {
 		t.Fatal("ASSERT_FOLDER_SEPARATE_RESERVATION: missing exact pending charge", err)
 	}
 	// These are identical READY bytes under two independent selectors. The

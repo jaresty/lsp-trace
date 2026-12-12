@@ -6,12 +6,24 @@ import "lsp-trace/internal/publication"
 // one hard-capped frozen lookup, one bounded canonical page write/read and
 // the existing prefix/observation/receipt/witness lanes. No new peer grant.
 type PreparedTerminalAudit struct {
+	// PageDebit includes the checked supplementary head transition as well as page I/O.
+	PageDebit                                               uint64 `json:",omitempty"`
 	Remaining                                               uint64
 	Spent                                                   bool `json:",omitempty"`
 	Link                                                    publication.StoredObject
 	Expected                                                RangeCapture
 	Root, FirstPath, LastPath                               string
 	Members, Source, ObservationBytes, Debit, AggregatePaid uint64
+}
+
+// PreparedPageCharge includes one supplementary exact-head transition. The
+// existing control quote covers two transitions, so this conservatively uses
+// that same bounded lane rather than borrowing publication or cursor credit.
+func PreparedPageCharge(extra uint64) (uint64, bool) {
+	if extra == 0 || extra > 4*(1<<20) {
+		return 0, false
+	}
+	return extra + auditControlDebit, true
 }
 
 const preparedAuditRow = auditRowDebit + PreparedLookupAllowance + 8*(64<<10)
@@ -40,7 +52,11 @@ func (a PreparedTerminalAudit) Valid(ranges, members, source uint64) bool {
 		}
 		paid += a.AggregatePaid
 	}
-	if paid != a.Debit || a.Members < checked || a.Members > 16*checked || a.ObservationBytes > checked*(64<<10) {
+	if a.PageDebit > ^uint64(0)-paid || a.PageDebit > ranges*(4*(1<<20)+auditControlDebit) {
+		return false
+	}
+	paid += a.PageDebit
+	if paid != a.Debit || a.Members < checked || a.Members > 16*checked || a.ObservationBytes > checked*(64<<10)+a.PageDebit/2 {
 		return false
 	}
 	if checked == 0 {

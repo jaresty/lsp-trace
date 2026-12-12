@@ -287,7 +287,7 @@ func (w *privateDiscoveryWindow) beginResponseFacts(context ...PrivateDiscoveryC
 	}
 	d := w.responseFacts
 	if int(d.Count) >= len(d.Records) {
-		if !w.partitionOnlyRecovery || !w.indexedOrdinaryAckWait || d.Count == ^uint16(0) {
+		if !w.frozenCensusTraffic || d.Count == ^uint16(0) {
 			d.Truncated = true
 			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
 			return -1, false

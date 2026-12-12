@@ -95,7 +95,7 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	defer cancel()
 	start := cfg.runner.start
 	start.Deadline = deadline
-	construction := sessionruntime.PrivateDiscoveryConstruction{CaptureOwnedMethods: true, NewStarter: cfg.folderStarter, Start: start, Limits: censusPrivateDiscoveryLimits(), Deadline: deadline}
+	construction := sessionruntime.PrivateDiscoveryConstruction{FrozenCensusTraffic: true, CaptureOwnedMethods: true, NewStarter: cfg.folderStarter, Start: start, Limits: censusPrivateDiscoveryLimits(), Deadline: deadline}
 	// Automatic inventory has broad structural scope. Legacy query depths do
 	// not silently remove a direction; the original one-hop/resource caps remain.
 	construction.CaptureCallDirections = sessionruntime.PrivateCallsIncoming | sessionruntime.PrivateCallsOutgoing
@@ -107,6 +107,8 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	}
 	members, runtime := inventorysuccessor.PrivateDiscoveryConstructionIdentityV2(construction)
 	binding := inventorysuccessor.PrivateDiscoveryBindingV2{Revision: censusInventorySourceRevision, PlanIdentity: censusInventoryDigest([]byte(plan.Identity)), DenominatorDigest: censusInventoryDigest(prepared), MemberDigest: members, Workspace: o.Workspace, RuntimeFingerprint: runtime, Deadline: deadline, Limits: construction.Limits}
+	attempt := censusInventoryDigest([]byte(o.PublicationRoot))
+	binding.BindFrozenCensusWork(construction, attempt)
 	path, err := censusOwnedDirectory(o.PublicationRoot, "folder-acquisition", true)
 	if err != nil {
 		return fail(censusStageConfig, err)
@@ -115,7 +117,7 @@ func runCensusFolderAcquisitionTo(o censusCLIOptions, cfg censusCoreConfig, stde
 	if err != nil {
 		return fail(censusStageConfig, err)
 	}
-	op, err := inventorysuccessor.OpenLocalFolderDiscoveryV1(ctx, root, binding, censusInventoryDigest([]byte(o.PublicationRoot)))
+	op, err := inventorysuccessor.OpenLocalFolderDiscoveryV1(ctx, root, binding, attempt)
 	if err != nil {
 		return fail(censusStageAcquisition, errors.Join(err, root.Close()))
 	}
@@ -290,11 +292,12 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		if selected != nil {
 			rows := make([]sessionruntime.FolderCandidate, 0)
 			partial := !discovery.Complete
+			ordinary := o.PartitionOnlyRecovery && s.OrdinaryPartitionCandidateCapture()
 			for _, r := range discovery.EnumerationSymbols {
 				if r.Kind != 6 && r.Kind != 9 && r.Kind != 12 {
 					continue
 				}
-				if len(rows) == sessionruntime.MaxFolderCandidateRows {
+				if !ordinary && len(rows) == sessionruntime.MaxFolderCandidateRows {
 					partial = true
 					break
 				}
@@ -313,6 +316,11 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 					return sessionruntime.ErrPrivateDiscovery
 				}
 				rows = append(rows, sessionruntime.FolderCandidate{Ordinal: r.Ordinal, FileOrdinal: r.FileOrdinal, Kind: r.Kind, Path: path, URI: uri, Name: r.Name, Outcome: r.PrepareOutcome, Reason: r.PrepareReason, Declaration: r.DeclarationRange, Selection: r.SelectionRange})
+			}
+			if ordinary {
+				if !candidateTraversalMatches(rows, discovery, files) {
+					return sessionruntime.ErrPrivateDiscovery
+				}
 			}
 			if err := s.StageFolderCandidates(rows, partial); err != nil {
 				return err
@@ -364,6 +372,37 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		}
 		return acquireCensusFolderRelationsWithGaps(ctx, s, discovery, o.MaxNodes, true, true, missing)
 	}
+}
+
+// candidateTraversalMatches walks the original, not the staged row count. Noncallables
+// can separate callable ordinals, so comparing just a contiguous ordinal range is insufficient.
+func candidateTraversalMatches(rows []sessionruntime.FolderCandidate, d censusacquisition.Discovery, files []censusacquisition.SourceFile) bool {
+	if len(d.EnumerationSymbols) != d.Accounting.SymbolDenominator {
+		return false
+	}
+	i := 0
+	for _, r := range d.EnumerationSymbols {
+		if r.Kind != 6 && r.Kind != 9 && r.Kind != 12 {
+			continue
+		}
+		if i >= len(rows) || r.FileOrdinal < 0 || r.FileOrdinal >= len(d.FileLedger.Entries) {
+			return false
+		}
+		path := d.FileLedger.Entries[r.FileOrdinal].Identity
+		got := rows[i]
+		var uri string
+		for _, f := range files {
+			if f.Path == path {
+				uri = f.URI
+				break
+			}
+		}
+		if uri == "" || got != (sessionruntime.FolderCandidate{Ordinal: r.Ordinal, FileOrdinal: r.FileOrdinal, Kind: r.Kind, Path: path, URI: uri, Name: r.Name, Outcome: r.PrepareOutcome, Reason: r.PrepareReason, Declaration: r.DeclarationRange, Selection: r.SelectionRange}) {
+			return false
+		}
+		i++
+	}
+	return i == len(rows)
 }
 
 func acquireCensusFolderRelations(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery, maxTargets int, outgoingEnabled, incomingEnabled bool) error {

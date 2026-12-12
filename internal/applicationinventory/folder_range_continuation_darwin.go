@@ -118,6 +118,18 @@ func restoreRangeCapture(ctx context.Context, r *publication.Root, m FrozenRange
 	if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != run || rec.Plan != m.Snapshot.Plan.Identity || rec.Ordinal != x.Ordinal || rec.Previous != x.Before.Ref || rec.Before != x.Before.Used || rec.Used <= rec.Before || rec.Used == 0 || rec.Used != c.Used || rec.Observation != x.Observation || c.Observation != x.Observation || rec.Members != c.Members || rec.Deadline != m.Deadline || rec.ByteLimit != m.ByteLimit || rec.PacketLimit != m.PacketLimit || rec.InlineEmpty != c.InlineEmpty || !(rec.Status == "CLAIMED" && !c.InlineEmpty || rec.Status == "EMPTY_RECEIPT" && c.InlineEmpty) {
 		return nil, ErrDurableInventory
 	}
+	var cursor struct {
+		TraversalMode string
+		LastTraversal is.PartitionTraversalUsage
+	}
+	if len(x.Cursor) > 0 && json.Unmarshal(x.Cursor, &cursor) != nil {
+		return nil, ErrDurableInventory
+	}
+	if rec.Traversal != (is.PartitionTraversalUsage{}) || cursor.TraversalMode != "" {
+		if cursor.TraversalMode != is.PartitionTraversalPolicy || rec.Traversal.Mode != cursor.TraversalMode || rec.Traversal != cursor.LastTraversal {
+			return nil, ErrDurableInventory
+		}
+	}
 	rec.Slots = nil
 	rec.Status = "CAPTURED"
 	rec.Receipt = c.Ref

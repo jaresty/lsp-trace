@@ -25,6 +25,13 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 	if construction.PartitionOnlyRecovery {
 		q.checkpoint = nil
 	}
+	ordinary := construction.FrozenCensusTraffic
+	if ordinary != (q.state.TraversalMode == partitionTraversalMode) {
+		return folderCursorState{}, observed, ErrDiscoveryProvenance
+	}
+	if ordinary {
+		q.usage = new(partitionTraversalUsage)
+	}
 	var hold candidateRangeHold
 	next, e := q.consumeWithHold(ctx, func(ctx context.Context, files []censusacquisition.SourceFile) error {
 		if discover == nil || !construction.CaptureOwnedMethods || construction.CaptureCallDirections != sessionruntime.PrivateCallsIncoming|sessionruntime.PrivateCallsOutgoing {
@@ -44,6 +51,10 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		construction.CapturePartitionCalls = true
 		memberDigest, runtime := PrivateDiscoveryConstructionIdentityV2(construction)
 		b := PrivateDiscoveryBindingV2{Revision: "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73", PlanIdentity: hashLabelV2(q.state.Plan), DenominatorDigest: q.state.Denominator, MemberDigest: memberDigest, Workspace: construction.Start.Profile.Workspace().String(), RuntimeFingerprint: runtime, Deadline: construction.Deadline, Limits: construction.Limits}
+		if ordinary {
+			claim, _ := json.Marshal(q.state)
+			b.Traversal = &partitionTraversalBinding{partitionTraversalMode, digest(claim), frozenTraversalDigest(construction), q.state.Next}
+		}
 		attempt := hashLabelV2(fmt.Sprintf("partition.v2/%s/%s/%d", q.state.Run, q.state.Plan, q.state.Next))
 		setup := trace.StartRegion(ctx, "folder.range.provision-and-reserve")
 		op, e := provisionLocalFolderRange(ctx, root, b, attempt, true, nil, q.checkpoint != nil && q.holdTransfer != nil && q.state.Limit == 1 && singleCandidateSource(files))
@@ -145,10 +156,14 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 		if rows, partial, observed := op.state.observation.Candidates.Read(); observed {
 			candidates = &pa.CandidateCoverage{Rows: rows, Partial: partial}
 		}
+		if ordinary {
+			*q.usage = partitionTraversalUsage{partitionTraversalMode, op.state.firstPending.grantID, op.state.observation.TraversalRequests, op.state.observation.TraversalMessages}
+		}
 		record := struct {
-			Candidates                                 *pa.CandidateCoverage `json:",omitempty"`
-			SelectionPartial                           bool                  `json:",omitempty"`
-			Selections                                 []pa.Selection        `json:",omitempty"`
+			Traversal                                  *partitionTraversalUsage `json:",omitempty"`
+			Candidates                                 *pa.CandidateCoverage    `json:",omitempty"`
+			SelectionPartial                           bool                     `json:",omitempty"`
+			Selections                                 []pa.Selection           `json:",omitempty"`
 			Schema, Run, Plan, Denominator, Completion string
 			Ordinal                                    uint64
 			Members                                    []censusacquisition.SourceFile
@@ -156,9 +171,10 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			UnavailableDefinitions                     []PartitionDefinitionGap
 			Calls                                      []pa.Call  `json:",omitempty"`
 			ObservedQueries                            []pa.Query `json:",omitempty"`
-		}{candidates, owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
+		}{q.usage, candidates, owned.PartitionSelectionsPartial(), selections, "lsp-trace.partition-observation.v2", q.state.Run, q.state.Plan, q.state.Denominator, op.CompletionEvidence().record.identity, q.state.Next, files, symbols, missing, calls, queries}
 		raw, e := json.Marshal(record)
-		if e != nil || len(raw) > 1<<20 || candidates != nil && len(raw) > folderPriorObservationMax {
+		paged := construction.FrozenCensusTraffic && candidates != nil && (len(raw) > folderPriorObservationMax || len(candidates.Rows) > sessionruntime.MaxFolderCandidateRows)
+		if e != nil || len(raw) > observationTotalMax || candidates != nil && len(raw) > folderPriorObservationMax && !paged {
 			return errors.Join(ErrDiscoveryProvenance, root.Close())
 		}
 		if candidates != nil {
@@ -166,7 +182,11 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 			if q.checkpoint != nil {
 				debit = &q.checkpoint.observation
 			}
-			e = debit.publish(root, raw, nil)
+			if paged {
+				raw, e = debit.publishPages(ctx, root, raw)
+			} else {
+				e = debit.publish(root, raw, nil)
+			}
 		} else {
 			_, e = publication.PublishBoundFile(root, "observation.json", raw, func(got []byte) error {
 				if !bytes.Equal(got, raw) {

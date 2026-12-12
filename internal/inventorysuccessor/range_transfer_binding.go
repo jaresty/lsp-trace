@@ -8,6 +8,15 @@ import (
 	"sync"
 )
 
+// PartitionTraversalUsage is evidence of admissions, not a dispatch capability.
+type PartitionTraversalUsage = partitionTraversalUsage
+type traversalUsageKey struct{}
+
+func RangeTraversalUsage(ctx context.Context) PartitionTraversalUsage {
+	u, _ := ctx.Value(traversalUsageKey{}).(PartitionTraversalUsage)
+	return u
+}
+
 type rangeBindingKey struct{}
 type rangeBinding struct {
 	ordinal                int

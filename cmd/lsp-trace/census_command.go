@@ -58,8 +58,9 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
-	PartitionOnlyRecovery                                                            bool `json:",omitempty"` // Frozen at fresh ordinary indexed admission; absent in legacy options.
-	IndexedCheckpoint                                                                bool `json:",omitempty"` // Frozen only by a newly indexed ordinary job; not a CLI option.
+	PartitionTrafficPolicy                                                           string `json:",omitempty"` // Written only at fresh indexed ordinary admission, never inferred on reopen.
+	PartitionOnlyRecovery                                                            bool   `json:",omitempty"` // Frozen at fresh ordinary indexed admission; absent in legacy options.
+	IndexedCheckpoint                                                                bool   `json:",omitempty"` // Frozen only by a newly indexed ordinary job; not a CLI option.
 	CompletionPacketLimit, CompletionByteLimit                                       uint64
 	StorageBytes                                                                     uint64
 	AcquisitionBytesExplicit, AcquisitionBatchesExplicit, AcquisitionQueriesExplicit bool

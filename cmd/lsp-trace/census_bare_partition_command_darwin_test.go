@@ -359,6 +359,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	args := []string{"-test.run=^TestFirstDescribeProcess$", "--", "census"}
+	if os.Getenv("CENSUS_TEST_EXPLICIT_TIMEOUT") == "1" {
+		args = append(args, "--timeout", "45s")
+	}
 
 	if os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_FAULT") == "expired" && os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR") == "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") == "" {
 		args = append(args, "--timeout", "45s")
@@ -662,14 +665,23 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if ce != nil || json.Unmarshal(cursor, &cs) != nil || cs.Spent != 1 {
 				t.Fatalf("cursor: %v %s", ce, cursor)
 			}
+			if os.Getenv("PARTITION_GROUP_STALL_PREPARE") == "1" {
+				mark, me := os.ReadFile(logDir + ".stalled")
+				_, re := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				if string(mark) != "prepare:2" || me != nil || e == nil || err != nil || len(peers) != 1 || cs.Phase != "CLAIMED" || cs.Next != 0 || !os.IsNotExist(re) {
+					t.Fatalf("stalled prepare: child=%v cursor=%+v receipt=%v diagnostics=%s", e, cs, re, diag.String())
+				}
+				t.Logf("stalled prepare: %s", diag.String())
+				return
+			}
 			samples, se := os.ReadFile(logDir + ".heads")
 			lines := strings.Fields(string(samples))
-			want := 35
+			want := candidateFixtureCount()
 			if os.Getenv("PARTITION_GROUP_INTERRUPT") == "1" {
 				want = 16
 			}
 			if se != nil || len(lines) != 2*want {
-				t.Fatalf("want %d prepare samples: %v %s", want, se, samples)
+				t.Fatalf("want %d prepare samples, got %d: %v child=%v diag=%s", want, len(lines)/2, se, e, diag.String())
 			}
 			for i := 0; i < want; i++ {
 				if lines[2*i] != strconv.Itoa(i+1) || lines[2*i+1] != lines[1] {
@@ -693,6 +705,26 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 				return
 			}
+			if os.Getenv("CENSUS_TEST_EXPLICIT_TIMEOUT") == "1" { // Strict Darwin cleanup requires a bounded process-group observation; direct reap alone is insufficient.
+				_, re := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				_, oe := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation.json"))
+				if e == nil || want != 129 || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" || !os.IsNotExist(re) || !os.IsNotExist(oe) || !strings.Contains(diag.String(), `"first_failed":"child"`) || !strings.Contains(diag.String(), `"cleanup_uncertain":true`) {
+					t.Fatalf("strict cleanup boundary: %v %+v %s", e, cs, diag.String())
+				}
+				t.Logf("129 admitted prepares; strict cleanup unconfirmed, no receipt, Next=0")
+				return
+			}
+			if os.Getenv("PARTITION_GROUP_INCOMPLETE_SAVE") == "1" {
+				dir := filepath.Join(own.Store, "partition-"+own.RunID+"-000000")
+				b, be := os.ReadFile(filepath.Join(dir, "observation.json"))
+				pages, pe := filepath.Glob(filepath.Join(dir, "observation-page-*"))
+				_, re := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
+				if be != nil || string(b) != "{\"Schema\":" || pe != nil || len(pages) != 2 || !os.IsNotExist(re) || e == nil || len(peers) != 1 || cs.Next != 0 || cs.Phase != "CLAIMED" {
+					t.Fatalf("partial save: pages=%d read=%v receipt=%v cursor=%+v child=%v", len(pages), be, re, cs, e)
+				}
+				t.Logf("incomplete manifest: prepares=%d pages=%d cursor=%+v receipt absent", want, len(pages), cs)
+				return
+			}
 			if os.Getenv("PARTITION_GROUP_DROP_ACK") == "1" {
 				_, noReceipt := os.Stat(filepath.Join(own.Store, "durable", "folder-range-"+own.RunID+"-000000"))
 				mark, me := os.ReadFile(logDir + ".dropped")
@@ -712,8 +744,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					}
 				}
 			}
-			if oe != nil || json.Unmarshal(obs, &ob) != nil || len(ob.Candidates.Rows) != 35 || ob.Completion == "" {
-				t.Fatalf("p0 observation: %v %s", oe, obs)
+			payload := obs
+			if candidateFixtureCount() == 129 && oe == nil {
+				payload = readDenseObservation(t, filepath.Join(own.Store, "partition-"+own.RunID+"-000000"), obs)
+			}
+			if parseErr := json.Unmarshal(payload, &ob); oe != nil || parseErr != nil || len(ob.Candidates.Rows) != candidateFixtureCount() || ob.Completion == "" {
+				t.Fatalf("p0 observation: read=%v parse=%v rows=%d wantRows=%d completion=%q prepares=%d cursor=%+v child=%v diag=%s", oe, parseErr, len(ob.Candidates.Rows), candidateFixtureCount(), ob.Completion, want, cs, e, diag.String())
 			}
 			for i, row := range ob.Candidates.Rows {
 				name := fmt.Sprintf("B%02d", i+1)

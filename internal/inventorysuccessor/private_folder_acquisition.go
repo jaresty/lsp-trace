@@ -15,9 +15,17 @@ import (
 // owns the fresh root/attempt and supplies the verified preparation/plan binding.
 // All execution uses the existing reserve/execute/complete/readback machinery.
 func OpenLocalFolderDiscoveryV1(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string) (PrivateDiscoveryOperationV2, error) {
-	return provisionLocalFolder(ctx, root, b, attempt, false, nil)
+	if b.Traversal == nil || b.Traversal.Claim != attempt || b.Traversal.Partition != 0 {
+		return PrivateDiscoveryOperationV2{}, ErrPrivateDiscoveryOperationV2
+	}
+	t := *b.Traversal
+	b.Traversal = &t
+	return provisionLocalFolderRange(ctx, root, b, attempt, false, nil, false)
 }
 func provisionLocalFolder(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, first bool, boundary func(string) error) (PrivateDiscoveryOperationV2, error) {
+	if b.Traversal != nil {
+		return PrivateDiscoveryOperationV2{}, ErrPrivateDiscoveryOperationV2
+	}
 	return provisionLocalFolderRange(ctx, root, b, attempt, first, boundary, false)
 }
 func provisionLocalFolderRange(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, first bool, boundary func(string) error, split bool) (PrivateDiscoveryOperationV2, error) {

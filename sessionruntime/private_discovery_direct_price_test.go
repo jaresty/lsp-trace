@@ -11,18 +11,21 @@ import (
 
 func TestDirectPartitionPreparePrice(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		indexed, partition bool
-		consumer           sliceConsumer
-		refuse             string
+		name                       string
+		indexed, partition, census bool
+		consumer                   sliceConsumer
+		refuse                     string
 	}{
-		{"ordinary", true, true, directSelector, ""},
-		{"mixed", true, true, mixedAcquisition, ""},
-		{"strict", false, true, directSelector, ""},
-		{"configured", true, false, directSelector, ""},
-		{"work", true, true, directSelector, "work"},
-		{"request", true, true, directSelector, "request"},
-		{"transport", true, true, directSelector, "transport"},
+		{"ordinary", true, true, true, directSelector, ""},
+		{"mixed", true, true, true, mixedAcquisition, ""},
+		{"strict", false, true, true, directSelector, ""},
+		{"configured", true, false, true, directSelector, ""},
+		{"work", true, true, true, directSelector, "work"},
+		{"ordinary_at_old_request_limit", true, true, true, directSelector, "historical"},
+		{"strict_request", false, true, true, directSelector, "historical"},
+		{"configured_request", true, false, true, directSelector, "historical"},
+		{"transport", true, true, true, directSelector, "transport"},
+		{"non_census", true, true, false, directSelector, "request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := suppliedDigestConstruction(t, 1)
@@ -33,6 +36,7 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 			c.CaptureOwnedMethods = true
 			c.IndexedOrdinaryAckWait = tc.indexed
 			c.PartitionOnlyRecovery = tc.partition
+			c.FrozenCensusTraffic = tc.census
 			observed := false
 			_, err := RunPrivateDiscovery(context.Background(), c, func(ctx context.Context, s *PrivateDiscoverySession) error {
 				if e := s.Supply(ctx, f.URI, f.LanguageID); e != nil {
@@ -49,6 +53,8 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 				switch tc.refuse {
 				case "work":
 					w.remaining.Work = 128*size - 1
+				case "historical":
+					w.requestsUsed = w.limits.Requests // lifetime admissions, not the per-operation width
 				case "request":
 					w.remaining.Requests = 0
 				case "transport":
@@ -61,7 +67,7 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 				w.mu.Lock()
 				defer w.mu.Unlock()
 				observed = true
-				if tc.refuse != "" {
+				if tc.refuse != "" && tc.refuse != "historical" {
 					if e == nil || after != before {
 						t.Errorf("expected pre-send refusal, err=%v sends=%d", e, after-before)
 					}
@@ -70,9 +76,12 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 				if e != nil {
 					return e
 				}
+				if after <= before || tc.refuse == "historical" && w.requestsUsed != w.limits.Requests+1 {
+					t.Fatalf("unexpected sent bytes/request admissions: %d/%d", after-before, w.requestsUsed)
+				}
 				sp := w.retainedSpend
 				want := PrivateDiscoverySliceBucket{Charges: 1, Bytes: 64 * size}
-				if tc.indexed && tc.partition && tc.consumer == directSelector {
+				if tc.census && tc.consumer == directSelector {
 					want = PrivateDiscoverySliceBucket{}
 				}
 				if got := *sp.Slice.bucket(tc.consumer, q.Method); got != want || sp.SlicePreDispatch != want.Bytes || !sp.Slice.valid(sp.SlicePreDispatch) {
@@ -83,7 +92,7 @@ func TestDirectPartitionPreparePrice(t *testing.T) {
 			if !observed {
 				t.Fatalf("exchange not observed: %v", err)
 			}
-			if tc.refuse == "" && err != nil {
+			if (tc.refuse == "" || tc.refuse == "historical") && err != nil {
 				t.Fatal(err)
 			}
 		})

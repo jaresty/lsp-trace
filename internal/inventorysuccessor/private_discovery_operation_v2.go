@@ -62,7 +62,28 @@ type PrivateDiscoveryOwnerV2 struct {
 	limits    verificationLimitsV2
 	uncertain bool
 }
+
+const PartitionTraversalPolicy = partitionTraversalMode
+const partitionTraversalMode = "frozen-partition-admission-counts.v1"
+
+// BindFrozenCensusWork binds the exact constructed worklist before authorization.
+func (b *PrivateDiscoveryBindingV2) BindFrozenCensusWork(c sessionruntime.PrivateDiscoveryConstruction, claim string) {
+	b.Traversal = &partitionTraversalBinding{partitionTraversalMode, claim, frozenTraversalDigest(c), uint64(b.Ordinal)}
+}
+
+type partitionTraversalBinding struct {
+	Mode, Claim, Frozen string
+	Partition           uint64
+}
+
+// Traversal usage counts successful reservations, not writes or peer acknowledgments.
+type partitionTraversalUsage struct {
+	Mode, Grant        string
+	Requests, Messages uint64
+}
+
 type PrivateDiscoveryBindingV2 struct {
+	Traversal                                                                                            *partitionTraversalBinding          `json:",omitempty"`
 	OrdinaryLinuxPolicy                                                                                  managedprocess.OrdinaryLinuxQuoteV1 `json:",omitzero"`
 	Revision, PlanIdentity, DenominatorDigest, MemberDigest, Workspace, RuntimeFingerprint, PolicyDigest string
 	Ordinal                                                                                              int
@@ -130,6 +151,15 @@ func PrivateDiscoveryPolicyDigestV2(raw []byte) string {
 	}
 	return hashLabelV2(string(raw))
 }
+func frozenTraversalDigest(c sessionruntime.PrivateDiscoveryConstruction) string {
+	raw, _ := json.Marshal(struct {
+		Members []sessionruntime.PrivateDiscoveryMember
+		Caps    [16]uint32
+		Digests [16][32]byte
+	}{c.Members, c.FrozenReadCaps, c.FrozenDigests})
+	return digest(raw)
+}
+
 func PrivateDiscoveryConstructionIdentityV2(c sessionruntime.PrivateDiscoveryConstruction) (members, runtime string) {
 	if c.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
 		q, ok := OrdinaryLinuxConstructionQuoteV1(c, c.OrdinaryLinuxPolicy.Request.ExportAttempts, c.OrdinaryLinuxPolicy.Request.Input.StderrRetention)
@@ -271,6 +301,13 @@ func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (count
 	const metadata = 32 << 20
 	data := l.SourceBytes + l.RequestBytes + l.ResponseBytes + l.RetainedBytes + metadata
 	charge := countersV2{LogicalBytes: 32 * data, ReadHashBytes: verification + 32*data, WriteBytes: 8*metadata + 2*(recordLimitV2+2*headLimitV2), Records: 8192 + 65536, ParserBytes: verification + 32*data, ProviderRequests: l.Requests, ProviderMessages: l.Messages, Work: 32768 + 32*data + l.Work, ActiveNS: uint64(b.Deadline.Sub(now)), Calls: 32768 + 65536 + l.Requests + l.Messages, RequestBytes: l.RequestBytes, ResponseBytes: l.ResponseBytes, WireBytes: l.WireBytes, OutputBytes: l.RetainedBytes + metadata}
+	if t := b.Traversal; t != nil {
+		if t.Mode != partitionTraversalMode || !hashV2(t.Claim) || !hashV2(t.Frozen) {
+			return countersV2{}, ErrPrivateDiscoveryOperationV2
+		}
+		charge.ProviderRequests = 0
+		charge.ProviderMessages = 0
+	}
 	if b.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
 		v, ok := InventoryLinuxBackendVectorV1(b.OrdinaryLinuxPolicy)
 		if !ok {
@@ -289,6 +326,13 @@ func (o *PrivateDiscoveryOwnerV2) ReservePartition(ctx context.Context, b Privat
 	defer o.mu.Unlock()
 	if o.uncertain {
 		return PrivateDiscoveryOperationV2{}, ErrPrivateDiscoveryOperationV2
+	}
+	if b.Traversal != nil {
+		t := *b.Traversal
+		if t.Mode != partitionTraversalMode || t.Claim != attempt || b.Ordinal < 0 || t.Partition != uint64(b.Ordinal) || !hashV2(t.Frozen) {
+			return PrivateDiscoveryOperationV2{}, ErrPrivateDiscoveryOperationV2
+		}
+		b.Traversal = &t
 	}
 	raw, e := sealV2(&o.job)
 	if e != nil || o.job.Scope != PrivateDiscoveryScopeDigestV2() || o.job.ResourceRules != PrivateDiscoveryResourceRulesV2(b) || o.job.SourceAuthorization != b.DenominatorDigest || b.PolicyDigest != hashLabelV2(string(raw)) {
@@ -337,7 +381,7 @@ func (op PrivateDiscoveryOperationV2) Execute(ctx context.Context, c sessionrunt
 	c.Start.RelationProviders = slices.Clone(c.Start.RelationProviders)
 	members, runtime := PrivateDiscoveryConstructionIdentityV2(c)
 	b := s.binding
-	if c.OrdinaryLinuxPolicy != b.OrdinaryLinuxPolicy || members != b.MemberDigest || runtime != b.RuntimeFingerprint || c.Start.Profile.Workspace().String() != b.Workspace || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits {
+	if (b.Traversal != nil) != c.FrozenCensusTraffic || b.Traversal != nil && b.Traversal.Frozen != frozenTraversalDigest(c) || c.OrdinaryLinuxPolicy != b.OrdinaryLinuxPolicy || members != b.MemberDigest || runtime != b.RuntimeFingerprint || c.Start.Profile.Workspace().String() != b.Workspace || !c.Deadline.Equal(b.Deadline) || c.Limits != b.Limits {
 		s.mu.Lock()
 		s.executed = true
 		s.executionErr = ErrPrivateDiscoveryOperationV2
@@ -372,6 +416,16 @@ func (op PrivateDiscoveryOperationV2) Execute(ctx context.Context, c sessionrunt
 	// Diagnostic elapsed time belongs to the original funded reservation, not
 	// Execute, per-request, serialization, or a renewed deadline.
 	c.DiagnosticAnchor = s.diagnosticAnchor
+	if b.Traversal != nil && s.firstPending == nil {
+		h, err := s.owner.k.reopen(ctx, s.owner.job, s.owner.limits)
+		if err != nil || h.Identity != s.head || h.Attempt != s.attempt || h.Disposition != "PENDING" {
+			s.mu.Lock()
+			s.executed = true
+			s.executionErr = ErrPrivateDiscoveryOperationV2
+			s.mu.Unlock()
+			return ErrPrivateDiscoveryOperationV2
+		}
+	}
 	if s.firstPending != nil {
 		if err := s.firstPending.checkPending(ctx); err != nil {
 			s.mu.Lock()
@@ -547,7 +601,11 @@ func (op PrivateDiscoveryOperationV2) Complete(ctx context.Context) error {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	if s.firstPending != nil {
-		identity, e := s.firstPending.complete(ctx, disposition)
+		var usage *partitionTraversalUsage
+		if s.binding.Traversal != nil {
+			usage = &partitionTraversalUsage{partitionTraversalMode, s.firstPending.grantID, s.observation.TraversalRequests, s.observation.TraversalMessages}
+		}
+		identity, e := s.firstPending.complete(ctx, disposition, usage)
 		if e != nil {
 			o.uncertain = true
 			return e
@@ -560,7 +618,11 @@ func (op PrivateDiscoveryOperationV2) Complete(ctx context.Context) error {
 		s.completed = true
 		return nil
 	}
-	h, e := o.k.observe(ctx, o.job, s.head, s.attempt, disposition, time.Now().UnixNano(), o.limits)
+	var usage []partitionTraversalUsage
+	if s.binding.Traversal != nil {
+		usage = append(usage, partitionTraversalUsage{partitionTraversalMode, s.head, s.observation.TraversalRequests, s.observation.TraversalMessages})
+	}
+	h, e := o.k.observe(ctx, o.job, s.head, s.attempt, disposition, time.Now().UnixNano(), o.limits, usage...)
 	if e != nil {
 		o.uncertain = true
 		return ErrPrivateDiscoveryOperationV2

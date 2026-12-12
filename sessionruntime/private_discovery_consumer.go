@@ -65,7 +65,11 @@ func (w *privateDiscoveryWindow) frameRecord(c *privateDiscoveryChild, expectedI
 		if w.capture != nil {
 			span = &f.errorSpan
 		}
-		f.message, f.observation, f.raw, f.canonical, f.facts, err = lspwire.ReadPrivateDiscoveryFrameCapture(w.ctx, c.Stdout(), limits, int64(cap), admit, expectedID[0], span, func(stage lspwire.PrivateDiscoveryReadStage) {
+		read := lspwire.ReadPrivateDiscoveryFrameCapture
+		if w.frozenCensusTraffic {
+			read = lspwire.ReadPartitionDiscoveryFrameCapture
+		}
+		f.message, f.observation, f.raw, f.canonical, f.facts, err = read(w.ctx, c.Stdout(), limits, int64(cap), admit, expectedID[0], span, func(stage lspwire.PrivateDiscoveryReadStage) {
 			at := w.eventTime()
 			switch stage {
 			case lspwire.PrivateDiscoveryFrameComplete:

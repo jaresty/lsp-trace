@@ -10,15 +10,15 @@ import (
 func TestResponseFactsIncrementalGrowth(t *testing.T) {
 	cost := 8 * (uint64(unsafe.Sizeof(PrivateDiscoveryResponseRecord{})) + uint64(unsafe.Sizeof([]PrivateDiscoveryResponseRecord{})))
 	for _, tc := range []struct {
-		name               string
-		indexed, partition bool
-		bytes, work        uint64
-		ok                 bool
+		name                       string
+		indexed, partition, census bool
+		bytes, work                uint64
+		ok                         bool
 	}{
-		{"funded", true, true, cost, cost, true}, {"storage-short", true, true, cost - 1, cost, false}, {"work-short", true, true, cost, cost - 1, false}, {"strict", false, true, cost, cost, false}, {"configured", true, false, cost, cost, false},
+		{"funded", true, true, true, cost, cost, true}, {"storage-short", true, true, true, cost - 1, cost, false}, {"work-short", true, true, true, cost, cost - 1, false}, {"strict", false, true, true, cost, cost, true}, {"configured", true, false, true, cost, cost, true}, {"non_census", true, true, false, cost, cost, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &privateDiscoveryWindow{ctx: context.Background(), indexedOrdinaryAckWait: tc.indexed, partitionOnlyRecovery: tc.partition, responseFacts: &PrivateDiscoveryResponseFacts{Available: true}, remaining: PrivateDiscoveryLimits{RetainedBytes: tc.bytes, Work: tc.work}}
+			w := &privateDiscoveryWindow{ctx: context.Background(), indexedOrdinaryAckWait: tc.indexed, partitionOnlyRecovery: tc.partition, frozenCensusTraffic: tc.census, responseFacts: &PrivateDiscoveryResponseFacts{Available: true}, remaining: PrivateDiscoveryLimits{RetainedBytes: tc.bytes, Work: tc.work}}
 			for i := 0; i < 128; i++ {
 				if n, ok := w.beginResponseFacts(); !ok || n != i {
 					t.Fatalf("fixed slot %d", i)

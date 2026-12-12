@@ -137,7 +137,7 @@ func servicePrepared(ctx context.Context, caller context.Context, proof publicat
 		}
 		key := "inventory-folder-cursor-v2-" + h.RunID + ".json"
 		raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, key, 8192)
-		if e != nil || !bytes.Equal(raw, prefix.Cursor) || json.Unmarshal(raw, &state) != nil || state.Schema != folderCursorSchema || state.Run != h.RunID || state.Phase != "READY" || state.Plan != p.plan.Identity || state.Limit != total || state.Denominator != p.den || state.Next != q.Next || state.Spent != q.Next || state.Ceiling != cap {
+		if e != nil || !bytes.Equal(raw, prefix.Cursor) || json.Unmarshal(raw, &state) != nil || state.Schema != folderCursorSchema || state.Run != h.RunID || state.Phase != "READY" || state.Plan != p.plan.Identity || state.Limit != total || state.Denominator != p.den || state.Next != q.Next || state.Spent != q.Next || !state.matchesTrafficCeiling(cap) {
 			return zero, bad
 		}
 		c = &folderCursorV2{root: r, key: key, plan: p.plan, windowBase: n, windowTotal: int(total)}

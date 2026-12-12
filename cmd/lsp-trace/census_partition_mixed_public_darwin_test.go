@@ -131,10 +131,40 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				f.Close()
 			}
 		}()
-		for n := 0; n < 128; n++ {
+		limit := 128
+		if os.Getenv("CENSUS_TEST_DENSE_COUNT") == "1" {
+			limit += candidateFixtureCount()
+		}
+		noteWire := func(direction string) {
+			if os.Getenv("CENSUS_PARTITION_GROUP_TEST") != "1" {
+				return
+			}
+			f, e := os.OpenFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".wire", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			if e != nil {
+				os.Exit(7)
+			}
+			_, e = f.WriteString(direction + "\n")
+			if ce := f.Close(); e != nil || ce != nil {
+				os.Exit(7)
+			}
+		}
+		for n := 0; n < limit; n++ {
 			m, e := r.Read()
+			if e == nil {
+				noteWire("in:" + m.Method)
+			}
 			if e != nil || m.Method == "exit" {
 				return
+			}
+			if m.Method == "textDocument/prepareCallHierarchy" && os.Getenv("PARTITION_GROUP_STALL_PREPARE") == "1" {
+				var q lsp.PrepareCallHierarchyParams
+				if json.Unmarshal(m.Params, &q) == nil && q.Position.Line == 2 {
+					if err := os.WriteFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".stalled", []byte("prepare:2"), 0600); err != nil {
+						return
+					}
+					_, _ = io.Copy(io.Discard, a)
+					return
+				}
 			}
 			if m.Method == "shutdown" && os.Getenv("PARTITION_GROUP_DROP_ACK") == "1" {
 				if os.WriteFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".dropped", []byte("shutdown"), 0600) != nil {
@@ -317,6 +347,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Result: raw}) != nil {
 				return
 			}
+			noteWire("out:" + m.Method)
 			if os.Getenv("CENSUS_PARTITION_GROUP_TEST") == "1" && (m.Method == "initialize" || m.Method == "shutdown" || m.Method == "textDocument/prepareCallHierarchy") {
 				var p lsp.PrepareCallHierarchyParams
 				if m.Method == "textDocument/prepareCallHierarchy" && json.Unmarshal(m.Params, &p) != nil {
@@ -358,6 +389,17 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				ce := f.Close()
 				if err != nil || ce != nil {
 					return
+				}
+				if os.Getenv("PARTITION_GROUP_INCOMPLETE_SAVE") == "1" && p.Position.Line == 129 {
+					name := filepath.Join(filepath.Dir(cursors[0]), "partition-"+run+"-000000", "observation.json")
+					f, e := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+					if e != nil {
+						os.Exit(6)
+					}
+					_, e = f.WriteString("{\"Schema\":")
+					if ce := f.Close(); ce != nil || e != nil {
+						os.Exit(6)
+					}
 				}
 				if os.Getenv("PARTITION_GROUP_INTERRUPT") == "1" && p.Position.Line == 16 {
 					_, _ = io.Copy(io.Discard, a)

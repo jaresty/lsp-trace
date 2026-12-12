@@ -234,15 +234,36 @@ const (
 // ReadPrivateDiscoveryFrameCapture adds only original-body offsets to the
 // dedicated admitted route. Raw bytes still have independent owned backing.
 func ReadPrivateDiscoveryFrameCapture(ctx context.Context, source io.Reader, limits Limits, maxFrame int64, admit PrivateDiscoveryAdmission, expectedID uint64, span *PrivateDiscoveryErrorObjectSpan, observer func(PrivateDiscoveryReadStage)) (Message, ReadFrameObservation, []byte, uint64, ResponseFacts, error) {
+	return privateDiscoveryCapture(false, ctx, source, limits, maxFrame, admit, expectedID, span, observer)
+}
+
+// ReadPartitionDiscoveryFrameCapture stages only the ordinary indexed partition reader's frame-work charge.
+func ReadPartitionDiscoveryFrameCapture(ctx context.Context, source io.Reader, limits Limits, maxFrame int64, admit PrivateDiscoveryAdmission, expectedID uint64, span *PrivateDiscoveryErrorObjectSpan, observer func(PrivateDiscoveryReadStage)) (Message, ReadFrameObservation, []byte, uint64, ResponseFacts, error) {
+	return privateDiscoveryCapture(true, ctx, source, limits, maxFrame, admit, expectedID, span, observer)
+}
+
+func privateDiscoveryCapture(staged bool, ctx context.Context, source io.Reader, limits Limits, maxFrame int64, admit PrivateDiscoveryAdmission, expectedID uint64, span *PrivateDiscoveryErrorObjectSpan, observer func(PrivateDiscoveryReadStage)) (Message, ReadFrameObservation, []byte, uint64, ResponseFacts, error) {
 	if span != nil {
 		*span = PrivateDiscoveryErrorObjectSpan{}
 	}
 	var facts ResponseFacts
-	m, o, raw, n, err := readPrivateDiscoveryFrame(ctx, source, limits, maxFrame, admit, &facts, expectedID, span, observer)
+	m, o, raw, n, err := readPrivateDiscoveryFramePriced(staged, ctx, source, limits, maxFrame, admit, &facts, expectedID, span, observer)
 	return m, o, raw, n, facts, err
 }
 
 func readPrivateDiscoveryFrame(ctx context.Context, source io.Reader, limits Limits, maxFrame int64, admit PrivateDiscoveryAdmission, facts *ResponseFacts, expectedID uint64, span *PrivateDiscoveryErrorObjectSpan, observers ...func(PrivateDiscoveryReadStage)) (Message, ReadFrameObservation, []byte, uint64, error) {
+	return readPrivateDiscoveryFramePriced(false, ctx, source, limits, maxFrame, admit, facts, expectedID, span, observers...)
+}
+
+// frameWork adds a per-byte charge without wrapping the admission request.
+func frameWork(base, bytes, rate uint64) (uint64, bool) {
+	if rate != 0 && bytes > (^uint64(0)-base)/rate {
+		return 0, false
+	}
+	return base + bytes*rate, true
+}
+
+func readPrivateDiscoveryFramePriced(staged bool, ctx context.Context, source io.Reader, limits Limits, maxFrame int64, admit PrivateDiscoveryAdmission, facts *ResponseFacts, expectedID uint64, span *PrivateDiscoveryErrorObjectSpan, observers ...func(PrivateDiscoveryReadStage)) (Message, ReadFrameObservation, []byte, uint64, error) {
 	fail := func(err error) (Message, ReadFrameObservation, []byte, uint64, error) {
 		return Message{}, ReadFrameObservation{}, nil, 0, err
 	}
@@ -251,7 +272,15 @@ func readPrivateDiscoveryFrame(ctx context.Context, source io.Reader, limits Lim
 	}
 	// A: H header + at most H disjoint line strings + one-byte reject scratch,
 	// SHA256 [32], prefixed hex [71], returned hash string [71] = 2H+175.
-	if err := discoveryPay(ctx, admit, PrivateDiscoveryCharge{Messages: 1, Retained: 2*uint64(limits.MaxHeaderBytes) + 175, Work: 16*uint64(maxFrame) + uint64(limits.MaxHeaderBytes) + 1}); err != nil {
+	units := uint64(maxFrame)
+	if staged { // The loop reads one reject byte before checking either bound.
+		units = uint64(min(limits.MaxHeaderBytes, maxFrame)) + 1
+	}
+	work, ok := frameWork(uint64(limits.MaxHeaderBytes)+1, units, 16)
+	if !ok {
+		return fail(ErrInvalidFrameCaptureLimit)
+	}
+	if err := discoveryPay(ctx, admit, PrivateDiscoveryCharge{Messages: 1, Retained: 2*uint64(limits.MaxHeaderBytes) + 175, Work: work}); err != nil {
 		return fail(err)
 	}
 	header := make([]byte, int(limits.MaxHeaderBytes))
@@ -324,7 +353,17 @@ func readPrivateDiscoveryFrame(ctx context.Context, source io.Reader, limits Lim
 	}
 	size := used + int(length)
 	// B: exact acquisition and independent returned raw, before body allocation/read.
-	if err := discoveryPay(ctx, admit, PrivateDiscoveryCharge{Retained: 2 * uint64(size), Work: 8*uint64(size) + 175}); err != nil {
+	work, ok = frameWork(175, uint64(size), 8)
+	if !ok {
+		return fail(ErrInvalidFrameCaptureLimit)
+	}
+	if staged { // Preserve B independently; charge the entire declared body even on short reads.
+		work, ok = frameWork(work, uint64(length), 16)
+		if !ok {
+			return fail(ErrInvalidFrameCaptureLimit)
+		}
+	}
+	if err := discoveryPay(ctx, admit, PrivateDiscoveryCharge{Retained: 2 * uint64(size), Work: work}); err != nil {
 		return fail(err)
 	}
 	frame := make([]byte, size)

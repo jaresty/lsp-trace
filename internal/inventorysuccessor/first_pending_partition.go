@@ -93,6 +93,9 @@ func verifyPartitionGrant(raw []byte) bool {
 	decision := hashLabelV2(domain + "invocation-consent/" + g.Attempt)
 	schemaOK := g.Schema == "lsp-trace.partition-original-grant.v1" && g.RuntimeShares == nil || g.Schema == "lsp-trace.partition-range-grant.v2" && g.RuntimeShares != nil && *g.RuntimeShares == splitCandidateRuntime(b.Limits)
 	schemaOK = schemaOK || g.Schema == "lsp-trace.partition-range-grant.v3" && g.RuntimeShares != nil && *g.RuntimeShares == partitionCandidateRuntime(b.Limits, 2)
+	if b.Traversal != nil {
+		schemaOK = g.Schema == "lsp-trace.partition-traversal-grant.v1" && g.RuntimeShares == nil && q.ProviderRequests == 0 && q.ProviderMessages == 0
+	}
 	return schemaOK && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == b.Deadline.UnixNano() && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
 }
 func firstPendingPartition(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, j jobV2, job, auth []byte, now time.Time, charge countersV2, hook func(string) error, split bool) (op PrivateDiscoveryOperationV2, err error) {
@@ -101,6 +104,12 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 		return op, e
 	}
 	g := partitionOriginalGrant{"lsp-trace.partition-original-grant.v1", attempt, now.UnixNano(), b, job, auth, charge, nil}
+	if b.Traversal != nil {
+		if split {
+			return op, bad
+		}
+		g.Schema = "lsp-trace.partition-traversal-grant.v1"
+	}
 	if split {
 		shares := partitionCandidateRuntime(b.Limits, 2)
 		g.Schema = "lsp-trace.partition-range-grant.v3"
@@ -167,7 +176,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	owner := &PrivateDiscoveryOwnerV2{k: &kernelV2{root: root}, job: j, head: id}
 	return PrivateDiscoveryOperationV2{&privateDiscoveryOperationV2{owner: owner, firstPending: p, binding: b, attempt: attempt, head: id, diagnosticAnchor: now}}, nil
 }
-func (p *localPendingJournal) complete(ctx context.Context, status string) (string, error) {
+func (p *localPendingJournal) complete(ctx context.Context, status string, usage ...*partitionTraversalUsage) (string, error) {
 	if e := p.checkPending(ctx); e != nil {
 		return "", e
 	}
@@ -178,7 +187,15 @@ func (p *localPendingJournal) complete(ctx context.Context, status string) (stri
 	if status != "FAILED" && status != "INDETERMINATE" && (status != "OBSERVED" || !now.Before(p.deadline)) {
 		return "", ErrPrivateDiscoveryOperationV2
 	}
-	raw, _ := json.Marshal(partitionSelected{"lsp-trace.partition-selected.v1", digest(p.grant), digest(p.pending), status, now.UnixNano()})
+	sel := partitionSelected{"lsp-trace.partition-selected.v1", digest(p.grant), digest(p.pending), status, now.UnixNano()}
+	raw, _ := json.Marshal(sel)
+	if len(usage) == 1 && usage[0] != nil {
+		sel.Schema = "lsp-trace.partition-traversal-terminal.v1"
+		raw, _ = json.Marshal(struct {
+			partitionSelected
+			Traversal *partitionTraversalUsage
+		}{sel, usage[0]})
+	}
 	if e := p.step(ctx, "before-terminal"); e != nil {
 		return "", e
 	}

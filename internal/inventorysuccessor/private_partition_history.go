@@ -20,6 +20,9 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	}
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, "inventory-folder-cursor-v2-"+run+".json", 8192)
 	var c struct {
+		TraversalMode                                                                                  string
+		TraversalRequests, TraversalMessages                                                           uint64
+		LastTraversal                                                                                  partitionTraversalUsage
 		CandidateReceipt                                                                               string
 		Schema, Run, Plan, Denominator, Phase                                                          string
 		PageControl, IntegrityWindows, PeakIntegrityWindow, Next, Spent, Limit, VerifiedIndexReadBytes uint64
@@ -42,6 +45,8 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 	defer durable.Close()
 	historical := newPartitionDigest("complete-captured-folder-partitions.v1/")
 	final := newPartitionDigest("complete-captured-folder-partitions.final-owner.v2/")
+	var requests, messages uint64
+	var last partitionTraversalUsage
 	for i := uint64(0); i < c.Next; i++ {
 		child, e := r.OpenPrivateChild(fmt.Sprintf("partition-%s-%06d", run, i), false)
 		if e != nil {
@@ -55,6 +60,7 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		observation := hashLabelV2(string(b))
 		record, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, durable, fmt.Sprintf("folder-range-%s-%06d", run, i), 2048)
 		var rec struct {
+			Traversal                               partitionTraversalUsage
 			Status, Run, Plan, Observation, Members string
 			Ordinal                                 uint64
 			Receipt                                 publication.StoredObject
@@ -62,9 +68,23 @@ func VerifyPartitionReviewHistory(ctx context.Context, r *publication.Root, run,
 		if e != nil || json.Unmarshal(record, &rec) != nil || rec.Status != "CAPTURED" || rec.Run != run || rec.Plan != c.Plan || rec.Ordinal != i || rec.Observation != observation || !rec.Receipt.Valid() || !hashV2(rec.Members) {
 			return false
 		}
+		u := rec.Traversal
+		if c.TraversalMode != "" {
+			if c.TraversalMode != partitionTraversalMode || u.Mode != c.TraversalMode || !hashV2(u.Grant) || u.Requests > ^uint64(0)-requests || u.Messages > ^uint64(0)-messages {
+				return false
+			}
+			requests += u.Requests
+			messages += u.Messages
+			last = u
+		} else if u != (partitionTraversalUsage{}) {
+			return false
+		}
 		appendPartitionDigest(io.MultiWriter(historical, final), int(i), sealedPartitionRange{observation, rec.Receipt, rec.Members})
 	}
 
+	if c.TraversalRequests != requests || c.TraversalMessages != messages || c.LastTraversal != last || c.TraversalMode != "" && (c.Charged[5] != 0 || c.Charged[6] != 0) {
+		return false
+	}
 	if c.CandidateReceipt != "" {
 		if c.Next != 1 || !hashV2("sha256:"+c.CandidateReceipt) || producer != hashLabelV2("candidate-completion.v1/"+finishPartitionDigest(final)+"/"+c.CandidateReceipt) {
 			return false
