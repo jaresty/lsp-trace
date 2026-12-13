@@ -1,0 +1,53 @@
+package acquisition
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"lsp-trace/internal/lsp"
+)
+
+func TestFrozenSymbolPairedResponses(t *testing.T) {
+	ctx := context.WithValue(context.Background(), callScopeKey{}, callScope{limits: Limits{MaxResponseBytes: 4096}})
+	c := NewWireClient(func(context.Context, WireRequest) (json.RawMessage, error) {
+		t.Fatal("unexpected unobserved exchange")
+		return nil, nil
+	})
+	for _, tc := range []struct {
+		name, raw  string
+		path, want PreparePath
+		stage      string
+	}{
+		{"retained-shape", "{}", PrepareRetained, PrepareRetained, "wire_shape"},
+		{"fresh-success", "[]", PrepareFresh, "", ""},
+		{"local-exchange", "", "untrusted", PrepareUnknown, "exchange"},
+		{"fresh-shape", "{}", PrepareFresh, PrepareFresh, "wire_shape"},
+		{"retained-typed", `[{"name":"m","kind":1,"location":{"uri":"file:///m","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}},"private-canary":true}]`, PrepareRetained, PrepareRetained, "typed_decode"},
+		{"retained-success", "null", PrepareRetained, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.SetPrepareExchangePrivate(func(context.Context, WireRequest) (json.RawMessage, PreparePath, error) {
+				if tc.raw == "" {
+					return nil, tc.path, errors.New("private peer text")
+				}
+				return json.RawMessage(tc.raw), tc.path, nil
+			})
+			_, err := c.DocumentSymbols(ctx, lsp.DocumentSymbolParams{})
+			if tc.stage == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var f prepareFailure
+			if !errors.As(err, &f) || f.method != "textDocument/documentSymbol" || f.Path != tc.want || f.FailureStage != tc.stage || f.Error() != "frozen document symbol: "+tc.stage {
+				t.Fatalf("unexpected failure: %v", err)
+			}
+			if !(FolderExchangePrivate{Method: f.method, Outcome: "FAILED", PrepareDiagnostic: f.PrepareDiagnostic}).Valid() {
+				t.Fatal("diagnostic rejected")
+			}
+		})
+	}
+}

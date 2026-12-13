@@ -46,9 +46,21 @@ func (d PrepareDiagnostic) valid() bool {
 	return (d.Path == PrepareUnknown || d.Path == PrepareRetained || d.Path == PrepareFresh) && (d.FailureStage == "exchange" || d.FailureStage == "response_bound" || d.FailureStage == "wire_shape" || d.FailureStage == "typed_decode")
 }
 
-type prepareFailure struct{ PrepareDiagnostic }
+type prepareFailure struct {
+	PrepareDiagnostic
+	method string
+}
 
-func (f prepareFailure) Error() string { return "frozen prepare: " + f.FailureStage }
+func observedFolderMethod(method string) bool {
+	return method == "textDocument/prepareCallHierarchy" || method == "textDocument/documentSymbol"
+}
+
+func (f prepareFailure) Error() string {
+	if f.method == "textDocument/documentSymbol" {
+		return "frozen document symbol: " + f.FailureStage
+	}
+	return "frozen prepare: " + f.FailureStage
+}
 
 type PrepareExchange func(context.Context, WireRequest) (json.RawMessage, PreparePath, error)
 
@@ -71,6 +83,10 @@ func BindDirectionalResponse(lease directionalraw.Lease) error {
 
 func NewWireClient(roundTrip RoundTrip) *WireClient { return &WireClient{roundTrip: roundTrip} }
 func (c *WireClient) call(ctx context.Context, method string, params, target any) (bool, error) {
+	return c.callObserved(ctx, method, params, target, nil)
+}
+
+func (c *WireClient) callObserved(ctx context.Context, method string, params, target any, resultPath *PreparePath) (bool, error) {
 	scope, ok := ctx.Value(callScopeKey{}).(callScope)
 	if !ok || c == nil || c.roundTrip == nil {
 		return false, errors.New("ACQUISITION_CONTEXT_UNAVAILABLE")
@@ -101,18 +117,21 @@ func (c *WireClient) call(ctx context.Context, method string, params, target any
 	q := WireRequest{Context: scope.context, Method: method, Params: raw, MaxBytes: scope.limits.MaxResponseBytes, MaxMessages: scope.limits.MaxMessages}
 	var response json.RawMessage
 	var path PreparePath
-	observed := method == "textDocument/prepareCallHierarchy" && c.prepare != nil
+	observed := observedFolderMethod(method) && c.prepare != nil
 	if observed {
 		response, path, err = c.prepare(ctx, q)
 		if path != PrepareFresh && path != PrepareRetained {
 			path = PrepareUnknown
+		}
+		if resultPath != nil {
+			*resultPath = path
 		}
 	} else {
 		response, err = c.roundTrip(ctx, q)
 	}
 	failure := func(stage string, e error) error {
 		if observed {
-			return prepareFailure{PrepareDiagnostic{path, stage}}
+			return prepareFailure{PrepareDiagnostic{path, stage}, method}
 		}
 		return e
 	}
@@ -140,10 +159,19 @@ func (c *WireClient) call(ctx context.Context, method string, params, target any
 }
 func (c *WireClient) DocumentSymbols(ctx context.Context, p lsp.DocumentSymbolParams) ([]lsp.DocumentSymbol, error) {
 	var rows []json.RawMessage
-	null, e := c.call(ctx, "textDocument/documentSymbol", p, &rows)
+	var path PreparePath
+	null, e := c.callObserved(ctx, "textDocument/documentSymbol", p, &rows, &path)
 	if null || e != nil {
 		return nil, e
 	}
+	out, e := decodeSymbolRows(p, rows)
+	if e != nil && path != "" {
+		return nil, prepareFailure{PrepareDiagnostic{path, "typed_decode"}, "textDocument/documentSymbol"}
+	}
+	return out, e
+}
+
+func decodeSymbolRows(p lsp.DocumentSymbolParams, rows []json.RawMessage) ([]lsp.DocumentSymbol, error) {
 	flat := false
 	for i, row := range rows {
 		var discriminator struct {

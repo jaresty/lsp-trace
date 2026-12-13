@@ -60,7 +60,7 @@ func (x FolderExchangePrivate) Valid() bool {
 	if x.ReferencesObservation != "" && (x.Method != "textDocument/references" || !x.ReferencesObservation.valid()) {
 		return false
 	}
-	if x.PrepareDiagnostic != (PrepareDiagnostic{}) && (x.Method != "textDocument/prepareCallHierarchy" || !x.PrepareDiagnostic.valid()) {
+	if x.PrepareDiagnostic != (PrepareDiagnostic{}) && (!observedFolderMethod(x.Method) || !x.PrepareDiagnostic.valid()) {
 		return false
 	}
 	switch x.Method {
@@ -504,7 +504,7 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 			rec.Outcome = "FAILED"
 			rec.Reason = err.Error()
 			var failure prepareFailure
-			if errors.As(err, &failure) {
+			if errors.As(err, &failure) && failure.method == rec.Method {
 				rec.PrepareDiagnostic = failure.PrepareDiagnostic
 			}
 			if strings.Contains(rec.Reason, "-32601") {
