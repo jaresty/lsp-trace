@@ -29,7 +29,33 @@ type callScope struct {
 }
 type callScopeKey struct{}
 
+type PreparePath string
+
+const (
+	PrepareUnknown  PreparePath = "unknown"
+	PrepareRetained PreparePath = "retained"
+	PrepareFresh    PreparePath = "fresh"
+)
+
+type PrepareDiagnostic struct {
+	Path         PreparePath `json:"path,omitempty"`
+	FailureStage string      `json:"failure_stage,omitempty"`
+}
+
+func (d PrepareDiagnostic) valid() bool {
+	return (d.Path == PrepareUnknown || d.Path == PrepareRetained || d.Path == PrepareFresh) && (d.FailureStage == "exchange" || d.FailureStage == "response_bound" || d.FailureStage == "wire_shape" || d.FailureStage == "typed_decode")
+}
+
+type prepareFailure struct{ PrepareDiagnostic }
+
+func (f prepareFailure) Error() string { return "frozen prepare: " + f.FailureStage }
+
+type PrepareExchange func(context.Context, WireRequest) (json.RawMessage, PreparePath, error)
+
+func (c *WireClient) SetPrepareExchangePrivate(fn PrepareExchange) { c.prepare = fn }
+
 type WireClient struct {
+	prepare     PrepareExchange
 	roundTrip   RoundTrip
 	directional func(context.Context, WireRequest) (directionalraw.Lease, error)
 }
@@ -72,26 +98,43 @@ func (c *WireClient) call(ctx context.Context, method string, params, target any
 		}
 		return false, lease.Decode(target)
 	}
-	response, err := c.roundTrip(ctx, WireRequest{Context: scope.context, Method: method, Params: raw, MaxBytes: scope.limits.MaxResponseBytes, MaxMessages: scope.limits.MaxMessages})
+	q := WireRequest{Context: scope.context, Method: method, Params: raw, MaxBytes: scope.limits.MaxResponseBytes, MaxMessages: scope.limits.MaxMessages}
+	var response json.RawMessage
+	var path PreparePath
+	observed := method == "textDocument/prepareCallHierarchy" && c.prepare != nil
+	if observed {
+		response, path, err = c.prepare(ctx, q)
+		if path != PrepareFresh && path != PrepareRetained {
+			path = PrepareUnknown
+		}
+	} else {
+		response, err = c.roundTrip(ctx, q)
+	}
+	failure := func(stage string, e error) error {
+		if observed {
+			return prepareFailure{PrepareDiagnostic{path, stage}}
+		}
+		return e
+	}
 	if err != nil {
-		return false, err
+		return false, failure("exchange", err)
 	}
 	if len(response) > scope.limits.MaxResponseBytes {
-		return false, errors.New("WIRE_RESPONSE_BYTES")
+		return false, failure("response_bound", errors.New("WIRE_RESPONSE_BYTES"))
 	}
 	if bytes.Equal(bytes.TrimSpace(response), []byte("null")) {
 		return true, nil
 	}
 	if err = validateWireShape(method, response); err != nil {
-		return false, err
+		return false, failure("wire_shape", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(response))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(target); err != nil {
-		return false, fmt.Errorf("malformed %s: %w", method, err)
+		return false, failure("typed_decode", fmt.Errorf("malformed %s: %w", method, err))
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
-		return false, errors.New("multiple JSON response values")
+		return false, failure("typed_decode", errors.New("multiple JSON response values"))
 	}
 	return false, nil
 }

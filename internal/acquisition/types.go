@@ -142,19 +142,20 @@ type Usage struct {
 	PrepareProbes int `json:"prepare_probes"`
 }
 type RequestRecord struct {
-	ID              string             `json:"id"`
-	TargetID        string             `json:"target_id"`
-	Method          string             `json:"method"`
-	NodeID          string             `json:"node_id,omitempty"`
-	Context         AcquisitionContext `json:"context"`
-	Before          Usage              `json:"before"`
-	Attempted       bool               `json:"attempted"`
-	Outcome         string             `json:"outcome"`
-	Reason          string             `json:"reason,omitempty"`
-	Params          json.RawMessage    `json:"params,omitempty"`
-	Response        json.RawMessage    `json:"response,omitempty"`
-	CaptureComplete bool               `json:"capture_complete"`
-	EvidenceBytes   int                `json:"evidence_bytes"`
+	PrepareDiagnostic `json:",inline"`
+	ID                string             `json:"id"`
+	TargetID          string             `json:"target_id"`
+	Method            string             `json:"method"`
+	NodeID            string             `json:"node_id,omitempty"`
+	Context           AcquisitionContext `json:"context"`
+	Before            Usage              `json:"before"`
+	Attempted         bool               `json:"attempted"`
+	Outcome           string             `json:"outcome"`
+	Reason            string             `json:"reason,omitempty"`
+	Params            json.RawMessage    `json:"params,omitempty"`
+	Response          json.RawMessage    `json:"response,omitempty"`
+	CaptureComplete   bool               `json:"capture_complete"`
+	EvidenceBytes     int                `json:"evidence_bytes"`
 }
 type Resolution struct {
 	Status     ResolutionStatus       `json:"status"`

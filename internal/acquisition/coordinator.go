@@ -50,11 +50,15 @@ func (r Result) CheckFolderDeliveryPrivate() error {
 
 // FolderExchangePrivate contains only a recognized method and rejection outcome.
 type FolderExchangePrivate struct {
+	PrepareDiagnostic
 	Method  string `json:"method"`
 	Outcome string `json:"outcome"`
 }
 
 func (x FolderExchangePrivate) Valid() bool {
+	if x.PrepareDiagnostic != (PrepareDiagnostic{}) && (x.Method != "textDocument/prepareCallHierarchy" || !x.PrepareDiagnostic.valid()) {
+		return false
+	}
 	switch x.Method {
 	case "source/prepareDocument", "textDocument/documentSymbol", "textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls", "textDocument/definition", "textDocument/references":
 	default:
@@ -106,7 +110,7 @@ func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 			if call.Reason == "EVIDENCE_BYTES" {
 				check = "exchange_evidence_bytes"
 			}
-			return check, &folderExchangeError{fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome), FolderExchangePrivate{call.Method, call.Outcome}}
+			return check, &folderExchangeError{fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome), FolderExchangePrivate{Method: call.Method, Outcome: call.Outcome, PrepareDiagnostic: call.PrepareDiagnostic}}
 		}
 	}
 	return "", nil
@@ -480,6 +484,10 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		if err != nil {
 			rec.Outcome = "FAILED"
 			rec.Reason = err.Error()
+			var failure prepareFailure
+			if errors.As(err, &failure) {
+				rec.PrepareDiagnostic = failure.PrepareDiagnostic
+			}
 			if strings.Contains(rec.Reason, "-32601") {
 				rec.Outcome = "UNSUPPORTED"
 			}
