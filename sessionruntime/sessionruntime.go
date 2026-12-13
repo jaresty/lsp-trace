@@ -3958,6 +3958,8 @@ type shutdownObservation struct {
 	raw          *shutdownRawIOPrivateV2
 }
 
+const indexedResponseBudget = 1500 * time.Millisecond
+
 func (m *Manager) gracefulShutdown(child wireChild, pending *lspwire.Pending, generation uint64) shutdownObservation {
 	return m.gracefulShutdownWithResponsePrivateV2(child, pending, generation, nil)
 }
@@ -4003,7 +4005,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	rawIO := &shutdownRawIOPrivateV2{}
 	observed = shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
 	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
-		observed.facts.DeclaredResponseBudget = 1500 * time.Millisecond
+		observed.facts.DeclaredResponseBudget = indexedResponseBudget
 	}
 	if budget != nil {
 		observed.facts.ResponseBudgetSource = "PRIVATE_V2"

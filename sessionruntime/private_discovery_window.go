@@ -835,7 +835,16 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	w.bindOwnedContext(metadata, started.SessionID, started.Generation, c.Start.Profile.Workspace().String())
 	surface := &PrivateDiscoverySession{client: privateDiscoveryClient{m: m, w: w, id: started.SessionID, generation: started.Generation, deadline: effectiveDeadline, metadata: metadata}, members: append([]PrivateDiscoveryMember(nil), c.Members...), supplied: make(map[string]bool)}
 	service := trace.StartRegion(ctx, "folder.peer.service")
-	err = consume(ctx, surface)
+	acquisitionCtx := ctx
+	if c.FrozenCensusTraffic {
+		var endAcquisition context.CancelFunc
+		acquisitionCtx, endAcquisition = context.WithDeadline(ctx, effectiveDeadline.Add(-indexedResponseBudget))
+		defer endAcquisition()
+	}
+	err = consume(acquisitionCtx, surface)
+	if c.FrozenCensusTraffic && err == nil {
+		err = acquisitionCtx.Err()
+	}
 	timing.AcquisitionReturn = sampleCleanupDeadline(effectiveDeadline)
 	if c.IndexedOrdinaryAckWait && c.PreparedDirectCleanup {
 		w.snapshotConsume(err)

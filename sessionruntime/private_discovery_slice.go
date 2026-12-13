@@ -113,6 +113,13 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	}
 	acquire := acquisition.AcquireDefinitionProbePrivate
 	if w.frozenCensusTraffic {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= 0 {
+			return ErrPrivateDiscovery
+		}
+		// All groups and RPCs inherit the same earlier absolute parent bound.
+		q.Limits.Timeout = time.Until(deadline)
+		q.Limits.RequestTimeout = q.Limits.Timeout
 		acquire = acquisition.AcquireFrozenFolderPrivate
 	}
 	client := s.FolderSliceClient()
