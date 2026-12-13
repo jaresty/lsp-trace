@@ -86,7 +86,6 @@ type scheduledCensus struct {
 
 func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate, store *censusDocumentWriter) (err error) {
 	w := s.client.w
-	var delivery censusDelivery
 	check := "mixed_request_validation"
 	defer func() {
 		if err != nil && w.frozenCensusTraffic {
@@ -94,7 +93,6 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 			defer w.mu.Unlock()
 			if !w.refusal.Valid() && w.firstMixedCheck == "" {
 				w.firstMixedCheck = check
-				w.firstDelivery = delivery
 			}
 		}
 	}()
@@ -155,12 +153,12 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 			paid := n > 0 && n <= censusPageBytes && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(n) + 64}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64})
 			w.mu.Unlock()
 			if !paid {
-				store.fail(ctx, "probe_accounting")
+				store.failed = true
 				return acquisition.DefinitionObservation{}, ErrPrivateDiscovery
 			}
 			scope, found := registry.issued[acquisition.ScheduledSupplyID(ctx)]
 			if !found {
-				store.fail(ctx, "probe_scope")
+				store.failed = true
 				return acquisition.DefinitionObservation{}, ErrPrivateDiscovery
 			}
 			return next(context.WithValue(ctx, censusProbeKey{}, scope), ac, supply, method, pos, b, m)
@@ -168,14 +166,14 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
 			id := acquisition.ScheduledSupplyID(ctx)
 			if _, dup := registry.issued[id]; id == "" || dup {
-				store.fail(ctx, "capture_schedule")
+				store.failed = true
 				return acquisition.Supply{}, ErrPrivateDiscovery
 			}
 			w.mu.Lock()
 			paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, 256}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 256})
 			w.mu.Unlock()
 			if !paid {
-				store.fail(ctx, "capture_schedule_accounting")
+				store.failed = true
 				return acquisition.Supply{}, ErrPrivateDiscovery
 			}
 			out, err := store.capture(ctx, s, ac, l)
@@ -193,8 +191,8 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	var manifest *FrozenDocumentManifest
 	if store != nil {
 		check = "document_delivery_validation"
-		if delivery = store.delivery(&r); delivery.Reason != "" {
-			return ErrPrivateDiscovery
+		if err := store.checkDelivery(&r); err != nil {
+			return err
 		}
 	}
 	if store != nil {

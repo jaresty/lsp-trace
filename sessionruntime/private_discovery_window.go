@@ -90,7 +90,6 @@ type PrivateDiscoveryObservation struct {
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
 	firstMixedCheck            string
-	firstDelivery              censusDelivery
 	lastSliceAt                time.Time
 	folderDepths               FolderMixedDepths
 	expectedDigests            map[string][32]byte

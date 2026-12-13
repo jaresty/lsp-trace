@@ -87,7 +87,6 @@ func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Cont
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
-	Delivery          censusDelivery                    `json:"document_delivery,omitzero"`
 	ConsumeExchange   acquisition.FolderExchangePrivate `json:"consume_exchange,omitzero"`
 	ConsumeCheck      string                            `json:"consume_check,omitempty"`
 	Acquisition       acquisitionDiagnostic             `json:"acquisition,omitzero"`
@@ -381,9 +380,6 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 	if d.ConsumeExchange != (acquisition.FolderExchangePrivate{}) && (!d.ConsumeExchange.Valid() || (d.ConsumeCheck != "exchange_outcome" && d.ConsumeCheck != "exchange_evidence_bytes")) {
 		return false
 	}
-	if d.Delivery != (censusDelivery{}) && (d.ConsumeCheck != "document_delivery_validation" || !d.Delivery.valid()) {
-		return false
-	}
 	switch d.ConsumeCheck {
 	case "":
 	case "target_not_admitted", "target_selection", "target_evidence_bytes", "exchange_outcome", "exchange_evidence_bytes", "mixed_request_validation", "mixed_acquisition", "document_delivery_validation", "document_manifest_seal", "mixed_transfer_state":
@@ -506,9 +502,6 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 	w.mu.Lock()
 	if !priorKnown && !w.refusal.Valid() && fallback == PrivateDiscoveryConsume {
 		candidate.ConsumeCheck = w.firstMixedCheck
-		if candidate.ConsumeCheck == "document_delivery_validation" {
-			candidate.Delivery = w.firstDelivery
-		}
 		if candidate.ConsumeCheck == "exchange_outcome" || candidate.ConsumeCheck == "exchange_evidence_bytes" {
 			candidate.ConsumeExchange, _ = acquisition.RejectedFolderExchangePrivate(err)
 		}
