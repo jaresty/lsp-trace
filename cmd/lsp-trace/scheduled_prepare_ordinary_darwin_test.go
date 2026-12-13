@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,7 +13,9 @@ import (
 	"lsp-trace/internal/publication"
 	rg "lsp-trace/internal/referencegrouping"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,13 +120,51 @@ func checkBoundOrdinary(t *testing.T, store, run, log, ws string, child error, d
 	toRange := func(r lsp.Range) graph.Range {
 		return graph.Range{Start: graph.Position(r.Start), End: graph.Position(r.End)}
 	}
-	dest := graph.NewNode(graph.Item{URI: item.URI, Name: item.Name, Kind: item.Kind, Range: toRange(item.Range), SelectionRange: toRange(item.SelectionRange), Detail: item.Detail, Data: item.Data}).ID
+	nodeID := func(item lsp.CallHierarchyItem) string {
+		return graph.NewNode(graph.Item{URI: item.URI, Name: item.Name, Kind: item.Kind, Range: toRange(item.Range), SelectionRange: toRange(item.SelectionRange), Detail: item.Detail, Data: item.Data}).ID
+	}
+	root := folderInventoryItem(ordinaryMemberURI(ws), "Checkout")
+	root.Name = "LocalRun"
+	if src.Unit.URI != root.URI || tr.Node != nodeID(root) || !slices.Equal(marks, []string{"definition:52:1:5->36:5", "prepare:53:36:5:Follow"}) {
+		t.Fatalf("wrong root or funded wire pair: %s %v", tr.Node, marks)
+	}
+	dest := nodeID(item)
 	for i, c := range tr.Contributions {
 		p := tr.Predecessors[i]
-		if c.Kind == "RESOLVES_TO_DEFINITION" && c.From == tr.Node && c.To == dest && c.To != c.From && p.Range == toRange(item.SelectionRange) && len(p.BindingRequests) == 2 && p.BindingRequests[0] != p.BindingRequests[1] && len(p.RequestIDs) == 1 {
+		if c.Kind == "RESOLVES_TO_DEFINITION" && c.From == tr.Node && c.To == dest && c.To != c.From && p.Range == toRange(item.SelectionRange) && slices.Equal(p.BindingRequests, []string{"request-000003", "request-000006"}) && slices.Equal(p.RequestIDs, []string{"request-000005"}) {
 			t.Logf("directed %s -> %s kind=%s origin=%v binding=%v", c.From, c.To, c.Kind, p.RequestIDs, p.BindingRequests)
 			return
 		}
 	}
 	t.Fatalf("receipt lacks directed bound Follow: %s", src.Trace)
+}
+
+func checkBoundOrdinaryStatus(t *testing.T, store, run string, cmd *exec.Cmd) {
+	t.Helper()
+	path := filepath.Join(store, "inventory-folder-cursor-v2-"+run+".json")
+	before, err := os.ReadFile(path)
+	var cursor struct{ Next int }
+	if err != nil || json.Unmarshal(before, &cursor) != nil || cursor.Next != 1 {
+		t.Fatal("expected next=1 before status", err)
+	}
+	out, err := cmd.Output()
+	var view struct {
+		RunID, Status, Head string
+		Operations          map[string][]string
+		AcquisitionFunding  struct{ CumulativeAcquisitionBytes, OperationLimitBytes int64 }
+	}
+	head := fmt.Sprintf("sha256:%x", sha256.Sum256(before))
+	if err != nil || json.Unmarshal(out, &view) != nil || view.RunID != run || view.Status != "READY_NEXT_RANGE" || len(view.Head) != 71 || !slices.Equal(view.Operations["next-range"], []string{"lsp-trace", "census", "durable", "next-range", run, view.Head, "--store", store}) || view.AcquisitionFunding.CumulativeAcquisitionBytes <= 0 || view.AcquisitionFunding.CumulativeAcquisitionBytes > view.AcquisitionFunding.OperationLimitBytes {
+		t.Fatalf("status: %v %s", err, out)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("status changed cursor", err)
+	}
+	for _, p := range []string{"partition-" + run + "-000001", filepath.Join("durable", "folder-range-"+run+"-000001")} {
+		if _, err := os.Lstat(filepath.Join(store, p)); !os.IsNotExist(err) {
+			t.Fatalf("p1 not absent: %s %v", p, err)
+		}
+	}
+	t.Logf("fresh status=%s Next=%d identical cursor bytes=%d cursor digest=%s acquisition bytes=%d; p1 absent", view.Status, cursor.Next, len(after), head, view.AcquisitionFunding.CumulativeAcquisitionBytes)
 }

@@ -756,6 +756,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			if os.Getenv(boundOrdinaryFixture) == "1" {
 				checkBoundOrdinary(t, own.Store, own.RunID, logDir, ws, e, diag.String())
+				checkNativeDocumentChain(t, own.Store, own.RunID, files["member00.go"], ws)
+				if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
+					t.Fatal("invalid status operation", own.StatusOperation)
+				}
+				x := exec.CommandContext(ctx, os.Getenv("CENSUS_TEST_ORDINARY_CLI"), own.StatusOperation[1:]...)
+				x.Env = cmd.Env
+				checkBoundOrdinaryStatus(t, own.Store, own.RunID, x)
 				return
 			}
 			peers, err = os.ReadDir(starts)
