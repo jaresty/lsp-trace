@@ -188,7 +188,14 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 // This caller has a committed partition-owner claim; rerunning Start cannot
 // recover its execution authority, even when no provider was reached.
 func writeClaimedFolderFailure(w io.Writer, run, operation string, progress ...is.ConfirmedRangeProgress) int {
+	return writeClaimedFolderDiagnostic(w, run, operation, nil, progress...)
+}
+
+func writeClaimedFolderDiagnostic(w io.Writer, run, operation string, refusal *is.RangePreclaimRefusal, progress ...is.ConfirmedRangeProgress) int {
 	d := map[string]any{"schema_version": "lsp-trace.folder-claimed-refusal.v1", "RunID": run, "Operation": operation, "Status": "CLAIMED_OUTCOME_UNCONFIRMED", "Action": "OBSERVE_OWNER_STATUS", "retry": false}
+	if refusal != nil {
+		d["preclaim"] = refusal
+	}
 	if len(progress) == 1 {
 		d["ConfirmedProgress"] = progress[0]
 	}
@@ -412,7 +419,9 @@ func folderAcquisitionFailure(diag io.Writer, run string, p is.FolderPartitionsV
 	}
 	refusal, known := is.PrivateDiscoveryOperationRefusalV2(e)
 	if !known {
-		return writeClaimedFolderFailure(diag, run, "range_acquisition", p.ConfirmedProgress())
+		var preclaim *is.RangePreclaimRefusal
+		errors.As(e, &preclaim)
+		return writeClaimedFolderDiagnostic(diag, run, "range_acquisition", preclaim, p.ConfirmedProgress())
 	}
 	// Only report validated bounded diagnostics. A partial partition does
 	// not contribute a completion or a published evidence denominator.

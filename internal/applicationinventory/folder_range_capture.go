@@ -117,28 +117,39 @@ func (c *FolderRangeCapture) Transfer(ctx context.Context, ordinal int, run, pla
 }
 func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Context, ordinal int, run, plan, obs string, owner sessionruntime.PrivateDiscoveryOwnedMethods) (is.RangeCapture, error) {
 	var zero is.RangeCapture
-	if ctx == nil || c.Root == nil || !validDurableID(run) || plan == "" || obs == "" || ordinal != c.next || ordinal > 0 && (run != c.run || plan != c.plan) || caller == nil && (ctx.Err() != nil || !time.Now().Before(c.Deadline)) {
-		return zero, ErrDurableInventory
+	if ctx == nil || c.Root == nil || !validDurableID(run) || plan == "" || obs == "" || ordinal != c.next || ordinal > 0 && (run != c.run || plan != c.plan) {
+		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "capture_identity"}
+	}
+	if caller == nil && (ctx.Err() != nil || !time.Now().Before(c.Deadline)) {
+		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "context_ended"}
 	}
 	dl, ok := ctx.Deadline()
 	if !ok {
-		return zero, ErrDurableInventory
+		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "missing_deadline"}
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
 	membership, bound := is.RangeTransferMembership(ctx, ordinal, run, plan, obs, owner)
 	if !bound {
-		return zero, ErrDurableInventory
+		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "transfer_binding"}
 	}
 	summary, live := owner.FolderSummary()
 	count, n := summary.Count(), summary.Bytes()
-	if owner.HasFolderMixed() && (!live || n > 8<<20 || count > 100) {
-		return zero, ErrDurableInventory
+	if owner.HasFolderMixed() {
+		const maxBytes = 8 << 20
+		switch {
+		case !live:
+			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_unavailable"}
+		case n > maxBytes:
+			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_bytes", ComputedBytes: n, LimitBytes: maxBytes}
+		case count > 100:
+			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_count"}
+		}
 	}
 	if caller != nil && (count != 0 || n != 0) {
 		caller = nil
 		if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
-			return zero, ErrDurableInventory
+			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "context_ended"}
 		}
 	}
 	// OpenMixedFolderBatch reserves 16n; each take reserves 4n. Allow a

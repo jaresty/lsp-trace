@@ -373,7 +373,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			owner := op.OwnedMethods()
 			bound, membership, ok := bindRangeTransfer(ctx, part.Ordinal, p.run, p.plan.Identity, d.observation, owner)
 			if !ok {
-				return done, ErrDiscoveryProvenance
+				return done, &RangePreclaimRefusal{Cause: ErrDiscoveryProvenance, Reason: "owner_summary_unavailable"}
 			}
 			if s.TraversalMode == partitionTraversalMode {
 				bound = context.WithValue(bound, traversalUsageKey{}, s.LastTraversal)
