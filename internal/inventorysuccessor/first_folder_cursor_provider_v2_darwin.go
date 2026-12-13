@@ -184,7 +184,7 @@ func (q folderRangeClaim) consumeDiscoveryRecord(ctx context.Context, constructi
 				debit = &q.checkpoint.observation
 			}
 			if paged {
-				raw, e = debit.publishPages(ctx, root, raw)
+				raw, e = debit.publishPagesForStatus(ctx, root, raw, record.Documents != nil && q.state.Next == 0)
 			} else {
 				e = debit.publish(root, raw, nil)
 			}

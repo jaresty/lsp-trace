@@ -4,11 +4,54 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"lsp-trace/internal/publication"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// The publication can still fit when reserving a subsequent status read cannot.
+func TestStatusPageWorkPublicationBoundary(t *testing.T) {
+	raw := bytes.Repeat([]byte{'s'}, 65537)
+	manifest, parts, err := encodeObservationPages(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m observationPages
+	if err = json.Unmarshal(manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	work := uint64(3*len(raw) + len(parts))
+	m.StatusPageWork = work
+	funded, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := uint64(len(raw) + len(funded))
+	objects := uint64(len(parts) + 1)
+	exact := 19*n + 2 + 2*(objects-1) + objects + work
+	for _, delta := range []uint64{0, 1} {
+		dir := t.TempDir()
+		if err = os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		r, err := publication.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := candidateObservationDebit{cap: countersV2{WriteBytes: 2 * n, ReadHashBytes: exact - delta}}
+		stored, err := d.publishPagesForStatus(context.Background(), r, raw, true)
+		cerr := r.Close()
+		want := funded
+		if delta != 0 {
+			want = manifest
+		}
+		if err != nil || cerr != nil || !bytes.Equal(stored, want) {
+			t.Fatal("incorrect status reservation", delta, err, cerr)
+		}
+	}
+}
 
 // Exercise the real bound-file publisher and descriptor-checked reader in a disposable root.
 func TestStoredPartitionObservationPages(t *testing.T) {

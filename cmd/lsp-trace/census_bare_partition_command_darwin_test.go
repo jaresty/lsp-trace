@@ -959,6 +959,54 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			if _, statErr := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(statErr) || readErr != nil || !bytes.Equal(after, cursor) {
 				t.Fatalf("status changed cursor or created p1: %v %v", readErr, statErr)
 			}
+			if hundredConfirmedFixture() {
+				var m struct {
+					Pages          []struct{ ID string }
+					StatusPageWork uint64
+					Bytes          int
+				}
+				if json.Unmarshal(obs, &m) != nil || len(m.Pages) != 2 || m.StatusPageWork != uint64(3*m.Bytes+len(m.Pages)) {
+					t.Fatal("missing exact status page-work reservation")
+				}
+				p := filepath.Join(own.Store, "partition-"+own.RunID+"-000000", "observation-page-"+m.Pages[1].ID)
+				page, err := os.ReadFile(p)
+				if err != nil || len(page) == 0 {
+					t.Fatal("read control page", err)
+				}
+				for _, fault := range []string{"missing", "substituted"} {
+					if fault == "missing" {
+						err = os.Remove(p)
+					} else {
+						wrong := bytes.Clone(page)
+						wrong[0] ^= 1
+						err = os.WriteFile(p, wrong, 0600)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					check := ownerCommand(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...))
+					check.Env = cmd.Env
+					reply, err := check.Output()
+					var refused struct {
+						Status, Capability string
+						Operations         map[string][]string
+					}
+					if err != nil || json.Unmarshal(reply, &refused) != nil || refused.Status != "PARTIAL_UNCERTAIN" || refused.Capability != "SPENT_OR_IN_PROGRESS_NO_REPLAY" || len(refused.Operations) != 1 || refused.Operations["status"] == nil {
+						t.Fatalf("%s page: %v %s", fault, err, reply)
+					}
+					again, err := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))
+					if err != nil || !bytes.Equal(again, cursor) {
+						t.Fatal("cursor changed", fault)
+					}
+					if _, err = os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(err) {
+						t.Fatal("p1 present", fault, err)
+					}
+					t.Logf("%s observation page: %s, byte-identical cursor, p1 absent", fault, refused.Status)
+				}
+				if err = os.WriteFile(p, page, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
 				page := checkNativeDocumentChain(t, own.Store, own.RunID, files["member00.go"])
 				if err := os.Remove(page); err != nil {

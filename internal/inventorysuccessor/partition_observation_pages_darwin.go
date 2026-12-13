@@ -20,10 +20,11 @@ type observationPageRef struct {
 	ID           string
 }
 type observationPages struct {
-	Schema string
-	Bytes  int
-	SHA256 [32]byte
-	Pages  []observationPageRef
+	Schema         string
+	Bytes          int
+	SHA256         [32]byte
+	Pages          []observationPageRef
+	StatusPageWork uint64 `json:",omitempty"`
 }
 
 // readStoredObservationPages uses only fixed-prefix validated object names under
@@ -96,6 +97,15 @@ func expandAuthenticatedObservation(ctx context.Context, root *publication.Root,
 }
 
 func observationPageID(p []byte) string { sum := sha256.Sum256(p); return hex.EncodeToString(sum[:]) }
+
+// The status lane already reads the bounded descriptor. Additional work is
+// one read and two hashes (page and whole payload), plus a sentinel per page.
+func statusPageWork(n int) uint64 {
+	if n <= 0 || n > observationTotalMax {
+		return 0
+	}
+	return uint64(3*n + (n+folderPriorObservationMax-1)/folderPriorObservationMax)
+}
 
 // The fragments alias the caller's immutable serialization until publication.
 func encodeObservationPages(raw []byte) ([]byte, [][]byte, error) {

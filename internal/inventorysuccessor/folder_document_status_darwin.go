@@ -11,7 +11,7 @@ import (
 )
 
 // Expected observation digest comes from the verified range receipt; the document
-// descriptor is read only after that check. This lane does not accept paged rows.
+// descriptor is read only after that check. Page reads require their own prepaid window; never borrow document work.
 func VerifyDocumentRangeObservation(ctx context.Context, part *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, work uint64) error {
 	if len(s.Plan.Partitions) != 2 || x.Ordinal != 0 || work == 0 {
 		return ErrDiscoveryProvenance
@@ -22,6 +22,22 @@ func VerifyDocumentRangeObservation(ctx context.Context, part *publication.Root,
 	}
 	if digest(raw) != x.Captured.Observation {
 		return ErrDiscoveryProvenance
+	}
+	var m observationPages
+	if json.Unmarshal(raw, &m) != nil {
+		return ErrDiscoveryProvenance
+	}
+	paged := m.Schema == observationPagesSchema
+	if paged {
+		cost := statusPageWork(m.Bytes)
+		if cost == 0 || m.StatusPageWork != cost {
+			return ErrDiscoveryProvenance
+		}
+		// Consume the entire per-inspection window before the first page open.
+		raw, _, _, e = expandAuthenticatedObservation(ctx, part, raw, uint64(len(raw)+m.Bytes))
+		if e != nil {
+			return e
+		}
 	}
 	var r struct {
 		Schema, Run, Plan, Denominator, Completion string
@@ -37,7 +53,7 @@ func VerifyDocumentRangeObservation(ctx context.Context, part *publication.Root,
 	for _, f := range r.Members {
 		page.Members = append(page.Members, frozenRangeMember{File: f, Digest: s.Digests[f.URI]})
 	}
-	if !validateFrozenCandidateRows(r.Candidates, page, false) {
+	if !validateFrozenCandidateRows(r.Candidates, page, paged) {
 		return ErrDiscoveryProvenance
 	}
 	e = r.Documents.Verify(ctx, part, func(n uint64) error {

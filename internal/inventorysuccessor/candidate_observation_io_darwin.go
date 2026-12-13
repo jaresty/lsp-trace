@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"lsp-trace/internal/publication"
 )
 
@@ -29,6 +30,10 @@ func (d *candidateObservationDebit) publish(root *publication.Root, raw []byte, 
 
 // Spend once for the whole page set; a failed prefix never replenishes the debit.
 func (d *candidateObservationDebit) publishPages(ctx context.Context, root *publication.Root, raw []byte) ([]byte, error) {
+	return d.publishPagesForStatus(ctx, root, raw, false)
+}
+
+func (d *candidateObservationDebit) publishPagesForStatus(ctx context.Context, root *publication.Root, raw []byte, documentStatus bool) ([]byte, error) {
 	if !d.used.CompareAndSwap(false, true) {
 		return nil, ErrDiscoveryProvenance
 	}
@@ -36,14 +41,34 @@ func (d *candidateObservationDebit) publishPages(ctx context.Context, root *publ
 	if e != nil {
 		return nil, e
 	}
+	quote := func(manifest []byte) countersV2 {
+		n := uint64(len(manifest) + len(raw))
+		objects := uint64(len(parts) + 1)
+		// Each object's existing two-pass publication quote, plus a bounded reopen,
+		// page/whole-payload hashing, equality and manifest validation. n is bounded
+		// by the codec before this arithmetic. Never issue a separate grant per page.
+		q := observationPayloadQuote(n)
+		q.ReadHashBytes += 2*(objects-1) + 8*n + objects
+		return q
+	}
+	if documentStatus {
+		var m observationPages
+		if err := json.Unmarshal(manifest, &m); err != nil {
+			return nil, err
+		}
+		m.StatusPageWork = statusPageWork(len(raw))
+		funded, err := json.Marshal(m)
+		if err != nil {
+			return nil, err
+		}
+		q := quote(funded)
+		q.ReadHashBytes += m.StatusPageWork
+		if q.within(d.cap) {
+			manifest = funded
+		}
+	}
 	n := uint64(len(manifest) + len(raw))
-	objects := uint64(len(parts) + 1)
-	// Each object's existing two-pass publication quote, plus a bounded reopen,
-	// page/whole-payload hashing, equality and manifest validation. n is bounded
-	// by the codec before this arithmetic. Never issue a separate grant per page.
-	q := observationPayloadQuote(n)
-	q.ReadHashBytes += 2*(objects-1) + 8*n + objects
-	if !q.within(d.cap) {
+	if !quote(manifest).within(d.cap) {
 		return nil, ErrDiscoveryProvenance
 	}
 	seen := map[string]bool{}
