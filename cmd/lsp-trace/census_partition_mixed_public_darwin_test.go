@@ -159,6 +159,18 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			if e != nil || m.Method == "exit" {
 				return
 			}
+			if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" && (m.Method == "textDocument/definition" || m.Method == "textDocument/references" || m.Method == "callHierarchy/incomingCalls" || m.Method == "callHierarchy/outgoingCalls") {
+				start := time.Now()
+				time.Sleep(1400 * time.Millisecond)
+				f, err := os.OpenFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".timings", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					return
+				}
+				_, err = fmt.Fprintf(f, "%s %d\n", m.Method, time.Since(start).Milliseconds())
+				if closeErr := f.Close(); err != nil || closeErr != nil {
+					return
+				}
+			}
 			if m.Method == "textDocument/prepareCallHierarchy" && os.Getenv("PARTITION_GROUP_STALL_PREPARE") == "1" {
 				var q lsp.PrepareCallHierarchyParams
 				if json.Unmarshal(m.Params, &q) == nil && q.Position.Line == 2 {

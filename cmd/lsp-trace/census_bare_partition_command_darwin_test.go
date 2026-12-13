@@ -163,6 +163,9 @@ func TestOrdinaryDocumentReceipt(t *testing.T) {
 		}
 	}
 	t.Setenv("CENSUS_TEST_RECEIPT_LARGE", "1")
+	if os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
+		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "1")
+	}
 	runPartitionGroupFixture(t)
 }
 
@@ -624,7 +627,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	raw, e := invoke(cmd)
-	if t.Name() == "TestOrdinaryDocumentReceipt" && e != nil {
+	if t.Name() == "TestOrdinaryDocumentReceipt" && e != nil && os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
+		if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" {
+			trace, err := os.ReadFile(logDir + ".wire")
+			t.Logf("responsive peer trace (read=%v):\n%s", err, trace)
+		}
 		t.Fatalf("ordinary census begin: %v stdout=%s stderr=%s", e, raw, &diag)
 	}
 	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "paired" || mode == "acquisition-only" || mode == "held" {
@@ -901,6 +908,27 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			if err != nil || json.Unmarshal(receipt, &rec) != nil || rec.Status != "CAPTURED" || rec.Used == 0 {
 				t.Fatalf("missing p0 receipt: %v %s", err, receipt)
+			}
+			if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" {
+				b, err := os.ReadFile(logDir + ".timings")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var total int64
+				var lookup bool
+				for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+					var method string
+					var ms int64
+					if _, err := fmt.Sscan(line, &method, &ms); err != nil {
+						t.Fatal(err)
+					}
+					total += ms
+					lookup = lookup || (method == "textDocument/definition" && ms > 1000)
+				}
+				t.Logf("serial traversal RPC service=%dms: %s", total, b)
+				if !lookup || total <= 5000 {
+					t.Fatal("slow traversal not exercised")
+				}
 			}
 			checkPartitionGroupEvidence(t, own.Store, own.RunID, logDir, receipt, obs)
 			if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
