@@ -8,14 +8,20 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"lsp-trace/internal/acquisition"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-// Independent small-fixture decoder. Start with the terminal range record, not
-// the writer's table. Return a verified second page for the fresh-status control.
-func checkNativeDocumentChain(t *testing.T, store, run, source string) string {
+func ordinaryMemberURI(workspace string) string {
+	return (&url.URL{Scheme: "file", Path: filepath.Join(workspace, "member00.go")}).String()
+}
+
+// Decode the intact p0 store, not a writer-side table or selected copies.
+// Return an authenticated second page for the subsequent missing-page control.
+func checkNativeDocumentChain(t *testing.T, store, run, source, workspace string) string {
 	t.Helper()
 	load := func(path string) []byte {
 		b, e := os.ReadFile(path)
@@ -40,19 +46,30 @@ func checkNativeDocumentChain(t *testing.T, store, run, source string) string {
 			ReadWork uint64
 		}
 	}
-	if fmt.Sprintf("sha256:%x", sha256.Sum256(obs)) != receipt.Observation || json.Unmarshal(obs, &row) != nil {
+	if fmt.Sprintf("sha256:%x", sha256.Sum256(obs)) != receipt.Observation {
+		t.Fatal("unbound observation")
+	}
+	lines := []uint32{1, 17}
+	if hundredConfirmedFixture() {
+		obs = readDenseObservation(t, dir, obs)
+		lines = make([]uint32, 100)
+		for i := range lines {
+			lines[i] = uint32(i + 1)
+		}
+	}
+	if json.Unmarshal(obs, &row) != nil {
 		t.Fatal("observation mismatch")
 	}
 	m := load(filepath.Join(dir, "census-document-manifest"))
-	if len(m) != 72 || len(m) != row.Documents.Bytes || sha256.Sum256(m) != row.Documents.SHA256 {
+	if len(m) != 36*len(lines) || len(m) != row.Documents.Bytes || sha256.Sum256(m) != row.Documents.SHA256 {
 		t.Fatal("manifest mismatch")
 	}
-	var orig [32]byte
-	var session string
+	uri := ordinaryMemberURI(workspace)
+	seen := make(map[[32]byte]int)
+	var request acquisition.AcquisitionContext
 	var page string
-	var lastLine uint32
 	cost := uint64(len(m)*8 + 1)
-	for i := 0; i < 2; i++ {
+	for i, line := range lines {
 		key := [32]byte(m[36*i : 36*i+32])
 		n := binary.BigEndian.Uint32(m[36*i+32 : 36*i+36])
 		b := load(filepath.Join(dir, fmt.Sprintf("census-reference-%x", key)))
@@ -60,22 +77,27 @@ func checkNativeDocumentChain(t *testing.T, store, run, source string) string {
 			Format   string
 			Original [32]byte
 			Size     int
-			Request  struct {
-				SessionID  string `json:"session_id"`
-				Generation uint64
-			}
-			Locator struct {
-				URI  string
-				Line *uint32
-			}
+			Request  acquisition.AcquisitionContext
+			Locator  acquisition.Locator
 		}
 		if len(b) != int(n) || sha256.Sum256(b) != key || json.Unmarshal(b, &r) != nil || r.Format != "census-supply/v1" || r.Size <= 65536 || r.Size > 8<<20 || r.Locator.Line == nil || r.Request.SessionID == "" {
 			t.Fatalf("invalid reference at ordered entry %d", i)
 		}
-		if i != 0 && (orig != r.Original || session != r.Request.SessionID || *r.Locator.Line <= lastLine) {
-			t.Fatal("reference order/shared original mismatch")
+		if r.Locator.URI != uri || *r.Locator.Line != line || r.Locator.Character == nil || *r.Locator.Character != 5 || r.Locator.LanguageID != "go" || r.Locator.Symbol != "" {
+			t.Fatalf("reference %d does not bind expected target %s:%d:5: %+v", i, uri, line, r.Locator)
 		}
-		orig, session, lastLine = r.Original, r.Request.SessionID, *r.Locator.Line
+		if r.Request.ID != r.Request.SessionID || r.Request.Generation == 0 || r.Request.PositionEncoding != "utf-16" || i > 0 && r.Request != request {
+			t.Fatalf("reference %d request mismatch: %+v", i, r.Request)
+		}
+		request = r.Request
+		orig := r.Original
+		cost += uint64(8*(int(n)+r.Size) + 1 + (r.Size+65535)/65536)
+		if size, ok := seen[orig]; ok {
+			if size != r.Size {
+				t.Fatal("conflicting original length")
+			}
+			continue
+		}
 		var raw []byte
 		pages := 0
 		for len(raw) < r.Size {
@@ -96,14 +118,17 @@ func checkNativeDocumentChain(t *testing.T, store, run, source string) string {
 			DocumentVersion        int
 			Content                []byte
 		}
-		if sha256.Sum256(raw) != orig || json.Unmarshal(raw, &d) != nil || d.Format != "census-document/v1" || d.URI != r.Locator.URI || d.SessionID != session || d.Generation != r.Request.Generation || d.DocumentVersion <= 0 || !bytes.Equal(d.Content, []byte(source)) {
+		if sha256.Sum256(raw) != orig || json.Unmarshal(raw, &d) != nil || d.Format != "census-document/v1" || d.URI != r.Locator.URI || d.SessionID != request.SessionID || d.Generation != r.Request.Generation || d.DocumentVersion <= 0 || !bytes.Equal(d.Content, []byte(source)) {
 			t.Fatal("original mismatch")
 		}
-		cost += uint64(8*(int(n)+r.Size) + 1 + pages)
+		seen[orig] = r.Size
 	}
 	if cost != row.Documents.ReadWork {
 		t.Fatalf("document work %d != %d", cost, row.Documents.ReadWork)
 	}
-	t.Logf("independent CAPTURED chain: 2 ordered refs, 1 shared original, %d source bytes, %d read work", len(source), cost)
+	if len(seen) != 1 {
+		t.Fatalf("expected shared source original, got %d originals", len(seen))
+	}
+	t.Logf("independent CAPTURED chain: %d ordered refs, %d distinct original, %d source bytes, %d read work", len(lines), len(seen), len(source), cost)
 	return page
 }

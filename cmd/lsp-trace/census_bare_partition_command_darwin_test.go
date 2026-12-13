@@ -148,7 +148,14 @@ func TestPartitionCandidateABC(t *testing.T) {
 }
 
 // The driver and scripted peer are test processes; the census owner is not.
-func TestOrdinaryDocumentReceipt(t *testing.T) {
+func TestOrdinaryDocumentReceipt(t *testing.T)      { ordinaryDocumentReceipt(t, false) }
+func TestDenseOrdinaryDocumentReceipt(t *testing.T) { ordinaryDocumentReceipt(t, true) }
+
+func ordinaryReceiptDriver(t *testing.T) bool {
+	return t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt"
+}
+func ordinaryDocumentReceipt(t *testing.T, dense bool) {
+	t.Helper()
 	binary := os.Getenv("CENSUS_TEST_ORDINARY_CLI")
 	if binary == "" {
 		t.Skip("requires separately built untagged cmd/lsp-trace")
@@ -163,7 +170,10 @@ func TestOrdinaryDocumentReceipt(t *testing.T) {
 		}
 	}
 	t.Setenv("CENSUS_TEST_RECEIPT_LARGE", "1")
-	if os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
+	if dense {
+		t.Setenv("CENSUS_TEST_CONFIRMED_100", "1")
+		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "0")
+	} else if os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
 		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "1")
 	}
 	runPartitionGroupFixture(t)
@@ -357,7 +367,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	watchdog := 30 * time.Second
-	if t.Name() == "TestOrdinaryDocumentReceipt" {
+	if ordinaryReceiptDriver(t) {
 		watchdog = 185 * time.Second
 	}
 	if os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1" {
@@ -435,7 +445,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	ownerCommand := func(binary string, argv []string) *exec.Cmd {
-		if t.Name() == "TestOrdinaryDocumentReceipt" {
+		if ordinaryReceiptDriver(t) {
 			return exec.CommandContext(ctx, os.Getenv("CENSUS_TEST_ORDINARY_CLI"), argv[2:]...)
 		}
 		return exec.CommandContext(ctx, binary, argv...)
@@ -632,7 +642,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	startedTrial := time.Now()
 	raw, e := invoke(cmd)
 	trialElapsed := time.Since(startedTrial)
-	if t.Name() == "TestOrdinaryDocumentReceipt" && e != nil && os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
+	if ordinaryReceiptDriver(t) && e != nil && os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
 		if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" {
 			trace, err := os.ReadFile(logDir + ".wire")
 			t.Logf("responsive peer trace (read=%v):\n%s", err, trace)
@@ -859,7 +869,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					Rows []struct {
 						Ordinal               int
 						Name, Outcome, Reason string
-						SourceDigest          [32]byte
+						Path, URI             string
+						FileOrdinal           int
+						Selection             struct {
+							Start struct{ Line, Character uint32 }
+						}
+						SourceDigest [32]byte
 					}
 				}
 			}
@@ -878,6 +893,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				outcome, reason := "QUERIED_NOT_CONFIRMED", "NO_ITEM"
 				if hundredConfirmedFixture() || i == 0 || i == 16 {
 					outcome, reason = "CONFIRMED", ""
+				}
+				if t.Name() == "TestDenseOrdinaryDocumentReceipt" && (row.Path != "member00.go" || row.URI != ordinaryMemberURI(ws) || row.FileOrdinal != 1 || row.Selection.Start.Line != uint32(i+1) || row.Selection.Start.Character != 5) {
+					t.Fatalf("candidate %d target mismatch: %+v", i, row)
 				}
 				if row.Ordinal != i || row.Name != name || row.Outcome != outcome || row.Reason != reason || row.SourceDigest != sha256.Sum256([]byte(files["member00.go"])) {
 					t.Fatalf("p0 row %d: %+v", i, row)
@@ -942,6 +960,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 			}
 			checkPartitionGroupEvidence(t, own.Store, own.RunID, logDir, receipt, obs)
+			var originalPage string
+			if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
+				originalPage = checkNativeDocumentChain(t, own.Store, own.RunID, files["member00.go"], ws)
+			}
 			if len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
 				t.Fatal(own)
 			}
@@ -1008,8 +1030,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				}
 			}
 			if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
-				page := checkNativeDocumentChain(t, own.Store, own.RunID, files["member00.go"])
-				if err := os.Remove(page); err != nil {
+				if err := os.Remove(originalPage); err != nil {
 					t.Fatal(err)
 				}
 				check := ownerCommand(exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, own.StatusOperation[1:]...))
