@@ -215,6 +215,13 @@ func Acquire(parent context.Context, client Client, request Request) (Result, er
 // DefinitionProbePrivate returns the canonical source-bound exchange, not an admitted target.
 type definitionSupplyKey struct{}
 type definitionPrepareKey struct{}
+type scheduledSupplyKey struct{}
+
+// ScheduledSupplyID identifies the original supplier invocation, not the later wire invocation.
+func ScheduledSupplyID(ctx context.Context) string {
+	id, _ := ctx.Value(scheduledSupplyKey{}).(string)
+	return id
+}
 
 func DefinitionPrepareSource(ctx context.Context) (Supply, bool) {
 	s, ok := ctx.Value(definitionPrepareKey{}).(Supply)
@@ -474,6 +481,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		}
 		ctx = context.WithValue(ctx, callScopeKey{}, callScope{context: c.result.Request.Context, limits: wireLimits})
 		var err error
+		if method == "source/prepareDocument" {
+			ctx = context.WithValue(ctx, scheduledSupplyKey{}, rec.ID)
+		}
 		value, err = call(ctx)
 		if err == nil {
 			err = ctx.Err()
@@ -637,6 +647,7 @@ func (c *runner) resolve(t Target) Resolution {
 		params := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}, Position: position}
 		v, rec := c.invoke(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) {
 			if t.definitionLocation {
+				ctx = context.WithValue(ctx, scheduledSupplyKey{}, c.sourceBindings[t.Locator.URI].record)
 				ctx = context.WithValue(ctx, definitionPrepareKey{}, binding)
 			}
 			return c.client.PrepareCallHierarchy(ctx, params)
@@ -975,6 +986,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 	value, record := c.invoke(target, relation, id, observedParams(relation, p), func(ctx context.Context) (any, error) {
 		scope := ctx.Value(callScopeKey{}).(callScope)
 		if source.URI == item.URI {
+			ctx = context.WithValue(ctx, scheduledSupplyKey{}, c.sourceBindings[item.URI].record)
 			return c.definitionProbe(ctx, scope.context, source, relation, p.Position, scope.limits.MaxResponseBytes, scope.limits.MaxMessages)
 		}
 		return nil, errors.New("definition query source unavailable")

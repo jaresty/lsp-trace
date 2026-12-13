@@ -78,6 +78,12 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 
 // Ordinary callers cannot opt into detached evidence before partition receipts
 // cover the durable references. Keep the alternate supplier inside this package.
+type scheduledCensusKey struct{}
+type scheduledCensus struct {
+	owner  *PrivateDiscoverySession
+	issued map[string]censusProbeScope
+}
+
 func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate, store *censusDocumentWriter) (err error) {
 	w := s.client.w
 	check := "mixed_request_validation"
@@ -138,6 +144,8 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 		if probe == nil {
 			return ErrPrivateDiscovery
 		}
+		registry := &scheduledCensus{s, make(map[string]censusProbeScope)}
+		ctx = context.WithValue(ctx, scheduledCensusKey{}, registry)
 		next := probe
 		probe = func(ctx context.Context, ac acquisition.AcquisitionContext, supply acquisition.Supply, method string, pos lsp.Position, b, m int) (acquisition.DefinitionObservation, error) {
 			n := len(supply.Observation)
@@ -148,11 +156,31 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 				store.failed = true
 				return acquisition.DefinitionObservation{}, ErrPrivateDiscovery
 			}
-			scope := censusProbeScope{store, ac, supply.URI, supply.LanguageID, censusDiskBinding{sha256.Sum256(supply.Observation), n}}
+			scope, found := registry.issued[acquisition.ScheduledSupplyID(ctx)]
+			if !found {
+				store.failed = true
+				return acquisition.DefinitionObservation{}, ErrPrivateDiscovery
+			}
 			return next(context.WithValue(ctx, censusProbeKey{}, scope), ac, supply, method, pos, b, m)
 		}
 		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
-			return store.capture(ctx, s, ac, l)
+			id := acquisition.ScheduledSupplyID(ctx)
+			if _, dup := registry.issued[id]; id == "" || dup {
+				store.failed = true
+				return acquisition.Supply{}, ErrPrivateDiscovery
+			}
+			w.mu.Lock()
+			paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, 256}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 256})
+			w.mu.Unlock()
+			if !paid {
+				store.failed = true
+				return acquisition.Supply{}, ErrPrivateDiscovery
+			}
+			out, err := store.capture(ctx, s, ac, l)
+			if err == nil {
+				registry.issued[id] = censusProbeScope{store, ac, l.URI, out.LanguageID, store.bindings[len(store.bindings)-1]}
+			}
+			return out, err
 		})
 	}
 	check = "mixed_acquisition"
@@ -412,6 +440,20 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 	if !s.admitURI(uri, "", true) || (q.Method == "textDocument/documentSymbol" && !c.metadata.DocumentSymbolSupport) || (q.Method != "textDocument/documentSymbol" && !c.metadata.CallHierarchySupport) {
 		return nil, ErrPrivateDiscovery
 	}
+	var verified *OwnedDocumentBinding
+	if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
+		if registry, compact := ctx.Value(scheduledCensusKey{}).(*scheduledCensus); compact {
+			scope, found := registry.issued[acquisition.ScheduledSupplyID(ctx)]
+			if registry.owner != s || !found || q.Method != "textDocument/prepareCallHierarchy" || scope.uri != uri {
+				return nil, ErrPrivateDiscovery
+			}
+			b, ok, err := s.FrozenLocationBinding(context.WithValue(ctx, censusProbeKey{}, scope), q.Context, supply)
+			if !ok || err != nil {
+				return nil, ErrPrivateDiscovery
+			}
+			verified = &b
+		}
+	}
 	w.mu.Lock()
 	owned := w.ownedMethods
 	if w.failed || w.ownedReleased || owned == nil || owned.directions&direction != direction || !w.admitsSliceExchange(len(owned.sliceExchanges)) {
@@ -425,7 +467,12 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 	}
 	// Reuse only an original from this current supplied member. A location must
 	// first pass the same source check as a fresh guarded prepare.
-	if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
+	if verified != nil {
+		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(len(src.Content)) + 1}) || verified.URI != uri || verified.Version != src.DocumentVersion || verified.SHA256 != fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content)) {
+			w.mu.Unlock()
+			return nil, ErrPrivateDiscovery
+		}
+	} else if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
 		if w.frozenCensusTraffic && !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, 32*(uint64(len(supply.Observation))+1) + uint64(len(src.Content))}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 4 * (uint64(len(supply.Observation)) + 1)}) {
 			w.mu.Unlock()
 			return nil, ErrPrivateDiscovery
