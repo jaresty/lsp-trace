@@ -652,11 +652,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatalf("ordinary census begin: %v stdout=%s stderr=%s", e, raw, &diag)
 	}
 	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "paired" || mode == "acquisition-only" || mode == "held" {
-		want := `"acquisition":{"outcome":"succeeded"}`
+		want := "succeeded"
 		if mode != "held" {
-			want = `"acquisition":{"outcome":"failed","first_rpc_failure":{"operation":"textDocument/documentSymbol","cause":"RPC_SERVER_ERROR"}}`
+			want = "failed"
 		}
-		if !strings.Contains(diag.String(), want) || strings.Contains(diag.String(), "private-fixture-message") || e == nil || len(raw) != 0 {
+		if strings.Contains(diag.String(), "private-fixture-message") || e == nil || len(raw) != 0 {
 			t.Fatalf("acquisition refusal: %s", diag.String())
 		}
 		if strings.Contains(diag.String(), `"child_condition":"stderr_delivery_error"`) != (mode != "acquisition-only") {
@@ -671,6 +671,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			Schema            string
 			ConfirmedProgress struct{ Next, Spent, Captured int }
 			Refusal           struct {
+				Acquisition struct {
+					Outcome string
+					Failure *struct{ Operation, Cause string } `json:"first_rpc_failure"`
+				}
 				Stage            string
 				CleanupUncertain bool `json:"cleanup_uncertain"`
 			}
@@ -681,6 +685,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 		if dec.Decode(&record) != nil || record.Schema != "lsp-trace.partition-refusal.v2" || record.ConfirmedProgress != (struct{ Next, Spent, Captured int }{0, 1, 0}) || record.Refusal.Stage != stage || record.Refusal.CleanupUncertain != (mode != "acquisition-only") {
 			t.Fatalf("refusal progress: %+v", record)
+		}
+		a := record.Refusal.Acquisition
+		if a.Outcome != want || (a.Failure != nil) != (want == "failed") || (a.Failure != nil && (a.Failure.Operation != "textDocument/documentSymbol" || a.Failure.Cause != "RPC_SERVER_ERROR")) {
+			t.Fatalf("unexpected acquisition: %s", &diag)
 		}
 		t.Logf("%s: %s; stage=%s cleanup_uncertain=%t next=0 spent=1 captured=0", mode, want, record.Refusal.Stage, record.Refusal.CleanupUncertain)
 		var cursor struct {
