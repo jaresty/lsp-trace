@@ -32,17 +32,32 @@ func (o PrivateDiscoveryOwnedMethods) GroupingQueryCount() int {
 	}
 	return len(o.state.queries)
 }
+func (s *privateDiscoveryOwnedMethods) takeGroupingLocked(index int) {
+	if s.groupingTaken == nil {
+		s.groupingTaken = make(map[int]bool)
+	}
+	s.groupingTaken[index] = true
+}
+
+// GroupingCallBase keeps directional selectors disjoint from all method originals.
+func (o PrivateDiscoveryOwnedMethods) GroupingCallBase() int {
+	if o.state == nil {
+		return 128
+	}
+	return max(128, len(o.state.queries))
+}
+
 func (o PrivateDiscoveryOwnedMethods) GroupingQuery(index int) (PrivateDiscoveryGroupingQuery, bool) {
-	if !o.Available() || index < 0 || index >= 256 {
+	if !o.Available() || index < 0 {
 		return PrivateDiscoveryGroupingQuery{}, false
 	}
-	if index < 128 {
+	if index < o.GroupingCallBase() {
 		if index >= len(o.state.queries) {
 			return PrivateDiscoveryGroupingQuery{}, false
 		}
 		return o.state.queries[index], true
 	}
-	i := index - 128
+	i := index - o.GroupingCallBase()
 	if i >= len(o.state.calls) {
 		return PrivateDiscoveryGroupingQuery{}, false
 	}
@@ -106,7 +121,7 @@ func (o PrivateDiscoveryOwnedMethods) consumeGroupingMethods(ctx context.Context
 		}
 	}
 	for _, i := range indices {
-		s.groupingTaken[i] = true
+		s.takeGroupingLocked(i)
 	}
 	s.nativeMu.Unlock()
 	supply := s.sources[descriptor.URI]
@@ -148,7 +163,7 @@ func (o PrivateDiscoveryOwnedMethods) consumeGroupingMethods(ctx context.Context
 		}
 	}
 	v := PrivateGroupingOwnedView{Query: query, Target: target, Source: supply.Content, Supply: *supply, Metadata: s.metadata, Revision: revision, Privacy: privacy, Workspace: s.workspace, Deadline: s.deadline, Symbol: symbol}
-	if index < 128 {
+	if descriptor.Method != "CALLS" {
 		for _, i := range indices {
 			if i >= len(s.pairs) {
 				return fail("method-binding")

@@ -316,7 +316,7 @@ func AcquireRetainedInventoryBatchV1(ctx context.Context, o InventoryFundedDisco
 		if f.Family == "INCOMING" || f.Family == "OUTGOING" {
 			index := -1
 			for j := 0; j < methods.NativeCallCount(); j++ {
-				q, ok := methods.GroupingQuery(128 + j)
+				q, ok := methods.GroupingQuery(methods.GroupingCallBase() + j)
 				if ok && q.URI == f.URI && q.Line == f.Position.Line && q.Character == f.Position.Character {
 					if index != -1 {
 						return bad(nil)

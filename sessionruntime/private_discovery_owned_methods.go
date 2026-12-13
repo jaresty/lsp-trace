@@ -27,7 +27,7 @@ type privateDiscoveryOwnedMethods struct {
 	sliceExchanges       []folderSliceExchange
 	nativeMu             sync.Mutex
 	nativeTaken          [128]bool
-	groupingTaken        [256]bool
+	groupingTaken        map[int]bool
 	selections           map[string][]PrivatePartitionSelection
 	selectionPartial     bool
 	queries              []PrivateDiscoveryGroupingQuery
@@ -48,7 +48,7 @@ type privateDiscoveryOwnedMethods struct {
 // contains actual supplied bytes and keyed request/response observations, not
 // just a query descriptor. No decoder accepts these bytes as a new live token.
 func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Context, index int, consume func([]byte, OwnedMethodPair) error) error {
-	if ctx == nil || ctx.Err() != nil || !o.Available() || consume == nil || index < 0 || index >= len(o.state.pairs) || index >= 128 {
+	if ctx == nil || ctx.Err() != nil || !o.Available() || consume == nil || index < 0 || index >= len(o.state.pairs) {
 		return ErrPrivateDiscovery
 	}
 	s := o.state
@@ -57,7 +57,7 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Contex
 		s.nativeMu.Unlock()
 		return ErrPrivateDiscovery
 	}
-	s.groupingTaken[index] = true
+	s.takeGroupingLocked(index)
 	p := s.pairs[index]
 	s.nativeMu.Unlock()
 	if p.Source == nil || p.Key.ID == 0 || p.SessionID != s.sessionID || p.Generation != s.generation || p.Key.Generation != s.generation {
@@ -231,7 +231,7 @@ func (w *privateDiscoveryWindow) quoteOwnedMethod(req *RoundTripRequest, uri str
 		return true // CALLS must use its separate existing directional owner.
 	}
 	s := w.ownedMethods.sources[uri]
-	if s == nil || len(w.ownedMethods.pairs) >= 128 || req.MaxBytes < 1 || req.MaxBytes > 1<<20 {
+	if s == nil || req.MaxBytes < 1 || req.MaxBytes > 1<<20 {
 		return false
 	}
 	b := uint64(req.MaxBytes) + uint64(len(req.Params)) + uint64(len(s.Content)) + 4096
@@ -255,7 +255,7 @@ func (w *privateDiscoveryWindow) retainOwnedMethod(req RoundTripRequest, result 
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.ownedReleased || w.ownedMethods == nil || len(w.ownedMethods.pairs) >= 128 {
+	if w.ownedReleased || w.ownedMethods == nil {
 		return false
 	}
 	var p struct {

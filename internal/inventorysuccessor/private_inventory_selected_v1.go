@@ -74,7 +74,7 @@ func (c InventorySelectedClaimV1) Valid() bool {
 	if c.Ordinal != 0 {
 		return false
 	}
-	if c.Schema != "lsp-trace.inventory-selected-claim.v1" || !hashV2("sha256:"+c.RunID) || !hashV2(c.ParentHead) || !hashV2(c.Configuration) || c.Namespace != "inventory-selected-"+c.RunID+"-000000" || c.Index < 0 || c.Index >= 128 || c.Deadline <= 0 || !c.Profile.Valid() || c.Allocated != c.Profile.Allocation {
+	if c.Schema != "lsp-trace.inventory-selected-claim.v1" || !hashV2("sha256:"+c.RunID) || !hashV2(c.ParentHead) || !hashV2(c.Configuration) || c.Namespace != "inventory-selected-"+c.RunID+"-000000" || c.Index < 0 || c.Deadline <= 0 || !c.Profile.Valid() || c.Allocated != c.Profile.Allocation {
 		return false
 	}
 	if c.Outcome == "CLAIMED" {

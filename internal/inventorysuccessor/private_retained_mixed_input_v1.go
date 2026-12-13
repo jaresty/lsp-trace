@@ -57,7 +57,7 @@ func (r *privateRetainedMixedInputV1) matches(q PrivateMixedInputRequestV2) bool
 	}
 	methods := 1
 	if r.peer != nil {
-		if r.index < 0 || r.index >= 128 || r.peerIndex < 0 || r.peerIndex >= 128 || r.index == r.peerIndex || !privateRetainedMethodPeerV1(r.descriptor, *r.peer) || len(q.Kinds) < 2 || q.Kinds[1] != privateRetainedMethodKindV1(r.peer.Method) {
+		if r.index < 0 || r.index >= r.acquisition.observation.OwnedMethods.GroupingQueryCount() || r.peerIndex < 0 || r.peerIndex >= r.acquisition.observation.OwnedMethods.GroupingQueryCount() || r.index == r.peerIndex || !privateRetainedMethodPeerV1(r.descriptor, *r.peer) || len(q.Kinds) < 2 || q.Kinds[1] != privateRetainedMethodKindV1(r.peer.Method) {
 			return false
 		}
 		methods = 2
@@ -69,7 +69,7 @@ func (r *privateRetainedMixedInputV1) matches(q PrivateMixedInputRequestV2) bool
 		return false
 	}
 	if kind == programcadmission.TypedCalls {
-		return len(q.Kinds) == 1 && r.index == 128+r.native.index
+		return len(q.Kinds) == 1 && r.index == r.acquisition.observation.OwnedMethods.GroupingCallBase()+r.native.index
 	}
 	return len(q.Kinds) == methods+1 && q.Kinds[methods] == programcadmission.TypedCalls
 }

@@ -123,7 +123,7 @@ func TestRetainedJoinSyntheticRefusals(t *testing.T) {
 		{"D-read-ordinal", func(s *privateDiscoveryOwnedMethods) { s.pairs[1].Read.Key.ID++ }, []int{1, 2}},
 		{"R-write-method", func(s *privateDiscoveryOwnedMethods) { s.pairs[2].Write.Method = "textDocument/definition" }, []int{1, 2}},
 		{"R-key-generation", func(s *privateDiscoveryOwnedMethods) { s.pairs[2].Key.Generation++ }, []int{1, 2}},
-		{"spent-peer", func(s *privateDiscoveryOwnedMethods) { s.groupingTaken[2] = true }, []int{1, 2}},
+		{"spent-peer", func(s *privateDiscoveryOwnedMethods) { s.takeGroupingLocked(2) }, []int{1, 2}},
 		{"expired", func(s *privateDiscoveryOwnedMethods) { s.deadline = time.Now().Add(-time.Second) }, []int{1, 2}},
 		{"duplicate-index", func(*privateDiscoveryOwnedMethods) {}, []int{1, 1}},
 		{"unacquired", func(*privateDiscoveryOwnedMethods) {}, []int{1, 3}},

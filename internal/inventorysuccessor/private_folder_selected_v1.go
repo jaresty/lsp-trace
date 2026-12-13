@@ -49,7 +49,7 @@ func openLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Roo
 	copy(selected[:], indices)
 	indices = selected[:len(indices)]
 	index := indices[0]
-	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || index < 0 || index >= 256 || !selectedConfigValidV2(config) {
+	if ctx == nil || ctx.Err() != nil || root == nil || acquisition.state == nil || index < 0 || !selectedConfigValidV2(config) {
 		return fail(nil)
 	}
 	config, e := selectedCheckedContractV2(config)
@@ -70,7 +70,7 @@ func openLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Roo
 	case "textDocument/references":
 		kind = pa.TypedReferencesSymbol
 	case "CALLS":
-		if native.state == nil || native.state.acquisition != s || index != 128+native.state.index {
+		if native.state == nil || native.state.acquisition != s || index != s.observation.OwnedMethods.GroupingCallBase()+native.state.index {
 			s.mu.Unlock()
 			return fail(nil)
 		}
@@ -78,7 +78,7 @@ func openLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Roo
 		s.mu.Unlock()
 		return fail(nil)
 	}
-	if native.state != nil && (native.state.acquisition != s || native.state.index < 0 || native.state.index >= 128 || native.state.summary.URI != descriptor.URI || s.selectedClaimed[128+native.state.index]) {
+	if native.state != nil && (native.state.acquisition != s || native.state.index < 0 || native.state.index >= 128 || native.state.summary.URI != descriptor.URI || s.selectedClaimed[s.observation.OwnedMethods.GroupingCallBase()+native.state.index]) {
 		s.mu.Unlock()
 		return fail(nil)
 	}
@@ -97,11 +97,14 @@ func openLocalFolderSelectedMethodsV1(ctx context.Context, root *publication.Roo
 		}
 		peer = &p
 	}
+	if s.selectedClaimed == nil {
+		s.selectedClaimed = make(map[int]bool)
+	}
 	for _, i := range indices {
 		s.selectedClaimed[i] = true
 	}
 	if native.state != nil {
-		s.selectedClaimed[128+native.state.index] = true
+		s.selectedClaimed[s.observation.OwnedMethods.GroupingCallBase()+native.state.index] = true
 	}
 	start := s.construction.Start
 	start.Deadline = s.binding.Deadline // original whole-acquisition cutoff, never renewal

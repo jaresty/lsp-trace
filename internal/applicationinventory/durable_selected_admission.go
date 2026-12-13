@@ -111,7 +111,7 @@ func (s DurableStore) continueSelectedAdmissionV1(ctx context.Context, run, expe
 		return fail(ErrDurableInventory)
 	}
 	h, old, e := s.headContext(ctx, run)
-	if e != nil || (h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Native == nil || h.Native.Outcome != "OBSERVED" || h.Selected != nil || h.Status != "PARTIAL" || h.Phase != "NativeAcquisition" || cat.NativeDigestV3(old) != expected || index < 0 || index >= 128 || config.RunID != run || config.ExpectedSourceAuthorization != h.Native.Binding.DenominatorDigest {
+	if e != nil || (h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || h.Native == nil || h.Native.Outcome != "OBSERVED" || h.Selected != nil || h.Status != "PARTIAL" || h.Phase != "NativeAcquisition" || cat.NativeDigestV3(old) != expected || index < 0 || config.RunID != run || config.ExpectedSourceAuthorization != h.Native.Binding.DenominatorDigest {
 		return fail(ErrDurableInventory)
 	}
 	ctx, cancel := context.WithDeadline(ctx, h.Native.Binding.Deadline)

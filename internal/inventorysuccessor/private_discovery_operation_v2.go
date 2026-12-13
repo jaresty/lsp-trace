@@ -106,7 +106,7 @@ type privateDiscoveryOperationV2 struct {
 	controllerCharge         [14]uint64
 	controllerClaimed        bool
 	nativeClaimed            [128]bool
-	selectedClaimed          [256]bool
+	selectedClaimed          map[int]bool
 	construction             sessionruntime.PrivateDiscoveryConstruction
 	observation              sessionruntime.PrivateDiscoveryObservation
 	executionErr             error
