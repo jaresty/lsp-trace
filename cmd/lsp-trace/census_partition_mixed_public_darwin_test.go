@@ -161,7 +161,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 			}
 			if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" && (m.Method == "textDocument/definition" || m.Method == "textDocument/references" || m.Method == "callHierarchy/incomingCalls" || m.Method == "callHierarchy/outgoingCalls") {
 				start := time.Now()
-				time.Sleep(1400 * time.Millisecond)
+				time.Sleep(4 * time.Second)
 				f, err := os.OpenFile(os.Getenv("PARTITION_COMMAND_PEER_LOG")+".timings", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 				if err != nil {
 					return

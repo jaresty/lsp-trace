@@ -357,6 +357,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	watchdog := 30 * time.Second
+	if t.Name() == "TestOrdinaryDocumentReceipt" {
+		watchdog = 185 * time.Second
+	}
 	if os.Getenv("CENSUS_TEST_ORDERED_SCALE") == "1" {
 		for i := 0; i < 52600; i++ {
 			dir := filepath.Join(ws, fmt.Sprintf("tree-%03d", i/256))
@@ -626,7 +629,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 		}
 	}
+	startedTrial := time.Now()
 	raw, e := invoke(cmd)
+	trialElapsed := time.Since(startedTrial)
 	if t.Name() == "TestOrdinaryDocumentReceipt" && e != nil && os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
 		if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" {
 			trace, err := os.ReadFile(logDir + ".wire")
@@ -766,6 +771,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					t.Fatalf("stalled prepare: child=%v cursor=%+v receipt=%v diagnostics=%s", e, cs, re, diag.String())
 				}
 				t.Logf("stalled prepare: %s", diag.String())
+				if t.Name() == "TestOrdinaryDocumentReceipt" && (trialElapsed < 119*time.Second || trialElapsed > 135*time.Second) {
+					t.Fatalf("silent partition duration %s outside qualification window", trialElapsed)
+				}
 				return
 			}
 			samples, se := os.ReadFile(logDir + ".heads")
@@ -926,7 +934,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					lookup = lookup || (method == "textDocument/definition" && ms > 1000)
 				}
 				t.Logf("serial traversal RPC service=%dms: %s", total, b)
-				if !lookup || total <= 5000 {
+				if !lookup || total <= 15000 {
 					t.Fatal("slow traversal not exercised")
 				}
 			}

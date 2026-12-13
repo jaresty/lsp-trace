@@ -649,6 +649,9 @@ func (x privateDiscoveryReader) Read(p []byte) (int, error) {
 	return x.ReadCloser.Read(p[:int(n)])
 }
 
+// FrozenPartitionWindow includes the acquisition ceiling and checked cleanup reserve.
+const FrozenPartitionWindow = 2*time.Minute + indexedResponseBudget
+
 // RunPrivateDiscovery constructs and owns the entire Manager lifetime. Callers
 // must hold a confirmed kernel reservation before calling this concrete runner.
 // The runner itself creates no funding, kernel records, native proof or grants.
@@ -663,13 +666,17 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 	}
 	now := time.Now()
-	if !c.Fingerprints.Valid() || !c.DiagnosticAnchor.IsZero() && (c.DiagnosticAnchor == c.DiagnosticAnchor.Round(0) || c.DiagnosticAnchor.After(now) || !c.Deadline.After(c.DiagnosticAnchor) || c.Deadline.Sub(c.DiagnosticAnchor) > 15*time.Second) {
+	window := 15 * time.Second
+	if c.FrozenCensusTraffic && c.PartitionOnlyRecovery {
+		window = FrozenPartitionWindow
+	}
+	if !c.Fingerprints.Valid() || !c.DiagnosticAnchor.IsZero() && (c.DiagnosticAnchor == c.DiagnosticAnchor.Round(0) || c.DiagnosticAnchor.After(now) || !c.Deadline.After(c.DiagnosticAnchor) || c.Deadline.Sub(c.DiagnosticAnchor) > window) {
 		return observation, ErrPrivateDiscovery
 	}
 	if c.CaptureCallDirections & ^(PrivateCallsIncoming|PrivateCallsOutgoing) != 0 || c.CaptureCallDirections != 0 && !c.CaptureOwnedMethods {
 		return observation, ErrPrivateDiscovery
 	}
-	if parent == nil || consume == nil || c.NewStarter == nil || !c.Limits.Valid() || len(c.Members) == 0 || len(c.Members) > 16 || c.Deadline.IsZero() || !now.Before(c.Deadline) || c.Deadline.Sub(now) > 15*time.Second || c.Start.SeedBinding != nil || len(c.Start.Profile.Workspace().String()) > 4096 {
+	if parent == nil || consume == nil || c.NewStarter == nil || !c.Limits.Valid() || len(c.Members) == 0 || len(c.Members) > 16 || c.Deadline.IsZero() || !now.Before(c.Deadline) || c.Deadline.Sub(now) > window || c.Start.SeedBinding != nil || len(c.Start.Profile.Workspace().String()) > 4096 {
 		return observation, ErrPrivateDiscovery
 	}
 	for _, f := range c.Members {

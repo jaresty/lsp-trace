@@ -34,6 +34,12 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				o.Timeout = 180 * time.Second
 			}
 			o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
+			if bareStart {
+				end = minTimeForFolder(time.Now().Add(sessionruntime.FrozenPartitionWindow), o.durableDeadline)
+				if d, ok := ctx.Deadline(); ok {
+					end = minTimeForFolder(end, d)
+				}
+			}
 			captureRoot, err := s.Root.OpenPrivateChild("durable", true)
 			if err != nil {
 				return true, writeClaimedFolderFailure(diag, st.RunID, "open_range_capture")

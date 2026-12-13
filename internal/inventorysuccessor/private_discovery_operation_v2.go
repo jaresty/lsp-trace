@@ -290,7 +290,11 @@ func OrdinaryLinuxConstructionQuoteV1(c sessionruntime.PrivateDiscoveryConstruct
 }
 
 func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (countersV2, error) {
-	if b.Revision != "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73" || !hashV2(b.PlanIdentity) || !hashV2(b.DenominatorDigest) || !hashV2(b.MemberDigest) || !hashV2(b.RuntimeFingerprint) || !hashV2(b.PolicyDigest) || len(b.Workspace) == 0 || len(b.Workspace) > 4096 || b.Ordinal < 0 || !b.Limits.Valid() || !now.Before(b.Deadline) || b.Deadline.Sub(now) > 15*time.Second {
+	window := 15 * time.Second
+	if b.Traversal != nil {
+		window = sessionruntime.FrozenPartitionWindow
+	}
+	if b.Revision != "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73" || !hashV2(b.PlanIdentity) || !hashV2(b.DenominatorDigest) || !hashV2(b.MemberDigest) || !hashV2(b.RuntimeFingerprint) || !hashV2(b.PolicyDigest) || len(b.Workspace) == 0 || len(b.Workspace) > 4096 || b.Ordinal < 0 || !b.Limits.Valid() || !now.Before(b.Deadline) || b.Deadline.Sub(now) > window {
 		return countersV2{}, ErrPrivateDiscoveryOperationV2
 	}
 	l := b.Limits
