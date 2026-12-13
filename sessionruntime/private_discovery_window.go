@@ -365,6 +365,7 @@ type privateDiscoveryChild struct {
 	wireChild
 	window                  *privateDiscoveryWindow
 	observationMu           sync.Mutex
+	shutdownDeadlineBytes   *uint64
 	shutdown                IndexedShutdownDiagnostic
 	preparedDirect          *managedprocess.Process // exact concrete child only
 	teardownOnce, closeOnce sync.Once
@@ -502,6 +503,10 @@ func (c *privateDiscoveryChild) cleanupDiagnosticObserved(d *PrivateCleanupDiagn
 	c.observationMu.Lock()
 	defer c.observationMu.Unlock()
 	d.IndexedShutdownDiagnostic = c.shutdown
+	if c.shutdownDeadlineBytes != nil {
+		n := *c.shutdownDeadlineBytes
+		d.ShutdownDeadlineBytes = &n
+	}
 	death, group := c.teardown.Death, c.teardown.Census
 	switch {
 	case death.Reap.Kind != managedprocess.ReapComplete:

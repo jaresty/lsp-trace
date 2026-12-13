@@ -62,6 +62,7 @@ func (s IndexedShutdownDiagnostic) valid() bool {
 }
 
 type PrivateCleanupDiagnostic struct {
+	ShutdownDeadlineBytes *uint64 `json:"shutdown_read_bytes_at_deadline,omitempty"`
 	IndexedShutdownDiagnostic
 	PreparedDirectTrigger       string                              `json:"prepared_direct_trigger,omitempty"`
 	PrivateStderrCloseInitiated bool                                `json:"private_stderr_close_initiated,omitempty"`
@@ -299,6 +300,9 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 		return false
 	}
 	c := d.CleanupDiagnostic
+	if c.ShutdownDeadlineBytes != nil && c.ShutdownRead != ShutdownTimeoutPrivateV2 {
+		return false
+	}
 	switch c.FirstFailed {
 	case "":
 		if c != (PrivateCleanupDiagnostic{}) {

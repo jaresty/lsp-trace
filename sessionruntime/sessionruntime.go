@@ -3966,6 +3966,7 @@ func (m *Manager) gracefulShutdown(child wireChild, pending *lspwire.Pending, ge
 }
 
 func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending *lspwire.Pending, generation uint64, budget *acceptedShutdownResponsePrivateV2) (observed shutdownObservation) {
+	var deadlineSnapshot bool
 	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
 		defer func() {
 			s := IndexedShutdownDiagnostic{ShutdownRead: observed.facts.ShutdownRead, ExitWrite: observed.facts.ExitWrite, EarlyStdinClose: observed.earlyClose}
@@ -3980,6 +3981,11 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			}
 			dc.observationMu.Lock()
 			dc.shutdown = s
+			dc.shutdownDeadlineBytes = nil
+			if deadlineSnapshot {
+				n := observed.facts.RawReadBytesAtDeadline
+				dc.shutdownDeadlineBytes = &n
+			}
 			dc.observationMu.Unlock()
 		}()
 	}
@@ -4072,7 +4078,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 			var err error
 			if dc, ok := privateDiscoveryBase(child); ok {
 				var f *privateDiscoveryFrame
-				f, err = dc.window.frameRecord(dc)
+				f, err = dc.window.frameRecordMeasured(dc, rawIO)
 				if err == nil {
 					message, frame = f.message, f.observation
 				}
@@ -4146,6 +4152,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		return observed
 	case <-timer.C:
 		rawIO.snapshot(&observed.facts, false)
+		deadlineSnapshot = true
 		observed.facts.ShutdownRead = ShutdownTimeoutPrivateV2
 		observed.readJoin = response
 		return observed

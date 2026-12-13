@@ -2,6 +2,7 @@ package sessionruntime
 
 import (
 	"encoding/json"
+	"io"
 	"unsafe"
 
 	"lsp-trace/internal/lspwire"
@@ -22,6 +23,9 @@ type privateDiscoveryFrame struct {
 }
 
 func (w *privateDiscoveryWindow) frameRecord(c *privateDiscoveryChild, expectedID ...uint64) (*privateDiscoveryFrame, error) {
+	return w.frameRecordMeasured(c, nil, expectedID...)
+}
+func (w *privateDiscoveryWindow) frameRecordMeasured(c *privateDiscoveryChild, stats *shutdownRawIOPrivateV2, expectedID ...uint64) (*privateDiscoveryFrame, error) {
 	w.mu.Lock()
 	cap := min(w.limits.FrameBytes, w.remaining.ResponseBytes, w.remaining.WireBytes)
 	valid := c != nil && c.window == w && w.child == c
@@ -92,7 +96,11 @@ func (w *privateDiscoveryWindow) frameRecord(c *privateDiscoveryChild, expectedI
 		}
 		return f, err
 	}
-	m, o, raw, count, err := lspwire.ReadPrivateDiscoveryFrame(w.ctx, c.Stdout(), limits, int64(cap), admit)
+	input := io.Reader(c.Stdout())
+	if stats != nil {
+		input = shutdownCountingReaderPrivateV2{source: input, stats: stats}
+	}
+	m, o, raw, count, err := lspwire.ReadPrivateDiscoveryFrame(w.ctx, input, limits, int64(cap), admit)
 	if err != nil {
 		return nil, err
 	}

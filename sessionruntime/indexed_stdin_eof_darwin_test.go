@@ -3,6 +3,7 @@ package sessionruntime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"lsp-trace/internal/lspwire"
 	mp "lsp-trace/internal/managedprocess"
@@ -22,7 +23,12 @@ func TestIndexedEOFPeer(t *testing.T) {
 	if err != nil || req.Method != "shutdown" {
 		os.Exit(21)
 	}
-	if mode == "silent" {
+	if mode == "partial" {
+		if _, err := io.WriteString(os.Stdout, "Content-Length: 32\r\n\r\n{"); err != nil {
+			os.Exit(26)
+		}
+	}
+	if mode == "silent" || mode == "partial" {
 		time.Sleep(time.Minute)
 		os.Exit(25)
 	}
@@ -62,7 +68,7 @@ func (w preclosedExitWriter) Write(p []byte) (int, error) {
 }
 
 func TestIndexedStdinEOF(t *testing.T) {
-	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed", "silent"} {
+	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed", "silent", "partial"} {
 		t.Run(mode, func(t *testing.T) {
 			w := refusal53Window()
 			if mode == "exit-write-refused" {
@@ -70,7 +76,8 @@ func TestIndexedStdinEOF(t *testing.T) {
 				w.remaining.Messages = 2
 			}
 			deadline := time.Now().Add(5 * time.Second)
-			if mode == "silent" {
+			timeoutPeer := mode == "silent" || mode == "partial"
+			if timeoutPeer {
 				deadline = time.Now().Add(2 * time.Second)
 			}
 			ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -102,7 +109,7 @@ func TestIndexedStdinEOF(t *testing.T) {
 			if ack.facts.DeclaredResponseBudget != 1500*time.Millisecond {
 				t.Errorf("indexed declared cap: %v", ack.facts.DeclaredResponseBudget)
 			}
-			if mode != "silent" && ack.facts.EffectiveResponseReadBudget != 1500*time.Millisecond {
+			if !timeoutPeer && ack.facts.EffectiveResponseReadBudget != 1500*time.Millisecond {
 				t.Errorf("indexed effective cap: %v", ack.facts.EffectiveResponseReadBudget)
 			}
 			if mode == "exit-write-refused" {
@@ -115,7 +122,28 @@ func TestIndexedStdinEOF(t *testing.T) {
 			out := c.Teardown(ctx)
 			resources := c.Close()
 			d := p.Wait()
-			if mode == "silent" {
+			if timeoutPeer || mode == "close-failed" {
+				var diag PrivateCleanupDiagnostic
+				diag.ChildCondition = c.cleanupDiagnosticObserved(&diag)
+				diag.FirstFailed = "child"
+				ref := PrivateDiscoveryRefusal{Stage: PrivateDiscoveryCleanup, CleanupUncertain: true, CleanupDiagnostic: diag}
+				if !ref.Valid() {
+					t.Fatal("invalid cleanup refusal")
+				}
+				raw, err := json.Marshal(ref)
+				var view struct {
+					Cleanup map[string]json.RawMessage `json:"cleanup_diagnostic"`
+				}
+				if err != nil || json.Unmarshal(raw, &view) != nil {
+					t.Fatal("invalid serialized refusal")
+				}
+				v, ok := view.Cleanup["shutdown_read_bytes_at_deadline"]
+				want := map[string]string{"silent": "0", "partial": "23"}[mode]
+				if ok != timeoutPeer || string(v) != want {
+					t.Errorf("deadline bytes mode=%s got=%q present=%t want=%q", mode, string(v), ok, want)
+				}
+			}
+			if timeoutPeer {
 				wait := ack.facts.EffectiveResponseReadBudget
 				if wait <= 250*time.Millisecond || wait > deadline.Sub(before)/2 || ack.acknowledged || ack.exitNotified || ack.facts.ShutdownRead != ShutdownTimeoutPrivateV2 || d.Reap.Kind != mp.ReapComplete || resources.Kind != mp.ResourcesClosed || !out.Census.NotChecked {
 					t.Fatalf("silent shutdown: wait=%v read=%v reap=%v resources=%v", wait, ack.facts.ShutdownRead, d.Reap.Kind, resources.Kind)

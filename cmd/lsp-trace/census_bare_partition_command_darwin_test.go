@@ -31,7 +31,7 @@ import (
 
 // Real command and starter, with PATH containing only the synthetic wire peer.
 func TestIndexedStderrRefusal(t *testing.T) {
-	for _, mode := range []string{"burst", "held", "no-ack", "failed-exit", "paired", "acquisition-only"} {
+	for _, mode := range []string{"burst", "held", "no-ack", "partial-ack", "failed-exit", "paired", "acquisition-only"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("INDEXED_STDERR_FIXTURE", mode)
 			t.Setenv(candidateHoldFixture, "1")
@@ -447,7 +447,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 	}
 	ownerCommand := func(binary string, argv []string) *exec.Cmd {
-		if ordinaryReceiptDriver(t) {
+		if ordinaryReceiptDriver(t) || (strings.HasPrefix(t.Name(), "TestIndexedStderrRefusal/") && os.Getenv("CENSUS_TEST_ORDINARY_CLI") != "") {
 			return exec.CommandContext(ctx, os.Getenv("CENSUS_TEST_ORDINARY_CLI"), argv[2:]...)
 		}
 		return exec.CommandContext(ctx, binary, argv...)
@@ -695,7 +695,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			return
 		}
 	}
-	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" || mode == "no-ack" || mode == "failed-exit" {
+	if mode := os.Getenv("INDEXED_STDERR_FIXTURE"); mode == "held" || mode == "burst" || mode == "no-ack" || mode == "partial-ack" || mode == "failed-exit" {
 		peers, err := os.ReadDir(starts)
 		if err != nil || len(peers) != 1 {
 			t.Fatal("expected exactly one peer")
@@ -704,8 +704,18 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if mode == "failed-exit" {
 			exit, close = "FAILED", "NOT_ATTEMPTED"
 		}
-		if mode == "no-ack" {
+		const byteKey = `"shutdown_read_bytes_at_deadline":`
+		if mode == "no-ack" || mode == "partial-ack" {
+			want := "0"
+			if mode == "partial-ack" {
+				want = "23"
+			}
+			if !strings.Contains(diag.String(), byteKey+want+",") && !strings.Contains(diag.String(), byteKey+want+"}") {
+				t.Fatalf("deadline count: want %s: %s", want, &diag)
+			}
 			read, exit, close = "TIMEOUT", "NOT_ATTEMPTED", "NOT_ATTEMPTED"
+		} else if strings.Contains(diag.String(), byteKey) {
+			t.Fatal("deadline field without a snapshot")
 		}
 		for key, want := range map[string]string{"shutdown_read": read, "exit_write": exit, "early_stdin_close": close} {
 			if !strings.Contains(diag.String(), `"`+key+`":"`+want+`"`) {

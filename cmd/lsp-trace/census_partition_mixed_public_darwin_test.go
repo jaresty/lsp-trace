@@ -189,8 +189,16 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				}
 				continue
 			}
-			if m.Method == "shutdown" && os.Getenv("INDEXED_STDERR_FIXTURE") == "no-ack" {
-				continue
+			if m.Method == "shutdown" {
+				switch os.Getenv("INDEXED_STDERR_FIXTURE") {
+				case "partial-ack":
+					if _, err := os.Stdout.WriteString("Content-Length: 32\r\n\r\n{"); err != nil {
+						return
+					}
+					fallthrough
+				case "no-ack":
+					continue
+				}
 			}
 			if dir := os.Getenv("CENSUS_TEST_SUPPLY_HASH_DIR"); dir != "" && m.Method == "textDocument/didOpen" {
 				var q struct{ TextDocument struct{ URI, Text string } }
