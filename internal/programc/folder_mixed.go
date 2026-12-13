@@ -1,6 +1,8 @@
 package programc
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"lsp-trace/internal/acquisition"
@@ -84,19 +86,58 @@ func (w *FolderMixedWitness) RootPartition(index int) (PartitionMathPrivate, err
 	return partition, nil
 }
 
+// CompactOriginalSink receives request identity separately from content. A sink
+// may deduplicate bytes but must retain each request-to-supply binding. Writes
+// remain provisional until the enclosing acquisition result validates.
+// The reader is scoped to this call and does not confer provider authority.
+type CompactOriginalSink func(requestID, supplyID string, supplyDigest [32]byte, original *bytes.Reader) error
+
+// TakeValidatedFolderMixed consumes the completed acquisition exactly once.
+// Neither a validation failure nor a failed sink write restores the take.
+func TakeValidatedFolderMixed(owner sessionruntime.PrivateDiscoveryOwnedMethods, sink CompactOriginalSink) (acquisition.Result, error) {
+	r, ok := owner.TakeFolderMixed()
+	if !ok || r.Policy != acquisition.MixedRelationPolicy {
+		return acquisition.Result{}, errors.New("completed mixed source required")
+	}
+	resolve := owner.SymbolOriginal
+	var writeErr error
+	if sink != nil {
+		resolve = func(rec acquisition.RequestRecord, supplyID string, supply acquisition.Supply, limit int) ([]byte, error) {
+			if writeErr != nil {
+				return nil, writeErr
+			}
+			raw, err := owner.SymbolOriginal(rec, supplyID, supply, limit)
+			if err != nil {
+				return nil, err
+			}
+			writeErr = sink(rec.ID, supplyID, sha256.Sum256(supply.Observation), bytes.NewReader(raw))
+			return raw, writeErr
+		}
+	}
+	err := acquisition.ValidateResultWithSymbolOwner(r, resolve)
+	if writeErr != nil || err != nil {
+		return acquisition.Result{}, errors.Join(writeErr, err)
+	}
+	return r, nil
+}
+
 // PartitionFolderMixed accepts the released window, not caller-authored nodes
 // or edges. Each bound D/R ordinal contributes once, irrespective of how many
 // roots reused its query. Each native CALLS site contributes once per admitted
 // relation, retaining all its independent observations in Source.
 func PartitionFolderMixed(owner sessionruntime.PrivateDiscoveryOwnedMethods, seed uint64) (FolderMixedWitness, error) {
 	var w FolderMixedWitness
-	r, ok := owner.TakeFolderMixed()
-	if !ok || r.Policy != acquisition.MixedRelationPolicy {
-		return w, errors.New("completed mixed source required")
-	}
-	if e := acquisition.ValidateResultWithSymbolOwner(r, owner.SymbolOriginal); e != nil {
+	r, e := TakeValidatedFolderMixed(owner, nil)
+	if e != nil {
 		return w, e
 	}
+	return ProjectFolderMixed(r, seed)
+}
+
+// ProjectFolderMixed performs local graph math on a previously validated result.
+// This does not authenticate the input or confer acquisition authority.
+func ProjectFolderMixed(r acquisition.Result, seed uint64) (FolderMixedWitness, error) {
+	var w FolderMixedWitness
 	if len(r.Graph.Nodes) > rg.EvaluationMaxNodesPrivate {
 		return w, errors.New("mixed node bound")
 	}

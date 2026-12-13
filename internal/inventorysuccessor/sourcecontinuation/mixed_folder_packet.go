@@ -41,6 +41,24 @@ type mixedDocument struct {
 	pair   sessionruntime.OwnedMethodPair
 }
 
+// decodeMixedDocument projects an already authenticated retained original. The
+// caller supplies the expected selection; decoding is not proof of custody.
+func decodeMixedDocument(raw []byte, lease sessionruntime.SessionLeaseRequest, uri string) (mixedDocument, error) {
+	var orig struct {
+		Schema, Workspace string
+		Supply            sessionruntime.DocumentSupply
+		Pair              sessionruntime.OwnedMethodPair
+	}
+	if len(raw) == 0 || uint64(len(raw)) > sessionruntime.PrivateGroupingQueryMaxBytes || json.Unmarshal(raw, &orig) != nil || orig.Schema != "lsp-trace.retained-method-original.v1" || orig.Workspace != lease.Workspace {
+		return mixedDocument{}, ErrSelectedConsumerV3
+	}
+	s, p := orig.Supply, orig.Pair
+	if p.Method != "textDocument/documentSymbol" || p.Source == nil || p.Key.ID == 0 || p.Key.Generation != lease.Generation || uri == "" || s.URI != uri || s.SessionID != lease.SessionID || p.SessionID != s.SessionID || s.Generation != lease.Generation || p.Generation != s.Generation || p.Source.URI != s.URI || p.Source.Version != s.DocumentVersion || p.Source.SHA256 != fmt.Sprintf("sha256:%x", sha256.Sum256(s.Content)) {
+		return mixedDocument{}, ErrSelectedConsumerV3
+	}
+	return mixedDocument{s, p}, nil
+}
+
 // A retained original is transferred once; the batch may reuse the same observed
 // document for several root-local excerpts without minting another original.
 func (x *MixedFolderBatch) document(ctx context.Context, index int) (mixedDocument, error) {
@@ -48,18 +66,15 @@ func (x *MixedFolderBatch) document(ctx context.Context, index int) (mixedDocume
 		return d, nil
 	}
 	var d mixedDocument
-	err := x.owner.ConsumeRetainedMethodV1(ctx, index, func(raw []byte, p sessionruntime.OwnedMethodPair) error {
-		var orig struct{ Supply sessionruntime.DocumentSupply }
-		if json.Unmarshal(raw, &orig) != nil || p.Method != "textDocument/documentSymbol" || p.Source == nil {
-			return ErrSelectedConsumerV3
-		}
-		s := orig.Supply
-		lease := x.owner.GroupingSession()
-		if s.SessionID != lease.SessionID || p.SessionID != s.SessionID || s.Generation != lease.Generation || p.Generation != s.Generation || p.Source.URI != s.URI || p.Source.Version != s.DocumentVersion || p.Source.SHA256 != fmt.Sprintf("sha256:%x", sha256.Sum256(s.Content)) {
-			return ErrSelectedConsumerV3
-		}
-		d = mixedDocument{s, p}
-		return nil
+	q, ok := x.owner.GroupingQuery(index)
+	if !ok || q.Method != "textDocument/documentSymbol" {
+		return d, ErrSelectedConsumerV3
+	}
+	lease := x.owner.GroupingSession()
+	err := x.owner.ConsumeRetainedMethodV1(ctx, index, func(raw []byte, _ sessionruntime.OwnedMethodPair) error {
+		var e error
+		d, e = decodeMixedDocument(raw, lease, q.URI)
+		return e
 	})
 	if err == nil {
 		x.documents[index] = d
@@ -81,8 +96,8 @@ func (x *MixedFolderBatch) member(ctx context.Context, id, root string, u tp.Pri
 			m.SourceDocumentSymbolWireID = wire
 			m.Range = graph.Range{Start: graph.Position(u.DisplayRange.Start), End: graph.Position(u.DisplayRange.End)}
 		}
-		for i := 0; i < x.owner.GroupingQueryCount(); i++ {
-			q, ok := x.owner.GroupingQuery(i)
+		for i := 0; i < x.queryCount(); i++ {
+			q, ok := x.query(i)
 			if !ok || q.URI != n.URI || q.Method != "textDocument/documentSymbol" {
 				continue
 			}

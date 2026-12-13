@@ -141,7 +141,84 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		case !live:
 			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_unavailable"}
 		case n > maxBytes:
-			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_bytes", ComputedBytes: n, LimitBytes: maxBytes}
+			if membership == nil || count == 0 || count > 100 || (c.PacketLimit != 0 && uint64(ordinal) >= c.PacketLimit) {
+				return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "transfer_binding"}
+			}
+			prior := c.used
+			members := membership()
+			ref, err := c.storeRangeOriginals(ctx, ordinal, run, plan, obs, members, dl, owner)
+			if err != nil {
+				return zero, &is.RangePreclaimRefusal{Cause: err, Reason: "original_storage"}
+			}
+			seal, result, err := c.openRangeOriginals(ctx, ref, ordinal, run, plan, obs, members, dl)
+			if err != nil {
+				return zero, &is.RangePreclaimRefusal{Cause: err, Reason: "original_readback"}
+			}
+			remaining := uint64(durableRunLimit)
+			if c.ByteLimit != 0 {
+				if c.used >= c.ByteLimit {
+					return zero, ErrDurableInventory
+				}
+				remaining = min(remaining, c.ByteLimit-c.used)
+			}
+			b, e := cat.NewReservedCompletionStep(dl, remaining, c.used, 0)
+			if e != nil {
+				return zero, e
+			}
+			queries := make([]sc.StoredQuery, len(seal.Queries))
+			for i, q := range seal.Queries {
+				queries[i] = sc.StoredQuery{Query: q.Query, Wire: q.Wire, Original: q.Original}
+			}
+			batch, e := sc.OpenStoredFolderBatch(ctx, c.Root, result, seal.Session, queries, b)
+			if e != nil {
+				return zero, e
+			}
+			beforeStage := c.used
+			copyCapture := *c
+			copyCapture.used = prior
+			rec, claim, name, e := copyCapture.beginRange(ctx, ordinal, run, plan, obs, beforeStage-prior+remaining, remaining, dl, members)
+			if e != nil {
+				return zero, e
+			}
+			for _, t := range result.Targets {
+				target := t.Requested.ID
+				v := rangeSlot{Lead: is.PartitionLeadID(ordinal, target), Unavailable: batch.Unavailable(target)}
+				if v.Unavailable == "" {
+					v.Source, e = sc.StageMixedFolderInput(ctx, c.Root, run, v.Lead, target, batch, b)
+					if e != nil {
+						return zero, errors.Join(ErrRangeCaptureSpent, e)
+					}
+				}
+				rec.Slots = append(rec.Slots, v)
+			}
+			raw, e := json.Marshal(rec)
+			if e != nil || len(raw) > 16384 {
+				return zero, ErrRangeCaptureSpent
+			}
+			ref, e = publication.StoreObject(c.Root, "folder-range-receipt-", raw)
+			if e != nil {
+				return zero, errors.Join(ErrRangeCaptureSpent, e)
+			}
+			got, e := publication.ReadObject(c.Root, "folder-range-receipt-", ref)
+			if e != nil || !bytes.Equal(got, raw) || ctx.Err() != nil {
+				return zero, ErrRangeCaptureSpent
+			}
+			// Publish the receipt pointer into the unique ordinal claim only after
+			// verifying its immutable source manifest. A lost process cannot replay it.
+			rec.Slots = nil
+			rec.Receipt = ref
+			rec.Status = "CAPTURED"
+			sealed, _ := json.Marshal(rec)
+			if _, e = publication.CommitBoundFile(ctx, c.Root, name, claim, sealed); e != nil {
+				return zero, errors.Join(ErrRangeCaptureSpent, e)
+			}
+			c.previous = ref
+			c.run, c.plan, c.used, c.next = run, plan, rec.Used, ordinal+1
+			captured := is.RangeCapture{Ref: ref, Used: c.used, Observation: obs}
+			if m := owner.FrozenDocumentManifest(); m != nil {
+				captured.DocumentReadWork = m.ReadWork
+			}
+			return captured, nil
 		case count > 100:
 			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_count"}
 		}

@@ -71,6 +71,21 @@ func (s *PrivateDiscoverySession) captureCensusDocument(ctx context.Context, ac 
 	})
 }
 
+// MatchesArchivedSupply compares a previously authenticated document with an
+// ordered target's request-bound supply. URI or content equality alone is not
+// sufficient: another target in the same document has a different locator.
+func MatchesArchivedSupply(ac acquisition.AcquisitionContext, l acquisition.Locator, supply acquisition.Supply, d DocumentSupply) bool {
+	if d.SessionID != ac.SessionID || d.Generation != ac.Generation || d.URI != l.URI || supply.URI != l.URI || supply.LanguageID != l.LanguageID {
+		return false
+	}
+	raw, err := json.Marshal(censusOriginalV1{"census-document/v1", d, d.Params})
+	if err != nil {
+		return false
+	}
+	ref, err := json.Marshal(censusRequestV1{"census-supply/v1", ac, l, sha256.Sum256(raw), len(raw)})
+	return err == nil && bytes.Equal(supply.Observation, ref)
+}
+
 // replay takes an independently held expected reference digest, not one computed
 // from the supplied reference. Charge reads before examining record contents.
 func (t censusDocuments) replay(root [32]byte, ref []byte, ac acquisition.AcquisitionContext, l acquisition.Locator, work *uint64) (*DocumentSupply, error) {

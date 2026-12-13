@@ -84,6 +84,7 @@ func (v MixedFolderSelection) Trace() []byte                   { return bytes.Cl
 
 // MixedFolderBatch owns one partition of the shared acquisition. Each frozen target can be consumed at most once.
 type MixedFolderBatch struct {
+	stored    *storedBatchView
 	owner     sessionruntime.PrivateDiscoveryOwnedMethods
 	w         programc.FolderMixedWitness
 	remaining map[string]int
@@ -128,7 +129,7 @@ func (x *MixedFolderBatch) Unavailable(id string) string {
 func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *CallerBudgetV3) (MixedFolderSelection, error) {
 	var zero MixedFolderSelection
 	i, ok := x.remaining[target]
-	if !ok || b.Reserve(ctx, x.quote*4) != nil {
+	if !ok || (x.stored == nil && b.Reserve(ctx, x.quote*4) != nil) {
 		return zero, ErrSelectedConsumerV3
 	}
 	delete(x.remaining, target)
@@ -142,12 +143,15 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	node := t.Resolution.Identity
 	pos := t.Resolution.Position
 	lease := owner.GroupingSession()
+	if x.stored != nil {
+		lease = x.stored.session
+	}
 	if lease.SessionID != r.Request.Context.SessionID || lease.Generation != r.Request.Context.Generation {
 		return zero, ErrSelectedConsumerV3
 	}
 	index := -1
-	for i := 0; i < owner.GroupingQueryCount(); i++ {
-		q, ok := owner.GroupingQuery(i)
+	for i := 0; i < x.queryCount(); i++ {
+		q, ok := x.query(i)
 		if ok && q.URI == node.URI && q.Method == "textDocument/documentSymbol" {
 			if index >= 0 {
 				return zero, ErrSelectedConsumerV3
@@ -171,7 +175,12 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 			return ErrSelectedConsumerV3
 		}
 		matched := false
-		if owner.FrozenDocumentManifest() != nil {
+		if x.stored != nil {
+			matched = i < len(r.Supplies) && sessionruntime.MatchesArchivedSupply(r.Request.Context, t.Requested.Locator, r.Supplies[i], s)
+			if b.Reserve(ctx, uint64(len(s.Content)+len(p.Result)+len(s.Params)+len(r.Supplies)*8+1)) != nil {
+				return ErrSelectedConsumerV3
+			}
+		} else if owner.FrozenDocumentManifest() != nil {
 			if i >= len(r.Supplies) {
 				return ErrSelectedConsumerV3
 			}
