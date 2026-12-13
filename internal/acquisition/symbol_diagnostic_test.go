@@ -9,6 +9,20 @@ import (
 	"lsp-trace/internal/lsp"
 )
 
+func TestFrozenSymbolFirstFailedRecord(t *testing.T) {
+	first := RequestRecord{Method: "textDocument/documentSymbol", Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{PrepareRetained, "wire_shape"}}
+	second := RequestRecord{Method: first.Method, Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{PrepareFresh, "typed_decode"}}
+	result := Result{Request: Request{folderGroupWidth: 1, RequiredTargets: []Target{{}}}, Requests: []RequestRecord{first, second}}
+	for _, want := range []PrepareDiagnostic{first.PrepareDiagnostic, second.PrepareDiagnostic} {
+		check, err := result.FolderDeliveryCheckPrivate()
+		got, ok := RejectedFolderExchangePrivate(err)
+		if check != "exchange_outcome" || !ok || got.PrepareDiagnostic != want {
+			t.Fatalf("first failure: %s %+v %v", check, got, err)
+		}
+		result.Requests = result.Requests[1:]
+	}
+}
+
 func TestFrozenSymbolPairedResponses(t *testing.T) {
 	ctx := context.WithValue(context.Background(), callScopeKey{}, callScope{limits: Limits{MaxResponseBytes: 4096}})
 	c := NewWireClient(func(context.Context, WireRequest) (json.RawMessage, error) {

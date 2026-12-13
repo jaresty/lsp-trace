@@ -54,6 +54,10 @@ func newSelectorReplyPeer(uri string, beforeReply func(string), prepare json.Raw
 	return newPositionReplyPeer(uri, beforeReply, prepare, nil)
 }
 func newPositionReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage, at func(lsp.Position) lsp.CallHierarchyItem) *slicePeer {
+	return newMethodReplyPeer(uri, beforeReply, prepare, at, nil)
+}
+
+func newMethodReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage, at func(lsp.Position) lsp.CallHierarchyItem, symbol json.RawMessage) *slicePeer {
 	in, wi := io.Pipe()
 	out, wo := io.Pipe()
 	p := &slicePeer{discoveryPipeChild: &discoveryPipeChild{input: in, stdin: wi, stdout: out, output: wo}, done: make(chan struct{})}
@@ -81,6 +85,9 @@ func newPositionReplyPeer(uri string, beforeReply func(string), prepare json.Raw
 				v = map[string]any{"capabilities": map[string]bool{"documentSymbolProvider": true, "callHierarchyProvider": true, "definitionProvider": true, "referencesProvider": true}}
 			case "textDocument/documentSymbol":
 				v = []any{}
+				if symbol != nil {
+					v, tag = symbol, "symbol"
+				}
 			case "textDocument/definition", "textDocument/references":
 				tag = q.Method
 				v = []any{map[string]any{"uri": uri, "range": c.Range}}
