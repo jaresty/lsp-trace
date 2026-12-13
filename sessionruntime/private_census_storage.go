@@ -25,7 +25,8 @@ type censusDocumentWriter struct {
 	originals censusDocuments
 	bindings  []censusDiskBinding
 	failed    bool
-	readCost uint64
+	first     censusFailure
+	readCost  uint64
 }
 
 func censusPageName(key [32]byte, i int) string {
@@ -59,9 +60,10 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 	if d.failed || d.root == nil {
 		return out, ErrPrivateDiscovery
 	}
+	stage := "capture_supply"
 	defer func() {
 		if err != nil {
-			d.failed = true
+			d.fail(ctx, stage)
 		}
 	}()
 	if d.originals == nil {
@@ -72,6 +74,7 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 	if err != nil {
 		return acquisition.Supply{}, err
 	}
+	stage = "capture_reference"
 	var ref censusRequestV1
 	if json.Unmarshal(out.Observation, &ref) != nil || ref.Size <= 0 || ref.Size > censusOriginalMax {
 		return acquisition.Supply{}, ErrPrivateDiscovery
@@ -85,12 +88,14 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 	}
 	w := s.client.w
 	w.mu.Lock()
-	paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(20*n + 3*objects) + censusReferenceReadCost(b.Bytes) + censusOriginalReadCost(ref.Size)}, privateDiscoveryCharge{&w.remaining.RetainedBytes, uint64(2*n + 64)})
+	paid := w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(20*n+3*objects) + censusReferenceReadCost(b.Bytes) + censusOriginalReadCost(ref.Size)}, privateDiscoveryCharge{&w.remaining.RetainedBytes, uint64(2*n + 64)})
 	w.mu.Unlock()
+	stage = "capture_accounting"
 	if !paid {
 		return acquisition.Supply{}, ErrPrivateDiscovery
 	}
 	if fresh {
+		stage = "capture_page_publish"
 		raw := d.originals[ref.Original]
 		for i := 0; len(raw) > 0; i++ {
 			k := min(len(raw), censusPageBytes)
@@ -100,10 +105,11 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 			raw = raw[k:]
 		}
 	}
+	stage = "capture_reference_publish"
 	if err = publishCensusRecord(ctx, d.root, censusReferenceName(b.Digest), out.Observation); err != nil {
 		return acquisition.Supply{}, err
 	}
-	d.readCost += censusReferenceReadCost(b.Bytes)+censusOriginalReadCost(ref.Size)
+	d.readCost += censusReferenceReadCost(b.Bytes) + censusOriginalReadCost(ref.Size)
 	d.bindings = append(d.bindings, b)
 	return out, nil
 }
@@ -112,24 +118,43 @@ func (d *censusDocumentWriter) capture(ctx context.Context, s *PrivateDiscoveryS
 // installed references. A failed or incomplete writer may not transfer a mixed
 // result, even if the coordinator classified its supplier error as a gap.
 func (d *censusDocumentWriter) checkDelivery(r *acquisition.Result) error {
-	if d.failed || len(r.Supplies) == 0 || len(r.Supplies) != len(d.bindings) {
+	if d.delivery(r).Reason != "" {
 		return ErrPrivateDiscovery
+	}
+	return nil
+}
+func (d *censusDocumentWriter) delivery(r *acquisition.Result) censusDelivery {
+	if d.failed {
+		f := d.first
+		if f.Stage == "" {
+			f.Stage = "unknown"
+		}
+		return censusDelivery{Reason: "already_failed", First: f}
+	}
+	if len(r.Supplies) == 0 {
+		return censusDelivery{Reason: "empty_supply"}
+	}
+	if len(r.Supplies) != len(d.bindings) {
+		return censusDelivery{Reason: "count_mismatch"}
 	}
 	for i, supply := range r.Supplies {
 		b := d.bindings[i]
-		if len(supply.Observation) != b.Bytes || sha256.Sum256(supply.Observation) != b.Digest {
-			return ErrPrivateDiscovery
+		if len(supply.Observation) != b.Bytes {
+			return censusDelivery{Reason: "ordinal_length", Index: i + 1}
+		}
+		if sha256.Sum256(supply.Observation) != b.Digest {
+			return censusDelivery{Reason: "ordinal_digest", Index: i + 1}
 		}
 	}
-	return nil
+	return censusDelivery{}
 }
 
 type censusProbeKey struct{}
 type censusProbeScope struct {
-	writer    *censusDocumentWriter
-	request   acquisition.AcquisitionContext
+	writer        *censusDocumentWriter
+	request       acquisition.AcquisitionContext
 	uri, language string
- expected censusDiskBinding
+	expected      censusDiskBinding
 }
 
 // These costs cover the bounded file read (including its sentinel), copy,
@@ -149,18 +174,23 @@ func (s *PrivateDiscoverySession) FrozenLocationBinding(ctx context.Context, ac 
 		return binding, false, nil
 	}
 	d := scope.writer
-	if d.failed || len(supply.Observation) == 0 || len(supply.Observation) > censusPageBytes || ac != scope.request || scope.uri != supply.URI || scope.language != supply.LanguageID || scope.expected.Bytes!=len(supply.Observation) {
-		d.failed = true
+	if d.failed || len(supply.Observation) == 0 || len(supply.Observation) > censusPageBytes || ac != scope.request || scope.uri != supply.URI || scope.language != supply.LanguageID || scope.expected.Bytes != len(supply.Observation) {
+		d.fail(ctx, "compact_scope")
 		return binding, true, ErrPrivateDiscovery
 	}
 	l := acquisition.Locator{URI: supply.URI, LanguageID: supply.LanguageID}
+	stage := "compact_live_supply"
 	_, err = s.withFolderSupply(ctx, ac, l, func(w *privateDiscoveryWindow, live *DocumentSupply, _ acquisition.Locator) (acquisition.Supply, error) {
 		bad := acquisition.Supply{}
+		stage = "compact_accounting"
 		if !w.frozenCensusTraffic || !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(8*len(supply.Observation)) + uint64(len(d.bindings))*64}) {
 			return bad, ErrPrivateDiscovery
 		}
 		key := scope.expected
-		if sha256.Sum256(supply.Observation)!=key.Digest{return bad,ErrPrivateDiscovery}
+		stage = "compact_digest"
+		if sha256.Sum256(supply.Observation) != key.Digest {
+			return bad, ErrPrivateDiscovery
+		}
 		installed := false
 		for _, b := range d.bindings {
 			if b == key {
@@ -169,17 +199,21 @@ func (s *PrivateDiscoverySession) FrozenLocationBinding(ctx context.Context, ac 
 			}
 		}
 		var ref censusRequestV1
+		stage = "compact_reference"
 		if !installed || json.Unmarshal(supply.Observation, &ref) != nil || ref.Request != ac || ref.Locator.URI != l.URI || ref.Locator.LanguageID != l.LanguageID || ref.Size < 1 || ref.Size > censusOriginalMax {
 			return bad, ErrPrivateDiscovery
 		}
 		cost := censusReferenceReadCost(key.Bytes) + censusOriginalReadCost(ref.Size)
+		stage = "compact_replay_accounting"
 		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, cost + uint64(ref.Size)*3}) {
 			return bad, ErrPrivateDiscovery
 		}
+		stage = "compact_replay"
 		doc, e := replayCensusRecord(ctx, d.root, key, ac, ref.Locator, &cost)
 		if e != nil {
 			return bad, e
 		}
+		stage = "compact_live_comparison"
 		if doc.Classification != "LSP_SUPPLIED" || doc.Classification != live.Classification || doc.Method != live.Method || doc.DocumentVersion <= 0 || doc.DocumentVersion != live.DocumentVersion || !bytes.Equal(doc.Params, live.Params) || !bytes.Equal(doc.Content, live.Content) {
 			return bad, ErrPrivateDiscovery
 		}
@@ -187,7 +221,7 @@ func (s *PrivateDiscoverySession) FrozenLocationBinding(ctx context.Context, ac 
 		return bad, nil
 	})
 	if err != nil {
-		d.failed = true
+		d.fail(ctx, stage)
 	}
 	return binding, true, err
 }
