@@ -23,6 +23,9 @@ func TestIndexedEOFPeer(t *testing.T) {
 	if err != nil || req.Method != "shutdown" {
 		os.Exit(21)
 	}
+	if mode == "delayed" {
+		time.Sleep(2 * time.Second)
+	}
 	if mode == "partial" {
 		if _, err := io.WriteString(os.Stdout, "Content-Length: 32\r\n\r\n{"); err != nil {
 			os.Exit(26)
@@ -68,7 +71,7 @@ func (w preclosedExitWriter) Write(p []byte) (int, error) {
 }
 
 func TestIndexedStdinEOF(t *testing.T) {
-	for _, mode := range []string{"cooperative", "stubborn", "exit-write-refused", "close-failed", "silent", "partial"} {
+	for _, mode := range []string{"cooperative", "delayed", "stubborn", "exit-write-refused", "close-failed", "silent", "partial"} {
 		t.Run(mode, func(t *testing.T) {
 			w := refusal53Window()
 			if mode == "exit-write-refused" {
@@ -76,6 +79,9 @@ func TestIndexedStdinEOF(t *testing.T) {
 				w.remaining.Messages = 2
 			}
 			deadline := time.Now().Add(5 * time.Second)
+			if mode == "delayed" {
+				deadline = time.Now().Add(8 * time.Second)
+			}
 			timeoutPeer := mode == "silent" || mode == "partial"
 			if timeoutPeer {
 				deadline = time.Now().Add(2 * time.Second)
@@ -106,11 +112,12 @@ func TestIndexedStdinEOF(t *testing.T) {
 			m := &Manager{limits: Limits{MaxObservations: 4}, wire: lspwire.DefaultLimits()}
 			before := time.Now()
 			ack := m.gracefulShutdownWithResponsePrivateV2(c, lspwire.NewPendingObserved(2, nil), 1, nil)
-			if ack.facts.DeclaredResponseBudget != 1500*time.Millisecond {
-				t.Errorf("indexed declared cap: %v", ack.facts.DeclaredResponseBudget)
+			wait := ack.facts.EffectiveResponseReadBudget
+			if ack.facts.ResponseBudgetSource != "INDEXED_RESIDUAL_HALF" || ack.facts.DeclaredResponseBudget != wait {
+				t.Errorf("indexed budget reporting: source=%s declared=%v effective=%v", ack.facts.ResponseBudgetSource, ack.facts.DeclaredResponseBudget, wait)
 			}
-			if !timeoutPeer && ack.facts.EffectiveResponseReadBudget != 1500*time.Millisecond {
-				t.Errorf("indexed effective cap: %v", ack.facts.EffectiveResponseReadBudget)
+			if wait < time.Until(deadline)/2 || wait > deadline.Sub(before)/2 {
+				t.Errorf("indexed budget outside half-residual bounds: %v", wait)
 			}
 			if mode == "exit-write-refused" {
 				// A zero-byte write probes the owned fd without sending a frame.
@@ -172,7 +179,7 @@ func TestIndexedStdinEOF(t *testing.T) {
 				t.Fatal("indexed lifecycle incomplete")
 			}
 			const full = "exit;stdin-eof;known-suffix"
-			if mode == "cooperative" {
+			if mode == "cooperative" || mode == "delayed" {
 				if data != full || !joined || out.PrivateStderrCloseInitiated || out.PreparedDirectTrigger != "" || d.Kind != mp.DeathExited || d.ExitCode != 0 || d.StderrDelivery.Err != nil || d.StderrDelivery.PrivateStderrCause != "" {
 					t.Error("peer did not finish EOF-driven clean shutdown")
 				}
