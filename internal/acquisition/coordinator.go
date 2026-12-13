@@ -44,13 +44,23 @@ func (r Request) ValidateFolderPrivate() error { return validateRequest(r, r.fol
 // CheckFolderDeliveryPrivate prevents a partial multi-group acquisition from being
 // transferred as the completed native partition. Single-group gap handling stays unchanged.
 func (r Result) CheckFolderDeliveryPrivate() error {
+	_, err := r.FolderDeliveryCheckPrivate()
+	return err
+}
+func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 	width := r.Request.folderGroupWidth
 	if width == 0 || len(r.Request.RequiredTargets) < width {
-		return nil
+		return "", nil
 	}
 	for i, t := range r.Targets {
 		if t.Admission != Admitted {
-			return fmt.Errorf("folder target %d (%s): %s/%s", i, t.Requested.ID, t.Resolution.Status, t.Admission)
+			check := "target_not_admitted"
+			if t.Resolution.Reason == "EVIDENCE_BYTES" {
+				check = "target_evidence_bytes"
+			} else if t.Resolution.Status == Missing || t.Resolution.Status == Ambiguous {
+				check = "target_selection"
+			}
+			return check, fmt.Errorf("folder target %d (%s): %s/%s", i, t.Requested.ID, t.Resolution.Status, t.Admission)
 		}
 	}
 	// Depth frontiers and unbound relations are legitimate retained evidence;
@@ -59,10 +69,14 @@ func (r Result) CheckFolderDeliveryPrivate() error {
 	for _, call := range r.Requests {
 		switch call.Outcome {
 		case "FAILED", "CAPTURE_FAILED", "CAPTURE_INCOMPLETE", "BUDGET_BLOCKED":
-			return fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome)
+			check := "exchange_outcome"
+			if call.Reason == "EVIDENCE_BYTES" {
+				check = "exchange_evidence_bytes"
+			}
+			return check, fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome)
 		}
 	}
-	return nil
+	return "", nil
 }
 
 func validateRequest(r Request, grouped bool) error {

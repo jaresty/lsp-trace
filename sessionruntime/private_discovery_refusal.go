@@ -86,6 +86,7 @@ func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Cont
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
+	ConsumeCheck      string                        `json:"consume_check,omitempty"`
 	Acquisition       acquisitionDiagnostic         `json:"acquisition,omitzero"`
 	CleanupDiagnostic PrivateCleanupDiagnostic      `json:"cleanup_diagnostic,omitzero"`
 	RetainedSpend     PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
@@ -371,6 +372,15 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 	if d.Site != privateDiscoveryNoSite && ((d.Site != PrivateDiscoverySlicePreDispatch && d.Site != PrivateDiscoverySemanticDecode) || d.Currency != PrivateDiscoveryRetainedBytes || d.Stage != PrivateDiscoveryAccounting) {
 		return false
 	}
+	switch d.ConsumeCheck {
+	case "":
+	case "target_not_admitted", "target_selection", "target_evidence_bytes", "exchange_outcome", "exchange_evidence_bytes", "mixed_request_validation", "mixed_acquisition", "document_delivery_validation", "document_manifest_seal", "mixed_transfer_state":
+		if d.Stage != PrivateDiscoveryConsume {
+			return false
+		}
+	default:
+		return false
+	}
 	if d.Stage < PrivateDiscoveryAccounting || d.Stage > PrivateDiscoveryUnknownStage {
 		return false
 	}
@@ -475,6 +485,9 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 		candidate = PrivateDiscoveryRefusal{Stage: fallback}
 	}
 	w.mu.Lock()
+	if !priorKnown && !w.refusal.Valid() && fallback == PrivateDiscoveryConsume {
+		candidate.ConsumeCheck = w.firstMixedCheck
+	}
 	// Every generated refusal, including finalization's non-budget fallback,
 	// is recorded before returning it. The first recorder entry therefore wins
 	// over a later supplied error, without making prior arguments always win.

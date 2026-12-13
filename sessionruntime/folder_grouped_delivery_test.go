@@ -88,6 +88,9 @@ func testFolderGroupedLocation(t *testing.T, count int, store *censusDocumentWri
 				q.RequiredTargets = append(q.RequiredTargets, x)
 			}
 		}
+		if count == 18 { // After 18 real prepare confirmations, schedule a missing symbol on the final target.
+			q.RequiredTargets[count-2].Locator = acquisition.Locator{URI: f.URI, LanguageID: "go", Symbol: "AbsentSyntheticSymbol"}
+		}
 		q, e := q.WithFolderGroupsPrivate(16)
 		if e != nil {
 			return e
@@ -136,6 +139,18 @@ func testFolderGroupedLocation(t *testing.T, count int, store *censusDocumentWri
 		t.Fatalf("starts=%d confirmed=%d err=%v", starts, confirmed, err)
 	}
 	r, ok := out.OwnedMethods.TakeFolderMixed()
+	if count == 18 {
+		d, known := PrivateDiscoveryRefusalFromError(err)
+		raw, _ := json.Marshal(d)
+		if delivery == nil || !strings.HasPrefix(delivery.Error(), "folder target 17 (F017):") || out.OwnedMethods.Available() || !out.Failed || ok || !known || !strings.Contains(string(raw), `"consume_check":"target_selection"`) {
+			t.Fatalf("native refusal: delivered=%t known=%t refusal=%s", ok, known, raw)
+		}
+		if bytes.Contains(raw, []byte("F017")) || bytes.Contains(raw, []byte(f.URI)) || bytes.Contains(raw, []byte("AbsentSyntheticSymbol")) {
+			t.Fatal("private data in refusal")
+		}
+		t.Log("confirmed=18 consume_check=target_selection native_delivery=false")
+		return
+	}
 	if badRef {
 		_, ev := peer.mark()
 		if err == nil || ok || !store.failed || slices.Contains(ev, "textDocument/references") || slices.Contains(ev, "textDocument/definition") {
@@ -147,7 +162,9 @@ func testFolderGroupedLocation(t *testing.T, count int, store *censusDocumentWri
 	if err != nil || !ok || !out.CleanupJoined || len(r.Targets) != count {
 		t.Fatalf("group transfer: err=%v delivery=%v joined=%t targets=%d", err, delivery, out.CleanupJoined, len(r.Targets))
 	}
-	for _, check := range inspect { check(out.OwnedMethods.FrozenDocumentManifest()) }
+	for _, check := range inspect {
+		check(out.OwnedMethods.FrozenDocumentManifest())
+	}
 	if location != nil {
 		_, events := peer.mark()
 		var refs int
@@ -223,5 +240,11 @@ func testFolderGroupedLocation(t *testing.T, count int, store *censusDocumentWri
 				t.Fatal("coordinator replay", e)
 			}
 		}
+	}
+}
+
+func TestOfflineFirstConsumeCheck(t *testing.T) {
+	for _, n := range []int{17, 18} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) { testFolderGroupedOwnedDelivery(t, n, nil) })
 	}
 }

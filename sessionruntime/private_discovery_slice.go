@@ -78,8 +78,18 @@ func (s *PrivateDiscoverySession) RunFolderMixed(ctx context.Context, q acquisit
 
 // Ordinary callers cannot opt into detached evidence before partition receipts
 // cover the durable references. Keep the alternate supplier inside this package.
-func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate, store *censusDocumentWriter) error {
+func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisition.Request, probe acquisition.DefinitionProbePrivate, store *censusDocumentWriter) (err error) {
 	w := s.client.w
+	check := "mixed_request_validation"
+	defer func() {
+		if err != nil && w.frozenCensusTraffic {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if !w.refusal.Valid() && w.firstMixedCheck == "" {
+				w.firstMixedCheck = check
+			}
+		}
+	}()
 	if store != nil && !w.frozenCensusTraffic {
 		return ErrPrivateDiscovery
 	}
@@ -145,27 +155,32 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 			return store.capture(ctx, s, ac, l)
 		})
 	}
+	check = "mixed_acquisition"
 	r, e := acquire(ctx, client, q, probe)
 	if e != nil {
 		return e
 	}
 	var manifest *FrozenDocumentManifest
 	if store != nil {
+		check = "document_delivery_validation"
 		if err := store.checkDelivery(&r); err != nil {
 			return err
 		}
 	}
 	if store != nil {
+		check = "document_manifest_seal"
 		manifest, e = store.seal(ctx, s)
 		if e != nil {
 			return e
 		}
 	}
-	if err := r.CheckFolderDeliveryPrivate(); err != nil {
+	if stage, err := r.FolderDeliveryCheckPrivate(); err != nil {
+		check = stage
 		return err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	check = "mixed_transfer_state"
 	if w.failed || w.ownedReleased || ctx.Err() != nil {
 		return ErrPrivateDiscovery
 	}
