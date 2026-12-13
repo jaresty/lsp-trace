@@ -770,6 +770,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				if string(mark) != "prepare:2" || me != nil || e == nil || err != nil || len(peers) != 1 || cs.Phase != "CLAIMED" || cs.Next != 0 || !os.IsNotExist(re) {
 					t.Fatalf("stalled prepare: child=%v cursor=%+v receipt=%v diagnostics=%s", e, cs, re, diag.String())
 				}
+				if _, err := os.Stat(filepath.Join(own.Store, "partition-"+own.RunID+"-000001")); !os.IsNotExist(err) {
+					t.Fatal("unexpected p1", err)
+				}
 				t.Logf("stalled prepare: %s", diag.String())
 				if t.Name() == "TestOrdinaryDocumentReceipt" && (trialElapsed < 119*time.Second || trialElapsed > 135*time.Second) {
 					t.Fatalf("silent partition duration %s outside qualification window", trialElapsed)

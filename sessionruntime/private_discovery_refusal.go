@@ -275,6 +275,10 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
 	a := d.Acquisition
+	p := a.Partition
+	if p != (frozenPartitionDiagnostic{}) && (a.Outcome != "failed" || p.AcquisitionNS < 0 || p.CleanupNS < 0 || p.FailedRPCNS < 0 || p.SinceSliceNS < 0 || p.LastSliceMember < 0 || p.LastSliceMember > 16 || (p.LastSliceMember == 0) != (p.LastSliceMethod == "") || p.LastSliceMethod != "" && !knownAcquisitionOperation(p.LastSliceMethod)) {
+		return false
+	}
 	switch a.Outcome {
 	case "", "succeeded":
 		if a.Stage != 0 || a.Cause != "" || a.FirstRPCFailure != (acquisitionRPCFailure{}) {
@@ -389,10 +393,22 @@ func (d PrivateDiscoveryRefusal) MarshalJSON() ([]byte, error) {
 // Acquisition describes only the consume boundary, not publication or cleanup.
 // Stage is populated from this window's first refusal, never a later Stop error.
 type acquisitionDiagnostic struct {
+	Partition       frozenPartitionDiagnostic    `json:"frozen_partition,omitzero"`
 	Outcome         string                       `json:"outcome,omitempty"`
 	Stage           PrivateDiscoveryRefusalStage `json:"stage,omitempty"`
 	FirstRPCFailure acquisitionRPCFailure        `json:"first_rpc_failure,omitzero"`
 	Cause           discoveryfailure.Cause       `json:"cause,omitempty"`
+}
+
+// Timings use monotonic samples; the RPC interval is observed at failure,
+// not a claim that the peer still owns a request after cancellation.
+type frozenPartitionDiagnostic struct {
+	AcquisitionNS   int64  `json:"runtime_acquisition_ns"`
+	CleanupNS       int64  `json:"checked_cleanup_ns"`
+	FailedRPCNS     int64  `json:"failed_round_trip_ns"`
+	LastSliceMethod string `json:"last_retained_slice_method,omitempty"`
+	LastSliceMember int    `json:"last_retained_slice_member_one_based,omitempty"`
+	SinceSliceNS    int64  `json:"since_last_retained_slice_ns,omitempty"`
 }
 
 type acquisitionRPCFailure struct {
@@ -428,6 +444,10 @@ func (w *privateDiscoveryWindow) snapshotConsume(err error) {
 	if err != nil || w.failed || w.ownedCallFailed || w.refusal.Valid() {
 		d = acquisitionDiagnostic{Outcome: "failed", Cause: cause, Stage: w.refusal.Stage}
 		d.FirstRPCFailure = w.acquisition.FirstRPCFailure
+		d.Partition = w.acquisition.Partition
+		if !w.lastSliceAt.IsZero() {
+			d.Partition.SinceSliceNS = time.Since(w.lastSliceAt).Nanoseconds()
+		}
 	}
 	w.acquisition = d
 }

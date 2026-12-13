@@ -129,7 +129,16 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 		}
 		next := probe
 		probe = func(ctx context.Context, ac acquisition.AcquisitionContext, supply acquisition.Supply, method string, pos lsp.Position, b, m int) (acquisition.DefinitionObservation, error) {
-			n:=len(supply.Observation);w.mu.Lock();paid:=n>0 && n<=censusPageBytes && w.reserveLocked(PrivateDiscoveryAccounting,privateDiscoveryCharge{&w.remaining.Work,uint64(n)+64},privateDiscoveryCharge{&w.remaining.RetainedBytes,64});w.mu.Unlock();if !paid{store.failed=true;return acquisition.DefinitionObservation{},ErrPrivateDiscovery};scope:=censusProbeScope{store,ac,supply.URI,supply.LanguageID,censusDiskBinding{sha256.Sum256(supply.Observation),n}};return next(context.WithValue(ctx,censusProbeKey{},scope), ac, supply, method, pos, b, m)
+			n := len(supply.Observation)
+			w.mu.Lock()
+			paid := n > 0 && n <= censusPageBytes && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(n) + 64}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64})
+			w.mu.Unlock()
+			if !paid {
+				store.failed = true
+				return acquisition.DefinitionObservation{}, ErrPrivateDiscovery
+			}
+			scope := censusProbeScope{store, ac, supply.URI, supply.LanguageID, censusDiskBinding{sha256.Sum256(supply.Observation), n}}
+			return next(context.WithValue(ctx, censusProbeKey{}, scope), ac, supply, method, pos, b, m)
 		}
 		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator) (acquisition.Supply, error) {
 			return store.capture(ctx, s, ac, l)
@@ -146,7 +155,10 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 		}
 	}
 	if store != nil {
-		manifest, e = store.seal(ctx,s); if e != nil { return e }
+		manifest, e = store.seal(ctx, s)
+		if e != nil {
+			return e
+		}
 	}
 	if err := r.CheckFolderDeliveryPrivate(); err != nil {
 		return err
@@ -156,7 +168,9 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	if w.failed || w.ownedReleased || ctx.Err() != nil {
 		return ErrPrivateDiscovery
 	}
-	if manifest != nil { o.selectedOriginals = &frozenSelectedOriginals{bindings: store.bindings,originals:store.originals} }
+	if manifest != nil {
+		o.selectedOriginals = &frozenSelectedOriginals{bindings: store.bindings, originals: store.originals}
+	}
 	o.documentManifest = manifest
 	o.mixed = &r
 	return nil
@@ -433,8 +447,10 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	if q.Method == "textDocument/prepareCallHierarchy" {
 		req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: src.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content))}
 	}
+	rpcStart := time.Now()
 	r := c.m.RoundTrip(ctx, req)
 	if r.Failure != "" || r.ServerError != nil {
+		w.recordFrozenRPCInterval(rpcStart)
 		w.observeRPCFailure(q.Method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
 	}
 	if r.Failure != "" || r.ServerError != nil || r.Key.ID == 0 || r.Key.Generation != c.generation || len(r.Result) == 0 {
@@ -446,5 +462,26 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 		return nil, ErrPrivateDiscovery
 	}
 	owned.sliceExchanges = append(owned.sliceExchanges, folderSliceExchange{c.id, r.Key, q.Method, bytes.Clone(q.Params), bytes.Clone(r.Result), src})
+	if w.partitionOnlyRecovery && w.frozenCensusTraffic {
+		for i, member := range s.members {
+			if member.URI == uri {
+				w.lastSliceAt = time.Now()
+				w.acquisition.Partition.LastSliceMember = i + 1
+				w.acquisition.Partition.LastSliceMethod = q.Method
+				break
+			}
+		}
+	}
 	return r.Result, nil
+}
+
+func (w *privateDiscoveryWindow) recordFrozenRPCInterval(start time.Time) {
+	if !w.partitionOnlyRecovery || !w.frozenCensusTraffic {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.acquisition.FirstRPCFailure.Operation == "" {
+		w.acquisition.Partition.FailedRPCNS = time.Since(start).Nanoseconds()
+	}
 }

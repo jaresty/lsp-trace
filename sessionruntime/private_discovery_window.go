@@ -89,6 +89,7 @@ type PrivateDiscoveryObservation struct {
 
 type privateDiscoveryContextKey struct{}
 type privateDiscoveryWindow struct {
+	lastSliceAt                time.Time
 	folderDepths               FolderMixedDepths
 	expectedDigests            map[string][32]byte
 	readCaps                   map[string]uint32
@@ -770,6 +771,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	w.manager = m
 	var timing cleanupTiming
+	var acquisitionReturned time.Time
 	defer func() {
 		first := privateCleanupPrefix(func(ctx context.Context) error { return timing.shutdown(ctx, m.Shutdown) }, ctx, func() int { return int(m.Census().Workers) })
 		w.mu.Lock()
@@ -802,6 +804,12 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			}
 		}
 		joined := first == ""
+		if c.FrozenCensusTraffic && c.PartitionOnlyRecovery && !acquisitionReturned.IsZero() && err != nil {
+			w.mu.Lock()
+			w.acquisition.Partition.AcquisitionNS = acquisitionReturned.Sub(now).Nanoseconds()
+			w.acquisition.Partition.CleanupNS = time.Since(acquisitionReturned).Nanoseconds()
+			w.mu.Unlock()
+		}
 		if !joined {
 			d.Timing, d.FirstFailed, d.ChildCondition, d.Helper = timing, first, condition, managedprocess.DarwinHelperSnapshot(backend)
 			w.mu.Lock()
@@ -849,6 +857,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		defer endAcquisition()
 	}
 	err = consume(acquisitionCtx, surface)
+	acquisitionReturned = time.Now()
 	if c.FrozenCensusTraffic && err == nil {
 		err = acquisitionCtx.Err()
 	}
@@ -1027,9 +1036,11 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 	if !c.w.quoteOwnedMethod(&req, uri) {
 		return ErrPrivateDiscovery
 	}
+	rpcStart := time.Now()
 	r := c.m.RoundTrip(ctx, req)
 	record = int(r.privateDiscoveryRecord) - 1
 	if r.Failure != session.Failure("") || r.ServerError != nil {
+		c.w.recordFrozenRPCInterval(rpcStart)
 		c.w.observeRPCFailure(method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
 		if method == "textDocument/prepareCallHierarchy" {
 			return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
