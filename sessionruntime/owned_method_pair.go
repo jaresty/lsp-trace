@@ -34,6 +34,9 @@ func matchesOwnedDocument(req RoundTripRequest, documents map[string]openDocumen
 		return false
 	}
 	supply := current.supply
+	if req.privateSourceLength != nil && len(supply.Content) != *req.privateSourceLength {
+		return false
+	}
 	if supply.Classification != "LSP_SUPPLIED" || supply.SessionID != req.SessionID || supply.Generation != req.Generation ||
 		supply.URI != expected.URI || supply.DocumentVersion != expected.Version ||
 		(supply.Method != "textDocument/didOpen" && supply.Method != "textDocument/didChange") ||

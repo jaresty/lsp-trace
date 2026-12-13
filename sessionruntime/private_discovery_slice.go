@@ -12,6 +12,7 @@ import (
 	"lsp-trace/internal/prepareselector"
 	"math"
 	"time"
+	"unsafe"
 )
 
 // admitsSliceExchange checks count policy only; ownership, work and byte
@@ -353,6 +354,10 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 		return nil, ErrPrivateDiscovery
 	}
 	var uri string
+	// Account params parsing and the member scan, including rejecting inputs.
+	if w.frozenCensusTraffic && !w.work(16*(uint64(len(q.Params))+1)+(uint64(len(q.Params))+64)*uint64(len(s.members))) {
+		return nil, ErrPrivateDiscovery
+	}
 	var direction PrivateCallDirections
 	switch q.Method {
 	case "textDocument/documentSymbol", "textDocument/prepareCallHierarchy":
@@ -395,8 +400,25 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	// Reuse only an original from this current supplied member. A location must
 	// first pass the same source check as a fresh guarded prepare.
 	if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
+		if w.frozenCensusTraffic && !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, 32*(uint64(len(supply.Observation))+1) + uint64(len(src.Content))}, privateDiscoveryCharge{&w.remaining.RetainedBytes, 4 * (uint64(len(supply.Observation)) + 1)}) {
+			w.mu.Unlock()
+			return nil, ErrPrivateDiscovery
+		}
 		var d DocumentSupply
 		if q.Method != "textDocument/prepareCallHierarchy" || json.Unmarshal(supply.Observation, &d) != nil || d.URI != uri || d.SessionID != c.id || d.Generation != c.generation || d.DocumentVersion != src.DocumentVersion || !bytes.Equal(d.Content, src.Content) {
+			w.mu.Unlock()
+			return nil, ErrPrivateDiscovery
+		}
+	}
+	if w.frozenCensusTraffic {
+		k := 0
+		switch q.Method {
+		case "textDocument/prepareCallHierarchy":
+			k = len(owned.sliceExchanges)
+		case "textDocument/documentSymbol":
+			k = len(owned.pairs)
+		}
+		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(k) * (uint64(len(q.Params)) + uint64(len(uri)) + 128)}) {
 			w.mu.Unlock()
 			return nil, ErrPrivateDiscovery
 		}
@@ -435,7 +457,11 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	charges := []privateDiscoveryCharge{{&w.remaining.RetainedBytes, 64 * size}, {&w.remaining.Work, 128 * size}}
 	if w.frozenCensusTraffic {
 		// Omit the reservation itself: Charges counts retained debits, not sends.
-		charges = charges[1:]
+		n := uint64(64)
+		if q.Method == "textDocument/prepareCallHierarchy" {
+			n = 2*uint64(len(src.Content)) + 4*uint64(len(q.Params)) + 256
+		}
+		charges = []privateDiscoveryCharge{{&w.remaining.Work, n}}
 	}
 	ok := maxBytes > 0 && maxMessages > 0 && w.reserveAttributedLocked(PrivateDiscoverySlicePreDispatch, PrivateDiscoveryAccounting, bucket, charges...)
 	w.mu.Unlock()
@@ -448,6 +474,10 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 		req.ExpectedOwnedDocument = &OwnedDocumentBinding{URI: uri, Version: src.DocumentVersion, SHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(src.Content))}
 	}
 	rpcStart := time.Now()
+	if w.frozenCensusTraffic && req.ExpectedOwnedDocument != nil {
+		n := len(src.Content)
+		req.privateSourceLength = &n
+	}
 	r := c.m.RoundTrip(ctx, req)
 	if r.Failure != "" || r.ServerError != nil {
 		w.recordFrozenRPCInterval(rpcStart)
@@ -460,6 +490,33 @@ func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consu
 	defer w.mu.Unlock()
 	if ctx.Err() != nil || w.failed || w.ownedReleased || owned.sources[uri] != src || !w.admitsSliceExchange(len(owned.sliceExchanges)) {
 		return nil, ErrPrivateDiscovery
+	}
+	if w.frozenCensusTraffic {
+		// Prepay actual clones, this entry and its exact final-freeze copy. Explicit growth keeps capacity under our control.
+		k := len(owned.sliceExchanges)
+		step := uint64(unsafe.Sizeof(folderSliceExchange{}))
+		const ceiling = 1 << 24
+		if k >= ceiling {
+			return nil, ErrPrivateDiscovery
+		}
+		grow := 0
+		if k == cap(owned.sliceExchanges) {
+			grow = max(1, 2*k)
+		}
+		payload := uint64(len(q.Params)) + uint64(len(r.Result))
+		retained := payload + step*(1+uint64(grow))
+		work := 3*payload + step*(4+uint64(grow)) + uint64(len(s.members))*(uint64(len(uri))+32)
+		if grow > 0 {
+			work += 2 * step * uint64(k)
+		}
+		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, work}, privateDiscoveryCharge{&w.remaining.RetainedBytes, retained}) {
+			return nil, ErrPrivateDiscovery
+		}
+		if grow > 0 {
+			x := make([]folderSliceExchange, k, grow)
+			copy(x, owned.sliceExchanges)
+			owned.sliceExchanges = x
+		}
 	}
 	owned.sliceExchanges = append(owned.sliceExchanges, folderSliceExchange{c.id, r.Key, q.Method, bytes.Clone(q.Params), bytes.Clone(r.Result), src})
 	if w.partitionOnlyRecovery && w.frozenCensusTraffic {

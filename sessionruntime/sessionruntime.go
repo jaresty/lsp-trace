@@ -324,6 +324,7 @@ type RoundTripRequest struct {
 	// Private P2 successor policy for references; no ownership or publication authority.
 	ADR0011PrivateP2 bool `json:"-"`
 	// Optional private prepared-document guard. It is not analyzed-source proof.
+	privateSourceLength   *int
 	ExpectedOwnedDocument *OwnedDocumentBinding `json:"-"`
 	// Private opt-in for bounded exact definition response frame bytes; zero disables.
 	CaptureDefinitionResponseFrameMaxBytes int64 `json:"-"`
