@@ -152,7 +152,7 @@ func TestOrdinaryDocumentReceipt(t *testing.T)      { ordinaryDocumentReceipt(t,
 func TestDenseOrdinaryDocumentReceipt(t *testing.T) { ordinaryDocumentReceipt(t, true) }
 
 func ordinaryReceiptDriver(t *testing.T) bool {
-	return t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt"
+	return t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt" || t.Name() == "TestOrdinaryBoundDefinitionPrepare"
 }
 func ordinaryDocumentReceipt(t *testing.T, dense bool) {
 	t.Helper()
@@ -172,6 +172,8 @@ func ordinaryDocumentReceipt(t *testing.T, dense bool) {
 	t.Setenv("CENSUS_TEST_RECEIPT_LARGE", "1")
 	if dense {
 		t.Setenv("CENSUS_TEST_CONFIRMED_100", "1")
+		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "0")
+	} else if os.Getenv(boundOrdinaryFixture) == "1" {
 		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "0")
 	} else if os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
 		t.Setenv("CENSUS_TEST_RESPONSIVE_SLOW", "1")
@@ -751,6 +753,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				x.Env = cmd.Env
 				x.Stderr = &diag
 				raw, e = invoke(x)
+			}
+			if os.Getenv(boundOrdinaryFixture) == "1" {
+				checkBoundOrdinary(t, own.Store, own.RunID, logDir, ws, e, diag.String())
+				return
 			}
 			peers, err = os.ReadDir(starts)
 			cursor, ce := os.ReadFile(filepath.Join(own.Store, "inventory-folder-cursor-v2-"+own.RunID+".json"))

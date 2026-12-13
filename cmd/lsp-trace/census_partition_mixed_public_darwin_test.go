@@ -360,6 +360,26 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				item.Name = strings.Repeat("x", 65537)
 				v = []lsp.CallHierarchyOutgoingCall{{To: item}}
 			}
+			if os.Getenv(boundOrdinaryFixture) == "1" && (m.Method == "textDocument/definition" || m.Method == "textDocument/prepareCallHierarchy") {
+				var q lsp.PrepareCallHierarchyParams
+				if json.Unmarshal(m.Params, &q) != nil {
+					return
+				}
+				item := boundOrdinaryItem(uri("member00.go"))
+				if q.TextDocument.URI == item.URI {
+					switch {
+					case m.Method == "textDocument/definition":
+						v = []lsp.Location{}
+						if q.Position.Line == 1 {
+							v = []lsp.Location{{URI: item.URI, Range: &item.SelectionRange}}
+							noteWire(fmt.Sprintf("definition:%s:%d:%d->%d:%d", m.ID, q.Position.Line, q.Position.Character, item.SelectionRange.Start.Line, item.SelectionRange.Start.Character))
+						}
+					case q.Position == item.SelectionRange.Start:
+						v = []lsp.CallHierarchyItem{item}
+						noteWire(fmt.Sprintf("prepare:%s:%d:%d:%s", m.ID, q.Position.Line, q.Position.Character, item.Name))
+					}
+				}
+			}
 			raw, e := json.Marshal(v)
 			if e != nil {
 				return
@@ -596,6 +616,9 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 		body := "package checkout\nfunc LocalRun() int { return 1234567 }\n"
 		for i := 2; i <= candidateFixtureCount(); i++ {
 			body += fmt.Sprintf("func B%02d() {}\n", i)
+		}
+		if os.Getenv(boundOrdinaryFixture) == "1" {
+			body += "func Follow() {}\n"
 		}
 		if os.Getenv("CENSUS_TEST_RECEIPT_LARGE") == "1" {
 			body += "//" + strings.Repeat("x", 70000) + "\n"
