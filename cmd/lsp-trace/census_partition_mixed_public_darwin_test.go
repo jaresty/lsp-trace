@@ -151,7 +151,9 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				os.Exit(7)
 			}
 		}
-		for n := 0; n < limit; n++ {
+		compact := os.Getenv(compactOrdinaryFixture) == "1"
+		firstReference := true
+		for n := 0; compact || n < limit; n++ {
 			m, e := r.Read()
 			if e == nil {
 				noteWire("in:" + m.Method)
@@ -219,6 +221,9 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				caller, callee = "LocalRun", "local"
 			}
 			v, ok := namedFolderInventoryResponse(m, x, y, caller, callee)
+			if compact && !ok && (m.Method == "callHierarchy/outgoingCalls" || m.Method == "callHierarchy/incomingCalls") {
+				v, ok = []any{}, true
+			}
 			if !ok {
 				return
 			}
@@ -245,7 +250,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					if q.Position.Line != 1 {
 						v = []lsp.CallHierarchyItem{}
 					}
-					if hundredConfirmedFixture() && q.Position.Line >= 2 && q.Position.Line <= 100 || q.Position.Line == 17 && os.Getenv("CENSUS_TEST_B17") == "1" || q.Position.Line == 18 && os.Getenv("CENSUS_TEST_B18") == "1" {
+					if hundredConfirmedFixture() && q.Position.Line >= 2 && q.Position.Line <= 100 && (!compact || q.Position.Line < 100) || q.Position.Line == 17 && os.Getenv("CENSUS_TEST_B17") == "1" || q.Position.Line == 18 && os.Getenv("CENSUS_TEST_B18") == "1" {
 						item := folderInventoryItem(x, "price")
 						item.Name = fmt.Sprintf("B%02d", q.Position.Line)
 						item.Range = lsp.Range{Start: lsp.Position{Line: q.Position.Line}, End: lsp.Position{Line: q.Position.Line, Character: 13}}
@@ -380,7 +385,19 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					}
 				}
 			}
+			if compact && firstReference && m.Method == "textDocument/references" {
+				firstReference = false
+				r := lsp.Range{Start: lsp.Position{Line: 2, Character: 5}, End: lsp.Position{Line: 2, Character: 8}}
+				v = []lsp.Location{{URI: uri("member00.go"), Range: &r}}
+			}
 			raw, e := json.Marshal(v)
+			if compact && m.Method == "textDocument/documentSymbol" && bytes.Contains(m.Params, []byte(uri("member00.go"))) && len(raw) > 1000 {
+				const target = 44063
+				if len(raw)+12 > target || !bytes.HasPrefix(raw, []byte("[{")) {
+					return
+				}
+				raw = append(append(append([]byte{}, raw[:2]...), []byte(`"detail":"`+strings.Repeat("x", target-len(raw)-12)+`",`)...), raw[2:]...)
+			}
 			if e != nil {
 				return
 			}

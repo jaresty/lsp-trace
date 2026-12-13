@@ -160,7 +160,11 @@ func (c *WireClient) callObserved(ctx context.Context, method string, params, ta
 	if err != nil {
 		return false, failure("exchange", err)
 	}
-	if len(response) > scope.limits.MaxResponseBytes {
+	bound := scope.limits.MaxResponseBytes
+	if o := ScheduledSymbolOffer(ctx); method == "textDocument/documentSymbol" && path == PrepareRetained && o != nil && o.Token != "" {
+		bound = o.OriginalLimit
+	}
+	if len(response) > bound {
 		return false, failure("response_bound", errors.New("WIRE_RESPONSE_BYTES"))
 	}
 	if bytes.Equal(bytes.TrimSpace(response), []byte("null")) {

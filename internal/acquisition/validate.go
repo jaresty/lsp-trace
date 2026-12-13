@@ -13,14 +13,18 @@ import (
 
 // ValidateResult checks the native graph and coordinator foreign keys separately.
 // It establishes consistency, not independent authentication of client claims.
-func ValidateResult(r Result) error {
+func ValidateResult(r Result) error { return ValidateResultWithSymbolOwner(r, nil) }
+func ValidateResultWithSymbolOwner(r Result, owner SymbolOriginal) error {
 	if r.Request.Mode == Slice && r.Policy == MixedRelationPolicy {
-		return validateResultForPolicy(r, definitionProbePolicy)
+		return validateResultForPolicyWithOwner(r, definitionProbePolicy, owner)
 	}
 	return validateResultForPolicy(r, Policy)
 }
 
 func validateResultForPolicy(r Result, policy string) error {
+	return validateResultForPolicyWithOwner(r, policy, nil)
+}
+func validateResultForPolicyWithOwner(r Result, policy string, owner SymbolOriginal) error {
 	if err := validateRequest(r.Request, policy == definitionProbePolicy && r.Request.folderGroupWidth != 0); err != nil {
 		return err
 	}
@@ -378,7 +382,7 @@ func validateResultForPolicy(r Result, policy string) error {
 	if err := validateTargetJoins(r, records); err != nil {
 		return err
 	}
-	if err := validateRecordReplay(r); err != nil {
+	if err := validateRecordReplayWithOwner(r, owner); err != nil {
 		return err
 	}
 	return validatePathAccounting(r)

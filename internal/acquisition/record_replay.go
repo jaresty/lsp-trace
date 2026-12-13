@@ -17,6 +17,7 @@ import (
 // or expansion results. The only report input is an explicit cache-cancellation
 // boundary: this is a consistency claim, never independent event authority.
 type recordReplay struct {
+	owner  SymbolOriginal
 	source Result
 	next   int
 	err    error
@@ -81,9 +82,10 @@ func sameJSON(a, b any) bool {
 	return e == nil && f == nil && bytes.Equal(x, y)
 }
 
-func validateRecordReplay(r Result) error {
+func validateRecordReplay(r Result) error { return validateRecordReplayWithOwner(r, nil) }
+func validateRecordReplayWithOwner(r Result, owner SymbolOriginal) error {
 	rc := &replayContext{Context: context.Background()}
-	p := &recordReplay{source: r, ctx: rc, visits: map[string]int{}}
+	p := &recordReplay{owner: owner, source: r, ctx: rc, visits: map[string]int{}}
 	c := &runner{ctx: rc, replay: p, result: Result{Request: r.Request, Policy: r.Policy, PathProjection: r.PathProjection, AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
 	for _, rec := range r.Requests {
 		if rec.Method == "source/prepareDocument" {
@@ -254,7 +256,30 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 			default:
 				return p.fail("unknown acquisition operation %s", method)
 			}
-			decoder := json.NewDecoder(bytes.NewReader(rec.Response))
+			payload, decodeLimit, expected := rec.Response, responseLimit, responseBytes
+			if method == "textDocument/documentSymbol" && len(payload) > 0 && payload[0] == '"' {
+				if p.owner == nil || !p.source.Request.frozenFolderOwner || responseBytes != len(payload)+1 {
+					return p.fail("request %s unauthorized compact symbol", rec.ID)
+				}
+				sp, ok := params.(lsp.DocumentSymbolParams)
+				if !ok {
+					return p.fail("invalid symbol params")
+				}
+				prior := c.sourceBindings[sp.TextDocument.URI]
+				if prior.record == "" {
+					return p.fail("missing scheduled symbol supply")
+				}
+				raw, e := p.owner(rec, prior.record, prior.supply, l.MaxResponseBytes)
+				if e != nil {
+					return p.fail("request %s unavailable symbol original", rec.ID)
+				}
+				payload, e = normalizedSymbolOriginal(rec, raw, l.MaxResponseBytes)
+				if e != nil {
+					return p.fail("request %s invalid symbol original", rec.ID)
+				}
+				decodeLimit, expected = l.MaxResponseBytes, len(payload)+1
+			}
+			decoder := json.NewDecoder(bytes.NewReader(payload))
 			decoder.DisallowUnknownFields()
 			if err := decoder.Decode(dst); err != nil {
 				return p.fail("request %s invalid normalized response: %v", rec.ID, err)
@@ -282,8 +307,8 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 			case *[]lsp.CallHierarchyIncomingCall:
 				value = *v
 			}
-			normalized, n, err := boundedJSON(value, responseLimit)
-			if err != nil || !bytes.Equal(normalized, rec.Response) || n != responseBytes {
+			normalized, n, err := boundedJSON(value, decodeLimit)
+			if err != nil || !bytes.Equal(normalized, payload) || n != expected {
 				return p.fail("request %s noncanonical normalized capture", rec.ID)
 			}
 		case "FAILED", "UNSUPPORTED":

@@ -152,7 +152,7 @@ func TestOrdinaryDocumentReceipt(t *testing.T)      { ordinaryDocumentReceipt(t,
 func TestDenseOrdinaryDocumentReceipt(t *testing.T) { ordinaryDocumentReceipt(t, true) }
 
 func ordinaryReceiptDriver(t *testing.T) bool {
-	return t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt" || t.Name() == "TestOrdinaryBoundDefinitionPrepare"
+	return t.Name() == "TestOrdinaryCompactSymbolReceipt" || t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt" || t.Name() == "TestOrdinaryBoundDefinitionPrepare"
 }
 func ordinaryDocumentReceipt(t *testing.T, dense bool) {
 	t.Helper()
@@ -744,6 +744,16 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			peers, err := os.ReadDir(starts)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if os.Getenv(compactOrdinaryFixture) == "1" {
+				if e != nil || len(own.StatusOperation) != 7 || own.StatusOperation[3] != "status" {
+					t.Fatal("missing compact p0", e)
+				}
+				checkOrdinaryCompactReceipt(t, own.Store, own.RunID, files["member00.go"], ws)
+				x := exec.CommandContext(ctx, os.Getenv("CENSUS_TEST_ORDINARY_CLI"), own.StatusOperation[1:]...)
+				x.Env = cmd.Env
+				checkBoundOrdinaryStatus(t, own.Store, own.RunID, x)
+				return
 			}
 			if len(peers) == 0 && e == nil {
 				if json.Unmarshal(raw, &v) != nil || len(v.Operations["next-range"]) != 8 {

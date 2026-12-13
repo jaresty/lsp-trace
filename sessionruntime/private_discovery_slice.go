@@ -3,6 +3,7 @@ package sessionruntime
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -147,7 +148,7 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 			return ErrPrivateDiscovery
 		}
 		registry := &scheduledCensus{s, make(map[string]censusProbeScope)}
-		ctx = context.WithValue(ctx, scheduledCensusKey{}, registry)
+		ctx = acquisition.WithSymbolOriginal(context.WithValue(ctx, scheduledCensusKey{}, registry), PrivateDiscoveryOwnedMethods{o}.SymbolOriginal)
 		next := probe
 		probe = func(ctx context.Context, ac acquisition.AcquisitionContext, supply acquisition.Supply, method string, pos lsp.Position, b, m int) (acquisition.DefinitionObservation, error) {
 			n := len(supply.Observation)
@@ -468,10 +469,16 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 		return nil, ErrPrivateDiscovery
 	}
 	var verified *OwnedDocumentBinding
-	if supply, bound := acquisition.DefinitionPrepareSource(ctx); bound {
+	supply, bound := acquisition.DefinitionPrepareSource(ctx)
+	boundMethod := "textDocument/prepareCallHierarchy"
+	if q.Method == "textDocument/documentSymbol" {
+		supply, bound = acquisition.ScheduledSymbolSource(ctx)
+		boundMethod = q.Method
+	}
+	if bound {
 		if registry, compact := ctx.Value(scheduledCensusKey{}).(*scheduledCensus); compact {
 			scope, found := registry.issued[acquisition.ScheduledSupplyID(ctx)]
-			if registry.owner != s || !found || q.Method != "textDocument/prepareCallHierarchy" || scope.uri != uri {
+			if registry.owner != s || !found || q.Method != boundMethod || scope.uri != uri {
 				return nil, ErrPrivateDiscovery
 			}
 			b, ok, err := s.FrozenLocationBinding(context.WithValue(ctx, censusProbeKey{}, scope), q.Context, supply)
@@ -524,6 +531,7 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 		}
 	}
 	var prior json.RawMessage
+	pairIndex := -1
 	if q.Method == "textDocument/prepareCallHierarchy" {
 		for _, x := range owned.sliceExchanges {
 			if x.method == q.Method && x.source == src && bytes.Equal(x.params, q.Params) {
@@ -532,9 +540,10 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 			}
 		}
 	} else if q.Method == "textDocument/documentSymbol" {
-		for _, x := range owned.pairs {
+		for i, x := range owned.pairs {
 			if x.Method == q.Method && x.Source != nil && x.Source.URI == uri && x.Source.Version == src.DocumentVersion && bytes.Equal(x.Params, q.Params) {
 				prior = x.Result
+				pairIndex = i
 				break
 			}
 		}
@@ -544,7 +553,28 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 		if path != nil {
 			*path = acquisition.PrepareRetained
 		}
-		ok := w.reserveRetainedResultLocked(len(prior), q)
+		offer := acquisition.ScheduledSymbolOffer(ctx)
+		compact := pairIndex >= 0 && verified != nil && offer != nil && path != nil && owned.pairs[pairIndex].Source.SHA256 == verified.SHA256
+		bound := q
+		if compact {
+			bound.MaxBytes = offer.OriginalLimit
+		}
+		ok := w.reserveRetainedResultLocked(len(prior), bound)
+		if ok && compact {
+			var nonce [16]byte
+			if _, e := rand.Read(nonce[:]); e != nil {
+				ok = false
+			} else {
+				token := fmt.Sprintf("object-%x", nonce)
+				record := compactSymbolBinding{request: offer.RequestID, target: offer.TargetID, supply: acquisition.ScheduledSupplyID(ctx), context: q.Context, sourceDigest: sha256.Sum256(supply.Observation), original: sha256.Sum256(prior), pairIndex: pairIndex}
+				owned.nativeMu.Lock()
+				ok = owned.symbolBindings.issue(token, record)
+				owned.nativeMu.Unlock()
+				if ok {
+					offer.Token = token
+				}
+			}
+		}
 		if ok && w.retainedSpend.Initial != 0 {
 			bucket.Hits++
 		}

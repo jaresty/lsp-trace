@@ -52,7 +52,11 @@ func checkNativeDocumentChain(t *testing.T, store, run, source, workspace string
 	lines := []uint32{1, 17}
 	if hundredConfirmedFixture() {
 		obs = readDenseObservation(t, dir, obs)
-		lines = make([]uint32, 100)
+		count := 100
+		if os.Getenv(compactOrdinaryFixture) == "1" {
+			count--
+		} // B100 has no prepared item.
+		lines = make([]uint32, count)
 		for i := range lines {
 			lines[i] = uint32(i + 1)
 		}

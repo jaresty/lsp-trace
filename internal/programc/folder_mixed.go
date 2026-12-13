@@ -94,7 +94,7 @@ func PartitionFolderMixed(owner sessionruntime.PrivateDiscoveryOwnedMethods, see
 	if !ok || r.Policy != acquisition.MixedRelationPolicy {
 		return w, errors.New("completed mixed source required")
 	}
-	if e := acquisition.ValidateResult(r); e != nil {
+	if e := acquisition.ValidateResultWithSymbolOwner(r, owner.SymbolOriginal); e != nil {
 		return w, e
 	}
 	if len(r.Graph.Nodes) > rg.EvaluationMaxNodesPrivate {

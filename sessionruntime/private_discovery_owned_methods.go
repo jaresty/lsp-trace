@@ -19,6 +19,7 @@ import (
 // The accounting owner imposes its additional Complete/readback barrier.
 type PrivateDiscoveryOwnedMethods struct{ state *privateDiscoveryOwnedMethods }
 type privateDiscoveryOwnedMethods struct {
+	symbolBindings       compactSymbolBindings
 	folderSummary        FolderSelectionSummary
 	mixedStarted         bool
 	documentManifest     *FrozenDocumentManifest
@@ -202,6 +203,7 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 		frozen = append([]folderSliceExchange(nil), w.ownedMethods.sliceExchanges...)
 	}
 	v := &privateDiscoveryOwnedMethods{folderSummary: summary, sliceExchanges: frozen, selectionPartial: w.ownedMethods.selectionPartial, selections: w.ownedMethods.selections, queries: append([]PrivateDiscoveryGroupingQuery(nil), w.ownedMethods.queries...), directions: w.ownedMethods.directions, calls: append([]privateDiscoveryOwnedCall(nil), w.ownedMethods.calls...), metadata: w.ownedMethods.metadata, sessionID: w.ownedMethods.sessionID, generation: w.ownedMethods.generation, workspace: w.ownedMethods.workspace, deadline: w.ownedMethods.deadline, sources: make(map[string]*DocumentSupply, len(w.ownedMethods.sources)), pairs: append([]OwnedMethodPair(nil), w.ownedMethods.pairs...)}
+	v.symbolBindings, w.ownedMethods.symbolBindings = w.ownedMethods.symbolBindings, nil
 	v.mixedStarted = w.ownedMethods.mixedStarted
 	v.documentManifest, w.ownedMethods.documentManifest = w.ownedMethods.documentManifest, nil
 	v.selectedOriginals, w.ownedMethods.selectedOriginals = w.ownedMethods.selectedOriginals, nil

@@ -223,6 +223,14 @@ func Acquire(parent context.Context, client Client, request Request) (Result, er
 type definitionSupplyKey struct{}
 type definitionPrepareKey struct{}
 type scheduledSupplyKey struct{}
+type scheduledSymbolSourceKey struct{}
+
+// ScheduledSymbolSource returns the source selected for this symbol resolution.
+// Its contents alone do not authenticate a retained symbol or confer ownership.
+func ScheduledSymbolSource(ctx context.Context) (Supply, bool) {
+	s, ok := ctx.Value(scheduledSymbolSourceKey{}).(Supply)
+	return s, ok
+}
 
 // ScheduledSupplyID identifies the original supplier invocation, not the later wire invocation.
 func ScheduledSupplyID(ctx context.Context) string {
@@ -305,7 +313,8 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 		return Result{}, err
 	}
 	if probe != nil {
-		if err := validateResultForPolicy(c.result, definitionProbePolicy); err != nil {
+		owner, _ := c.ctx.Value(symbolOwnerKey{}).(SymbolOriginal)
+		if err := validateResultForPolicyWithOwner(c.result, definitionProbePolicy, owner); err != nil {
 			return Result{}, err
 		}
 		return c.result, nil
@@ -485,6 +494,11 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, l.RequestTimeout)
 		wireLimits := l
+		var offer *SymbolOffer
+		if method == "textDocument/documentSymbol" && c.result.Request.frozenFolderOwner && ctx.Value(symbolOwnerKey{}) != nil {
+			offer = &SymbolOffer{RequestID: rec.ID, TargetID: target, OriginalLimit: l.MaxResponseBytes}
+			ctx = context.WithValue(ctx, symbolOfferKey{}, offer)
+		}
 		if left := l.MaxEvidenceBytes - c.result.Usage.EvidenceBytes; left < wireLimits.MaxResponseBytes {
 			wireLimits.MaxResponseBytes = left
 		}
@@ -520,6 +534,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		left := l.MaxEvidenceBytes - c.result.Usage.EvidenceBytes
 		if left > l.MaxResponseBytes {
 			left = l.MaxResponseBytes
+		}
+		if err == nil && offer != nil && offer.Token != "" {
+			capture = offer.Token
 		}
 		raw, n, e := boundedJSON(capture, left)
 		c.result.Usage.EvidenceBytes += n
@@ -576,6 +593,7 @@ func (c *runner) resolve(t Target) Resolution {
 		key = "reference:" + string(encoded) + key
 	}
 	var binding Supply
+	var supplyID string
 	if r, ok := c.resolutions[key]; ok {
 		return r
 	}
@@ -584,7 +602,7 @@ func (c *runner) resolve(t Target) Resolution {
 	add := func(rec *RequestRecord) { r.RequestIDs = append(r.RequestIDs, rec.ID) }
 	failure := func(rec *RequestRecord) { ids := r.RequestIDs; r = recordResolution(rec); r.RequestIDs = ids }
 	if prior, ok := c.sourceBindings[t.Locator.URI]; t.definitionLocation && ok {
-		binding = prior.supply
+		binding, supplyID = prior.supply, prior.record
 		r.RequestIDs = append(r.RequestIDs, prior.record)
 	} else if supplier, ok := c.client.(DocumentSupplier); ok {
 		v, rec := c.invoke(t.ID, "source/prepareDocument", "", t.Locator, func(ctx context.Context) (any, error) {
@@ -599,7 +617,7 @@ func (c *runner) resolve(t Target) Resolution {
 			return r
 		}
 		supply := v.(Supply)
-		binding = supply
+		binding, supplyID = supply, rec.ID
 		if supply.URI != t.Locator.URI {
 			r.Status = ResolutionFailed
 			r.Reason = "SUPPLY_URI_MISMATCH"
@@ -611,7 +629,12 @@ func (c *runner) resolve(t Target) Resolution {
 	position := lsp.Position{}
 	if t.Locator.Symbol != "" || t.referenceSelection != nil {
 		params := lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}}
-		v, rec := c.invoke(t.ID, "textDocument/documentSymbol", "", params, func(ctx context.Context) (any, error) { return c.client.DocumentSymbols(ctx, params) })
+		v, rec := c.invoke(t.ID, "textDocument/documentSymbol", "", params, func(ctx context.Context) (any, error) {
+			if supplyID != "" {
+				ctx = context.WithValue(ctx, scheduledSymbolSourceKey{}, binding)
+			}
+			return c.client.DocumentSymbols(context.WithValue(ctx, scheduledSupplyKey{}, supplyID), params)
+		})
 		add(rec)
 		if rec.Outcome != "SUCCESS" {
 			failure(rec)
