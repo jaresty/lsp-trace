@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/managedprocess"
 )
@@ -86,17 +87,18 @@ func privateCleanupPrefix(shutdown func(context.Context) error, ctx context.Cont
 // PrivateDiscoveryRefusal is a bounded value, not authority or a retry permit.
 // AmountsAvailable distinguishes an observed zero balance from unknown amounts.
 type PrivateDiscoveryRefusal struct {
-	ConsumeCheck      string                        `json:"consume_check,omitempty"`
-	Acquisition       acquisitionDiagnostic         `json:"acquisition,omitzero"`
-	CleanupDiagnostic PrivateCleanupDiagnostic      `json:"cleanup_diagnostic,omitzero"`
-	RetainedSpend     PrivateDiscoveryRetainedSpend `json:"retained_spend,omitzero"`
-	Site              PrivateDiscoverySite          `json:"site,omitempty"`
-	Stage             PrivateDiscoveryRefusalStage  `json:"stage"`
-	Currency          PrivateDiscoveryCurrency      `json:"currency"`
-	Requested         uint64                        `json:"requested"`
-	Remaining         uint64                        `json:"remaining"`
-	AmountsAvailable  bool                          `json:"amounts_available"`
-	CleanupUncertain  bool                          `json:"cleanup_uncertain"`
+	ConsumeExchange   acquisition.FolderExchangePrivate `json:"consume_exchange,omitzero"`
+	ConsumeCheck      string                            `json:"consume_check,omitempty"`
+	Acquisition       acquisitionDiagnostic             `json:"acquisition,omitzero"`
+	CleanupDiagnostic PrivateCleanupDiagnostic          `json:"cleanup_diagnostic,omitzero"`
+	RetainedSpend     PrivateDiscoveryRetainedSpend     `json:"retained_spend,omitzero"`
+	Site              PrivateDiscoverySite              `json:"site,omitempty"`
+	Stage             PrivateDiscoveryRefusalStage      `json:"stage"`
+	Currency          PrivateDiscoveryCurrency          `json:"currency"`
+	Requested         uint64                            `json:"requested"`
+	Remaining         uint64                            `json:"remaining"`
+	AmountsAvailable  bool                              `json:"amounts_available"`
+	CleanupUncertain  bool                              `json:"cleanup_uncertain"`
 }
 
 // PrivateDiscoveryRetainedSpend is a value snapshot of window deductions, not
@@ -375,6 +377,9 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 	if d.Site != privateDiscoveryNoSite && ((d.Site != PrivateDiscoverySlicePreDispatch && d.Site != PrivateDiscoverySemanticDecode) || d.Currency != PrivateDiscoveryRetainedBytes || d.Stage != PrivateDiscoveryAccounting) {
 		return false
 	}
+	if d.ConsumeExchange != (acquisition.FolderExchangePrivate{}) && (!d.ConsumeExchange.Valid() || (d.ConsumeCheck != "exchange_outcome" && d.ConsumeCheck != "exchange_evidence_bytes")) {
+		return false
+	}
 	switch d.ConsumeCheck {
 	case "":
 	case "target_not_admitted", "target_selection", "target_evidence_bytes", "exchange_outcome", "exchange_evidence_bytes", "mixed_request_validation", "mixed_acquisition", "document_delivery_validation", "document_manifest_seal", "mixed_transfer_state":
@@ -497,6 +502,9 @@ func (w *privateDiscoveryWindow) refusalErrorFrom(err error, fallback PrivateDis
 	w.mu.Lock()
 	if !priorKnown && !w.refusal.Valid() && fallback == PrivateDiscoveryConsume {
 		candidate.ConsumeCheck = w.firstMixedCheck
+		if candidate.ConsumeCheck == "exchange_outcome" || candidate.ConsumeCheck == "exchange_evidence_bytes" {
+			candidate.ConsumeExchange, _ = acquisition.RejectedFolderExchangePrivate(err)
+		}
 	}
 	// Every generated refusal, including finalization's non-budget fallback,
 	// is recorded before returning it. The first recorder entry therefore wins

@@ -47,6 +47,39 @@ func (r Result) CheckFolderDeliveryPrivate() error {
 	_, err := r.FolderDeliveryCheckPrivate()
 	return err
 }
+
+// FolderExchangePrivate contains only a recognized method and rejection outcome.
+type FolderExchangePrivate struct {
+	Method  string `json:"method"`
+	Outcome string `json:"outcome"`
+}
+
+func (x FolderExchangePrivate) Valid() bool {
+	switch x.Method {
+	case "source/prepareDocument", "textDocument/documentSymbol", "textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls", "textDocument/definition", "textDocument/references":
+	default:
+		return false
+	}
+	switch x.Outcome {
+	case "FAILED", "CAPTURE_FAILED", "CAPTURE_INCOMPLETE", "BUDGET_BLOCKED":
+		return true
+	}
+	return false
+}
+
+type folderExchangeError struct {
+	error
+	exchange FolderExchangePrivate
+}
+
+func RejectedFolderExchangePrivate(err error) (FolderExchangePrivate, bool) {
+	var e *folderExchangeError
+	if errors.As(err, &e) && e.exchange.Valid() {
+		return e.exchange, true
+	}
+	return FolderExchangePrivate{}, false
+}
+
 func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 	width := r.Request.folderGroupWidth
 	if width == 0 || len(r.Request.RequiredTargets) < width {
@@ -73,7 +106,7 @@ func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 			if call.Reason == "EVIDENCE_BYTES" {
 				check = "exchange_evidence_bytes"
 			}
-			return check, fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome)
+			return check, &folderExchangeError{fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome), FolderExchangePrivate{call.Method, call.Outcome}}
 		}
 	}
 	return "", nil
