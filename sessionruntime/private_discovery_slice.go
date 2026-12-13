@@ -343,6 +343,7 @@ func inlineFolderSupply(w *privateDiscoveryWindow, src *DocumentSupply, l acquis
 // the same keyed transaction for immediate coordinator interpretation.
 func (s *PrivateDiscoverySession) FolderLocation(ctx context.Context, ac acquisition.AcquisitionContext, source OwnedDocumentBinding, method string, pos lsp.Position, bytesLimit, messages int) (OwnedMethodPair, error) {
 	var zero OwnedMethodPair
+	acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesLocal)
 	c := s.client
 	w := c.w
 	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || ac.SessionID != c.id || ac.Generation != c.generation || ac.PositionEncoding != c.metadata.PositionEncoding || !s.admitURI(source.URI, "", true) || bytesLimit < 1 || messages < 1 {
@@ -388,7 +389,11 @@ func (s *PrivateDiscoverySession) FolderLocation(ctx context.Context, ac acquisi
 	if !w.quoteOwnedMethod(&req, source.URI) || req.ExpectedOwnedDocument == nil || *req.ExpectedOwnedDocument != source {
 		return zero, ErrPrivateDiscovery
 	}
+	acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesUnknown)
 	r := c.m.RoundTrip(ctx, req)
+	if r.ServerError != nil {
+		acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesProvider)
+	}
 	if r.Failure != "" || r.ServerError != nil || !w.retainOwnedMethod(req, r) {
 		return zero, ErrPrivateDiscovery
 	}

@@ -40,6 +40,7 @@ func FolderLocationProbePrivate(s *sessionruntime.PrivateDiscoverySession) acqui
 		}
 		locations, f := syntax.ParseRaw(p.Method, p.Result, 1000)
 		if f != nil {
+			acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesDecode)
 			return p, mr.Result{}, fmt.Errorf("location result: %v", f)
 		}
 		return p, locations, nil
@@ -53,6 +54,7 @@ func canonicalLocationProbe(observe locationObserver) acquisition.DefinitionProb
 }
 func locationProbe(folder *sessionruntime.PrivateDiscoverySession, observe locationObserver) acquisition.DefinitionProbePrivate {
 	return func(ctx context.Context, ac acquisition.AcquisitionContext, s acquisition.Supply, method string, pos lsp.Position, capBytes, capMessages int) (acquisition.DefinitionObservation, error) {
+		acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesLocal)
 		var source sessionruntime.OwnedDocumentBinding
 		var compact bool
 		var err error
@@ -74,6 +76,7 @@ func locationProbe(folder *sessionruntime.PrivateDiscoverySession, observe locat
 		if wire < 1 {
 			return acquisition.DefinitionObservation{}, errors.New("LOCATION_EVIDENCE_BUDGET")
 		}
+		acquisition.ObserveReferencesPrivate(ctx, acquisition.ReferencesUnknown)
 		p, locations, e := observe(ctx, ac, source, method, pos, int64(min(wire, 1<<20)), min(capMessages, 64))
 		if e != nil {
 			return acquisition.DefinitionObservation{}, e

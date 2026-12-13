@@ -51,11 +51,15 @@ func (r Result) CheckFolderDeliveryPrivate() error {
 // FolderExchangePrivate contains only a recognized method and rejection outcome.
 type FolderExchangePrivate struct {
 	PrepareDiagnostic
-	Method  string `json:"method"`
-	Outcome string `json:"outcome"`
+	ReferencesObservation ReferencesObservation `json:"references_observation,omitempty"`
+	Method                string                `json:"method"`
+	Outcome               string                `json:"outcome"`
 }
 
 func (x FolderExchangePrivate) Valid() bool {
+	if x.ReferencesObservation != "" && (x.Method != "textDocument/references" || !x.ReferencesObservation.valid()) {
+		return false
+	}
 	if x.PrepareDiagnostic != (PrepareDiagnostic{}) && (x.Method != "textDocument/prepareCallHierarchy" || !x.PrepareDiagnostic.valid()) {
 		return false
 	}
@@ -110,7 +114,7 @@ func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 			if call.Reason == "EVIDENCE_BYTES" {
 				check = "exchange_evidence_bytes"
 			}
-			return check, &folderExchangeError{fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome), FolderExchangePrivate{Method: call.Method, Outcome: call.Outcome, PrepareDiagnostic: call.PrepareDiagnostic}}
+			return check, &folderExchangeError{fmt.Errorf("folder exchange %s (%s): %s", call.ID, call.Method, call.Outcome), FolderExchangePrivate{Method: call.Method, Outcome: call.Outcome, ReferencesObservation: call.ReferencesObservation, PrepareDiagnostic: call.PrepareDiagnostic}}
 		}
 	}
 	return "", nil
@@ -466,7 +470,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		}
 	}
 	var value any
+	refs := ReferencesUnknown
 	if blocked != "" {
+		refs = ReferencesLocal
 		rec.Reason = blocked
 	} else {
 		rec.Attempted = true
@@ -483,6 +489,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		var err error
 		if method == "source/prepareDocument" {
 			ctx = context.WithValue(ctx, scheduledSupplyKey{}, rec.ID)
+		}
+		if method == "textDocument/references" {
+			ctx = context.WithValue(ctx, referencesObservationKey{}, &refs)
 		}
 		value, err = call(ctx)
 		if err == nil {
@@ -526,6 +535,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		if err != nil {
 			value = nil
 		}
+	}
+	if method == "textDocument/references" && rec.Outcome != "SUCCESS" {
+		rec.ReferencesObservation = refs
 	}
 	rec.EvidenceBytes = c.result.Usage.EvidenceBytes - rec.Before.EvidenceBytes
 	c.result.Requests = append(c.result.Requests, rec)
@@ -989,6 +1001,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 			ctx = context.WithValue(ctx, scheduledSupplyKey{}, c.sourceBindings[item.URI].record)
 			return c.definitionProbe(ctx, scope.context, source, relation, p.Position, scope.limits.MaxResponseBytes, scope.limits.MaxMessages)
 		}
+		ObserveReferencesPrivate(ctx, ReferencesLocal)
 		return nil, errors.New("definition query source unavailable")
 	})
 	if record.Outcome == "SUCCESS" {
