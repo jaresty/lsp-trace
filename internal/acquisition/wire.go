@@ -21,6 +21,8 @@ type WireRequest struct {
 	Params      json.RawMessage
 	MaxBytes    int
 	MaxMessages int
+	// Set only for this invocation of the private document-symbol exchange.
+	RetainedRefusal *RetainedRefusal `json:"-"`
 }
 type RoundTrip func(context.Context, WireRequest) (json.RawMessage, error)
 type callScope struct {
@@ -37,9 +39,21 @@ const (
 	PrepareFresh    PreparePath = "fresh"
 )
 
+type RetainedRefusal struct {
+	Reason    string `json:"reason"`
+	Requested uint64 `json:"requested"`
+	Available uint64 `json:"available"`
+}
+
+const (
+	RetainedSize        = "retained_size"
+	RetainedWorkReserve = "retained_work_reserve"
+)
+
 type PrepareDiagnostic struct {
-	Path         PreparePath `json:"path,omitempty"`
-	FailureStage string      `json:"failure_stage,omitempty"`
+	RetainedRefusal *RetainedRefusal `json:"retained_refusal,omitempty"`
+	Path            PreparePath      `json:"path,omitempty"`
+	FailureStage    string           `json:"failure_stage,omitempty"`
 }
 
 func (d PrepareDiagnostic) valid() bool {
@@ -118,7 +132,11 @@ func (c *WireClient) callObserved(ctx context.Context, method string, params, ta
 	var response json.RawMessage
 	var path PreparePath
 	observed := observedFolderMethod(method) && c.prepare != nil
+	var refusal RetainedRefusal
 	if observed {
+		if method == "textDocument/documentSymbol" {
+			q.RetainedRefusal = &refusal
+		}
 		response, path, err = c.prepare(ctx, q)
 		if path != PrepareFresh && path != PrepareRetained {
 			path = PrepareUnknown
@@ -131,7 +149,11 @@ func (c *WireClient) callObserved(ctx context.Context, method string, params, ta
 	}
 	failure := func(stage string, e error) error {
 		if observed {
-			return prepareFailure{PrepareDiagnostic{path, stage}, method}
+			d := PrepareDiagnostic{Path: path, FailureStage: stage}
+			if path == PrepareRetained && stage == "exchange" && refusal.Reason != "" {
+				d.RetainedRefusal = &refusal
+			}
+			return prepareFailure{d, method}
 		}
 		return e
 	}
@@ -166,7 +188,7 @@ func (c *WireClient) DocumentSymbols(ctx context.Context, p lsp.DocumentSymbolPa
 	}
 	out, e := decodeSymbolRows(p, rows)
 	if e != nil && path != "" {
-		return nil, prepareFailure{PrepareDiagnostic{path, "typed_decode"}, "textDocument/documentSymbol"}
+		return nil, prepareFailure{PrepareDiagnostic{Path: path, FailureStage: "typed_decode"}, "textDocument/documentSymbol"}
 	}
 	return out, e
 }

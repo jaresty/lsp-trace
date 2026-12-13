@@ -10,8 +10,8 @@ import (
 )
 
 func TestFrozenSymbolFirstFailedRecord(t *testing.T) {
-	first := RequestRecord{Method: "textDocument/documentSymbol", Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{PrepareRetained, "wire_shape"}}
-	second := RequestRecord{Method: first.Method, Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{PrepareFresh, "typed_decode"}}
+	first := RequestRecord{Method: "textDocument/documentSymbol", Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{Path: PrepareRetained, FailureStage: "exchange", RetainedRefusal: &RetainedRefusal{RetainedSize, 12, 11}}}
+	second := RequestRecord{Method: first.Method, Outcome: "FAILED", PrepareDiagnostic: PrepareDiagnostic{Path: PrepareRetained, FailureStage: "exchange", RetainedRefusal: &RetainedRefusal{RetainedWorkReserve, 13, 12}}}
 	result := Result{Request: Request{folderGroupWidth: 1, RequiredTargets: []Target{{}}}, Requests: []RequestRecord{first, second}}
 	for _, want := range []PrepareDiagnostic{first.PrepareDiagnostic, second.PrepareDiagnostic} {
 		check, err := result.FolderDeliveryCheckPrivate()
@@ -20,6 +20,35 @@ func TestFrozenSymbolFirstFailedRecord(t *testing.T) {
 			t.Fatalf("first failure: %s %+v %v", check, got, err)
 		}
 		result.Requests = result.Requests[1:]
+	}
+}
+
+func TestFrozenSymbolRetainedExchange(t *testing.T) {
+	ctx := context.WithValue(context.Background(), callScopeKey{}, callScope{limits: Limits{MaxResponseBytes: 4096}})
+	c := NewWireClient(func(context.Context, WireRequest) (json.RawMessage, error) {
+		t.Fatal("unexpected exchange")
+		return nil, nil
+	})
+	want := RetainedRefusal{RetainedWorkReserve, 13, 12}
+	c.SetPrepareExchangePrivate(func(_ context.Context, q WireRequest) (json.RawMessage, PreparePath, error) {
+		*q.RetainedRefusal = want
+		return nil, PrepareRetained, errors.New("not for disclosure")
+	})
+	_, err := c.DocumentSymbols(ctx, lsp.DocumentSymbolParams{})
+	var f prepareFailure
+	if !errors.As(err, &f) || f.RetainedRefusal == nil || *f.RetainedRefusal != want || f.FailureStage != "exchange" {
+		t.Fatalf("missing native operands: %+v", f)
+	}
+	b, err := json.Marshal(RequestRecord{Outcome: "SUCCESS"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["retained_refusal"]; ok {
+		t.Fatal("success serialized a refusal")
 	}
 }
 

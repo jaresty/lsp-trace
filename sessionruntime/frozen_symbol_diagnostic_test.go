@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+func TestFrozenSymbolRetainedReserve(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		max         int
+		work, after uint64
+		ok, failed  bool
+		want        acquisition.RetainedRefusal
+	}{
+		{"exact-size-and-work", 12, 13, 0, true, false, acquisition.RetainedRefusal{}},
+		{"short-size-before-short-work", 11, 12, 12, false, false, acquisition.RetainedRefusal{Reason: acquisition.RetainedSize, Requested: 12, Available: 11}},
+		{"exact-size-short-work", 12, 12, 12, false, true, acquisition.RetainedRefusal{Reason: acquisition.RetainedWorkReserve, Requested: 13, Available: 12}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := privateDiscoveryWindow{ctx: context.Background(), frozenCensusTraffic: true}
+			w.remaining.Work = tc.work
+			var d acquisition.RetainedRefusal
+			ok := w.reserveRetainedResultLocked(12, acquisition.WireRequest{MaxBytes: tc.max, RetainedRefusal: &d})
+			if ok != tc.ok || w.remaining.Work != tc.after || w.failed != tc.failed || d != tc.want {
+				t.Fatalf("ok=%v work=%d failed=%v diagnostic=%+v", ok, w.remaining.Work, w.failed, d)
+			}
+		})
+	}
+}
+
 func TestFrozenSymbolBoundary(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		for _, bad := range []bool{false, true} {

@@ -406,6 +406,26 @@ func (s *PrivateDiscoverySession) FolderLocation(ctx context.Context, ac acquisi
 func (s *PrivateDiscoverySession) folderSliceExchange(ctx context.Context, consumer sliceConsumer, q acquisition.WireRequest) (json.RawMessage, error) {
 	return s.folderSliceExchangeObserved(ctx, consumer, q, nil)
 }
+
+// Caller holds w.mu. Size rejection must not attempt (or debit) the work reserve.
+func (w *privateDiscoveryWindow) reserveRetainedResultLocked(n int, q acquisition.WireRequest) bool {
+	size := uint64(n)
+	if n > q.MaxBytes {
+		if q.RetainedRefusal != nil {
+			*q.RetainedRefusal = acquisition.RetainedRefusal{Reason: acquisition.RetainedSize, Requested: size, Available: uint64(q.MaxBytes)}
+		}
+		return false
+	}
+	work, available := size+1, w.remaining.Work
+	if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, work}) {
+		if q.RetainedRefusal != nil {
+			*q.RetainedRefusal = acquisition.RetainedRefusal{Reason: acquisition.RetainedWorkReserve, Requested: work, Available: available}
+		}
+		return false
+	}
+	return true
+}
+
 func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Context, consumer sliceConsumer, q acquisition.WireRequest, path *acquisition.PreparePath) (json.RawMessage, error) {
 	c := s.client
 	w := c.w
@@ -522,7 +542,7 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 		if path != nil {
 			*path = acquisition.PrepareRetained
 		}
-		ok := len(prior) <= q.MaxBytes && w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, uint64(len(prior)) + 1})
+		ok := w.reserveRetainedResultLocked(len(prior), q)
 		if ok && w.retainedSpend.Initial != 0 {
 			bucket.Hits++
 		}

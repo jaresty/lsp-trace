@@ -60,6 +60,9 @@ func (x FolderExchangePrivate) Valid() bool {
 	if x.ReferencesObservation != "" && (x.Method != "textDocument/references" || !x.ReferencesObservation.valid()) {
 		return false
 	}
+	if d := x.RetainedRefusal; d != nil && (x.Method != "textDocument/documentSymbol" || x.Outcome != "FAILED" || x.Path != PrepareRetained || x.FailureStage != "exchange" || (d.Reason != RetainedSize && d.Reason != RetainedWorkReserve)) {
+		return false
+	}
 	if x.PrepareDiagnostic != (PrepareDiagnostic{}) && (!observedFolderMethod(x.Method) || !x.PrepareDiagnostic.valid()) {
 		return false
 	}
