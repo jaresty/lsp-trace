@@ -276,6 +276,9 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
 	a := d.Acquisition
+	if a.PrepareReason != "" && (a.PrepareReason != "MULTIPLE" || a.Outcome != "failed" || a.Stage != 0 || a.FirstRPCFailure.Operation != "") {
+		return false
+	}
 	p := a.Partition
 	if p != (frozenPartitionDiagnostic{}) && (a.Outcome != "failed" || p.AcquisitionNS < 0 || p.CleanupNS < 0 || p.FailedRPCNS < 0 || p.SinceSliceNS < 0 || p.LastSliceMember < 0 || p.LastSliceMember > 16 || (p.LastSliceMember == 0) != (p.LastSliceMethod == "") || p.LastSliceMethod != "" && !knownAcquisitionOperation(p.LastSliceMethod)) {
 		return false
@@ -403,6 +406,7 @@ func (d PrivateDiscoveryRefusal) MarshalJSON() ([]byte, error) {
 // Acquisition describes only the consume boundary, not publication or cleanup.
 // Stage is populated from this window's first refusal, never a later Stop error.
 type acquisitionDiagnostic struct {
+	PrepareReason   string                       `json:"prepare_reason,omitempty"`
 	Partition       frozenPartitionDiagnostic    `json:"frozen_partition,omitzero"`
 	Outcome         string                       `json:"outcome,omitempty"`
 	Stage           PrivateDiscoveryRefusalStage `json:"stage,omitempty"`
@@ -446,6 +450,9 @@ func knownAcquisitionOperation(method string) bool {
 	return false
 }
 
+// ErrFolderPrepareMultiple denotes incomplete enumeration with a rejected multiple-item prepare.
+var ErrFolderPrepareMultiple = errors.New("folder discovery incomplete: multiple prepare items")
+
 func (w *privateDiscoveryWindow) snapshotConsume(err error) {
 	cause := discoveryfailure.FromError(err)
 	w.mu.Lock()
@@ -453,6 +460,9 @@ func (w *privateDiscoveryWindow) snapshotConsume(err error) {
 	d := acquisitionDiagnostic{Outcome: "succeeded"}
 	if err != nil || w.failed || w.ownedCallFailed || w.refusal.Valid() {
 		d = acquisitionDiagnostic{Outcome: "failed", Cause: cause, Stage: w.refusal.Stage}
+		if errors.Is(err, ErrFolderPrepareMultiple) && !w.refusal.Valid() && w.firstMixedCheck == "" && w.acquisition.FirstRPCFailure.Operation == "" {
+			d.PrepareReason = "MULTIPLE"
+		}
 		d.FirstRPCFailure = w.acquisition.FirstRPCFailure
 		d.Partition = w.acquisition.Partition
 		if !w.lastSliceAt.IsZero() {

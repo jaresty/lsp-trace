@@ -359,7 +359,7 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 			if (unavailable != nil || selected != nil) && discovery.Closure == censusacquisition.DiscoveryClosureSuccessful && discovery.Accounting.SymbolDenominator == 0 && len(discovery.Targets) == 0 && ctx.Err() == nil {
 				return nil
 			}
-			return errors.New("folder discovery incomplete; structural evidence unavailable")
+			return incompleteFolderDiscoveryError(discovery)
 		}
 		if selected != nil {
 			return selected(ctx, s, discovery)
@@ -379,6 +379,15 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		}
 		return acquireCensusFolderRelationsWithGaps(ctx, s, discovery, o.MaxNodes, true, true, missing)
 	}
+}
+
+func incompleteFolderDiscoveryError(d censusacquisition.Discovery) error {
+	for _, row := range d.EnumerationSymbols {
+		if row.PrepareOutcome == "QUERIED_NOT_CONFIRMED" && row.PrepareReason == "MULTIPLE" {
+			return sessionruntime.ErrFolderPrepareMultiple
+		}
+	}
+	return errors.New("folder discovery incomplete; structural evidence unavailable")
 }
 
 // candidateTraversalMatches walks the original, not the staged row count. Noncallables
