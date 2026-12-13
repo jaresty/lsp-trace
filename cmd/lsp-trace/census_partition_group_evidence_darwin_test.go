@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -55,7 +59,7 @@ func readDenseObservation(t *testing.T, dir string, manifest []byte) []byte {
 
 // The two-range fixture has a frozen manifest, not a prepared peer head. Adapt
 // only its immutable membership into the reader's index format in a scratch root.
-func verifySavedDenseRow(t *testing.T, store, run string, size int, manifest []byte) {
+func verifySavedDenseRow(t *testing.T, store, run string, payload, manifest []byte) {
 	t.Helper()
 	get := func(pattern string, v any) {
 		p, e := filepath.Glob(filepath.Join(store, pattern+"-*.json"))
@@ -87,18 +91,86 @@ func verifySavedDenseRow(t *testing.T, store, run string, size int, manifest []b
 	if e := os.Mkdir(filepath.Join(dir, name), 0700); e != nil {
 		t.Fatal(e)
 	}
-	files, e := filepath.Glob(filepath.Join(store, name, "observation*"))
-	if e != nil {
-		t.Fatal(e)
+	const page = 64 << 10
+	copyPart := func(file string, n int) []byte {
+		t.Helper()
+		if n < 1 || n > page || filepath.Base(file) != file {
+			t.Fatal("invalid part", file, n)
+		}
+		f, err := os.Open(filepath.Join(store, name, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, int64(n+1)))
+		closeErr := f.Close()
+		if err != nil || closeErr != nil || len(data) != n {
+			t.Fatal("part length", file, err, closeErr)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, file), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
-	for _, p := range files {
-		b, e := os.ReadFile(p)
-		if e != nil {
-			t.Fatal(e)
+	if row.Observation != fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)) || !bytes.Equal(copyPart("observation.json", len(manifest)), manifest) {
+		t.Fatal("unbound scratch observation")
+	}
+	var meta struct {
+		Pages []struct {
+			Index, Bytes int
+			ID           string
 		}
-		if e = os.WriteFile(filepath.Join(dir, name, filepath.Base(p)), b, 0600); e != nil {
-			t.Fatal(e)
+		SHA256 [32]byte
+		Bytes  int
+	}
+	if json.Unmarshal(manifest, &meta) != nil || meta.Bytes != len(payload) || meta.SHA256 != sha256.Sum256(payload) {
+		t.Fatal("invalid observation descriptor")
+	}
+	for i, p := range meta.Pages {
+		if p.Index != i || len(p.ID) != 64 || fmt.Sprintf("%x", sha256.Sum256(copyPart("observation-page-"+p.ID, p.Bytes))) != p.ID {
+			t.Fatal("unbound scratch page", i)
 		}
+	}
+	size := len(payload)
+	quotes := []uint64{uint64(3*size + 2*len(manifest) + len(meta.Pages) + 1 - 2*page)}
+	var descriptor struct {
+		Documents *sessionruntime.FrozenDocumentManifest
+	}
+	if json.Unmarshal(payload, &descriptor) != nil || descriptor.Documents == nil {
+		t.Fatal("missing document descriptor")
+	}
+	doc := descriptor.Documents
+	raw := copyPart("census-document-manifest", doc.Bytes)
+	if sha256.Sum256(raw) != doc.SHA256 || len(raw)%36 != 0 {
+		t.Fatal("document manifest binding")
+	}
+	quotes = append(quotes, uint64(8*len(raw)+1))
+	for len(raw) > 0 {
+		key := [32]byte(raw[:32])
+		n := int(binary.BigEndian.Uint32(raw[32:36]))
+		raw = raw[36:]
+		data := copyPart(fmt.Sprintf("census-reference-%x", key), n)
+		var ref struct {
+			Original [32]byte
+			Size     int
+		}
+		if sha256.Sum256(data) != key || json.Unmarshal(data, &ref) != nil || ref.Size < 1 || ref.Size > 8<<20 {
+			t.Fatal("document reference binding")
+		}
+		quotes = append(quotes, uint64(8*n+1), uint64(8*ref.Size+(ref.Size+page-1)/page))
+		h := sha256.New()
+		for off := 0; off < ref.Size; off += page {
+			h.Write(copyPart(fmt.Sprintf("census-original-%x-%04d", ref.Original, off/page), min(page, ref.Size-off)))
+		}
+		if !bytes.Equal(h.Sum(nil), ref.Original[:]) {
+			t.Fatal("original digest")
+		}
+	}
+	var work uint64
+	for _, q := range quotes[1:] {
+		work += q
+	}
+	if work != doc.ReadWork {
+		t.Fatal("document read work", work, doc.ReadWork)
 	}
 	r, e := publication.OpenRoot(dir)
 	if e != nil {
@@ -120,25 +192,54 @@ func verifySavedDenseRow(t *testing.T, store, run string, size int, manifest []b
 	idx.Cursor.RangePricing = true
 	idx.Cursor.Pages = 1
 	idx.Cursor.Peaks = []is.PrepPeak{{Pages: 1, End: 1, Ref: ref, Low: q, High: q, Max: q}}
-	var meta struct{ Pages []json.RawMessage }
-	json.Unmarshal(manifest, &meta)
-	extra := uint64(3*size + 2*len(manifest) + len(meta.Pages) + 1 - 2*65536)
-	balance, ok := is.PreparedPageCharge(extra)
-	if !ok {
-		t.Fatal("bad quote")
-	}
-	w, _, _, _, _, e := is.VerifyPreparedAuditRow(context.Background(), r, run, s.Den, idx, row, publication.StoredObject{}, [32]byte{}, "", func(n uint64) error {
-		charge, ok := is.PreparedPageCharge(n)
-		if !ok || n != extra || charge > balance {
-			return fmt.Errorf("short reader balance")
+	const control = 14 * (16 << 10)
+	var total, source uint64
+	var eligible uint16
+	for _, n := range quotes {
+		if n == 0 || n > 4<<20 {
+			t.Fatal("unbounded quote", n)
 		}
-		balance -= charge
-		return nil
-	})
-	if e != nil || balance != 0 || w.ObservationBytes != uint64(size+len(manifest)) {
-		t.Fatal("saved p0 audit", e, balance, w.ObservationBytes)
+		total += n + control
 	}
-	t.Logf("prepared reader verified actual p0: extra=%d aggregate=%d", extra, w.ObservationBytes)
+	for i, m := range members {
+		source += 4 * (1 + uint64(m.Size))
+		if m.Eligible {
+			eligible |= 1 << i
+		}
+	}
+	short := errors.New("fixture one-short refusal")
+	for _, delta := range []uint64{0, 1} {
+		balance := total - delta
+		i := 0
+		w, src, count, first, last, err := is.VerifyPreparedAuditRow(context.Background(), r, run, s.Den, idx, row, publication.StoredObject{}, [32]byte{}, "", func(n uint64) error {
+			if i >= len(quotes) || n != quotes[i] {
+				t.Fatalf("unexpected read %d: %d", i, n)
+			}
+			i++
+			charge, ok := is.PreparedPageCharge(n)
+			if !ok || charge != n+control {
+				t.Fatal("charge mismatch", n, charge)
+			}
+			if balance < charge {
+				return short
+			}
+			balance -= charge
+			return nil
+		})
+		if i != len(quotes) {
+			t.Fatal("incomplete reads", i, len(quotes), err)
+		}
+		if delta == 1 {
+			if !errors.Is(err, short) || balance != quotes[i-1]+control-1 || !reflect.DeepEqual(w, is.FinalRangeWitness{}) || src != 0 || count != 0 || first != "" || last != "" {
+				t.Fatal("wrong refusal", err, balance, w)
+			}
+			continue
+		}
+		if err != nil || balance != 0 || src != source || count != len(members) || first != members[0].File.Path || last != members[count-1].File.Path || w.Run != run || w.Ordinal != 0 || w.Eligible != eligible || !w.Page.Valid() || w.Observation != row.Observation || w.Completion != row.Completion || !reflect.DeepEqual(w.Captured, row.Captured) || w.ObservationBytes != uint64(size+len(manifest)) {
+			t.Fatal("saved p0 audit", err, balance, w)
+		}
+	}
+	t.Logf("fixture exact/one-short: calls=%d charge=%d document-work=%d", len(quotes), total, work)
 }
 
 // Validate artifact bindings independently of the command's status projection.
@@ -310,7 +411,7 @@ func checkPartitionGroupEvidence(t *testing.T, store, run, logDir string, receip
 	payload := observation
 	if candidateFixtureCount() == 129 || hundredConfirmedFixture() {
 		payload = readDenseObservation(t, filepath.Join(store, "partition-"+run+"-000000"), observation)
-		verifySavedDenseRow(t, store, run, len(payload), observation)
+		verifySavedDenseRow(t, store, run, payload, observation)
 	}
 	var o struct {
 		Traversal usage
