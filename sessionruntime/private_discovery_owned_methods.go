@@ -180,11 +180,18 @@ func (w *privateDiscoveryWindow) takeOwnedMethods(partitionCalls bool) PrivateDi
 		// Pay the bounded index walk, retained IDs and membership encoding
 		// before creating the summary; refusal must not release a partial owner.
 		t, p, s := len(x.mixed.Targets), len(x.pairs), len(x.sources)
-		if w.ctx == nil || t == 0 || t > 100 || p > 4096 || s > 4096 {
+		if w.ctx == nil || t == 0 || p > 4096 || s > 4096 {
 			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
 			return PrivateDiscoveryOwnedMethods{}
 		}
-		cost := uint64(512 + 1024*t + 32*(p+s))
+		// Target count was admitted by acquisition. Charge the actual summary,
+		// rather than imposing another target limit at owner transfer.
+		base := uint64(512 + 32*(p+s))
+		if uint64(t) > (^uint64(0)-base)/1024 {
+			w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryAccounting})
+			return PrivateDiscoveryOwnedMethods{}
+		}
+		cost := base + 1024*uint64(t)
 		if !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.Work, cost}, privateDiscoveryCharge{&w.remaining.RetainedBytes, cost}) {
 			return PrivateDiscoveryOwnedMethods{}
 		}
