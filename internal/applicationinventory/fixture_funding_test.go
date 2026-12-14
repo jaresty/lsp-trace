@@ -10,7 +10,7 @@ func TestFixtureFundingBoundary(t *testing.T) {
 	const legacy = 24 << 10
 	stages := []uint64{2267436, 2267688, 2267688, 2267702, 2267709, 2267709, 2267709, 7870570, 6205401, 27333490, 8595232}
 	base := slices.Clone(stages)
-	base[9] = base[9] - ordinaryV1ProjectionQuote(legacy) - 4*legacy + 6*localInventoryBytes
+	base[9] = base[9] - legacy + localInventoryBytes
 	base[10] = base[10] - ordinaryV1ResultQuote(legacy) + 8*localInventoryBytes
 	t.Logf("pre-ordinary stages=%v defaultStep=%d durableCeiling=%d localCeiling=%d", base, durableStepLimit, durableRunLimit, localInventoryBytes)
 	for _, tc := range []struct {
@@ -35,7 +35,7 @@ func TestFixtureFundingBoundary(t *testing.T) {
 				t.Fatalf("bounded funding rejected upper=%d: %v", tc.upper, err)
 			}
 			delta := uint64(tc.upper - legacy)
-			if p.OrdinaryV1Upper != tc.upper || !slices.Equal(p.Stages[:9], stages[:9]) || p.Stages[9] != stages[9]+14*delta || p.Stages[10] != stages[10]+8*delta {
+			if p.OrdinaryV1Upper != tc.upper || !slices.Equal(p.Stages[:9], stages[:9]) || p.Stages[9] != stages[9]+delta || p.Stages[10] != stages[10]+8*delta {
 				t.Fatalf("funding stage mismatch %v", p.Stages)
 			}
 			var total uint64

@@ -53,7 +53,12 @@ func (p *durableCompletionPlan) fundDiscoveryView(incremental bool, proposalUppe
 	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || proposalUpper < 1 || proposalUpper > 8<<20 || p.PortableDiscovery {
 		return ErrDurableInventory
 	}
-	review, ok := capacitySum(p.Stages[n-2], discoveryProjectionCost(proposalUpper, p.ProposedUpper), reopen, 4*localInventoryBytes)
+	// Match the projection debit: the funded view read replaces the in-memory proposal.
+	proposal := uint64(proposalUpper)
+	if reopen != 0 {
+		proposal = reopen
+	}
+	review, ok := capacitySum(p.Stages[n-2], proposal, uint64(p.ProposedUpper), localInventoryBytes)
 	if !ok {
 		if !incremental {
 			return ErrDurableInventory
@@ -87,11 +92,11 @@ func ordinaryV1ResultQuote(upper int) uint64 {
 func (p *durableCompletionPlan) fundOrdinaryV1(upper int) error {
 	n := len(p.Stages)
 	if !p.ordinaryFixtureUpperValid(upper) || !p.PortableDiscovery || p.CommitmentReview || n < 2 ||
-		p.Stages[n-2] == overStepQuote || p.Stages[n-2] < 6*localInventoryBytes ||
+		p.Stages[n-2] == overStepQuote || p.Stages[n-2] < localInventoryBytes ||
 		p.Stages[n-1] == overStepQuote || p.Stages[n-1] < 8*localInventoryBytes {
 		return ErrDurableInventory
 	}
-	reviewer, ok := capacitySum(p.Stages[n-2]-6*localInventoryBytes, ordinaryV1ProjectionQuote(upper), 4*uint64(upper))
+	reviewer, ok := capacitySum(p.Stages[n-2]-localInventoryBytes, uint64(upper))
 	result, fits := capacitySum(p.Stages[n-1]-8*localInventoryBytes, ordinaryV1ResultQuote(upper))
 	if !ok || !fits {
 		return ErrDurableInventory

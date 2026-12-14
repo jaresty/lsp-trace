@@ -157,7 +157,7 @@ func witnessFixtureStageReopen(t *testing.T, h durableInventoryHead, specimen []
 	if err := updateFixtureUpper(&h, len(specimen), allowance); err != nil {
 		t.Fatalf("ASSERT_STAGE_ACTUAL_SPECIMEN refused: bytes=%d allowance=%d: %v", len(specimen), allowance, err)
 	}
-	if delta := uint64(len(specimen) - ordinaryV1SyntheticUpper); h.Completion.Stages[9] != oldReview+14*delta || h.Completion.Stages[10] != oldResult+8*delta {
+	if delta := uint64(len(specimen) - ordinaryV1SyntheticUpper); h.Completion.Stages[9] != oldReview+delta || h.Completion.Stages[10] != oldResult+8*delta {
 		t.Fatal("ASSERT_STAGE_QUOTES")
 	}
 	p, _, _, err := submitPlan(h, 0)

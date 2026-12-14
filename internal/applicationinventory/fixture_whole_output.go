@@ -123,12 +123,12 @@ func updateFixtureUpper(h *durableInventoryHead, upper, checkedAllowance int) er
 		return ErrDurableInventory
 	}
 	stages := append([]uint64(nil), h.Completion.Stages...)
-	oldReview := ordinaryV1ProjectionQuote(old) + 4*uint64(old)
+	oldReview := uint64(old)
 	oldResult := ordinaryV1ResultQuote(old)
 	if stages[i] == overStepQuote || stages[i+1] == overStepQuote || stages[i] < oldReview || stages[i+1] < oldResult {
 		return ErrDurableInventory
 	}
-	reviewer, ok := capacitySum(stages[i]-oldReview, ordinaryV1ProjectionQuote(upper), 4*uint64(upper))
+	reviewer, ok := capacitySum(stages[i]-oldReview, uint64(upper))
 	result, ok2 := capacitySum(stages[i+1]-oldResult, ordinaryV1ResultQuote(upper))
 	if !ok || !ok2 {
 		return ErrDurableInventory

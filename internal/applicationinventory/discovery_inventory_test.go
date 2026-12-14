@@ -13,7 +13,7 @@ import (
 
 func TestDiscoveryFileQuote(t *testing.T) {
 	const upper = 4096
-	review := discoveryProjectionCost(upper, upper) + 4*localInventoryBytes
+	review := uint64(2*upper + localInventoryBytes)
 	result := uint64(8 * localInventoryBytes)
 	for _, tc := range []struct {
 		name string
@@ -35,6 +35,23 @@ func TestDiscoveryFileQuote(t *testing.T) {
 				t.Fatal("partial or incorrect reservation", p.Stages)
 			}
 		})
+	}
+}
+
+func TestDiscoveryReviewerStoredViewFunding(t *testing.T) {
+	const view, reviewed = 4096, 8192
+	read := decisionViewRead(view)
+	need := read + reviewed + localInventoryBytes
+	for _, short := range []uint64{0, 1} {
+		stage := durableRunLimit - need + short
+		p := durableCompletionPlan{Stages: []uint64{1, stage, 1}, ProposedUpper: reviewed}
+		err := p.fundDiscoveryView(false, view, read)
+		if short == 0 && (err != nil || p.Stages[1] != durableRunLimit) {
+			t.Fatal("exact stored read not admitted", p.Stages, err)
+		}
+		if short != 0 && (err == nil || p.PortableDiscovery || p.Stages[1] != stage || p.Stages[2] != 1) {
+			t.Fatal("short stored read mutated plan", p.Stages, err)
+		}
 	}
 }
 

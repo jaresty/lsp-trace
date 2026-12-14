@@ -66,10 +66,6 @@ func attributeDiscoverySelection(o *portableObservation, body string) {
 	o.Basis = "Exact selection-range spelling in captured source; not a verified behavior, consumer or runtime target."
 }
 
-func discoveryProjectionCost(proposed, reviewed int) uint64 {
-	return 16*(uint64(proposed)+uint64(reviewed)) + 2*localInventoryBytes + 16384
-}
-
 func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Report, run string, proposal, review []byte) ([]byte, error) {
 	// Charge the supplied catalog lengths, not a forecast of projection work.
 	if e := b.Reserve(ctx, uint64(len(proposal))+uint64(len(review))); e != nil {

@@ -324,8 +324,8 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 			// Use the actual sealed base length as this operation's funded stream window,
 			// not a format limit. Exact length is checked before any file effect.
 			streamUpper := original.Input.Bytes
-			oldJoin += 6 * localInventoryBytes // replace encoding and file reservations, not spent charges
-			newJoin += streamProjectionQuote(streamUpper) + 4*uint64(streamUpper)
+			oldJoin += localInventoryBytes // replace only the unspent output allowance
+			newJoin += uint64(streamUpper)
 			if oldJoin <= tail && newJoin < oldJoin {
 				tail = tail - oldJoin + newJoin
 				future, fOK = capacitySum(tail, delivery, reviewActivationQuote)
