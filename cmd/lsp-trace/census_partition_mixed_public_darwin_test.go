@@ -183,7 +183,7 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					return
 				}
 			}
-			if log := os.Getenv("CENSUS_TEST_FAILED_PREPARE_LOG"); log != "" && m.Method == "textDocument/prepareCallHierarchy" {
+			if log := os.Getenv("CENSUS_TEST_FAILED_PREPARE_LOG"); log != "" && m.Method == "textDocument/prepareCallHierarchy" && (os.Getenv("CENSUS_TEST_FAILED_PREPARE_KIND") != "single" || bytes.Contains(m.Params, []byte("/s016.go\""))) {
 				f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 				if err != nil {
 					return

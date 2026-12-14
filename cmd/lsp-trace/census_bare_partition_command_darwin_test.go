@@ -77,6 +77,11 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-prep35")
 }
 func TestPinnedPreparation35(t *testing.T) { runMixedRelationshipFixture(t, "process-prep35") }
+func TestPublishSinglePrepareGap(t *testing.T) {
+	t.Setenv("CENSUS_TEST_PREPARE_SITE", "single")
+	runMixedRelationshipFixture(t, "process-aggregate")
+}
+
 func TestFirstFailedPrepareSite(t *testing.T) {
 	for _, kind := range []string{"standard", "custom"} {
 		t.Run(kind, func(t *testing.T) {
@@ -488,6 +493,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		t.Fatal(e)
 	}
 	logDir := t.TempDir()
+	failureLog := filepath.Join(t.TempDir(), "failed.jsonl")
 	starts := t.TempDir()
 	peer := filepath.Join(bin, "gopls")
 	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", "'\\''") + "' -test.run='^TestPartitionCommandPeer$'\n"
@@ -2042,7 +2048,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
 			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" {
-				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+filepath.Join(logDir, "failed.jsonl"))
+				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+failureLog)
 			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm == "held" || arm == "no-ack" {
 				child.Env = append(slices.Clone(cmd.Env), "INDEXED_STDERR_FIXTURE="+arm)
@@ -2169,11 +2175,11 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			claimed[next[5]] = true
 			raw, e = runNext()
-			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" {
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" && kind != "single" {
 				if e == nil || len(raw) != 0 || count() != 2 {
 					t.Fatal("expected refused p1", e)
 				}
-				checkFirstFailedPrepareSite(t, kind, filepath.Join(logDir, "failed.jsonl"), diag.String(), next)
+				checkFirstFailedPrepareSite(t, kind, failureLog, diag.String(), next)
 				return
 			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm != "" {
@@ -2607,6 +2613,16 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		}
 		if e := os.RemoveAll(ws); e != nil {
 			t.Fatal(e)
+		}
+	}
+	if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "single" {
+		b, err := os.ReadFile(failureLog)
+		var q struct {
+			TextDocument struct{ URI string }
+			Position     struct{ Line, Character int }
+		}
+		if err != nil || json.Unmarshal(b, &q) != nil || filepath.Base(q.TextDocument.URI) != "s016.go" || q.Position.Line != 1 || q.Position.Character != 5 {
+			t.Fatal("expected exactly one bound failed request", err)
 		}
 	}
 	verifyScopedRanges(t, ws, home, files, issued, raw, variant)

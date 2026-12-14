@@ -263,6 +263,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	if roots > 0 {
 		n = roots
+		if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "single" {
+			n--
+		}
 	}
 	if freshExport {
 		n = 0
@@ -898,7 +901,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_ABC_SIZE=" + os.Getenv("CENSUS_TEST_ABC_SIZE"), "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_PREPARE_SITE=" + os.Getenv("CENSUS_TEST_PREPARE_SITE"), "CENSUS_TEST_ABC_SIZE=" + os.Getenv("CENSUS_TEST_ABC_SIZE"), "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -1072,6 +1075,49 @@ func TestScopedMixedCopy(t *testing.T) {
 		if !observed["member00.go"] || !one && !observed["price.go"] {
 			t.Fatalf("missing confirmed partition candidates: %v", observed)
 		}
+	}
+	if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "single" {
+		bad, good := 0, 0
+		for _, r := range d.PartitionAccounting.Ranges {
+			if r.Candidates == nil {
+				continue
+			}
+			for _, c := range r.Candidates.Rows {
+				switch c.Path {
+				case "s016.go":
+					bad++
+					if r.Ordinal != 1 || c.FileOrdinal != 1 || c.Name != "f0016" || c.Selection.Start.Line != 1 || c.Selection.Start.Character != 5 || c.Outcome != "QUERIED_NOT_CONFIRMED" || c.Reason != "REQUEST_FAILED" || c.Evidence != "" {
+						t.Fatal("wrong failed candidate")
+					}
+				case "s017.go":
+					good++
+					if r.Ordinal != 1 || c.FileOrdinal != 2 || c.Name != "f0017" || c.Outcome != "CONFIRMED" || c.Evidence == "" {
+						t.Fatal("wrong confirmed candidate")
+					}
+					matches := 0
+					for a, item := range d.Explanation.Items {
+						if item.File == c.Path {
+							if _, ok := d.MixedTraces[a]; !ok || d.EvidenceIDs[a] != c.Evidence {
+								t.Fatal("unbound later evidence")
+							}
+							matches++
+						}
+					}
+					if matches != 1 {
+						t.Fatal("missing later trace")
+					}
+				}
+			}
+		}
+		if bad != 1 || good != 1 || d.Completeness != "UNKNOWN" {
+			t.Fatal("missing or duplicate candidate or invalid completeness")
+		}
+		for _, item := range d.Explanation.Items {
+			if item.File == "s016.go" {
+				t.Fatal("invented confirmation")
+			}
+		}
+		n--
 	}
 	if d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")
