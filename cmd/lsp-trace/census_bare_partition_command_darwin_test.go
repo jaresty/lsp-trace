@@ -77,6 +77,14 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-prep35")
 }
 func TestPinnedPreparation35(t *testing.T) { runMixedRelationshipFixture(t, "process-prep35") }
+func TestAllFolderPrepareFailures(t *testing.T) {
+	for _, kind := range []string{"all", "disconnect"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_PREPARE_SITE", kind)
+			runMixedRelationshipFixture(t, "process-aggregate")
+		})
+	}
+}
 func TestPublishSinglePrepareGap(t *testing.T) {
 	t.Setenv("CENSUS_TEST_PREPARE_SITE", "single")
 	runMixedRelationshipFixture(t, "process-aggregate")
@@ -2047,7 +2055,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		runNext := func() ([]byte, error) {
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
-			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" {
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" && ((kind != "all" && kind != "disconnect") || count() == 1) {
 				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+failureLog)
 			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm == "held" || arm == "no-ack" {
@@ -2175,7 +2183,34 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			claimed[next[5]] = true
 			raw, e = runNext()
-			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" && kind != "single" {
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); serviced == 2 && (kind == "all" || kind == "disconnect") {
+				b, err := os.ReadFile(failureLog)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines := bytes.Split(bytes.TrimSpace(b), []byte("\n"))
+				if len(lines) != 5 {
+					t.Fatal("expected five attempted requests", len(lines))
+				}
+				for i, line := range lines {
+					var q struct{ TextDocument struct{ URI string } }
+					if json.Unmarshal(line, &q) != nil || filepath.Base(q.TextDocument.URI) != fmt.Sprintf("s%03d.go", 16+i) {
+						t.Fatal("misbound failed request", i)
+					}
+				}
+				if kind == "disconnect" {
+					var r struct {
+						Status            string
+						ConfirmedProgress struct{ Spent, Captured int }
+					}
+					parts := strings.Split(strings.TrimSpace(diag.String()), "\n")
+					if e == nil || len(raw) != 0 || count() != 2 || json.Unmarshal([]byte(parts[len(parts)-1]), &r) != nil || r.Status != "PARTIAL" || r.ConfirmedProgress.Spent != 2 || r.ConfirmedProgress.Captured != 1 {
+						t.Fatal("disconnect did not stop partition", diag.String())
+					}
+					return
+				}
+			}
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind == "standard" || kind == "custom" {
 				if e == nil || len(raw) != 0 || count() != 2 {
 					t.Fatal("expected refused p1", e)
 				}

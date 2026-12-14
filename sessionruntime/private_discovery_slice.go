@@ -618,6 +618,10 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 	if r.Failure != "" || r.ServerError != nil {
 		w.recordFrozenRPCInterval(rpcStart)
 		c.reportFailedRPC(q.Method, uri, q.Params, r)
+		// Preserve this selector request's own closed cause, never a prior refusal's.
+		if consumer == directSelector && q.Method == "textDocument/prepareCallHierarchy" && r.Key.ID != 0 && r.Key.Generation == c.generation {
+			return nil, privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
+		}
 	}
 	if r.Failure != "" || r.ServerError != nil || r.Key.ID == 0 || r.Key.Generation != c.generation || len(r.Result) == 0 {
 		return nil, ErrPrivateDiscovery

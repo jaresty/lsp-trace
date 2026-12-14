@@ -263,6 +263,9 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	if roots > 0 {
 		n = roots
+		if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "all" {
+			n -= 5
+		}
 		if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "single" {
 			n--
 		}
@@ -1118,6 +1121,39 @@ func TestScopedMixedCopy(t *testing.T) {
 			}
 		}
 		n--
+	}
+	if os.Getenv("CENSUS_TEST_PREPARE_SITE") == "all" {
+		if len(d.PartitionAccounting.Ranges) < 3 || d.Completeness != "UNKNOWN" {
+			t.Fatal("missing coverage")
+		}
+		p1, p2 := d.PartitionAccounting.Ranges[1], d.PartitionAccounting.Ranges[2]
+		if p1.Candidates == nil || len(p1.Candidates.Rows) != 5 || p2.Candidates == nil || len(p2.Candidates.Rows) == 0 {
+			t.Fatal("missing candidate ledger")
+		}
+		for i, r := range p1.Candidates.Rows {
+			if r.Path != fmt.Sprintf("s%03d.go", 16+i) || r.Name != fmt.Sprintf("f%04d", 16+i) || r.Outcome != "QUERIED_NOT_CONFIRMED" || r.Reason != "REQUEST_FAILED" || r.Evidence != "" {
+				t.Fatal("lost failed declaration", r)
+			}
+			for _, v := range d.Explanation.Items {
+				if v.File == r.Path {
+					t.Fatal("invented confirmation", r.Path)
+				}
+			}
+		}
+		for _, r := range p2.Candidates.Rows {
+			linked := 0
+			for a, item := range d.Explanation.Items {
+				if item.File == r.Path {
+					if _, ok := d.MixedTraces[a]; ok && d.EvidenceIDs[a] == r.Evidence {
+						linked++
+					}
+				}
+			}
+			if r.Outcome != "CONFIRMED" || r.Evidence == "" || linked != 1 {
+				t.Fatal("unbound later partition candidate", r.Path)
+			}
+		}
+		n -= 5
 	}
 	if d.Status != "PROVISIONAL" || d.Accepted || d.Authority != 0 || len(d.MixedTraces) != n || len(d.PartitionAccounting.Ranges) != ranges {
 		t.Fatal("incomplete portable inventory")

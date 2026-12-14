@@ -192,6 +192,11 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 				if ce := f.Close(); err != nil || ce != nil {
 					return
 				}
+				// Keep the first-error diagnostic arms on the refusal path after earlier replies.
+				kind := os.Getenv("CENSUS_TEST_FAILED_PREPARE_KIND")
+				if (kind == "disconnect" || kind == "standard" || kind == "custom") && bytes.Contains(m.Params, []byte("/s020.go\"")) {
+					return
+				}
 				code := -32602
 				if os.Getenv("CENSUS_TEST_FAILED_PREPARE_KIND") == "custom" {
 					code = -31999

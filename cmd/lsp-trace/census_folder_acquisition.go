@@ -21,6 +21,7 @@ import (
 	"lsp-trace/internal/captureset"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/censussourceplan"
+	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/inventorysuccessor"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/prepareselector"
@@ -348,7 +349,7 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 						negativeOnly = negativeOnly && (r.PrepareReason == "NO_ITEM" || r.PrepareReason == "CANDIDATE_LIMIT")
 					}
 				}
-				if negativeOnly {
+				if negativeOnly || (ordinary && allFolderPreparesRejected(discovery, rows)) {
 					return nil
 				}
 			}
@@ -381,6 +382,31 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 	}
 }
 
+// Called only after staging candidates, with no targets, cancellation or incomplete causes.
+func allFolderPreparesRejected(d censusacquisition.Discovery, rows []sessionruntime.FolderCandidate) bool {
+	if len(rows) == 0 || len(rows) != len(d.ProviderFailures) {
+		return false
+	}
+	for _, file := range d.FileLedger.Entries {
+		if file.Disposition != censusacquisition.FileProcessed {
+			return false
+		}
+	}
+	// Both slices are emitted in traversal order. Refuse a missing, duplicate or reordered ordinal.
+	for i, r := range rows {
+		f := d.ProviderFailures[i]
+		// Do not turn cancellation, invalid protocol state or changed content into coverage.
+		switch f.ServerCodeCategory {
+		case discoveryfailure.InvalidParams, discoveryfailure.RequestFailed, discoveryfailure.ServerCodeOther:
+		default:
+			return false
+		}
+		if (i > 0 && r.Ordinal <= rows[i-1].Ordinal) || r.Outcome != "QUERIED_NOT_CONFIRMED" || r.Reason != "REQUEST_FAILED" || f.Stage != "PREPARE_CALL_HIERARCHY" || f.Code != "REQUEST_FAILED" || f.PrepareCause != discoveryfailure.RPCServer || f.SymbolOrdinal == nil || *f.SymbolOrdinal != r.Ordinal || f.FileOrdinal != nil {
+			return false
+		}
+	}
+	return true
+}
 func incompleteFolderDiscoveryError(d censusacquisition.Discovery) error {
 	for _, row := range d.EnumerationSymbols {
 		if row.PrepareOutcome == "QUERIED_NOT_CONFIRMED" && row.PrepareReason == "MULTIPLE" {

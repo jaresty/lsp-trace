@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/lspwire"
 	"lsp-trace/internal/prepareselector"
@@ -57,7 +58,7 @@ func newPositionReplyPeer(uri string, beforeReply func(string), prepare json.Raw
 	return newMethodReplyPeer(uri, beforeReply, prepare, at, nil)
 }
 
-func newMethodReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage, at func(lsp.Position) lsp.CallHierarchyItem, symbol json.RawMessage) *slicePeer {
+func newMethodReplyPeer(uri string, beforeReply func(string), prepare json.RawMessage, at func(lsp.Position) lsp.CallHierarchyItem, symbol json.RawMessage, failPrepare ...func() *lspwire.RPCError) *slicePeer {
 	in, wi := io.Pipe()
 	out, wo := io.Pipe()
 	p := &slicePeer{discoveryPipeChild: &discoveryPipeChild{input: in, stdin: wi, stdout: out, output: wo}, done: make(chan struct{})}
@@ -92,6 +93,17 @@ func newMethodReplyPeer(uri string, beforeReply func(string), prepare json.RawMe
 				tag = q.Method
 				v = []any{map[string]any{"uri": uri, "range": c.Range}}
 			case "textDocument/prepareCallHierarchy":
+				if len(failPrepare) > 0 {
+					failure := failPrepare[0]()
+					if failure == nil {
+						wo.Close()
+						return
+					}
+					if wr.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: q.ID, Error: failure}) != nil {
+						return
+					}
+					continue
+				}
 				v = []lsp.CallHierarchyItem{m}
 				if prepare != nil {
 					v = prepare
@@ -273,6 +285,49 @@ func TestFolderDiscoveryPrepareCachedOwnership(t *testing.T) {
 	})
 	if err != nil || o.Failed || !o.CleanupJoined {
 		t.Fatalf("prepare window: err=%v failed=%v joined=%v", err, o.Failed, o.CleanupJoined)
+	}
+}
+
+func TestFolderSelectorRequestFailureCause(t *testing.T) {
+	c, _ := suppliedDigestConstruction(t, 1)
+	f := c.Members[0]
+	calls := 0
+	p := newMethodReplyPeer(f.URI, nil, nil, nil, nil, func() *lspwire.RPCError {
+		calls++
+		switch calls {
+		case 1:
+			return &lspwire.RPCError{Code: -32602, Message: "private"}
+		case 2:
+			return &lspwire.RPCError{Code: -31999, Message: "private"}
+		default:
+			return nil
+		}
+	})
+	defer func() { p.Close(); <-p.done }()
+	c.NewStarter = func() (Starter, error) { return oneChildStarter{p}, nil }
+	c.CaptureOwnedMethods = true
+	checked := 0
+	RunPrivateDiscovery(context.Background(), c, func(ctx context.Context, s *PrivateDiscoverySession) error {
+		if err := s.Supply(ctx, f.URI, f.LanguageID); err != nil {
+			return err
+		}
+		for i, want := range []discoveryfailure.ServerCodeCategory{discoveryfailure.InvalidParams, discoveryfailure.ServerCodeOther, discoveryfailure.ServerCodeUnknown} {
+			q := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.URI}}
+			_, err := s.FolderPrepareDecision(ctx, q, func(lsp.CallHierarchyItem) bool { return false })
+			cause, category := discoveryfailure.DetailsFromError(err)
+			expected := discoveryfailure.RPCServer
+			if i == 2 {
+				expected = discoveryfailure.SessionCrashed
+			}
+			if cause != expected || category != want {
+				t.Errorf("request %d: got (%v,%v), want (%v,%v)", i, cause, category, expected, want)
+			}
+			checked++
+		}
+		return ErrPrivateDiscovery
+	})
+	if checked != 3 {
+		t.Fatalf("checked %d requests", checked)
 	}
 }
 
