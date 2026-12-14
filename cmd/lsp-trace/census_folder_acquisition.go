@@ -232,8 +232,14 @@ func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.So
 // restrict-only membership lookup; it never reorders the frozen plan.
 func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile, restricted bool) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return censusFolderDiscoveryTo(o, files, nil, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery) error {
+		mark := func(check sessionruntime.FolderSelectedCheck, err error) error {
+			if !o.PartitionOnlyRecovery {
+				return err
+			}
+			return check.Wrap(err)
+		}
 		if len(d.Targets) == 0 || len(d.Targets) > o.MaxNodes || (!o.PartitionOnlyRecovery && len(d.Targets) > o.MaxBatchTargets) {
-			return errNativeCatalogBoundReached
+			return mark(sessionruntime.FolderTargetCount, errNativeCatalogBoundReached)
 		}
 		b := censusacquisition.BatchRequest{Session: d.Session, Targets: d.Targets, UpDepth: o.UpDepth, DownDepth: o.DownDepth}
 		frame := 65536
@@ -246,7 +252,7 @@ func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.So
 			q, e = m.Request(acquisitionmanifest.SliceV3)
 		}
 		if e != nil {
-			return e
+			return mark(sessionruntime.FolderRequestBuild, e)
 		}
 		if restricted {
 			uris := make([]string, len(files))
@@ -256,18 +262,18 @@ func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.So
 			sort.Strings(uris)
 			decl, e := acquisition.NewFrozenQueryDeclarationPrivateV2(uris)
 			if e != nil {
-				return e
+				return mark(sessionruntime.FolderFrozenDeclaration, e)
 			}
 			q, e = q.WithFrozenQueryDeclarationPrivateV2(decl)
 			if e != nil {
-				return e
+				return mark(sessionruntime.FolderFrozenBinding, e)
 			}
 		}
 		q.Context = s.FolderAcquisitionContext()
 		if q.Context.SessionID != d.Session.SessionID || q.Context.Generation != d.Session.Generation {
-			return sessionruntime.ErrPrivateDiscovery
+			return mark(sessionruntime.FolderSessionBinding, sessionruntime.ErrPrivateDiscovery)
 		}
-		return sessionclient.AcquireFolderMixed(ctx, s, q)
+		return mark(sessionruntime.FolderMixedAcquisition, sessionclient.AcquireFolderMixed(ctx, s, q))
 	})
 }
 
