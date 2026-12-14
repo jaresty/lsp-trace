@@ -101,7 +101,7 @@ func TestPublishSinglePrepareGap(t *testing.T) {
 }
 
 func TestFirstFailedPrepareSite(t *testing.T) {
-	for _, kind := range []string{"standard", "custom"} {
+	for _, kind := range []string{"standard", "custom", "stop-no-item", "stop-category"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("CENSUS_TEST_PREPARE_SITE", kind)
 			runMixedRelationshipFixture(t, "process-aggregate")
@@ -2220,9 +2220,29 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 					return
 				}
 			}
-			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind == "standard" || kind == "custom" {
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind == "standard" || kind == "custom" || kind == "stop-no-item" || kind == "stop-category" {
 				if e == nil || len(raw) != 0 || count() != 2 {
 					t.Fatal("expected refused p1", e)
+				}
+				if kind == "stop-no-item" || kind == "stop-category" {
+					parts := strings.Split(strings.TrimSpace(diag.String()), "\n")
+					var r struct {
+						Status            string
+						ConfirmedProgress struct{ Next, Spent, Captured int }
+						Refusal           struct {
+							Acquisition struct {
+								Stop string `json:"folder_stop"`
+							}
+						}
+					}
+					want := "NO_ITEM_IN_FAILED_PREPARE_CHECK"
+					if kind == "stop-category" {
+						want = "SERVER_CATEGORY_NOT_ADMITTED"
+					}
+					if json.Unmarshal([]byte(parts[len(parts)-1]), &r) != nil || r.Status != "PARTIAL" || r.ConfirmedProgress.Next != 1 || r.ConfirmedProgress.Spent != 2 || r.ConfirmedProgress.Captured != 1 || r.Refusal.Acquisition.Stop != want {
+						t.Fatal("wrong folder stopping condition", diag.String())
+					}
+					kind = "standard" // both arms share the identical first server error
 				}
 				checkFirstFailedPrepareSite(t, kind, failureLog, diag.String(), next)
 				return

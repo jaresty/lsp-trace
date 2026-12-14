@@ -213,6 +213,17 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					return
 				}
 				code := -32602
+				if bytes.Contains(m.Params, []byte("/s020.go\"")) {
+					switch kind {
+					case "stop-no-item":
+						if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Result: json.RawMessage("[]")}) != nil {
+							return
+						}
+						continue
+					case "stop-category":
+						code = -32801
+					}
+				}
 				if os.Getenv("CENSUS_TEST_FAILED_PREPARE_KIND") == "custom" {
 					code = -31999
 				}

@@ -15,7 +15,7 @@ func TestAllFolderPreparesRejected(t *testing.T) {
 		f.ServerCodeCategory = cat
 		d := censusacquisition.Discovery{ProviderFailures: []censusacquisition.ProviderFailure{f}}
 		want := cat == df.InvalidParams || cat == df.RequestFailed || cat == df.ServerCodeOther
-		if allFolderPreparesRejected(d, rows) != want {
+		if (folderPrepareBlock(d, rows) == "") != want {
 			t.Errorf("category %v: want admission %v", cat, want)
 		}
 	}
@@ -28,7 +28,7 @@ func TestAllFolderPreparesRejected(t *testing.T) {
 	} {
 		v := f
 		change(&v)
-		if allFolderPreparesRejected(censusacquisition.Discovery{ProviderFailures: []censusacquisition.ProviderFailure{v}}, rows) {
+		if folderPrepareBlock(censusacquisition.Discovery{ProviderFailures: []censusacquisition.ProviderFailure{v}}, rows) == "" {
 			t.Fatal("unbound or non-server failure admitted", v)
 		}
 	}

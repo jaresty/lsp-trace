@@ -280,6 +280,9 @@ func (c *PrivateDiscoveryCurrency) UnmarshalJSON(raw []byte) error {
 }
 func (d PrivateDiscoveryRefusal) Valid() bool {
 	a := d.Acquisition
+	if a.FolderStop != "" && (a.Outcome != "failed" || !a.FolderStop.valid()) {
+		return false
+	}
 	if a.PrepareReason != "" && (a.PrepareReason != "MULTIPLE" || a.Outcome != "failed" || a.Stage != 0 || a.FirstRPCFailure.Operation != "") {
 		return false
 	}
@@ -422,6 +425,7 @@ func (d PrivateDiscoveryRefusal) MarshalJSON() ([]byte, error) {
 // Acquisition describes only the consume boundary, not publication or cleanup.
 // Stage is populated from this window's first refusal, never a later Stop error.
 type acquisitionDiagnostic struct {
+	FolderStop      FolderStopCondition          `json:"folder_stop,omitempty"`
 	PrepareReason   string                       `json:"prepare_reason,omitempty"`
 	Partition       frozenPartitionDiagnostic    `json:"frozen_partition,omitzero"`
 	Outcome         string                       `json:"outcome,omitempty"`
@@ -494,6 +498,10 @@ func (w *privateDiscoveryWindow) snapshotConsume(err error) {
 		d = acquisitionDiagnostic{Outcome: "failed", Cause: cause, Stage: w.refusal.Stage}
 		if errors.Is(err, ErrFolderPrepareMultiple) && !w.refusal.Valid() && w.firstMixedCheck == "" && w.acquisition.FirstRPCFailure.Operation == "" {
 			d.PrepareReason = "MULTIPLE"
+		}
+		var stop folderStopError
+		if errors.As(err, &stop) {
+			d.FolderStop = stop.condition
 		}
 		d.FirstRPCFailure = w.acquisition.FirstRPCFailure
 		d.Partition = w.acquisition.Partition

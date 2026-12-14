@@ -297,6 +297,7 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 		if err != nil {
 			return err
 		}
+		stop := sessionruntime.FolderDiscoveryIncomplete
 		if selected != nil {
 			rows := make([]sessionruntime.FolderCandidate, 0)
 			partial := !discovery.Complete
@@ -349,8 +350,14 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 						negativeOnly = negativeOnly && (r.PrepareReason == "NO_ITEM" || r.PrepareReason == "CANDIDATE_LIMIT")
 					}
 				}
-				if negativeOnly || (ordinary && allFolderPreparesRejected(discovery, rows)) {
+				if negativeOnly {
 					return nil
+				}
+				if ordinary {
+					stop = folderPrepareBlock(discovery, rows)
+					if stop == "" {
+						return nil
+					}
 				}
 			}
 		}
@@ -360,10 +367,18 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 			if (unavailable != nil || selected != nil) && discovery.Closure == censusacquisition.DiscoveryClosureSuccessful && discovery.Accounting.SymbolDenominator == 0 && len(discovery.Targets) == 0 && ctx.Err() == nil {
 				return nil
 			}
-			return incompleteFolderDiscoveryError(discovery)
+			err := incompleteFolderDiscoveryError(discovery)
+			if selected != nil && o.PartitionOnlyRecovery {
+				return stop.Wrap(err)
+			}
+			return err
 		}
 		if selected != nil {
-			return selected(ctx, s, discovery)
+			err := selected(ctx, s, discovery)
+			if o.PartitionOnlyRecovery {
+				return sessionruntime.FolderSelectedAcquisitionFailed.Wrap(err)
+			}
+			return err
 		}
 		var missing func(string, lsp.Position) (bool, error)
 		if unavailable != nil {
@@ -383,29 +398,35 @@ func censusFolderDiscoveryTo(o censusCLIOptions, files []censusacquisition.Sourc
 }
 
 // Called only after staging candidates, with no targets, cancellation or incomplete causes.
-func allFolderPreparesRejected(d censusacquisition.Discovery, rows []sessionruntime.FolderCandidate) bool {
+func folderPrepareBlock(d censusacquisition.Discovery, rows []sessionruntime.FolderCandidate) sessionruntime.FolderStopCondition {
 	if len(rows) == 0 || len(rows) != len(d.ProviderFailures) {
-		return false
+		return sessionruntime.FolderDiscoveryIncomplete
 	}
 	for _, file := range d.FileLedger.Entries {
 		if file.Disposition != censusacquisition.FileProcessed {
-			return false
+			return sessionruntime.FolderDiscoveryIncomplete
 		}
 	}
 	// Both slices are emitted in traversal order. Refuse a missing, duplicate or reordered ordinal.
 	for i, r := range rows {
 		f := d.ProviderFailures[i]
+		if f.SymbolOrdinal == nil || *f.SymbolOrdinal != r.Ordinal || f.FileOrdinal != nil || (i > 0 && r.Ordinal <= rows[i-1].Ordinal) || f.Stage != "PREPARE_CALL_HIERARCHY" {
+			return sessionruntime.FolderDiscoveryIncomplete
+		}
+		if r.Reason == "NO_ITEM" && f.Code == "UNAVAILABLE" {
+			return sessionruntime.FolderNoItemInFailureCheck
+		}
+		if r.Outcome != "QUERIED_NOT_CONFIRMED" || r.Reason != "REQUEST_FAILED" || f.Code != "REQUEST_FAILED" || f.PrepareCause != discoveryfailure.RPCServer {
+			return sessionruntime.FolderDiscoveryIncomplete
+		}
 		// Do not turn cancellation, invalid protocol state or changed content into coverage.
 		switch f.ServerCodeCategory {
 		case discoveryfailure.InvalidParams, discoveryfailure.RequestFailed, discoveryfailure.ServerCodeOther:
 		default:
-			return false
-		}
-		if (i > 0 && r.Ordinal <= rows[i-1].Ordinal) || r.Outcome != "QUERIED_NOT_CONFIRMED" || r.Reason != "REQUEST_FAILED" || f.Stage != "PREPARE_CALL_HIERARCHY" || f.Code != "REQUEST_FAILED" || f.PrepareCause != discoveryfailure.RPCServer || f.SymbolOrdinal == nil || *f.SymbolOrdinal != r.Ordinal || f.FileOrdinal != nil {
-			return false
+			return sessionruntime.FolderServerCategoryNotAdmitted
 		}
 	}
-	return true
+	return ""
 }
 func incompleteFolderDiscoveryError(d censusacquisition.Discovery) error {
 	for _, row := range d.EnumerationSymbols {
