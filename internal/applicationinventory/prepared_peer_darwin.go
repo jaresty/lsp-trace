@@ -100,7 +100,7 @@ func (s DurableStore) claimPrepared(ctx context.Context, run, head string, termi
 		}
 		next, charge, ok := q.ServiceClaim(witness.SourceQuote(), remaining)
 		if !ok {
-			required := is.RangeServiceControl(q.Prefix.Bytes) + witness.SourceQuote()
+			required := q.ServiceControl() + witness.SourceQuote()
 			if required > remaining {
 				return nil, preparedShortfall("prepared-range-service (lookup spent)", required, remaining)
 			}
@@ -151,7 +151,7 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	var prior is.CapturedRangePrefix
 	if q.Next != 0 {
 		raw, e := publication.ReadObject(s.Root, "folder-prefix-", q.Prefix)
-		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || prior.Captured.Ref.Bytes > 16<<10 {
+		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || !q.PriorReceiptMatches(prior.Captured.Ref) {
 			return "", false, ErrDurableInventory
 		}
 		c, e = restoreRangeCapture(ctx, root, manifest, prior)
@@ -240,6 +240,11 @@ func (o *PreparedOrdinal) finalizeNonterminal(ctx context.Context, next is.Captu
 	v.Spent = false
 	v.Next++
 	v.Prefix = ref
+	v.LargePrior = nil
+	if next.Captured.Ref.Bytes > 16<<10 {
+		prior := next.Captured.Ref
+		v.LargePrior = &prior
+	}
 	h.PreparedPeer = &v
 	raw, e := s.commitPrep(ctx, h, o.after)
 	return cat.NativeDigestV3(raw), h.preparedOrdinalReady(), e
