@@ -230,6 +230,13 @@ func censusMixedFolderDiscovery(o censusCLIOptions, files []censusacquisition.So
 
 // The ordered cursor supplies this range only. Canonical URI sorting is for
 // restrict-only membership lookup; it never reorders the frozen plan.
+// groupedFolderRequest keeps acquisition's total node budget independent of
+// the number of roots in each provider group.
+func groupedFolderRequest(m acquisitionmanifest.Manifest, o censusCLIOptions) (acquisition.Request, error) {
+	m.Limits.MaxNodes = &o.MaxNodes
+	return m.FolderRequestPrivate(min(o.MaxBatchTargets, 64))
+}
+
 func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.SourceFile, restricted bool) func(context.Context, *sessionruntime.PrivateDiscoverySession) error {
 	return censusFolderDiscoveryTo(o, files, nil, func(ctx context.Context, s *sessionruntime.PrivateDiscoverySession, d censusacquisition.Discovery) error {
 		mark := func(check sessionruntime.FolderSelectedCheck, err error) error {
@@ -247,7 +254,7 @@ func censusScopedMixedDiscovery(o censusCLIOptions, files []censusacquisition.So
 		var q acquisition.Request
 		var e error
 		if o.PartitionOnlyRecovery && len(d.Targets) > min(o.MaxBatchTargets, 64) {
-			q, e = m.FolderRequestPrivate(min(o.MaxBatchTargets, 64))
+			q, e = groupedFolderRequest(m, o)
 		} else {
 			q, e = m.Request(acquisitionmanifest.SliceV3)
 		}
