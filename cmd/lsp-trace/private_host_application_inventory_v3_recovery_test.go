@@ -214,7 +214,7 @@ func inventoryPhase32Object(store, kind, id string) string {
 	return filepath.Join(store, "objects", id[7:9], kind+"-"+id+".json")
 }
 func inventoryPhase32PublicationBinding(t *testing.T) {
-	for _, kind := range []string{"positive", "positive-empty-census", "positive-nil-census", "positive-empty-gaps", "positive-nil-gaps", "empty-gaps-array", "scope", "provenance", "foreign-gap", "gap-order", "gap-nil", "lead-id", "lead-provenance", "lead-order", "census-nil", "empty-census-array", "foreign-disposition", "duplicate-disposition", "unknown-status", "membership", "report-revision", "report-version", "report-status", "catalog-predecessor", "catalog-evidence", "catalog-actor", "catalog-affected", "qconfig", "request-approval", "run-substitution", "ledger-approval", "missing-run-claim"} {
+	for _, kind := range []string{"positive", "positive-empty-census", "positive-nil-census", "positive-empty-gaps", "positive-nil-gaps", "portable-report-only", "portable-missing", "portable-foreign-run", "portable-foreign-gap", "portable-gap-order", "portable-empty-array", "empty-gaps-array", "scope", "provenance", "foreign-gap", "gap-order", "gap-nil", "lead-id", "lead-provenance", "lead-order", "census-nil", "empty-census-array", "foreign-disposition", "duplicate-disposition", "unknown-status", "membership", "report-revision", "report-version", "report-status", "catalog-predecessor", "catalog-evidence", "catalog-actor", "catalog-affected", "qconfig", "request-approval", "run-substitution", "ledger-approval", "missing-run-claim"} {
 		t.Run(kind, func(t *testing.T) {
 			s := inventoryTestSetupWith(t, func(q *inventoryTestRequest) {
 				if kind != "empty-census-array" && kind != "positive-empty-census" && kind != "positive-nil-census" {
@@ -227,7 +227,7 @@ func inventoryPhase32PublicationBinding(t *testing.T) {
 				if kind == "positive-empty-gaps" {
 					q.Inventory.Manifest.UntouchedGaps = []string{}
 				}
-				if kind == "positive-nil-gaps" || kind == "empty-gaps-array" {
+				if kind == "positive-nil-gaps" || kind == "empty-gaps-array" || kind == "portable-empty-array" {
 					q.Inventory.Manifest.UntouchedGaps = nil
 				}
 			})
@@ -325,7 +325,48 @@ func inventoryPhase32PublicationBinding(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if !strings.HasPrefix(kind, "positive") && kind != "qconfig" && kind != "request-approval" && kind != "run-substitution" && kind != "ledger-approval" && kind != "missing-run-claim" {
+			if strings.HasPrefix(kind, "portable-") {
+				path := filepath.Join(pub.Directory, "inventory.json")
+				if kind == "portable-report-only" || kind == "portable-missing" {
+					if err := os.Rename(path, path+".held"); err != nil {
+						t.Fatal(err)
+					}
+					if kind == "portable-report-only" {
+						pub.Manifest.Artifacts = pub.Manifest.Artifacts[:4]
+					}
+				} else {
+					data, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var doc map[string]json.RawMessage
+					if err := json.Unmarshal(data, &doc); err != nil {
+						t.Fatal(err)
+					}
+					switch kind {
+					case "portable-foreign-run":
+						doc["RunID"], _ = json.Marshal(pilot.Digest([]byte("another run")))
+					case "portable-foreign-gap":
+						doc["UntouchedGaps"] = json.RawMessage(`["foreign gap"]`)
+					case "portable-gap-order":
+						doc["UntouchedGaps"] = json.RawMessage(`["approved-gap-b","approved-gap-a"]`)
+					case "portable-empty-array":
+						doc["UntouchedGaps"] = json.RawMessage(`[]`)
+					}
+					data, err = json.Marshal(doc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					a := &pub.Manifest.Artifacts[4]
+					a.Bytes, a.SHA256 = len(data), pilot.Digest(data)
+				}
+				inventoryTestWrite(t, filepath.Join(pub.Directory, "manifest.json"), pub.Manifest)
+				b, _ = json.Marshal(pub.Manifest)
+				pub.ManifestSHA256 = pilot.Digest(b)
+			} else if !strings.HasPrefix(kind, "positive") && kind != "qconfig" && kind != "request-approval" && kind != "run-substitution" && kind != "ledger-approval" && kind != "missing-run-claim" {
 				if artifact == "report.json" {
 					b, _ = json.Marshal(report)
 				} else {

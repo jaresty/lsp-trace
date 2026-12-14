@@ -166,19 +166,24 @@ func TestIntermediateControllerRetainedParity(t *testing.T) {
 		}
 		assertIntermediateInput(t, s, c, p, b)
 	}
-	// Exercise the existing four-full-artifact publisher, not a new ref publisher.
+	// Publish the reviewed inventory and full catalogs, not their retained refs.
 	canonicalParent, e := filepath.EvalSymlinks(s.Directory)
 	if e != nil {
 		t.Fatal(e)
 	}
-	published, e := publishInventory(ctx, Request{Destination: filepath.Join(canonicalParent, "candidate-publication")}, ownerBudget(t, 64<<20), v.Report, v.ManifestCost, catalogs[0], catalogs[1], catalogs[2])
+	publicationBudget := ownerBudget(t, 64<<20)
+	inventory, e := projectDiscoveryInventory(ctx, publicationBudget, v.Report, v.RunID, catalogs[1], catalogs[2])
+	if e != nil {
+		t.Fatal("project retained inventory", e)
+	}
+	published, e := publishInventoryFiles(ctx, Request{Destination: filepath.Join(canonicalParent, "candidate-publication")}, publicationBudget, v.Report, v.ManifestCost, catalogs[0], catalogs[1], catalogs[2], inventory, nil)
 	if e != nil || !published.Published {
 		t.Fatal("publication", e)
 	}
 	manifestRaw, e := os.ReadFile(filepath.Join(s.Directory, "candidate-publication", "manifest.json"))
 	var manifest PublicationManifestV3
-	if e != nil || strictInventory(manifestRaw, &manifest) != nil || len(manifest.Artifacts) != 4 {
-		t.Fatal("four artifacts", e)
+	if e != nil || strictInventory(manifestRaw, &manifest) != nil || len(manifest.Artifacts) != 5 || manifest.Artifacts[4].Name != "inventory.json" {
+		t.Fatal("missing portable publication", e)
 	}
 	for _, artifact := range manifest.Artifacts {
 		raw, e := os.ReadFile(filepath.Join(s.Directory, "candidate-publication", artifact.Name))

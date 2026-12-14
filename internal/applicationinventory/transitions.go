@@ -196,14 +196,11 @@ func reconcileInventory(ctx context.Context, budget *sc.CallerBudgetV3, out Repo
 
 	return out, finalRaw, nil
 }
-func publishInventory(ctx context.Context, q Request, budget *sc.CallerBudgetV3, out Report, n uint64, baseRaw, proposedRaw, finalRaw []byte) (Report, error) {
-	return publishInventoryFiles(ctx, q, budget, out, n, baseRaw, proposedRaw, finalRaw, nil, nil)
-}
 
 func publishInventoryFiles(ctx context.Context, q Request, budget *sc.CallerBudgetV3, out Report, n uint64, baseRaw, proposedRaw, finalRaw, inventory []byte, stream *portableStream) (Report, error) {
 	stage := func(name string, ok bool) { recordInventoryStage(&out, name, ok) }
-	// Reserve reporting, all publication bytes, write and readback before effects.
-	if budget.Reserve(ctx, n+uint64(len(finalRaw))*2+32768) != nil {
+	// The shared publisher reserves the encoded artifacts before filesystem effects.
+	if ctx == nil || ctx.Err() != nil || budget == nil {
 		return out, ErrInventoryV3
 	}
 	out.CallerAccounting = "PRE_PUBLICATION_SNAPSHOT_FINAL_IN_MANIFEST"

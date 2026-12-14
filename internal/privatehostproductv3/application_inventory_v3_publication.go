@@ -4,6 +4,7 @@ package privatehostproductv3
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -100,10 +101,10 @@ func VerifyInventoryPublicationV3(p InventoryPublicationV3, q InventoryRequestV3
 	defer root.Close()
 	raw, e := read(root, "manifest.json", 64<<10)
 	var m ai.PublicationManifestV3
-	if e != nil || hash(raw) != p.ManifestSHA256 || cat.DecodeNativeV3(raw, &m) != nil || !bytes.Equal(mustJSON(m), mustJSON(p.Manifest)) || m.Version != "lsp-trace.application-inventory-publication.v3" || m.Status != "PROVISIONAL" || m.Authority != 0 || m.Accepted || m.Feature != "UNRESOLVED" || m.Consumer != "UNRESOLVED" || m.Completeness != "UNKNOWN" || m.Absence != "PROHIBITED" || len(m.Artifacts) != 4 {
+	if e != nil || hash(raw) != p.ManifestSHA256 || cat.DecodeNativeV3(raw, &m) != nil || !bytes.Equal(mustJSON(m), mustJSON(p.Manifest)) || m.Version != "lsp-trace.application-inventory-publication.v3" || m.Status != "PROVISIONAL" || m.Authority != 0 || m.Accepted || m.Feature != "UNRESOLVED" || m.Consumer != "UNRESOLVED" || m.Completeness != "UNKNOWN" || m.Absence != "PROHIBITED" || len(m.Artifacts) != 5 {
 		return ErrInvalid
 	}
-	names := []string{"catalog-base.json", "catalog-proposed.json", "catalog-corrected.json", "report.json"}
+	names := []string{"catalog-base.json", "catalog-proposed.json", "catalog-corrected.json", "report.json", "inventory.json"}
 	total := 0
 	var report ai.Report
 	var catalogs [3]cat.NativeCatalogWireV3
@@ -116,7 +117,11 @@ func VerifyInventoryPublicationV3(p InventoryPublicationV3, q InventoryRequestV3
 		if e != nil || len(data) != a.Bytes || hash(data) != a.SHA256 {
 			return ErrInvalid
 		}
-		if i == 3 {
+		if a.Name == "inventory.json" {
+			if !matchesPortableInventory(data, p.RunID, report, catalogs) {
+				return ErrInvalid
+			}
+		} else if a.Name == "report.json" {
 			if cat.DecodeNativeV3(data, &report) != nil {
 				return ErrInvalid
 			}
@@ -144,6 +149,20 @@ func VerifyInventoryPublicationV3(p InventoryPublicationV3, q InventoryRequestV3
 	}
 	return nil
 }
+
+// The file digest binds bytes to the manifest. Independently bind its claims
+// to this run and the already-read report and reviewed catalogs.
+func matchesPortableInventory(data []byte, run string, report ai.Report, catalogs [3]cat.NativeCatalogWireV3) bool {
+	var doc struct {
+		Schema, RunID, Status, Feature, Consumer, Completeness, Absence, ReviewedRevision, ProposalRevision string
+		Authority                                                                                           *int
+		Accepted                                                                                            *bool
+		Dispositions                                                                                        []ai.Disposition
+		UntouchedGaps                                                                                       []string
+	}
+	return json.Unmarshal(data, &doc) == nil && doc.Schema == "lsp-trace.ordinary-discovery-inventory.v1" && doc.RunID == run && doc.Authority != nil && *doc.Authority == 0 && doc.Accepted != nil && !*doc.Accepted && doc.Status == catalogs[2].Status && doc.Absence == report.Absence && doc.Completeness == report.Completeness && doc.Feature == report.Feature && doc.Consumer == report.Consumer && doc.ReviewedRevision == report.CatalogRevision && doc.ProposalRevision == catalogs[1].Revision && reflect.DeepEqual(doc.Dispositions, report.Dispositions) && reflect.DeepEqual(doc.UntouchedGaps, report.UntouchedGaps)
+}
+
 func (a *ApplicationJournal) PublishInventoryRunV3(q InventoryRequestV3, runID, destination string, report ai.Report) (string, error) {
 	j := a.implementation
 	if !digestValue(runID) || j.config.Schema != "private-host-application-config.v3" || q.Configuration != j.config || !report.Published || q.ApprovalSHA256 != InventoryRequestDigestV3(q) || destination != filepath.Join(j.config.Store, "inventory-result-"+runID[7:]) {

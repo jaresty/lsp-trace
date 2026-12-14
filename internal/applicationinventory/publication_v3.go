@@ -67,14 +67,14 @@ func publishWithStream(ctx context.Context, destination string, artifacts []Arti
 		}
 		total += uint64(stream.bytes)
 	}
-	if total > 64<<20 || budget.Reserve(ctx, total*4+16384) != nil {
+	if total > 64<<20 || budget.Reserve(ctx, total) != nil {
 		return result, ErrInventoryV3
 	}
 	result.CallerBytes, _ = budget.Usage()
 	_, semantic := budget.Usage()
 	result.SemanticReservedNS = int64(semantic)
 	// Parent is explicit, existing, canonical and free of symlink components. All
-	// path checks/open/write/readback work has a pre-effects reservation above.
+	// publishers reserve the artifact lengths and manifest allowance before effects.
 	resolved, e := filepath.EvalSymlinks(parent)
 	if e != nil || resolved != parent {
 		return result, ErrInventoryV3

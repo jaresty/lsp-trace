@@ -52,7 +52,7 @@ func TestDiscoveryFilePrivatePublicationRefusals(t *testing.T) {
 			}
 			limit := uint64(1 << 20)
 			if kind == "budget" {
-				limit = 32768
+				limit = 16384 + uint64(len("private fixture")) - 1 // one byte below the publication reservation
 			}
 			b, e := sc.NewCallerBudgetV3(time.Now().Add(time.Minute), limit)
 			if e != nil {

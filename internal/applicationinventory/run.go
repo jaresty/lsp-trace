@@ -64,6 +64,7 @@ type NativePreparer func(context.Context, Lead) (NativeResult, error)
 // Output overflow poisons the exchange even if a callback ignores Write's error.
 type ByteExchange func(context.Context, []byte, io.Writer) error
 type Request struct {
+	RunID                                 string `json:"-"` // bound by the private-host transport
 	CompletionPacketLimit                 uint64 `json:",omitempty"`
 	IncrementalFolder                     bool   `json:",omitempty"`
 	Manifest                              Manifest
@@ -308,5 +309,9 @@ func Run(ctx context.Context, q Request) (out Report, err error) {
 	if e != nil {
 		return out, e
 	}
-	return publishInventory(ctx, q, budget, out, n, baseRaw, proposedRaw, finalRaw)
+	inventory, e := projectDiscoveryInventory(ctx, budget, out, q.RunID, proposedRaw, finalRaw)
+	if e != nil {
+		return out, e
+	}
+	return publishInventoryFiles(ctx, q, budget, out, n, baseRaw, proposedRaw, finalRaw, inventory, nil)
 }

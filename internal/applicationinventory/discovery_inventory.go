@@ -71,9 +71,8 @@ func discoveryProjectionCost(proposed, reviewed int) uint64 {
 }
 
 func projectDiscoveryInventory(ctx context.Context, b *sc.CallerBudgetV3, r Report, run string, proposal, review []byte) ([]byte, error) {
-	// Charge parsing, per-item projection, bounded encoding and detached copies
-	// inside the permanently claimed review slice, before reading or allocating.
-	if e := b.Reserve(ctx, discoveryProjectionCost(len(proposal), len(review))); e != nil {
+	// Charge the supplied catalog lengths, not a forecast of projection work.
+	if e := b.Reserve(ctx, uint64(len(proposal))+uint64(len(review))); e != nil {
 		return nil, e
 	}
 	var p cat.NativeCatalogWireV3

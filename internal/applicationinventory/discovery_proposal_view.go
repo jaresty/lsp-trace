@@ -62,14 +62,10 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	if p == nil || h.RunID != v.RunID || h.Phase != "Reviewer" || p.Step.Phase != "GroupDecision" || p.Step.TaskID != proposalTask || p.Step.Sequence != h.Sequence-1 || p.Step.InputDigest != "sha256:"+v.Base.ID || p.Catalog != h.Input || p.Catalog != v.Proposed || !p.View.Valid() || p.View.Bytes > maxView {
 		return nil, ErrDurableInventory
 	}
-	quote := decisionViewRead(p.View.Bytes) + discoveryProjectionCost(p.View.Bytes, len(review))
 	if h.Completion.CommitmentReview {
 		if stream == nil || stream.upper != h.Completion.StreamUpper {
 			return nil, ErrDurableInventory
 		}
-		quote -= 2 * localInventoryBytes // replace legacy aggregate encoding allowance
-		quote += streamProjectionQuote(stream.upper)
-		quote += normalizedDisplayQuote(uint64(len(v.Descriptions)))
 	}
 	upper := h.Completion.OrdinaryV1Upper
 	if len(fixtureSizing) == 1 {
@@ -82,16 +78,10 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 		if stream == nil || !stream.ordinaryV1 || stream.upper != upper || stream.rawMax != h.Completion.fixtureRawMax() || h.Completion.CommitmentReview {
 			return nil, ErrDurableInventory
 		}
-		// Replace the aggregate v1 encoding allowance, retaining ordinary join
-		// costs. The publication reservation still covers actual file bytes.
-		var ok bool
-		quote, ok = capacitySum(quote-2*localInventoryBytes, ordinaryV1ProjectionQuote(upper))
-		if !ok {
-			return nil, ErrDurableInventory
-		}
 	}
-	println("projection reservation:", quote)
-	if e := b.Reserve(ctx, quote); e != nil {
+	// The persisted view still requires a funded read; projection work does not
+	// acquire a second, speculative encoding allowance.
+	if e := b.Reserve(ctx, decisionViewRead(p.View.Bytes)+uint64(len(review))); e != nil {
 		return nil, e
 	}
 	raw, e := publication.ReadObject(s.Root, "inventory-proposal-view-", p.View)
