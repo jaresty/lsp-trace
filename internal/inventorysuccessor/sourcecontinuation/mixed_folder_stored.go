@@ -16,6 +16,9 @@ type StoredQuery struct {
 type storedBatchView struct {
 	session sessionruntime.SessionLeaseRequest
 	queries []StoredQuery
+	root    *publication.Root
+	arcs    []byte // canonical value retained by this batch, never a provider handle
+	arcRef  []byte // encoded reference in this root
 }
 
 func (x *MixedFolderBatch) queryCount() int {
@@ -36,7 +39,7 @@ func (x *MixedFolderBatch) query(i int) (sessionruntime.PrivateDiscoveryGrouping
 
 // OpenStoredFolderBatch has no provider, session manager or take capability.
 func OpenStoredFolderBatch(ctx context.Context, root *publication.Root, r acquisition.Result, lease sessionruntime.SessionLeaseRequest, queries []StoredQuery, b *CallerBudgetV3) (*MixedFolderBatch, error) {
-	x := &MixedFolderBatch{stored: &storedBatchView{lease, queries}, remaining: map[string]int{}, documents: map[int]mixedDocument{}}
+	x := &MixedFolderBatch{stored: &storedBatchView{session: lease, queries: queries, root: root}, remaining: map[string]int{}, documents: map[int]mixedDocument{}}
 	for i, v := range queries {
 		if v.Query.Method != "textDocument/documentSymbol" {
 			continue

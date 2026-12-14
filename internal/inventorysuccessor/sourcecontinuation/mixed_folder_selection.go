@@ -299,6 +299,12 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 	if err != nil || len(trace) > 1<<20 {
 		return zero, ErrSelectedConsumerV3
 	}
+	if x.stored != nil {
+		trace, err = x.stored.shareArcs(ctx, x.stored.root, trace, b)
+		if err != nil {
+			return zero, err
+		}
+	}
 	unit.ID = fmt.Sprintf("sha256:%x", sha256.Sum256(trace))
 	dl, ok := ctx.Deadline()
 	if !ok {
