@@ -77,6 +77,84 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-prep35")
 }
 func TestPinnedPreparation35(t *testing.T) { runMixedRelationshipFixture(t, "process-prep35") }
+func TestFirstFailedPrepareSite(t *testing.T) {
+	for _, kind := range []string{"standard", "custom"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_PREPARE_SITE", kind)
+			runMixedRelationshipFixture(t, "process-aggregate")
+		})
+	}
+}
+func checkFirstFailedPrepareSite(t *testing.T, kind, log, diagnostic string, next []string) {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	type params struct {
+		TextDocument struct{ URI string }
+		Position     struct{ Line, Character int }
+	}
+	var first, last params
+	if len(lines) < 2 || json.Unmarshal(lines[0], &first) != nil || json.Unmarshal(lines[len(lines)-1], &last) != nil || first.TextDocument.URI == last.TextDocument.URI {
+		t.Fatal("need distinct first and last failed requests")
+	}
+	diag := strings.Split(strings.TrimSpace(diagnostic), "\n")
+	var r struct {
+		RunID   string
+		Refusal struct {
+			Acquisition struct {
+				First struct {
+					Operation, Cause string
+					Site             struct {
+						Member          int `json:"member_one_based"`
+						Line, Character int
+						Code            *int
+						Category        string
+					}
+				} `json:"first_rpc_failure"`
+			}
+		}
+	}
+	if json.Unmarshal([]byte(diag[len(diag)-1]), &r) != nil || r.RunID != next[4] || strings.Contains(diagnostic, "PRIVATE_TEST_ERROR_MARKER") {
+		t.Fatal("invalid refusal or leaked error text")
+	}
+	failure := r.Refusal.Acquisition.First
+	site := failure.Site
+	if failure.Operation != "textDocument/prepareCallHierarchy" || failure.Cause != "RPC_SERVER_ERROR" || site.Line != first.Position.Line || site.Character != first.Position.Character {
+		t.Fatal("wrong first RPC", failure)
+	}
+	if kind == "standard" && (site.Code == nil || *site.Code != -32602 || site.Category != "INVALID_PARAMS") || kind == "custom" && (site.Code != nil || site.Category != "OTHER") {
+		t.Fatal("wrong code disclosure", site)
+	}
+	names, err := filepath.Glob(filepath.Join(next[7], "folder-frozen-"+strings.Repeat("?", 64)+".json"))
+	if err != nil || len(names) != 1 {
+		t.Fatal("missing manifest")
+	}
+	b, err := os.ReadFile(names[0])
+	var m struct {
+		Snapshot struct {
+			Run   string
+			Pages []struct {
+				ID    string
+				Bytes int
+			}
+		}
+	}
+	if err != nil || filepath.Base(names[0]) != fmt.Sprintf("folder-frozen-%x.json", sha256.Sum256(b)) || json.Unmarshal(b, &m) != nil || m.Snapshot.Run != r.RunID || len(m.Snapshot.Pages) < 2 {
+		t.Fatal("unbound manifest")
+	}
+	ref := m.Snapshot.Pages[1]
+	b, err = os.ReadFile(filepath.Join(next[7], "folder-frozen-page-"+ref.ID+".json"))
+	var page struct {
+		Ordinal int
+		Members []struct{ File struct{ URI string } }
+	}
+	if err != nil || len(b) != ref.Bytes || fmt.Sprintf("%x", sha256.Sum256(b)) != ref.ID || json.Unmarshal(b, &page) != nil || page.Ordinal != 1 || site.Member < 1 || site.Member > len(page.Members) || page.Members[site.Member-1].File.URI != first.TextDocument.URI {
+		t.Fatal("diagnostic does not identify first failed frozen member", site)
+	}
+}
 func TestContinuationPeerCleanup(t *testing.T) {
 	for _, arm := range []string{"intact", "held", "no-ack"} {
 		t.Run(arm, func(t *testing.T) {
@@ -1963,6 +2041,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		runNext := func() ([]byte, error) {
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" {
+				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+filepath.Join(logDir, "failed.jsonl"))
+			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm == "held" || arm == "no-ack" {
 				child.Env = append(slices.Clone(cmd.Env), "INDEXED_STDERR_FIXTURE="+arm)
 			}
@@ -2088,6 +2169,13 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			claimed[next[5]] = true
 			raw, e = runNext()
+			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" {
+				if e == nil || len(raw) != 0 || count() != 2 {
+					t.Fatal("expected refused p1", e)
+				}
+				checkFirstFailedPrepareSite(t, kind, filepath.Join(logDir, "failed.jsonl"), diag.String(), next)
+				return
+			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm != "" {
 				checkContinuationPeerCleanup(t, arm, next, count(), raw, e, diag.String())
 				return

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"lsp-trace/internal/discoveryfailure"
 	"reflect"
 	"runtime/trace"
 	"sync"
@@ -856,6 +857,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	}
 	w.bindOwnedContext(metadata, started.SessionID, started.Generation, c.Start.Profile.Workspace().String())
 	surface := &PrivateDiscoverySession{client: privateDiscoveryClient{m: m, w: w, id: started.SessionID, generation: started.Generation, deadline: effectiveDeadline, metadata: metadata}, members: append([]PrivateDiscoveryMember(nil), c.Members...), supplied: make(map[string]bool)}
+	surface.client.members = surface.members
 	service := trace.StartRegion(ctx, "folder.peer.service")
 	acquisitionCtx := ctx
 	if c.FrozenCensusTraffic {
@@ -967,6 +969,7 @@ func (s *PrivateDiscoverySession) PrepareCallHierarchy(ctx context.Context, p ls
 }
 
 type privateDiscoveryClient struct {
+	members    []PrivateDiscoveryMember
 	m          *Manager
 	w          *privateDiscoveryWindow
 	id         string
@@ -1048,7 +1051,7 @@ func (c privateDiscoveryClient) call(ctx context.Context, method string, p any, 
 	record = int(r.privateDiscoveryRecord) - 1
 	if r.Failure != session.Failure("") || r.ServerError != nil {
 		c.w.recordFrozenRPCInterval(rpcStart)
-		c.w.observeRPCFailure(method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
+		c.reportFailedRPC(method, uri, raw, r)
 		if method == "textDocument/prepareCallHierarchy" {
 			return privateDiscoveryPrepareRPCCodeFailure(r.Failure, r.ServerError)
 		}
@@ -1072,4 +1075,36 @@ func (c privateDiscoveryClient) PrepareCallHierarchy(ctx context.Context, p lsp.
 	var out []lsp.CallHierarchyItem
 	e := c.call(ctx, "textDocument/prepareCallHierarchy", p, &out)
 	return out, e
+}
+
+func (c privateDiscoveryClient) reportFailedRPC(method, uri string, params []byte, r RoundTripResult) {
+	cause := privateDiscoveryRPCCause(r.Failure, r.ServerError != nil)
+	var site *failedSite
+	if c.w.indexedOrdinaryAckWait && c.w.preparedDirect && method == "textDocument/prepareCallHierarchy" && r.ServerError != nil && cause == discoveryfailure.RPCServer {
+		var p struct {
+			Position *struct{ Line, Character *int }
+		}
+		member := 0
+		for i, m := range c.members {
+			if m.URI == uri {
+				if member != 0 {
+					member = 0
+					break
+				}
+				member = i + 1
+			}
+		}
+		if member > 0 && json.Unmarshal(params, &p) == nil && p.Position != nil && p.Position.Line != nil && p.Position.Character != nil {
+			code := r.ServerError.Code
+			category := discoveryfailure.ClassifyServerCode(code)
+			if category == discoveryfailure.ServerCodeOther {
+				code = 0
+			}
+			v := failedSite{member, *p.Position.Line, *p.Position.Character, code, category}
+			if v.valid() {
+				site = &v
+			}
+		}
+	}
+	c.w.observeRPCFailure(method, cause, site)
 }

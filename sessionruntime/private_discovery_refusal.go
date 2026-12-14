@@ -293,6 +293,9 @@ func (d PrivateDiscoveryRefusal) Valid() bool {
 			return false
 		}
 	case "failed":
+		if site := a.FirstRPCFailure.Site; site != nil && (a.FirstRPCFailure.Operation != "textDocument/prepareCallHierarchy" || a.FirstRPCFailure.Cause != discoveryfailure.RPCServer || !site.valid()) {
+			return false
+		}
 		if a.Stage > PrivateDiscoveryUnknownStage || !a.Cause.Valid() || a.FirstRPCFailure != (acquisitionRPCFailure{}) && (!knownAcquisitionOperation(a.FirstRPCFailure.Operation) || !a.FirstRPCFailure.Cause.Valid()) {
 			return false
 		}
@@ -438,20 +441,36 @@ type frozenPartitionDiagnostic struct {
 	SinceSliceNS    int64  `json:"since_last_retained_slice_ns,omitempty"`
 }
 
+type failedSite struct {
+	Member    int                                 `json:"member_one_based"`
+	Line      int                                 `json:"line"`
+	Character int                                 `json:"character"`
+	Code      int                                 `json:"code,omitempty"`
+	Category  discoveryfailure.ServerCodeCategory `json:"category"`
+}
+
+func (s failedSite) valid() bool {
+	return s.Member >= 1 && s.Member <= 16 && s.Line >= 0 && s.Line <= 0x7fffffff && s.Character >= 0 && s.Character <= 0x7fffffff && s.Category == discoveryfailure.ClassifyServerCode(s.Code) && (s.Category != discoveryfailure.ServerCodeOther || s.Code == 0)
+}
+
 type acquisitionRPCFailure struct {
+	Site      *failedSite            `json:"site,omitempty"`
 	Operation string                 `json:"operation"`
 	Cause     discoveryfailure.Cause `json:"cause,omitempty"`
 }
 
 // Record the first observed failed RPC, not arbitrary request or error text.
-func (w *privateDiscoveryWindow) observeRPCFailure(method string, cause discoveryfailure.Cause) {
+func (w *privateDiscoveryWindow) observeRPCFailure(method string, cause discoveryfailure.Cause, sites ...*failedSite) {
 	if !w.indexedOrdinaryAckWait || !w.preparedDirect || !knownAcquisitionOperation(method) {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.acquisition.Outcome == "" && w.acquisition.FirstRPCFailure.Operation == "" && !w.refusal.Valid() {
-		w.acquisition.FirstRPCFailure = acquisitionRPCFailure{method, cause}
+		w.acquisition.FirstRPCFailure = acquisitionRPCFailure{Operation: method, Cause: cause}
+		if len(sites) == 1 {
+			w.acquisition.FirstRPCFailure.Site = sites[0]
+		}
 	}
 }
 

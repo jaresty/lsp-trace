@@ -617,7 +617,7 @@ func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Contex
 	r := c.m.RoundTrip(ctx, req)
 	if r.Failure != "" || r.ServerError != nil {
 		w.recordFrozenRPCInterval(rpcStart)
-		w.observeRPCFailure(q.Method, privateDiscoveryRPCCause(r.Failure, r.ServerError != nil))
+		c.reportFailedRPC(q.Method, uri, q.Params, r)
 	}
 	if r.Failure != "" || r.ServerError != nil || r.Key.ID == 0 || r.Key.Generation != c.generation || len(r.Result) == 0 {
 		return nil, ErrPrivateDiscovery
