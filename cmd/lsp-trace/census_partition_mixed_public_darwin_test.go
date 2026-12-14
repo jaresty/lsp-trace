@@ -183,6 +183,21 @@ func mixedRangeWire(t *testing.T, ws string, issued *[]folderInventoryReply, var
 					return
 				}
 			}
+			if arm := os.Getenv("CENSUS_TEST_OUTGOING_DISPOSITION"); arm != "" && m.Method == "callHierarchy/outgoingCalls" {
+				var q struct{ Item lsp.CallHierarchyItem }
+				if json.Unmarshal(m.Params, &q) != nil {
+					return
+				}
+				if filepath.Base(q.Item.URI) == "s017.go" && q.Item.Name == "f0017" {
+					if arm == "disconnect" {
+						return
+					}
+					if w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Result: json.RawMessage("[]")}) != nil {
+						return
+					}
+					continue
+				}
+			}
 			if log := os.Getenv("CENSUS_TEST_FAILED_PREPARE_LOG"); log != "" && m.Method == "textDocument/prepareCallHierarchy" && (os.Getenv("CENSUS_TEST_FAILED_PREPARE_KIND") != "single" || bytes.Contains(m.Params, []byte("/s016.go\""))) {
 				f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 				if err != nil {

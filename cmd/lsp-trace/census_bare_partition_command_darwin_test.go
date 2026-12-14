@@ -85,6 +85,16 @@ func TestAllFolderPrepareFailures(t *testing.T) {
 		})
 	}
 }
+func TestPublishOutgoingReplyDisposition(t *testing.T) {
+	for _, arm := range []string{"disconnect", "empty"} {
+		t.Run(arm, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_PREPARE_SITE", "single")
+			t.Setenv("CENSUS_TEST_OUTGOING_DISPOSITION", arm)
+			runMixedRelationshipFixture(t, "process-aggregate")
+		})
+	}
+}
+
 func TestPublishSinglePrepareGap(t *testing.T) {
 	t.Setenv("CENSUS_TEST_PREPARE_SITE", "single")
 	runMixedRelationshipFixture(t, "process-aggregate")
@@ -2056,7 +2066,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
 			if kind := os.Getenv("CENSUS_TEST_PREPARE_SITE"); kind != "" && ((kind != "all" && kind != "disconnect") || count() == 1) {
-				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+failureLog)
+				child.Env = append(slices.Clone(cmd.Env), "CENSUS_TEST_OUTGOING_DISPOSITION="+os.Getenv("CENSUS_TEST_OUTGOING_DISPOSITION"), "CENSUS_TEST_FAILED_PREPARE_KIND="+kind, "CENSUS_TEST_FAILED_PREPARE_LOG="+failureLog)
 			}
 			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm == "held" || arm == "no-ack" {
 				child.Env = append(slices.Clone(cmd.Env), "INDEXED_STDERR_FIXTURE="+arm)

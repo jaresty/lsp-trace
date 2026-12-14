@@ -904,7 +904,7 @@ func verifyScopedRanges(t *testing.T, ws, home string, files map[string]string, 
 	}
 	cmd := exec.Command(exe, "-test.run=^TestScopedMixedCopy$")
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_PREPARE_SITE=" + os.Getenv("CENSUS_TEST_PREPARE_SITE"), "CENSUS_TEST_ABC_SIZE=" + os.Getenv("CENSUS_TEST_ABC_SIZE"), "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
+	cmd.Env = []string{"SCOPED_COPY=1", "CENSUS_TEST_OUTGOING_DISPOSITION=" + os.Getenv("CENSUS_TEST_OUTGOING_DISPOSITION"), "CENSUS_TEST_PREPARE_SITE=" + os.Getenv("CENSUS_TEST_PREPARE_SITE"), "CENSUS_TEST_ABC_SIZE=" + os.Getenv("CENSUS_TEST_ABC_SIZE"), "CENSUS_TEST_CANDIDATE_ABC=" + os.Getenv("CENSUS_TEST_CANDIDATE_ABC"), "SCOPED_ARM=" + variant, "PINNED_CAPTURE_BARRIER=" + os.Getenv("PINNED_CAPTURE_BARRIER"), "REVIEW_CONTROL=" + os.Getenv("REVIEW_CONTROL"), "RICH_STREAM_FIXTURE=" + os.Getenv("RICH_STREAM_FIXTURE"), "PATH="}
 	if b, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(b))
 	}
@@ -1238,7 +1238,33 @@ func TestScopedMixedCopy(t *testing.T) {
 			}
 			if roots > 0 {
 				var k int
-				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || !selectedNumberedSource(arm, k) || len(tr.Outgoing) != 1 || len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Outgoing[0].NodeID != tr.Node || tr.Incoming[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
+				if _, e := fmt.Sscanf(f, "s%03d.go", &k); e != nil || !selectedNumberedSource(arm, k) || len(tr.Outgoing) != 1 || tr.Outgoing[0].NodeID != tr.Node || tr.Node == "" || tr.Target == "" || tr.LeadID != fmt.Sprintf("range-%06d-%s", (k+1)/16, tr.Target) {
+					t.Fatal("wrong copied target", f, tr)
+				}
+				disposition := os.Getenv("CENSUS_TEST_OUTGOING_DISPOSITION")
+				dropped := disposition == "disconnect" && k >= 17 && k <= 20
+				if disposition != "" {
+					out := tr.Outgoing[0]
+					def, call, exp := acquisition.SuccessEmpty, acquisition.SuccessEmpty, acquisition.SuccessEmpty
+					if dropped {
+						call, exp = acquisition.Failed, acquisition.Failed
+						if k == 17 {
+							exp = acquisition.Partial
+						} else {
+							def = acquisition.Failed
+						}
+					}
+					if len(out.Methods) != 2 || out.Methods[0].Method != "textDocument/definition" || out.Methods[0].Status != def || out.Methods[1].Method != "callHierarchy/outgoingCalls" || out.Methods[1].Status != call || out.Methods[1].RequestID == "" || out.Methods[1].RequestID != out.RequestID || out.Status != exp || len(tr.Contributions) != 0 {
+						t.Fatal("wrong published outgoing disposition", f, out)
+					}
+				}
+				if dropped {
+					if len(tr.Incoming) != 0 {
+						t.Fatal("unexpected incoming evidence after disconnect", f)
+					}
+					continue
+				}
+				if len(tr.Incoming) != 1 || tr.Outgoing[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].Status != acquisition.SuccessEmpty || tr.Incoming[0].NodeID != tr.Node {
 					t.Fatal("wrong copied trace", f, tr)
 				}
 				continue
