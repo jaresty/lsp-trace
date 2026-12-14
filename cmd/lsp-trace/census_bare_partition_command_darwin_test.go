@@ -76,7 +76,55 @@ func TestPinnedFirstDelivery35(t *testing.T) {
 	t.Setenv("PINNED_PREP_PATH", "first-delivery")
 	runMixedRelationshipFixture(t, "process-prep35")
 }
-func TestPinnedPreparation35(t *testing.T)      { runMixedRelationshipFixture(t, "process-prep35") }
+func TestPinnedPreparation35(t *testing.T) { runMixedRelationshipFixture(t, "process-prep35") }
+func TestContinuationPeerCleanup(t *testing.T) {
+	for _, arm := range []string{"intact", "held", "no-ack"} {
+		t.Run(arm, func(t *testing.T) {
+			t.Setenv("CENSUS_TEST_P1_CLEANUP", arm)
+			runMixedRelationshipFixture(t, "process-aggregate")
+		})
+	}
+}
+
+func checkContinuationPeerCleanup(t *testing.T, arm string, next []string, peers int, reply []byte, runErr error, diagnostic string) {
+	t.Helper()
+	if peers != 2 {
+		t.Fatalf("expected two peer starts, got %d", peers)
+	}
+	dir := filepath.Join(next[7], "durable")
+	type ref struct {
+		ID    string
+		Bytes int
+	}
+	var prev ref
+	for i := 0; i <= 1; i++ {
+		b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("folder-range-%s-%06d", next[4], i)))
+		if i == 1 && arm != "intact" {
+			if runErr == nil || len(reply) != 0 || !os.IsNotExist(err) || !strings.Contains(diagnostic, `"stage":"cleanup"`) {
+				t.Fatalf("missing cleanup refusal or unexpected p1 record: %v %v %s", runErr, err, diagnostic)
+			}
+			return
+		}
+		var row struct {
+			Run, Status       string
+			Ordinal           int
+			Previous, Receipt ref
+		}
+		if err != nil || json.Unmarshal(b, &row) != nil || row.Run != next[4] || row.Ordinal != i || row.Status != "CAPTURED" || row.Previous != prev || len(row.Receipt.ID) != 64 {
+			t.Fatalf("invalid p%d receipt chain: %v", i, err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "folder-range-receipt-"+row.Receipt.ID+".json"))
+		if err != nil || len(body) != row.Receipt.Bytes || fmt.Sprintf("%x", sha256.Sum256(body)) != row.Receipt.ID {
+			t.Fatalf("invalid p%d external receipt: %v", i, err)
+		}
+		prev = row.Receipt
+	}
+	var v struct{ Status string }
+	if runErr != nil || json.Unmarshal(reply, &v) != nil || v.Status != "READY_NEXT_RANGE" {
+		t.Fatalf("p1 did not advance: %v %s", runErr, diagnostic)
+	}
+}
+
 func TestAggregateBareCommand(t *testing.T)     { runMixedRelationshipFixture(t, "process-aggregate") }
 func TestAbove64PacketBareCommand(t *testing.T) { runMixedRelationshipFixture(t, "process-packets") }
 func TestIntermediateCaptureTamper(t *testing.T) {
@@ -1915,6 +1963,9 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		runNext := func() ([]byte, error) {
 			child := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, next[1:]...)...)
 			child.Env = cmd.Env
+			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm == "held" || arm == "no-ack" {
+				child.Env = append(slices.Clone(cmd.Env), "INDEXED_STDERR_FIXTURE="+arm)
+			}
 			child.Stderr = &diag
 			if t.Name() == "TestDenseReferenceLauncherExport" {
 				child.Stderr = io.MultiWriter(&diag, os.Stderr)
@@ -2037,6 +2088,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			}
 			claimed[next[5]] = true
 			raw, e = runNext()
+			if arm := os.Getenv("CENSUS_TEST_P1_CLEANUP"); arm != "" {
+				checkContinuationPeerCleanup(t, arm, next, count(), raw, e, diag.String())
+				return
+			}
 			checkSupply(serviced - 1)
 			if count() != serviced || (e != nil && mode != "process-capped" && mode != "process-packets-capped" && mode != "process-prep35") {
 				t.Fatal("next-range", serviced, e, count(), diag.String())

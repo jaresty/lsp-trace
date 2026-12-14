@@ -56,6 +56,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			indexedRange := makeRange
 			if bareStart && !o.TimeoutExplicit {
 				o.IndexedCheckpoint = !o.PartitionOnlyRecovery
+				o.RangeDirectCleanup = true
 				indexedRange = indexedCheckpointRange(makeRange)
 			}
 			done, e := p.ExecuteStart(ctx, proof, indexedRange, service, capture.Transfer, func(p *is.FolderPartitionsV2) error {
@@ -360,6 +361,9 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 	op, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	mk, service := folderRangeCallbacks(o, run, construct, end)
+	if o.RangeDirectCleanup {
+		mk = indexedCheckpointRange(mk)
+	}
 	p, done, e := m.Snapshot.Resume(op, s.Root, x, proof, m.CommittedBytes(), mk, service, c.Transfer)
 	if e != nil {
 		return folderAcquisitionFailure(diag, run, p, int(p.ConfirmedProgress().Captured), e)
