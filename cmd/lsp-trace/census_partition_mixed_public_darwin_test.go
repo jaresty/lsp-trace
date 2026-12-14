@@ -655,6 +655,11 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 			}
 		}
 	}
+	if t.Name() == "TestPagedDocumentReadiness" {
+		for i := 17; i <= 128; i++ {
+			files[fmt.Sprintf("z%03d.go", i)] = "package checkout\n"
+		}
+	}
 	setEnumerationBoundaryFiles(files)
 
 	for k, v := range files {

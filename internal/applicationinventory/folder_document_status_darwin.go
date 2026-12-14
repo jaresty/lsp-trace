@@ -11,9 +11,10 @@ import (
 
 func init() { verifyDocumentRangeStatus = readDocumentRangeStatus }
 
-// Only the two-range p0 receipt is qualified here; unsupported forms fail closed.
+// Verify only the captured p0 prefix, never a later ordinal or a spent head.
 func readDocumentRangeStatus(ctx context.Context, s DurableStore, run string, h twoRangeHead) error {
-	if !h.valid() || h.Stage != "NEXT_1" || h.DocumentReadWork == 0 {
+	paged := h.Stage == "NEXT" && h.Next == 1
+	if !h.valid() || (!paged && h.Stage != "NEXT_1") || h.DocumentReadWork == 0 {
 		return ErrDurableInventory
 	}
 	var manifest FrozenRangeManifest
@@ -25,7 +26,7 @@ func readDocumentRangeStatus(ctx context.Context, s DurableStore, run string, h 
 		}
 		return json.Unmarshal(b, to)
 	}
-	if read("folder-frozen-", h.Snapshot, &manifest) != nil || manifest.Snapshot.Run != run || manifest.Deadline != h.Deadline || len(manifest.Snapshot.Plan.Partitions) != 2 || read("folder-prefix-", h.Prefix, &prefix) != nil || prefix.Ordinal != 0 || prefix.Captured.DocumentReadWork != h.DocumentReadWork {
+	if read("folder-frozen-", h.Snapshot, &manifest) != nil || manifest.Snapshot.Run != run || manifest.Deadline != h.Deadline || paged != (len(manifest.Snapshot.Pages) != 0) || read("folder-prefix-", h.Prefix, &prefix) != nil || prefix.Ordinal != 0 || prefix.Captured.DocumentReadWork != h.DocumentReadWork {
 		return ErrDurableInventory
 	}
 	var cursor struct {
@@ -47,5 +48,5 @@ func readDocumentRangeStatus(ctx context.Context, s DurableStore, run string, h 
 	if e != nil {
 		return e
 	}
-	return errors.Join(is.VerifyDocumentRangeObservation(ctx, part, manifest.Snapshot, prefix, h.DocumentReadWork), part.Close())
+	return errors.Join(is.VerifyDocumentRangeObservation(ctx, s.Root, part, manifest.Snapshot, prefix, h.DocumentReadWork), part.Close())
 }

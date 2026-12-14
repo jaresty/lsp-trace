@@ -124,3 +124,9 @@ func checkOrdinaryCompactReceipt(t *testing.T, store, run, source, ws string) {
 	}
 	t.Fatal("missing directed B02 -> Follow")
 }
+
+func TestPagedDocumentReadiness(t *testing.T) {
+	t.Setenv(compactOrdinaryFixture, "1")
+	t.Setenv(boundOrdinaryFixture, "1")
+	ordinaryDocumentReceipt(t, true)
+}

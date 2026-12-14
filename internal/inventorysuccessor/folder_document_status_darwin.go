@@ -12,8 +12,22 @@ import (
 
 // Expected observation digest comes from the verified range receipt; the document
 // descriptor is read only after that check. Page reads require their own prepaid window; never borrow document work.
-func VerifyDocumentRangeObservation(ctx context.Context, part *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, work uint64) error {
-	if len(s.Plan.Partitions) != 2 || x.Ordinal != 0 || work == 0 {
+func VerifyDocumentRangeObservation(ctx context.Context, store, part *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, work uint64) error {
+	if x.Ordinal != 0 || work == 0 {
+		return ErrDiscoveryProvenance
+	}
+	if len(s.Pages) != 0 {
+		if !s.AuditV1 || len(s.Pages) < 2 || len(s.Plan.Partitions) != 0 {
+			return ErrDiscoveryProvenance
+		}
+		// Page zero is the membership attested by this receipt. Later pages
+		// are not evidence for it and must not be opened by this inspection.
+		var err error
+		s, err = s.loadPages(ctx, store, 0, false)
+		if err != nil {
+			return err
+		}
+	} else if len(s.Plan.Partitions) != 2 {
 		return ErrDiscoveryProvenance
 	}
 	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, part, "observation.json", folderPriorObservationMax)

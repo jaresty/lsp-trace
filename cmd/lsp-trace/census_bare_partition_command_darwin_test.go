@@ -152,7 +152,7 @@ func TestOrdinaryDocumentReceipt(t *testing.T)      { ordinaryDocumentReceipt(t,
 func TestDenseOrdinaryDocumentReceipt(t *testing.T) { ordinaryDocumentReceipt(t, true) }
 
 func ordinaryReceiptDriver(t *testing.T) bool {
-	return t.Name() == "TestOrdinaryCompactSymbolReceipt" || t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt" || t.Name() == "TestOrdinaryBoundDefinitionPrepare"
+	return t.Name() == "TestPagedDocumentReadiness" || t.Name() == "TestOrdinaryCompactSymbolReceipt" || t.Name() == "TestOrdinaryDocumentReceipt" || t.Name() == "TestDenseOrdinaryDocumentReceipt" || t.Name() == "TestOrdinaryBoundDefinitionPrepare"
 }
 func ordinaryDocumentReceipt(t *testing.T, dense bool) {
 	t.Helper()
