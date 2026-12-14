@@ -47,6 +47,7 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 	if ctx.Err() != nil || q == 0 || q > h.acquisitionRemaining() {
 		return nil, bad
 	}
+	windowBalance := h.acquisitionRemaining() - q
 	h.Used += q
 	h.Work = h.Used * 32
 	v.Spend += q
@@ -84,6 +85,40 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 		if e != nil || json.Unmarshal(raw, &m) != nil || !m.Snapshot.AuditV1 || m.Snapshot.Run != run || m.Deadline != x.Deadline || x.Next+1 != len(m.Snapshot.Pages) {
 			return "", false, bad
 		}
+		// Disk progresses only in spend, never in unsealed row progress.
+		disk := h
+		dx := *x
+		dv := *v
+		disk.TwoRange = &dx
+		dx.Audit = &dv
+		balance := windowBalance
+		debit := func(extra uint64, doc bool) error {
+			cost, ok := is.PreparedPageCharge(extra)
+			if doc {
+				cost, ok = is.FinalDocumentCharge(extra)
+			}
+			if !ok || cost > balance || cost > disk.acquisitionRemaining() || disk.Used > ^uint64(0)/32 || cost > ^uint64(0)/32-disk.Used {
+				return bad
+			}
+			dv.Spend += cost
+			dv.Supplement += cost
+			disk.Used += cost
+			disk.Work = disk.Used * 32
+			if !retainedAcquisitionHeadValid(disk) {
+				return bad
+			}
+			b, err := s.change(ctx, after, disk)
+			if err != nil {
+				return err
+			}
+			after = b
+			balance -= cost
+			h.Used = disk.Used
+			h.Work = disk.Work
+			v.Spend = dv.Spend
+			v.Supplement = dv.Supplement
+			return nil
+		}
 		for k := 0; k < n; k++ {
 			i := v.Remaining - 1
 			ref := v.Link
@@ -98,7 +133,7 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 			if _, e = restoreRangeCapture(ctx, d, m, row); e != nil {
 				return "", false, e
 			}
-			w, src, e := is.ReadFrozenAuditRow(ctx, r, m.Snapshot, row, ref, rev)
+			w, src, e := is.ReadFrozenAuditRow(ctx, r, m.Snapshot, row, ref, rev, func(n uint64) error { return debit(n, false) }, func(n uint64) error { return debit(n, true) })
 			if e != nil {
 				return "", false, e
 			}

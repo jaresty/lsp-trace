@@ -9,6 +9,7 @@ type FinalRangeAudit struct {
 	Link               publication.StoredObject
 	Expected           RangeCapture
 	Root               string
+	Supplement         uint64 `json:",omitempty"`
 	SourceDebit, Spend uint64
 }
 
@@ -46,5 +47,14 @@ func (v FinalRangeAudit) Valid(next int, stage string) bool {
 	} else if v.Link != (publication.StoredObject{}) || v.Expected != (RangeCapture{}) || (stage != "NEXT" && stage != "SPENT") {
 		return false
 	}
-	return paid == v.Spend && (checked == 0 && v.Root == "" && v.SourceDebit == 0 || checked > 0 && hashV2(v.Root) && v.SourceDebit > 0)
+	return v.Spend >= v.Supplement && paid == v.Spend-v.Supplement && (checked == 0 && v.Root == "" && v.SourceDebit == 0 || checked > 0 && hashV2(v.Root) && v.SourceDebit > 0)
+}
+
+// FinalDocumentCharge prices one exact-head update for a complete document
+// reservation. Individual reads retain their own bounds.
+func FinalDocumentCharge(work uint64) (uint64, bool) {
+	if work == 0 || work > ^uint64(0)-auditControlDebit {
+		return 0, false
+	}
+	return work + auditControlDebit, true
 }

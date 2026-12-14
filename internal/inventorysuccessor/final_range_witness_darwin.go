@@ -32,13 +32,13 @@ func FinalRangeWitnessName(run string, i int) string {
 func FinalRangeFold(prior string, raw []byte) string {
 	return digest([]byte("verified-folder-order.v1/" + prior + "/" + digest(raw)))
 }
-func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte) (w FinalRangeWitness, caps uint64, err error) {
+func ReadFrozenAuditRow(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte, pay ...func(uint64) error) (w FinalRangeWitness, caps uint64, err error) {
 	bad := ErrDiscoveryProvenance
 	i := x.Ordinal
 	if !hashV2(x.Completion) || !hashV2(x.Observation) || !s.AuditV1 || i < 0 || i >= len(s.Pages)-1 || x.Observation != x.Captured.Observation {
 		return w, 0, bad
 	}
-	return readAuditPage(ctx, r, s, x, prefix, rev, s.Pages[i])
+	return readAuditPage(ctx, r, s, x, prefix, rev, s.Pages[i], pay...)
 }
 func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapshot, x CapturedRangePrefix, prefix publication.StoredObject, rev [32]byte, ref publication.StoredObject, pay ...func(uint64) error) (w FinalRangeWitness, caps uint64, err error) {
 	bad := ErrDiscoveryProvenance
@@ -61,7 +61,7 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 	var paged bool
 	if e == nil {
 		allowance := uint64(folderPriorObservationMax)
-		if len(pay) == 1 && pay[0] != nil {
+		if len(pay) >= 1 && pay[0] != nil {
 			allowance, e = admitPreparedObservation(stored, x.Observation, pay[0])
 			if e == nil {
 				raw, aggregate, paged, e = expandAuthenticatedObservation(ctx, child, stored, allowance)
@@ -75,11 +75,37 @@ func readAuditPage(ctx context.Context, r *publication.Root, s FrozenRangeSnapsh
 			Documents *sessionruntime.FrozenDocumentManifest
 		}
 		e = json.Unmarshal(raw, &header)
+		if e == nil && s.AuditV1 && (header.Documents != nil) != (x.Captured.DocumentReadWork != 0) {
+			e = bad
+		}
 		if e == nil && header.Documents != nil {
-			if len(pay) != 1 || pay[0] == nil {
+			if len(pay) < 1 || pay[0] == nil {
 				e = ErrDiscoveryProvenance
 			} else {
-				e = header.Documents.Verify(ctx, child, pay[0])
+				if s.AuditV1 && (x.Captured.DocumentReadWork == 0 || x.Captured.DocumentReadWork != header.Documents.ReadWork) {
+					return w, 0, errors.Join(bad, child.Close())
+				}
+				if !s.AuditV1 {
+					e = header.Documents.Verify(ctx, child, pay[0])
+				} else {
+					left := x.Captured.DocumentReadWork
+					if len(pay) != 2 || pay[1] == nil {
+						return w, 0, errors.Join(bad, child.Close())
+					}
+					e = pay[1](left)
+					if e == nil {
+						e = header.Documents.Verify(ctx, child, func(n uint64) error {
+							if _, ok := PreparedPageCharge(n); !ok || n > left {
+								return bad
+							}
+							left -= n
+							return ctx.Err()
+						})
+						if e == nil && left != 0 {
+							e = bad
+						}
+					}
+				}
 			}
 		}
 	}

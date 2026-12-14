@@ -2118,6 +2118,48 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 						t.Fatal("status did not recover verification only", string(sb), err)
 					}
 				}
+				if os.Getenv("CENSUS_TEST_FINAL_VERIFY_CUT") == "document" {
+					paths, err := filepath.Glob(filepath.Join(next[7], "partition-"+next[4]+"-000000", "census-original-*-0000"))
+					if err != nil || len(paths) == 0 {
+						t.Fatal("missing original", err)
+					}
+					b, err := os.ReadFile(paths[0])
+					if err != nil || len(b) == 0 {
+						t.Fatal("unreadable original", err)
+					}
+					b[0] ^= 1
+					if err = os.WriteFile(paths[0], b, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if rb, err := runNext(); err == nil || len(rb) != 0 || count() != serviced {
+						t.Fatal("substitution not refused")
+					}
+					path := filepath.Join(next[7], "inventory-run-"+next[4]+".json")
+					before, err := os.ReadFile(path)
+					var h struct {
+						Content struct {
+							TwoRange struct {
+								Stage string
+								Audit struct{ Supplement uint64 }
+							}
+						}
+					}
+					if err != nil || json.Unmarshal(before, &h) != nil || h.Content.TwoRange.Stage != "VERIFY_SPENT" || h.Content.TwoRange.Audit.Supplement == 0 {
+						t.Fatal("missing spent document reservation", err)
+					}
+					b[0] ^= 1
+					if err = os.WriteFile(paths[0], b, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if rb, err := runNext(); err == nil || len(rb) != 0 || count() != serviced {
+						t.Fatal("restoration revived spent audit")
+					}
+					after, err := os.ReadFile(path)
+					if err != nil || !bytes.Equal(before, after) {
+						t.Fatal("stale replay changed head", err)
+					}
+					return
+				}
 				if cut := os.Getenv("CENSUS_TEST_FINAL_VERIFY_CUT"); cut == "kill" || cut == "before" {
 					if cut == "before" {
 						if err := os.Remove(filepath.Join(next[7], "durable", "folder-range-"+next[4]+"-000000")); err != nil {
@@ -2606,7 +2648,7 @@ func killPreparationBeforeReply(t *testing.T, exe string, argv []string) {
 }
 
 func TestFinalVerificationCuts(t *testing.T) {
-	for _, cut := range []string{"before", "kill", "after-page", "after-witness"} {
+	for _, cut := range []string{"before", "kill", "after-page", "after-witness", "document"} {
 		t.Run(cut, func(t *testing.T) {
 			t.Setenv("CENSUS_TEST_FINAL_VERIFY_CUT", cut)
 			runMixedRelationshipFixture(t, "process-sparse48")

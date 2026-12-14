@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestFinalDocumentCharge(t *testing.T) {
+	const work = 64068895 // Measured detached read cost of a 100-candidate partition.
+	if _, ok := PreparedPageCharge(work); ok {
+		t.Fatal("individual read limit lost")
+	}
+	if q, ok := FinalDocumentCharge(work); !ok || q != work+auditControlDebit {
+		t.Fatal("aggregate was not priced as one transition", q, ok)
+	}
+	for _, n := range []uint64{0, ^uint64(0) - auditControlDebit + 1, ^uint64(0)} {
+		if _, ok := FinalDocumentCharge(n); ok {
+			t.Fatal("invalid document reservation", n)
+		}
+	}
+}
+
 func TestFinalAuditPaidWindow(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	ref := publication.StoredObject{ID: id, Bytes: 512}
