@@ -108,7 +108,19 @@ func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d 
 	return cat.NativeDigestV3(after), nil
 }
 func restoreRangeCapture(ctx context.Context, r *publication.Root, m FrozenRangeManifest, x is.CapturedRangePrefix) (*FolderRangeCapture, error) {
+	if x.Captured.Ref.Bytes > 16<<10 {
+		return nil, ErrDurableInventory
+	}
+	return restoreBoundRangeCapture(ctx, r, m, x, x.Captured.Ref)
+}
+
+// For a receipt above the base allowance, funded must come from the caller's
+// committed read claim, not from the prefix about to be reopened.
+func restoreBoundRangeCapture(ctx context.Context, r *publication.Root, m FrozenRangeManifest, x is.CapturedRangePrefix, funded publication.StoredObject) (*FolderRangeCapture, error) {
 	c := x.Captured
+	if !funded.Valid() || funded != c.Ref || funded.Bytes > maxCaptureReceiptBytes {
+		return nil, ErrDurableInventory
+	}
 	run := m.Snapshot.Run
 	if x.Ordinal < 0 || x.Ordinal == 0 && (x.Previous != (publication.StoredObject{}) || x.Before != (is.RangeCapture{})) || x.Ordinal > 0 && (!x.Previous.Valid() || x.Previous.Bytes > is.FolderRangePrefixMax || !x.Before.Ref.Valid() || x.Before.Used == 0) {
 		return nil, ErrDurableInventory

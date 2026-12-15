@@ -643,7 +643,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		debit := fixtureSealDebit{State: "ALREADY_SPENT", Binding: cat.NativeDigestV3(bound)}
 		quoteCtx := context.WithValue(ctx, fixtureSealKey{}, debit)
 		for _, r := range ranges {
-			if !r.Ref.Valid() || r.Ref.Bytes > 16384 {
+			if !r.Ref.Valid() || r.Ref.Bytes > maxCaptureReceiptBytes {
 				return bad(ErrDurableInventory)
 			}
 			amount := fixtureSealWork(quoteCtx, r)

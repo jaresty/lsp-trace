@@ -219,8 +219,6 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 				captured.DocumentReadWork = m.ReadWork
 			}
 			return captured, nil
-		case count > 100:
-			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "summary_count"}
 		}
 	}
 	if caller != nil && (count != 0 || n != 0) {
@@ -319,7 +317,7 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 		}
 	}
 	raw, e := json.Marshal(rec)
-	if e != nil || len(raw) > 16384 {
+	if e != nil || !captureReceiptFits(len(raw), control) {
 		return zero, ErrRangeCaptureSpent
 	}
 	ref, e := publication.StoreObject(c.Root, "folder-range-receipt-", raw)
@@ -425,6 +423,13 @@ func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, p
 
 // The inline ordinal is the only stored copy. The live ref commits all fields
 // in its canonical preimage; never infer an empty receipt from a missing file.
+const maxCaptureReceiptBytes = 8 << 20
+
+// The frozen control grant covers encoding, hashing, storage and readback.
+func captureReceiptFits(size int, control uint64) bool {
+	return size > 0 && size <= maxCaptureReceiptBytes && uint64(size) <= control/4
+}
+
 func readCaptureReceipt(ctx context.Context, root *publication.Root, run string, i int, r is.RangeCapture) ([]byte, error) {
 	if !r.InlineEmpty {
 		return publication.ReadObject(root, "folder-range-receipt-", r.Ref)
@@ -458,7 +463,7 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 		var previous uint64
 		var prefix publication.StoredObject
 		for i, r := range ranges {
-			if !r.Ref.Valid() || r.Ref.Bytes > 16384 || b.Reserve(ctx, fixtureSealWork(ctx, r)) != nil {
+			if !r.Ref.Valid() || r.Ref.Bytes > maxCaptureReceiptBytes || b.Reserve(ctx, fixtureSealWork(ctx, r)) != nil {
 				return nil, 0, ErrDurableInventory
 			}
 			raw, e := readCaptureReceipt(ctx, s.Root, acct.Run, i, r)

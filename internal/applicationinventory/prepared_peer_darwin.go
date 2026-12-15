@@ -154,7 +154,11 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || !q.PriorReceiptMatches(prior.Captured.Ref) {
 			return "", false, ErrDurableInventory
 		}
-		c, e = restoreRangeCapture(ctx, root, manifest, prior)
+		if q.LargePrior != nil {
+			c, e = restoreBoundRangeCapture(ctx, root, manifest, prior, *q.LargePrior)
+		} else {
+			c, e = restoreRangeCapture(ctx, root, manifest, prior)
+		}
 		if e != nil {
 			return "", false, e
 		}

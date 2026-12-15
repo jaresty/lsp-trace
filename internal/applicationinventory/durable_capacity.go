@@ -20,6 +20,7 @@ const durableManifestUpper = 2048
 type reviewerFundingFixture struct{ Reviewer, Result uint64 }
 
 type durableCompletionPlan struct {
+	StagedDescribe         bool                    `json:",omitempty"`
 	ReviewerFundingFixture *reviewerFundingFixture `json:",omitempty"`
 	PortableDiscovery      bool                    `json:",omitempty"`
 	Version                string
@@ -137,6 +138,45 @@ func quoteDurableCompletion(refs []publication.StoredObject, stateBytes int, man
 func quoteDurableCompletionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int) (durableCompletionPlan, error) {
 	return completionBounds(refs, stateBytes, manifest, limits, sealPayloads, adapters, false)
 }
+
+// describeStageWork prices a single Describe operation. Catalog construction,
+// when needed, is a separate operation; it is not part of every Describe.
+func describeStageWork(stateIO, inputBytes, evidenceBytes uint64, limits dw.SuppliedResponseLimits) uint64 {
+	return stateIO + 6*inputBytes + 16384 + uint64(limits.MaxAdapterBytes)*12 + uint64(limits.MaxSemanticBytes)*24 + 32768 + evidenceBytes + 1
+}
+
+// firstDescribePlan binds the first active slot, retaining only the measured
+// lengths of later inputs. Empty slots are gaps, not zero-length tasks.
+func firstDescribePlan(refs []publication.StoredObject, cursor int, input publication.StoredObject, stateBytes int, limits dw.SuppliedResponseLimits) (durableCompletionPlan, error) {
+	bad := durableCompletionPlan{}
+	if len(refs) > 10000 || cursor < 0 || cursor >= len(refs) || !input.Valid() || refs[cursor] != input || stateBytes <= 0 || stateBytes > 8<<20 || !limits.Valid() {
+		return bad, ErrDurableInventory
+	}
+	state := uint64(stateBytes) + uint64(len(refs))*256 + 4096
+	if state > 8<<20 {
+		return bad, ErrDurableInventory
+	}
+	inputs := make([]int, len(refs))
+	for i, r := range refs {
+		if r == (publication.StoredObject{}) {
+			continue
+		}
+		if i < cursor || !r.Valid() || r.Bytes > 8<<20 {
+			return bad, ErrDurableInventory
+		}
+		inputs[i] = r.Bytes
+	}
+	evidence := uint64(input.Bytes) + uint64(limits.MaxAdapterBytes) + 2048
+	if evidence > 8<<20 {
+		return bad, ErrDurableInventory
+	}
+	stage := describeStageWork(16*state+65536+durablePlanningQuote(len(refs)), uint64(input.Bytes), evidence, limits)
+	if stage > durableRunLimit {
+		return bad, ErrDurableInventory
+	}
+	return durableCompletionPlan{StagedDescribe: true, Version: durableQuoteVersion, PortableDiscovery: true, Inputs: inputs, Stages: []uint64{stage}, StateUpper: state, Limits: limits, InitialStateBytes: stateBytes}, nil
+}
+
 func completionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int, incremental bool) (durableCompletionPlan, error) {
 	bad := func() (durableCompletionPlan, error) { return durableCompletionPlan{}, ErrDurableInventory }
 	if adapters != nil && len(adapters) != len(refs) {
@@ -242,7 +282,7 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 		}
 	}
 	for i, in := range ins {
-		q := stateIO + 6*in + 16384 + uint64(limits.MaxAdapterBytes)*12 + uint64(limits.MaxSemanticBytes)*24 + 32768 + ds[i] + 1
+		q := describeStageWork(stateIO, in, ds[i], limits)
 		if i == len(ins)-1 {
 			q += baseBuild
 		}
