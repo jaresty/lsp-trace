@@ -1,0 +1,130 @@
+//go:build darwin || linux
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	ai "lsp-trace/internal/applicationinventory"
+	dw "lsp-trace/internal/describeworker"
+	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
+)
+
+type censusSemanticStore interface {
+	Task(context.Context, string, string) (ai.DurableTask, error)
+	Read(context.Context, string, string, string, int, int) (sc.DurableDescribePageV1, error)
+	Submit(context.Context, string, string, string, []byte) (ai.DurableTask, error)
+}
+
+// A packet is emitted only after every page has been checked. A failed read is
+// never retried, and no partial JSON is exposed as a complete evidence packet.
+func censusSemanticPacket(ctx context.Context, s censusSemanticStore, run, id string) (json.RawMessage, error) {
+	if id == "" {
+		return nil, ai.ErrDurableInventory
+	}
+	t, e := s.Task(ctx, run, id)
+	if e != nil {
+		return nil, e
+	}
+	if t.RunID != run || t.TaskID != id || t.Status != "PENDING" {
+		return nil, ai.ErrDurableInventory
+	}
+	total := -1
+	for _, a := range t.Artifacts {
+		if a.ID == "input" {
+			total = a.Bytes
+			break
+		}
+	}
+	if total <= 0 {
+		return nil, ai.ErrDurableInventory
+	}
+	var raw []byte
+	for len(raw) < total {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		p, e := s.Read(ctx, run, id, "input", len(raw), 32768)
+		if e != nil {
+			return nil, e
+		}
+		if p.RunID != run || p.TaskID != id || p.ArtifactID != "input" || p.Offset != len(raw) || p.Total != total || len(p.Data) == 0 || len(p.Data) > 32768 || len(p.Data) > total-len(raw) {
+			return nil, ai.ErrDurableInventory
+		}
+		raw = append(raw, p.Data...)
+	}
+	if t.InputSHA256 != "" {
+		sum := sha256.Sum256(raw)
+		if strings.TrimPrefix(t.InputSHA256, "sha256:") != hex.EncodeToString(sum[:]) {
+			return nil, ai.ErrDurableInventory
+		}
+	}
+	if !json.Valid(raw) {
+		return nil, ai.ErrDurableInventory
+	}
+	return json.RawMessage(raw), ctx.Err()
+}
+
+// Only caller-authored semantics are wrapped. Mechanical identity and role come
+// from the exact task; Submit remains the sole claim/CAS owner.
+func censusSemanticAnswer(ctx context.Context, s censusSemanticStore, run, id string, read func() ([]byte, error)) (ai.DurableTask, error) {
+	bad := func(e error) (ai.DurableTask, error) { return ai.DurableTask{}, e }
+	if id == "" {
+		return bad(ai.ErrDurableInventory)
+	}
+	t, e := s.Task(ctx, run, id)
+	if e != nil {
+		return bad(e)
+	}
+	if t.RunID != run || t.TaskID != id || t.Status != "PENDING" {
+		return bad(ai.ErrDurableInventory)
+	}
+	if t.Phase != "Describe" && t.Phase != "GroupDecision" && t.Phase != "Reviewer" {
+		return bad(errors.New("task does not accept semantic answers"))
+	}
+	raw, e := read()
+	if e != nil {
+		return bad(e)
+	}
+	if t.Phase == "Describe" {
+		_, canonical, e := dw.ParseSemanticResponseV2(raw)
+		if e != nil {
+			return bad(e)
+		}
+		raw = dw.EncodeAdapterResultV2(string(canonical))
+		if t.Contract.RouteHeader != "" {
+			raw = append([]byte(t.Contract.RouteHeader+"\n"), raw...)
+		}
+	}
+	if e := ctx.Err(); e != nil {
+		return bad(e)
+	}
+	return s.Submit(ctx, run, id, t.Role, raw)
+}
+
+func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {
+	if t.Status != "PENDING" {
+		return t
+	}
+	for _, p := range []struct{ from, to string }{{"read", "packet"}, {"submit", "answer"}} {
+		a := t.Contract.Operations[p.from]
+		if len(a) < 6 {
+			continue
+		}
+		b := append([]string(nil), a[:6]...)
+		b[3] = p.to
+		for i := 6; i < len(a); i++ {
+			if strings.HasPrefix(a[i], "--") {
+				b = append(b, a[i:]...)
+				break
+			}
+		}
+		t.Contract.Operations[p.to] = b
+	}
+	return t
+}

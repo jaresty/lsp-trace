@@ -29,7 +29,7 @@ func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 		for name, argv := range t.Contract.Operations {
 			t.Contract.Operations[name] = append(argv, "--store", store)
 		}
-		return t
+		return censusAdvertiseSemanticIO(t)
 	}
 	t.Contract.Operations = map[string][]string{"task": censusOwnerArgv(store, "task", t.RunID), "current_task": censusOwnerArgv(store, "task", t.RunID), "exact_task": censusOwnerArgv(store, "task", t.RunID, t.TaskID), "status": censusOwnerArgv(store, "status", t.RunID)}
 	if t.Status == "PENDING" {
@@ -45,7 +45,7 @@ func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 		t.Contract.Operations["read"] = censusOwnerArgv(store, "read", t.RunID, t.TaskID, "input", "0", "32768")
 	}
 	t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "API-only connected profile: call DurableStore.Task, Read, Submit and Result with this RunID and current TaskID. No CLI operation is activated.", "CLI connected profile: execute the returned argv arrays, not shell strings. --store is the exact canonical owned store, not a parent directory. For subsequent pages replace only offset with offset plus decoded Data byte length; validate the complete raw input against InputSHA256 when supplied (new v10 tasks). Submit answer bytes on stdin and close stdin. Status is observation, not replay permission.")
-	return t
+	return censusAdvertiseSemanticIO(t)
 }
 
 func censusTaskStoreContext(task ai.DurableTask, explicit string) ai.DurableTask {
@@ -54,7 +54,7 @@ func censusTaskStoreContext(task ai.DurableTask, explicit string) ai.DurableTask
 			task.Contract.Operations[name] = append(argv, "--publication-root", explicit)
 		}
 	}
-	return task
+	return censusAdvertiseSemanticIO(task)
 }
 
 func openDefaultCensusStore(workspace string) (*publication.Root, string, error) {
@@ -161,7 +161,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer":
 			operation = args[0]
 		}
 	}
@@ -222,7 +222,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer":
 			operation = args[0]
 		}
 	}
@@ -272,6 +272,18 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	var result any
 	switch args[0] {
+	case "packet":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+		} else {
+			result, e = censusSemanticPacket(ctx, store, run, task)
+		}
+	case "answer":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+		} else {
+			result, e = censusSemanticAnswer(ctx, store, run, task, func() ([]byte, error) { return readCensusDurableInput(ctx, input) })
+		}
 	case "prepare":
 		if len(args) != 3 {
 			e = ai.ErrDurableInventory
