@@ -77,6 +77,11 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if err != nil {
 					return true, writeClaimedFolderFailure(diag, st.RunID, "range_yield")
 				}
+				if bareStart && !o.TimeoutExplicit {
+					return true, driveFolderRanges(ctx, st.RunID, head, diag, func(current string, next *string) int {
+						return consumeRangeStep(ctx, s, st.RunID, current, construct, out, diag, func(err error) int { return folderSealFailure(diag, st.RunID, p, err) }, next)
+					})
+				}
 				return true, writeRangeContinuation(out, s.Directory, st.RunID, head)
 			}
 			if d, ok := e.(*is.VerifiedFolderDenominator); ok && d.NativePlan != nil && d.NativePlan.Ranges > is.PreparedRouteThreshold() {
@@ -325,9 +330,34 @@ func writeRangeContinuation(out io.Writer, dir, run, head string) int {
 	}
 	return 0
 }
+
+// Each head passed to step was returned by a successful checkpoint commit.
+// Never issue another claim after cancellation or an uncertain step outcome.
+func driveFolderRanges(ctx context.Context, run, head string, diag io.Writer, step func(string, *string) int) int {
+	for head != "" {
+		if ctx.Err() != nil {
+			_ = json.NewEncoder(diag).Encode(map[string]string{"RunID": run, "Head": head, "Status": "STOPPED_BEFORE_NEXT_CLAIM", "Action": "OBSERVE_OWNER_STATUS"})
+			return 1
+		}
+		var next string
+		code := step(head, &next)
+		if code != 0 || next == "" {
+			return code
+		}
+		if next == head {
+			return writeClaimedFolderFailure(diag, run, "unchanged_range_head")
+		}
+		head = next
+	}
+	return 1
+}
+
 func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out, diag io.Writer, fail func(error) int) int {
+	return consumeRangeStep(ctx, s, run, head, construct, out, diag, fail, nil)
+}
+func consumeRangeStep(parent context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out, diag io.Writer, fail func(error) int, next *string) int {
 	began := time.Now()
-	ctx, stop := context.WithDeadline(ctx, began.Add(15*time.Second))
+	ctx, stop := context.WithDeadline(parent, began.Add(15*time.Second))
 	defer stop()
 	root, e := s.Root.OpenPrivateChild("durable", false)
 	if e != nil {
@@ -423,12 +453,44 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 			return fail(e)
 		}
 		if s.FolderVerifyReady(op, run, head) {
-			return writeVerifyContinuation(out, s.Directory, run, head)
+			if next == nil {
+				return writeVerifyContinuation(out, s.Directory, run, head)
+			}
+			for more := true; more; {
+				if err := parent.Err(); err != nil {
+					return fail(err)
+				}
+				previous := head
+				window, stopWindow := context.WithDeadline(parent, minTimeForFolder(time.Now().Add(15*time.Second), o.durableDeadline))
+				head, more, e = s.VerifyFolderFinalWindow(window, run, previous)
+				stopWindow()
+				if e != nil {
+					return fail(e)
+				}
+				if head == "" || head == previous {
+					return fail(ai.ErrDurableInventory)
+				}
+			}
+		}
+		if next != nil {
+			*next = head
+			return 0
 		}
 		return writeRangeContinuation(out, s.Directory, run, head)
 	}
-	if e = partitionController(op, o, s, run, p, done, out); e != nil {
+	var prepared ai.DurableTask
+	var handoff *ai.DurableTask
+	if next != nil {
+		handoff = &prepared
+	}
+	if e = partitionController(op, o, s, run, p, done, out, handoff); e != nil {
 		return folderSealFailure(diag, run, p, e)
+	}
+	if prepared.Phase != "" {
+		cancel()
+		if err := finishLinkedFolderPreparation(parent, s.Directory, run, o.durableDeadline, prepared, out); err != nil {
+			return fail(err)
+		}
 	}
 	return 0
 }
