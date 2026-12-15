@@ -370,7 +370,7 @@ func (s DurableStore) reserveWithSizingPrepay(ctx context.Context, h durableInve
 	if ctx == nil || ctx.Err() != nil || h.Status != "READY" || s.accepted(h) != nil || n > h.remainingBytes() || !h.packetAdmission(1) || n > (h.workLimit()-h.Work)/32 {
 		return h, nil, ErrDurableInventory
 	}
-	if h.Phase != "Published" {
+	if h.Phase != "Published" && !h.durableDescribeWait() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, time.Unix(0, h.operationDeadline()))
 		defer cancel()
@@ -498,8 +498,13 @@ func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventorySta
 		h.Deadline = now.Add(time.Duration(h.Window)).UnixNano()
 		if !h.independentTaskLeases() {
 			h.Deadline = min(h.Deadline, h.RunDeadline)
+			if h.Completion.StagedDescribe && h.Phase == "Describe" {
+				h.Deadline = h.RunDeadline
+			}
 		}
-		if h.Deadline <= now.UnixNano() {
+		if h.durableDescribeWait() {
+			h.Deadline = 0
+		} else if h.Deadline <= now.UnixNano() {
 			return ErrDurableInventory
 		}
 	}
@@ -733,7 +738,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		return bad(ErrDurableInventory)
 	}
 	for i, l := range out.Census {
-		if i >= q.MaxNativeAttempts {
+		if len(ranges) == 0 && i >= q.MaxNativeAttempts {
 			break
 		}
 		if b.Reserve(ctx, 4096) != nil {
@@ -953,7 +958,7 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		status = "UNCERTAIN_SPENT"
 	} else if h.Phase == "Published" {
 		status = "PUBLISHED"
-	} else if time.Now().UnixNano() >= h.operationDeadline() {
+	} else if !h.durableDescribeWait() && time.Now().UnixNano() >= h.operationDeadline() {
 		status = "EXPIRED"
 	}
 	t := DurableTask{Schema: "lsp-trace.durable-inventory-task.v1", RunID: run, TaskID: h.TaskID, PreviousTaskID: h.PreviousTaskID, Phase: h.Phase, Status: status, Role: h.Role, Actor: h.Actor, Prompt: h.Prompt, PromptSHA256: cat.NativeDigestV3([]byte(h.Prompt)), Sequence: h.Sequence, DeadlineUnixNano: h.Deadline, RunDeadlineUnixNano: h.RunDeadline, Used: h.Used, Work: h.Work, Packets: h.Packets, SemanticReservedNS: h.SemanticNS, Artifacts: []sc.DurableDescribeArtifactV1{{ID: "input", Bytes: h.Input.Bytes}}, Completeness: "UNKNOWN"}
@@ -1042,6 +1047,11 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 		ctx, cancel = context.WithDeadline(ctx, time.Unix(0, deadline))
 		defer cancel()
 	}
+	if h.durableDescribeWait() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(h.Window))
+		defer cancel()
+	}
 	if h.Delivery.Index.Valid() {
 		return s.readChunks(ctx, h, old, offset, limit)
 	}
@@ -1054,7 +1064,7 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 		return sc.DurableDescribePageV1{}, e
 	}
 	raw, e := publication.ReadObject(s.Root, h.InputPrefix, h.Input)
-	if e != nil || ctx.Err() != nil || h.Phase != "Published" && time.Now().UnixNano() >= h.Deadline {
+	if e != nil || ctx.Err() != nil || h.Phase != "Published" && !h.durableDescribeWait() && time.Now().UnixNano() >= h.Deadline {
 		return sc.DurableDescribePageV1{}, ErrDurableInventory
 	}
 	return sc.DurableDescribePageV1{RunID: run, TaskID: task, ArtifactID: artifact, Offset: offset, Total: len(raw), Data: append([]byte(nil), raw[offset:offset+count]...)}, nil
@@ -1072,6 +1082,11 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		return bad(ErrDurableInventory)
 	}
 	activeDeadline := h.activeDeadline()
+	if h.durableDescribeWait() {
+		activeDeadline = time.Now().Add(time.Duration(h.Window)).UnixNano()
+	} else if h.Completion.StagedDescribe {
+		activeDeadline = min(activeDeadline, time.Now().Add(time.Duration(h.Window)).UnixNano())
+	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, activeDeadline))
 	defer cancel()
 	// Reserve a bounded stage slice in the single ledger before decoding stored
@@ -1095,7 +1110,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		diag("entered after claim")
 	}
 	budgetDeadline := h.budgetDeadline()
-	if h.Schema == is.InventorySemanticHeadVersionV1 {
+	if h.durableDescribeWait() || h.Schema == is.InventorySemanticHeadVersionV1 {
 		budgetDeadline = activeDeadline
 	}
 	if diag != nil {
@@ -1146,7 +1161,11 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		if is.InventoryReferenceHead(h.Schema) {
 			d, e = sc.CompleteInventoryReferenceEvidenceV1(ctx, s.Root, h.Input, v.PreparedAdmissions[v.Cursor], run, v.Report.Census[v.Cursor].ID, v.Interpreter, time.Unix(0, activeDeadline), b, answer)
 		} else {
-			d, e = sc.CompleteInventoryEvidence(ctx, s.Root, h.Input, run, v.Report.Census[v.Cursor].ID, v.Interpreter, time.Unix(0, h.Deadline), b, answer)
+			end := h.Deadline
+			if h.durableDescribeWait() {
+				end = activeDeadline
+			}
+			d, e = sc.CompleteInventoryEvidence(ctx, s.Root, h.Input, run, v.Report.Census[v.Cursor].ID, v.Interpreter, time.Unix(0, end), b, answer)
 		}
 		if e != nil {
 			return bad(e)
@@ -1377,6 +1396,9 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		return bad(ErrDurableInventory)
 	}
 	priorDeadline := h.Deadline
+	if h.durableDescribeWait() {
+		priorDeadline = activeDeadline
+	}
 	if e = s.issueNext(&h, v); e != nil {
 		return bad(e)
 	}

@@ -136,7 +136,23 @@ func (h durableInventoryHead) budgetDeadline() int64 {
 	}
 	return h.RunDeadline
 }
+func (h durableInventoryHead) durableDescribeWait() bool {
+	if !h.Completion.DurableWait || !h.Completion.PortableDiscovery || !h.incremental() || h.Window <= 0 || h.Window > int64(30*time.Second) {
+		return false
+	}
+	switch h.Phase {
+	case "Describe":
+		return h.Completion.StagedDescribe || h.Status == "CLAIMED"
+	case "GroupDecision", "Reviewer", "Published":
+		return !h.Completion.StagedDescribe
+	}
+	return false
+}
+
 func validInventoryDeadlines(h durableInventoryHead) bool {
+	if h.Completion.DurableWait {
+		return h.durableDescribeWait() && h.Deadline == 0 && h.RunDeadline == 0 && h.AcceptanceDeadline > 0
+	}
 	if h.independentTaskLeases() {
 		return h.RunDeadline == 0 && h.Deadline > 0 && h.AcceptanceDeadline > 0
 	}

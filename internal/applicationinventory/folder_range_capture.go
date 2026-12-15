@@ -520,7 +520,8 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 				slots = append(slots, slot)
 			}
 		}
-		q.MaxNativeAttempts = len(slots)
+		// Sealed slots carry originals; none authorize a new native attempt.
+		q.MaxNativeAttempts = 0
 	}
 	return slots, forecastRange, nil
 }

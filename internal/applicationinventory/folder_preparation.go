@@ -37,7 +37,7 @@ type folderPreparation struct {
 
 func (h durableInventoryHead) preparationValid() bool {
 	p := h.FolderPrep
-	if p == nil || !h.incremental() || !h.validLimits() || !h.packetAdmission(0) || h.Phase != "PrepareInputs" || h.Role != "controller" || h.DiscoveryCompletion == "" || !h.State.Valid() || !validDurableID(h.RunID) || !validDurableID(h.TaskID) || h.Work != 32*h.Used || h.Status != "READY" && h.Status != "CLAIMED" || h.Deadline != h.RunDeadline || h.Window <= 0 || h.Window > int64(30*time.Second) || h.AcceptanceDeadline != h.RunDeadline || !p.Limits.Valid() || len(p.Slots) == 0 || len(p.Slots) > 100 || p.Next < 0 || p.Next > len(p.Slots) || h.Sequence != p.Next+1 {
+	if p == nil || !h.incremental() || !h.validLimits() || !h.packetAdmission(0) || h.Phase != "PrepareInputs" || h.Role != "controller" || h.DiscoveryCompletion == "" || !h.State.Valid() || !validDurableID(h.RunID) || !validDurableID(h.TaskID) || h.Work != 32*h.Used || h.Status != "READY" && h.Status != "CLAIMED" || h.Deadline != h.RunDeadline || h.Window <= 0 || h.Window > int64(30*time.Second) || h.AcceptanceDeadline != h.RunDeadline || !p.Limits.Valid() || len(p.Slots) == 0 || len(p.Slots) > 10000 || p.Next < 0 || p.Next > len(p.Slots) || h.Sequence != p.Next+1 {
 		return false
 	}
 	for i, v := range p.Slots {
@@ -246,7 +246,8 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	if e != nil || len(v.Prepared) != len(p.Slots) {
 		return bad(ErrDurableInventory)
 	}
-	payload := make([]uint64, len(v.Prepared))
+	payloads := make([]uint64, len(p.Slots))
+	adapters := make([]int, len(p.Slots))
 	for j, slot := range p.Slots {
 		if !slot.Source.Valid() {
 			if v.Report.Dispositions[j].Status != "UNAVAILABLE" {
@@ -257,7 +258,8 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		if slot.Lead != v.Report.Census[j].ID || v.Report.Dispositions[j].Status != "PREPARATION_PENDING" {
 			return bad(ErrDurableInventory)
 		}
-		v.Prepared[j], payload[j] = slot.Evidence, slot.Payload
+		v.Prepared[j] = slot.Evidence
+		payloads[j], adapters[j] = slot.Payload, p.Limits.MaxAdapterBytes
 		v.Report.Dispositions[j] = Disposition{slot.Lead, "PREPARED", "DESCRIBE_PENDING"}
 		recordInventoryStage(&v.Report, "native_preparation", true)
 	}
@@ -288,13 +290,13 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	if e = b.Reserve(ctx, durablePlanningQuote(len(v.Prepared))); e != nil {
 		return bad(e)
 	}
-	h.Completion, e = completionBounds(v.Prepared, h.State.Bytes, v.ManifestCost, p.Limits, payload, nil, true)
-	if e == nil {
-		e = h.Completion.fundDiscoveryProjection(true)
-	}
+	h.Completion, e = firstDescribePlan(v.Prepared, v.Cursor, h.Input, h.State.Bytes, p.Limits)
+	h.Deadline = h.RunDeadline
 	if e != nil {
 		return bad(e)
 	}
+	h.Completion.Payloads, h.Completion.Adapters = payloads, adapters
+	h.Completion.Manifest = v.ManifestCost
 	h.Completion.PreparationUsed = h.Used
 	h.Completion.PreparationPackets = h.Packets
 	h.SuccessorReserve, h.SuccessorPackets, e = successorEscrow(h)
@@ -306,6 +308,8 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		// successor is not a pre-effect refusal of this task.
 		return bad(ErrDurableInventory)
 	}
-	h.AcceptanceDeadline = h.Deadline
+	h.AcceptanceDeadline = h.Deadline // deadline for this publication, not for the reader
+	h.Completion.DurableWait = true
+	h.Deadline, h.RunDeadline = 0, 0
 	return s.commitPreparation(ctx, claimed, h)
 }

@@ -132,8 +132,11 @@ func (s DurableStore) reserveChunkRead(ctx context.Context, h durableInventoryHe
 		if !h.completionValid() || quote > h.remainingBytes() || !h.packetAdmission(1) {
 			return bad()
 		}
-		ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.operationDeadline()))
-		defer cancel()
+		if !h.durableDescribeWait() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, time.Unix(0, h.operationDeadline()))
+			defer cancel()
+		}
 		h.Delivery.Next += count
 		h.DeliverySpent += quote
 		h.Used += quote
@@ -170,7 +173,7 @@ func (s DurableStore) readChunks(ctx context.Context, h durableInventoryHead, ol
 		hi := min(end-i*inventoryChunkBytes, len(raw))
 		data = append(data, raw[lo:hi]...)
 	}
-	if len(data) != count || ctx.Err() != nil || time.Now().UnixNano() >= h.operationDeadline() {
+	if len(data) != count || ctx.Err() != nil || !h.durableDescribeWait() && time.Now().UnixNano() >= h.operationDeadline() {
 		return bad()
 	}
 	return sc.DurableDescribePageV1{RunID: h.RunID, TaskID: h.TaskID, ArtifactID: "input", Offset: offset, Total: h.Input.Bytes, Data: data}, nil

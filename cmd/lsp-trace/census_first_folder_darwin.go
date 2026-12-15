@@ -108,13 +108,59 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			}
 			child, cancel := context.WithDeadline(ctx, end)
 			defer cancel()
-			if e := partitionController(child, o, s, st.RunID, p, done, out); e != nil {
+			var prepared ai.DurableTask
+			var handoff *ai.DurableTask
+			if bareStart {
+				handoff = &prepared
+			}
+			if e := partitionController(child, o, s, st.RunID, p, done, out, handoff); e != nil {
 				return true, folderSealFailure(diag, st.RunID, p, e)
+			}
+			cancel()
+			if prepared.Phase != "" {
+				if err := finishLinkedFolderPreparation(ctx, s.Directory, st.RunID, o.durableDeadline, prepared, out); err != nil {
+					return true, writeClaimedFolderFailure(diag, st.RunID, "folder_preparation")
+				}
 			}
 			return true, 0
 		}
 	}
 	return firstFolderWithController(ctx, o, s, st, construct, out, diag, startCensusDurableInventoryObserved)
+}
+
+// Finish only machine-owned preparation. The caller receives the first semantic
+// task; no PrepareInputs claim is retried if its outcome is uncertain.
+func finishLinkedFolderPreparation(ctx context.Context, parent, run string, deadline time.Time, task ai.DurableTask, out io.Writer) (err error) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	dir, err := censusOwnedDirectory(parent, "durable", false)
+	if err != nil {
+		return err
+	}
+	root, path, err := openSelectedCensusStore("", dir)
+	if err != nil {
+		return err
+	}
+	store := ai.DurableStore{Root: root, Directory: path}
+	for task.Phase == "PrepareInputs" {
+		if ctx.Err() != nil || task.RunID != run || task.TaskID == "" || task.Status != "PENDING" || task.Role != "controller" {
+			err = ai.ErrDurableInventory
+			break
+		}
+		previous := task.TaskID
+		task, err = store.PrepareFolderInput(ctx, run, previous)
+		if err != nil {
+			break
+		}
+		if task.RunID != run || task.PreviousTaskID != previous || task.TaskID == previous {
+			err = ai.ErrDurableInventory
+			break
+		}
+	}
+	if err = errors.Join(err, root.Close()); err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(censusTaskStoreContext(task, parent))
 }
 
 type firstFolderController func(context.Context, censusCLIOptions, product.InventoryNativeInputsV3, []product.InventoryTargetV3, []ai.Lead, io.Writer, is.DiscoveryProducer, is.DiscoveryCompletion, *ai.DurableTask) error

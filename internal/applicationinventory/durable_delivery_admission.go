@@ -69,6 +69,60 @@ func proposalDeliveryUpper(base, answer, worst int) int {
 // runs after the permanent claim with its unchanged allocation and grammar.
 func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan, uint64, uint64, error) {
 	p := h.Completion
+	if p.StagedDescribe {
+		if !h.stagedDescribeValid() || h.CompletionCursor != h.Sequence-1 || answerBytes < 1 || answerBytes > p.Limits.MaxAdapterBytes {
+			return p, 0, 0, ErrDurableInventory
+		}
+		p.Adapters = append([]int(nil), p.Adapters...)
+		ordinal := 0
+		for i, n := range p.Inputs {
+			if n == 0 {
+				continue
+			}
+			ordinal++
+			if ordinal == h.Sequence {
+				p.Adapters[i] = answerBytes
+			}
+			if ordinal != h.Sequence+1 {
+				continue
+			}
+			build, e := chunkBuildQuote(n)
+			if e != nil {
+				return p, 0, 0, e
+			}
+			delivery, packets, e := chunkDeliveryQuote(n, int(chunkIndexUpper(n)), 0)
+			if e != nil {
+				return p, 0, 0, e
+			}
+			future := h
+			future.Sequence++
+			esc, pk, e := successorEscrow(future)
+			if e != nil {
+				return p, 0, 0, e
+			}
+			delivery, ok := capacitySum(delivery, esc)
+			if !ok {
+				return p, 0, 0, ErrDurableInventory
+			}
+			paid, ok := capacitySum(p.Stages[h.CompletionCursor], build)
+			if !ok {
+				return p, 0, 0, ErrDurableInventory
+			}
+			evidence := uint64(n) + uint64(p.Limits.MaxAdapterBytes) + 2048
+			if evidence > 8<<20 {
+				return p, 0, 0, ErrDurableInventory
+			}
+			q := describeStageWork(16*p.StateUpper+65536+durablePlanningQuote(len(p.Inputs)), uint64(n), evidence, p.Limits)
+			p.Stages = append([]uint64(nil), p.Stages...)
+			p.Stages[h.CompletionCursor] = paid
+			p.Stages = append(p.Stages, q)
+			return p, delivery, packets + pk, nil
+		}
+		// All Describe answers now have measured lengths; plan the catalog.
+		if ordinal != h.Sequence {
+			return p, 0, 0, ErrDurableInventory
+		}
+	}
 	if len(p.Inputs) != len(p.Payloads) || len(p.Inputs) != len(p.Adapters) || len(p.Inputs) > 10000 {
 		return p, 0, 0, ErrDurableInventory
 	}
@@ -92,9 +146,10 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 		}
 	}
 	next, e := completionBounds(refs, p.InitialStateBytes, p.Manifest, p.Limits, p.Payloads, adapters, h.incremental())
-	if e != nil || len(next.Stages) != len(p.Stages) {
+	if e != nil || (!p.StagedDescribe && len(next.Stages) != len(p.Stages)) || (p.StagedDescribe && len(next.Stages) != len(p.Stages)+3) {
 		return p, 0, 0, ErrDurableInventory
 	}
+	next.DurableWait = p.DurableWait
 	var projectionWrite uint64
 	if p.PortableDiscovery {
 		proposalUpper := next.ProposedUpper
@@ -148,6 +203,20 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	// Spent stages are never requoted/refunded. The current semantic stage keeps
 	// its original full allocation too; only its successor construction is added.
 	for i := 0; i <= h.CompletionCursor; i++ {
+		if p.StagedDescribe && i == h.CompletionCursor {
+			// Only add catalog creation to the current paid Describe allocation.
+			n := uint64(h.Input.Bytes)
+			semantic := describeStageWork(16*next.StateUpper+65536+durablePlanningQuote(len(next.Inputs)), n, n+uint64(answerBytes)+2048, next.Limits)
+			if next.Stages[i] < semantic {
+				return p, 0, 0, ErrDurableInventory
+			}
+			var ok bool
+			next.Stages[i], ok = capacitySum(p.Stages[i], next.Stages[i]-semantic)
+			if !ok {
+				return p, 0, 0, ErrDurableInventory
+			}
+			break
+		}
 		next.Stages[i] = p.Stages[i]
 	}
 	nextBytes := 0

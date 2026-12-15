@@ -20,6 +20,7 @@ const durableManifestUpper = 2048
 type reviewerFundingFixture struct{ Reviewer, Result uint64 }
 
 type durableCompletionPlan struct {
+	DurableWait            bool                    `json:",omitempty"`
 	StagedDescribe         bool                    `json:",omitempty"`
 	ReviewerFundingFixture *reviewerFundingFixture `json:",omitempty"`
 	PortableDiscovery      bool                    `json:",omitempty"`
@@ -328,7 +329,11 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 	if h.SuccessorReserve > durableRunLimit || h.SuccessorPackets > 64 {
 		return 0, 0, false
 	}
-	if p.Version != durableQuoteVersion || len(p.Stages) < 3 || len(p.Stages) > 103 || p.StateUpper == 0 || p.StateUpper > 8<<20 || h.CompletionCursor < 0 || h.CompletionCursor > len(p.Stages) {
+	shape := len(p.Stages) >= 3 && len(p.Stages) <= 103
+	if p.StagedDescribe {
+		shape = h.stagedDescribeValid()
+	}
+	if p.Version != durableQuoteVersion || !shape || p.StateUpper == 0 || p.StateUpper > 8<<20 || h.CompletionCursor < 0 || h.CompletionCursor > len(p.Stages) {
 		return 0, 0, false
 	}
 	for i, q := range p.Stages {
@@ -357,6 +362,34 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 		packets++
 	}
 	return n, uint64(len(stages)) + packets + h.SuccessorPackets, ok && valid && summed
+}
+
+func (h durableInventoryHead) stagedDescribeValid() bool {
+	p := h.Completion
+	if len(p.Adapters) != len(p.Inputs) || len(p.Payloads) != len(p.Inputs) {
+		return false
+	}
+	if !h.incremental() || h.Schema != discoveryInventoryHeadVersion || !p.PortableDiscovery || !p.Limits.Valid() || h.Phase != "Describe" || h.Role != "interpreter" || !h.Input.Valid() || h.Sequence < 1 || len(p.Inputs) > 10000 {
+		return false
+	}
+	n := len(p.Stages)
+	if !(n == h.Sequence || h.Status == "CLAIMED" && n == h.Sequence+1) {
+		return false
+	}
+	ordinal := 0
+	matched := false
+	for _, size := range p.Inputs {
+		if size < 0 || size > 8<<20 {
+			return false
+		}
+		if size != 0 {
+			ordinal++
+			if ordinal == h.Sequence {
+				matched = size == h.Input.Bytes
+			}
+		}
+	}
+	return matched && (h.Status == "READY" || h.Status == "CLAIMED")
 }
 
 func (h durableInventoryHead) completionValid() bool {
@@ -418,6 +451,9 @@ func (h durableInventoryHead) completionValid() bool {
 	}
 	if h.Phase == "Published" {
 		return h.Sequence == len(h.Completion.Stages) && (h.CompletionCursor == expected || h.CompletionCursor == expected+1)
+	}
+	if h.Completion.StagedDescribe {
+		return h.CompletionCursor == expected
 	}
 	if h.CompletionCursor != expected || h.Sequence >= len(h.Completion.Stages) {
 		return false

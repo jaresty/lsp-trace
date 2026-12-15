@@ -16,7 +16,7 @@ import (
 
 // The global controller seals complete membership; source custody has already
 // been transferred by each range and is never reconstructed here.
-func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, out io.Writer) error {
+func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableStore, run string, p is.FolderPartitionsV2, done []is.PartitionExecutionV2, out io.Writer, linkedPrep ...*ai.DurableTask) error {
 	defer trace.StartRegion(ctx, "folder.complete-handoff").End()
 	var e error
 	o.durablePublicRoot = s.Directory
@@ -57,6 +57,10 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 	}
 	if e = s.LinkPartitionTask(ctx, run, issued); e != nil {
 		return e
+	}
+	if issued.Phase == "PrepareInputs" && len(linkedPrep) == 1 && linkedPrep[0] != nil {
+		*linkedPrep[0] = issued
+		return nil
 	}
 	_, e = response.WriteTo(out)
 	return e

@@ -336,9 +336,13 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			e = ai.ErrDurableInventory
 			break
 		}
-		var stop context.CancelFunc
-		ctx, stop = context.WithDeadline(ctx, time.Unix(0, pending.DeadlineUnixNano))
-		defer stop()
+		// The invocation already has a bounded context. Only shorten it when
+		// the pending task actually advertises an expiry.
+		if pending.DeadlineUnixNano != 0 {
+			var stop context.CancelFunc
+			ctx, stop = context.WithDeadline(ctx, time.Unix(0, pending.DeadlineUnixNano))
+			defer stop()
+		}
 		var raw []byte
 		if pending.Contract.RouteHeader != "" {
 			raw, e = readCensusDurableInputBound(ctx, input, int64(pending.Contract.MaxSubmissionBytes))

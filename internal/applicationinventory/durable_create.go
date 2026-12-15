@@ -75,6 +75,9 @@ func ownedCreationQuote(configBytes int) (uint64, error) {
 	return ownedCreateMinimum + 8*n, nil
 }
 func inventoryHeadLimit(h durableInventoryHead) int {
+	if h.Schema == discoveryInventoryHeadVersion && h.Phase == "PrepareInputs" && h.FolderPrep != nil {
+		return ownedBootstrapMaxBytes
+	}
 	if is.InventoryConnectedHead(h.Schema) && h.Phase == "Sealing" {
 		return ownedBootstrapMaxBytes
 	}

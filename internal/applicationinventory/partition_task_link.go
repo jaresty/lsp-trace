@@ -112,9 +112,9 @@ func (s DurableStore) verifyPartitionTaskForChild(ctx context.Context, h durable
 	}
 	defer r.Close()
 	name := "inventory-accepted-" + l.RunID + "-" + l.TaskID
-	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, name, 16384)
+	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, r, name, ownedBootstrapMaxBytes)
 	var first durableInventoryHead
-	if e != nil || json.Unmarshal(raw, &first) != nil || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe" && first.Phase != "PrepareInputs") || (first.Role != "interpreter" && !(first.Phase == "PrepareInputs" && first.Role == "controller" && first.FolderPrep != nil && first.FolderPrep.Next == 0 && first.incremental())) || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
+	if e != nil || json.Unmarshal(raw, &first) != nil || len(raw) > inventoryHeadLimit(first) || first.Schema != discoveryInventoryHeadVersion || first.Sequence != 1 || first.PreviousTaskID != "" || (first.Phase != "GroupDecision" && first.Phase != "Describe" && first.Phase != "PrepareInputs") || (first.Role != "interpreter" && !(first.Phase == "PrepareInputs" && first.Role == "controller" && first.FolderPrep != nil && first.FolderPrep.Next == 0 && first.incremental())) || first.RunID != l.RunID || first.TaskID != l.TaskID || first.DiscoveryCompletion != l.Producer {
 		return false
 	}
 	if (h.TerminalHandoff != nil || h.Candidate != nil) && first.PreparedPartitionOwner != h.RunID {
