@@ -48,7 +48,6 @@ const InventoryFirstUnitV1 = "lsp-trace.ordinary-first-retained-unit.v1"
 type retainedConfigV1 struct {
 	PreparedOperationOnly         bool    `json:",omitempty"`
 	AcquisitionLifetime           *uint64 `json:",omitempty"`
-	EnumerationRequireGoRoot      bool    `json:",omitempty"`
 	EnumerationLifetime           *uint64 `json:",omitempty"`
 	AcquisitionBytesExplicit      bool    `json:",omitempty"`
 	MaxAdmissions                 int
@@ -93,7 +92,7 @@ func retainedEnumerationFundingValid(c retainedConfigV1, en retainedEnumerationV
 	if !scopejob.ReadbackReserveValid(en.Policy, en.Claims, en.ReadbackReserved) {
 		return false
 	}
-	if scopejob.FolderTraversalPolicy(c.ResourcePolicy) && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !c.EnumerationRequireGoRoot) {
+	if scopejob.FolderTraversalPolicy(c.ResourcePolicy) && (c.AcquisitionLimits == nil || !c.AcquisitionLimits.FirstFolder || !c.AcquisitionLimits.PartitionCursorV2 || c.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1) {
 		return false
 	}
 	if l := c.AcquisitionLimits; l != nil && l.DefaultUnit != "" {

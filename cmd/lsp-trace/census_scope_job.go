@@ -84,7 +84,6 @@ func runCensusScopeJob(o censusCLIOptions, out, diagnostic io.Writer) int {
 		n := ownedConfig.Enumeration.Budget.LogicalBytes
 		ownedConfig.EnumerationLifetime = &n
 	}
-	ownedConfig.EnumerationRequireGoRoot = o.Profile == ""
 	store := ai.DurableStore{Root: root, Directory: root.Path()}
 	result, e := store.Create(ctx, ownedConfig)
 	if result.RunID != "" {

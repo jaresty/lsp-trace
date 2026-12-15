@@ -678,7 +678,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(e)
 		}
 	}
-	slots, forecastRange, e := s.sealRangeManifest(sealCtx, &q, out.PartitionAccounting, ranges, proof.CaptureLifetime(runDeadline.UnixNano()), sealBudget)
+	slots, _, e := s.sealRangeManifest(sealCtx, &q, out.PartitionAccounting, ranges, proof.CaptureLifetime(runDeadline.UnixNano()), sealBudget)
 	if e != nil {
 		return bad(e)
 	}
@@ -734,7 +734,9 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			selections[lead] = folderSelection{batch, id}
 		}
 	}
-	if q.IncrementalFolder && out.PartitionAccounting != nil && len(slots) > 0 && (forecastRange >= durableRunLimit || fixtureStageSmallFolder()) {
+	// Captured folders use the durable semantic handoff regardless of size.
+	// The acquisition deadline bounds preparation, not the caller's wait.
+	if q.IncrementalFolder && out.PartitionAccounting != nil && len(slots) > 0 {
 		if e = b.Reserve(ctx, uint64(len(v.Prepared))*128+4096); e != nil {
 			return bad(e)
 		}

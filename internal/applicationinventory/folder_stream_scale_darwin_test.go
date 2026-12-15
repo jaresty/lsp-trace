@@ -141,7 +141,6 @@ func TestOrdinaryFolderStreamScale(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	c.EnumerationRequireGoRoot = true
 	c.AcquisitionLimits.DefaultUnit = is.InventoryFirstUnitV1
 	c.AcquisitionLimits.FirstFolder = true
 	c.AcquisitionLimits.PartitionCursorV2 = true

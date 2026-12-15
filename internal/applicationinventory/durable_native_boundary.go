@@ -72,7 +72,8 @@ func ownedNativeHeadValid(h durableInventoryHead) bool {
 // InventoryNativeBatchV1 is bounded verified metadata, never source identity or
 // authority. Counts describe the whole paid enumeration, not merely this batch.
 type InventoryNativeBatchV1 struct {
-	FirstFolder                                                     bool // construction requests both CALLS directions; not authority
+	FolderProviderLanguage                                          string // launch language from the frozen policy, not the first accounted file
+	FirstFolder                                                     bool   // construction requests both CALLS directions; not authority
 	Provider                                                        *OrdinaryProviderRoute
 	RunID, Head, Workspace, PlanIdentity, DenominatorDigest, Policy string
 	Ordinal                                                         int

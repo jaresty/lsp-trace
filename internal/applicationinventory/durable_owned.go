@@ -47,7 +47,6 @@ type OwnedInventoryConfig struct {
 	AcquisitionBytesExplicit                              bool                           `json:",omitempty"`
 	EnumerationLifetime                                   *uint64                        `json:",omitempty"`
 	ResourcePolicy                                        string                         `json:",omitempty"`
-	EnumerationRequireGoRoot                              bool                           `json:",omitempty"`
 	NativeProfile                                         *is.InventoryNativeProfileV1   `json:",omitempty"`
 	SelectedProfile                                       *is.InventorySelectedProfileV1 `json:",omitempty"`
 	ResumeProfile                                         *is.InventoryResumeProfileV1   `json:",omitempty"`
@@ -228,7 +227,7 @@ func ownedConfigValidWithFolderTraversal(c OwnedInventoryConfig, folderTraversal
 		if c.Interpreter == "" {
 			return enumerationOnlyConfigValid(c)
 		}
-	} else if c.ResourcePolicy != "" || c.EnumerationRequireGoRoot {
+	} else if c.ResourcePolicy != "" {
 		return false
 	}
 	if c.Schema != ownedConfigVersion || len(c.Scope) == 0 || len(c.Scope) > 4096 || len(c.Provenance) == 0 || len(c.Provenance) > 4096 || len(c.Interpreter) == 0 || len(c.Interpreter) > 256 || len(c.Policy.Reviewer) == 0 || len(c.Policy.Reviewer) > 256 || !c.Policy.ReviewMode.Valid() || !c.Policy.ReviewMode.AllowsSameActor() && c.Interpreter == c.Policy.Reviewer || !c.ResponseLimits.Valid() || c.MaxAdmissions < 1 || c.MaxAdmissions > 16 || c.BudgetBytes == 0 || c.BudgetBytes > durableRunLimit || c.AdmissionBytes < 128<<10 || c.AdmissionBytes > durableStepLimit || c.MaxAdmittedEvidenceBytes == 0 || c.MaxAdmittedEvidenceBytes > 2<<30 || c.OperationWindow <= 0 || c.OperationWindow > 30*time.Second || c.TaskWindow <= 0 || c.TaskWindow > 30*time.Second || time.Duration(c.MaxAdmissions+2)*c.TaskWindow > 120*time.Second {

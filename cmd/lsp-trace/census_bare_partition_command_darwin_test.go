@@ -518,6 +518,30 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if e = os.WriteFile(peer, []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
+	if ordinaryReceiptDriver(t) {
+		// The untagged CLI requires an explicit trusted provider. Keep the
+		// existing peer, receipt expectations and fault injection unchanged.
+		cfg := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfg)
+		dir := filepath.Join(cfg, "lsp-trace")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		names := []string{"PATH", "HOME", "TMPDIR", "PARTITION_COMMAND_PEER_LOG", "PARTITION_PEER_START_LOG", "PARTITION_PEER_DATA", "CENSUS_FIRST_DESCRIBE_CHILD"}
+		for _, entry := range os.Environ() {
+			key, _, _ := strings.Cut(entry, "=")
+			if strings.HasPrefix(key, "CENSUS_TEST_") || strings.HasPrefix(key, "PARTITION_GROUP_") {
+				names = append(names, key)
+			}
+		}
+		decl, err := json.Marshal(names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(fmt.Sprintf("[profiles.fixture]\ncommand=%q\nlanguage_ids=[\"go\"]\nenv=%s\n", peer, decl)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	watchdog := 30 * time.Second
 	if ordinaryReceiptDriver(t) {
 		watchdog = 185 * time.Second

@@ -59,7 +59,6 @@ func claimedTail(t *testing.T, indexed, pages bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.EnumerationRequireGoRoot = true
 	c.AcquisitionLimits.DefaultUnit = is.InventoryFirstUnitV1
 	c.AcquisitionLimits.FirstFolder = true
 	c.AcquisitionLimits.PartitionCursorV2 = true

@@ -27,16 +27,6 @@ func OpenEnumeration(c Config) (*Enumeration, error) {
 	return &Enumeration{cursor: cur}, nil
 }
 
-// HasGoRoot checks only paid, bounded root metadata; it reads no file contents.
-func (e *Enumeration) HasGoRoot() bool {
-	for _, name := range []string{"go.mod", "go.work"} {
-		info, err := e.cursor.base.Lstat(name)
-		if err == nil && info.Mode().IsRegular() {
-			return true
-		}
-	}
-	return false
-}
 func (e *Enumeration) Close() error {
 	if e == nil || e.cursor == nil {
 		return nil

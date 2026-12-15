@@ -8,10 +8,13 @@ import (
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/scopejob"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 )
+
+var errCensusProviderRequired = errors.New("no configured census provider")
 
 // Only the user file supplies launch fields. Project associations stay useful
 // without ever resolving a project environment reference or command.
@@ -46,26 +49,21 @@ func censusTrustedRoutes(workspace, selected string) ([]ai.OrdinaryLanguageRoute
 		if !ok {
 			return nil, nil, bad
 		}
-		if p.Environment != nil && len(*p.Environment) != 0 {
+		if runtime.GOOS == "linux" && p.Environment != nil && len(*p.Environment) != 0 {
 			return nil, nil, bad
 		}
 		f.Profiles = map[string]serverProfile{selected: p}
 	}
 	if len(f.Profiles) == 0 {
-		if len(project.Profiles) > 0 {
-			return nil, nil, bad
-		}
-		return nil, nil, nil
+		return nil, nil, errCensusProviderRequired
 	}
 	var routes []ai.OrdinaryLanguageRoute
 	languages := map[string]bool{}
 	for name, p := range f.Profiles {
-		if name == "gopls" && p.LanguageIDs == nil {
-			ids := []string{"go"}
-			p.LanguageIDs = &ids
+		if p.LanguageIDs == nil || len(*p.LanguageIDs) == 0 {
+			return nil, nil, bad
 		}
-		// Compare against effective trusted IDs: an omitted gopls declaration
-		// already means Go and is not a slot for a workspace override.
+		// Workspace associations cannot supply undeclared provider languages.
 		if selected != "" {
 			if ids := project.Profiles[name].LanguageIDs; ids != nil {
 				if p.LanguageIDs != nil && !slices.Equal(*p.LanguageIDs, *ids) {

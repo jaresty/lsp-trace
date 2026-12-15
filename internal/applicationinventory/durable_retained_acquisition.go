@@ -110,7 +110,7 @@ func retainedAcquisitionConfigValid(c OwnedInventoryConfig) bool {
 	if c.AcquisitionLimits.PartitionCursorV2 && !c.AcquisitionLimits.FirstFolder {
 		return false
 	}
-	if l := c.AcquisitionLimits; l.FirstFolder && (l.DefaultUnit != is.InventoryFirstUnitV1 || l.Provider != nil || len(l.LanguageRoutes) != 0 || !c.EnumerationRequireGoRoot || c.LinuxPolicy != nil) {
+	if l := c.AcquisitionLimits; l.FirstFolder && (l.DefaultUnit != is.InventoryFirstUnitV1 || (l.Provider != nil && !l.Provider.IsolatedEnvironment) || len(l.LanguageRoutes) != 0 || c.LinuxPolicy != nil) {
 		return false
 	}
 	if l := c.AcquisitionLimits; l.DefaultUnit != "" {

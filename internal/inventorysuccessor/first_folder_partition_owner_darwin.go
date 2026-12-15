@@ -70,7 +70,7 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 	}
 	raw, e := retainedReadContextV1(ctx, r, "inventory-owned-config-", h.State, 32768)
 	var cfg retainedConfigV1
-	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PartitionCursorV2 || !cfg.AcquisitionLimits.FirstFolder || cfg.AcquisitionBytesExplicit || cfg.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || !cfg.EnumerationRequireGoRoot || cfg.Enumeration == nil {
+	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.AcquisitionLimits == nil || !cfg.AcquisitionLimits.PartitionCursorV2 || !cfg.AcquisitionLimits.FirstFolder || cfg.AcquisitionBytesExplicit || cfg.AcquisitionLimits.DefaultUnit != InventoryFirstUnitV1 || cfg.Enumeration == nil {
 		return FolderPartitionsV2{}, bad
 	}
 	var projection FrozenFolderProjectionV1
@@ -78,7 +78,7 @@ func previewFolderPartitions(ctx context.Context, r *publication.Root, run strin
 	sizes := map[string]uint32{}
 	var files []censusacquisition.SourceFile
 	collect := func(f FrozenFolderFileV1) error {
-		if f.Role == "SUPPORTED_UNACQUIRED" && f.Language != "go" {
+		if f.Role == "SUPPORTED_UNACQUIRED" && !folderLanguageSelected(*cfg.Enumeration, f.Language) {
 			return bad
 		}
 		if f.Size < 0 {

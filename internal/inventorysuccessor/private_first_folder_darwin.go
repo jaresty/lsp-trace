@@ -57,7 +57,7 @@ func PreviewIndexedFirstFolder(ctx context.Context, r *publication.Root, run str
 	}
 	l := cfg.AcquisitionLimits
 	hq, cap, ok := InventoryRetainedBatchQuoteV1(1)
-	if !ok || !l.FirstFolder || !cfg.EnumerationRequireGoRoot || len(l.Provider) != 0 || len(l.LanguageRoutes) != 0 || cfg.LinuxPolicy != nil || cfg.BudgetBytes != 64<<20 || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != cap || hq > h.acquisitionRemaining() || l.SelectMixedPair || l.PrepareFirst || (!scopejob.FolderTraversalPolicy(en.Policy) && h.Packets > 62) || !scopejob.InventoryFolderPacketAvailable(en.Policy, en.Claims, h.Packets, false) {
+	if !ok || !l.FirstFolder || len(l.LanguageRoutes) != 0 || cfg.LinuxPolicy != nil || cfg.BudgetBytes != 64<<20 || l.MaxOperations != 1 || l.MaxQueriesPerOperation != 1 || l.Vector != cap || hq > h.acquisitionRemaining() || l.SelectMixedPair || l.PrepareFirst || (!scopejob.FolderTraversalPolicy(en.Policy) && h.Packets > 62) || !scopejob.InventoryFolderPacketAvailable(en.Policy, en.Claims, h.Packets, false) {
 		return bad()
 	}
 	for i, n := range NewInventoryNativeProfileV1().Allocation {
@@ -79,7 +79,7 @@ func PreviewIndexedFirstFolder(ctx context.Context, r *publication.Root, run str
 	}
 	v := &firstFolderPlan{index: index, enum: en, root: r, prior: bytes.Clone(prior), run: run, workspace: cfg.Scope, denominator: projection.Denominator}
 	for _, file := range projection.Files {
-		if file.Role == "SUPPORTED_UNACQUIRED" && file.Language != "go" {
+		if file.Role == "SUPPORTED_UNACQUIRED" && !folderLanguageSelected(*cfg.Enumeration, file.Language) {
 			return bad()
 		}
 		v.files = append(v.files, censusacquisition.SourceFile{Path: file.Path, URI: file.URI, LanguageID: file.Language})

@@ -74,9 +74,6 @@ func frozenProvider(routes []OrdinaryLanguageRoute, language string) (*OrdinaryP
 	if found == nil {
 		return nil, "NO_MATCH"
 	}
-	if len(found.Environment) != 0 {
-		return nil, "ENVIRONMENT_REFERENCES_UNAVAILABLE"
-	}
 	return found, "MATCHED"
 }
 
@@ -342,10 +339,6 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			if op.Err() != nil {
 				cancel()
 				return failure(op.Err())
-			}
-			if c.EnumerationRequireGoRoot && !cur.HasGoRoot() {
-				cancel()
-				return failure(ErrDurableInventory)
 			}
 		}
 		batch := cur.Batch(op, n)

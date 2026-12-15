@@ -42,7 +42,6 @@ func TestFirstFolderGroupDecisionNotLinked(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cfg.EnumerationRequireGoRoot = true
 	cfg.AcquisitionLimits.FirstFolder = true
 	cfg.AcquisitionLimits.DefaultUnit = is.InventoryFirstUnitV1
 	st, e := s.Create(ctx, cfg)

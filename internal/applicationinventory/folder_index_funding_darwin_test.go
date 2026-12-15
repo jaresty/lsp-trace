@@ -50,7 +50,6 @@ func TestIndexedEnumerationExplicitLifetime(t *testing.T) {
 				c.AcquisitionLimits.FirstFolder = true
 				c.AcquisitionLimits.PartitionCursorV2 = true
 				c.AcquisitionLimits.DefaultUnit = is.InventoryFirstUnitV1
-				c.EnumerationRequireGoRoot = true
 				c, e = BindFolderEnumerationFunding(c, cfg.Budget)
 				if e != nil {
 					t.Fatal(e)

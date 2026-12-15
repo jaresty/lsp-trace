@@ -131,7 +131,7 @@ func loadOrdinaryProfileEffectsV1(workspace string, account *managedprocess.Ordi
 				}
 				continue // classification only; never merge workspace launch authority
 			}
-			if p.Command == nil || !filepath.IsAbs(*p.Command) || p.Environment != nil && len(*p.Environment) != 0 || p.LanguageIDs != nil && (len(*p.LanguageIDs) != 1 || (*p.LanguageIDs)[0] != "go") {
+			if p.Command == nil || !filepath.IsAbs(*p.Command) || p.Environment != nil && len(*p.Environment) != 0 || p.LanguageIDs == nil || len(*p.LanguageIDs) != 1 || (*p.LanguageIDs)[0] != "go" {
 				return bad()
 			}
 			trusted = p
@@ -150,7 +150,7 @@ func loadOrdinaryProfileEffectsV1(workspace string, account *managedprocess.Ordi
 	// do not consult ambient PATH. The descriptor concatenation is also prepaid.
 	command := resolved.Command
 	if command == "" {
-		command = "gopls"
+		return bad()
 	}
 	pathCost := uint64(2*len(command) + 4)
 	if !strings.ContainsRune(command, '/') {

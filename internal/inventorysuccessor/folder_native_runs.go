@@ -13,8 +13,19 @@ import (
 	"lsp-trace/sessionruntime"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 )
+
+func folderLanguageSelected(c scopejob.Config, language string) bool {
+	if language == "" {
+		return false
+	}
+	if c.Selection == nil {
+		return language == c.Language
+	}
+	return slices.Contains(c.Selection.LanguageIDs, language)
+}
 
 const nativeFan = 16
 const nativeRows = 128
@@ -426,7 +437,7 @@ func (s *nativeSorter) walk(c scopejob.Config, run nativeRun, visit func(int, ce
 		if e = s.pay(8 * uint64(64+len(f.URI)+len(f.Path)+len(f.LanguageID))); e != nil {
 			return z, e
 		}
-		if v.Selected && v.Language != "go" {
+		if v.Selected && !folderLanguageSelected(c, v.Language) {
 			return z, ErrDiscoveryProvenance
 		}
 		selected, e := sel.Select(f)

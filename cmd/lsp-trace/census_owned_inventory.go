@@ -279,12 +279,23 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	if e != nil {
 		return fail(e)
 	}
+	if o.FolderInvocation && slices.Equal(o.Sources, []string{"."}) {
+		root, scope, err := censusFolderWorkspace(workspace)
+		if err != nil {
+			return fail(err)
+		}
+		workspace, o.Workspace, o.Sources = root, root, []string{scope}
+	}
 	var routes []ai.OrdinaryLanguageRoute
 	var automatic *scopejob.SelectionPolicy
 	selectedName := o.Profile
 	if selectedName == "" && o.Server == "" {
 		var err error
 		routes, automatic, err = censusTrustedSelection(workspace)
+		if errors.Is(err, errCensusProviderRequired) {
+			_ = json.NewEncoder(diagnostic).Encode(map[string]any{"schema_version": "lsp-trace.census-diagnostic.v1", "status": "FAILED", "stage": "config", "code": "PROVIDER_CONFIGURATION_REQUIRED", "action": "Define a trusted user profile with an absolute command and explicit language_ids in lsp-trace/config.toml under XDG_CONFIG_HOME (default ~/.config).", "retry": false})
+			return 1
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -293,16 +304,10 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 				selectedName = "automatic"
 			} else if len(routes) == 1 && routes[0].Provider.Name == "gopls" && slices.Equal(routes[0].Languages, []string{"go"}) {
 				// Keep Linux's paid preparation rather than passing a Darwin route.
-				routes, automatic = nil, nil
+				routes = nil
+				selectedName = "gopls"
 			} else {
 				return fail(ordinaryProfileErrorV1())
-			}
-		}
-	}
-	if selectedName == "" && o.Server == "" {
-		for _, marker := range []string{"package.json", "Cargo.toml", "pyproject.toml", "CMakeLists.txt"} {
-			if _, err := os.Lstat(filepath.Join(workspace, marker)); err == nil || !os.IsNotExist(err) {
-				return fail(errors.New("ambiguous default project profile; declare --profile explicitly"))
 			}
 		}
 	}
@@ -413,6 +418,11 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 				}
 			}
 		}
+		if o.FolderInvocation && runtime.GOOS == "darwin" && !o.SemanticFlagsExplicit && !o.AcquisitionBytesExplicit && !o.AcquisitionQueriesExplicit && !o.AcquisitionBatchesExplicit && len(limits.LanguageRoutes) == 1 {
+			// The indexed owner uses one frozen provider across its partitions.
+			limits.Provider = &limits.LanguageRoutes[0].Provider
+			limits.LanguageRoutes = nil
+		}
 		config, e = ai.RetainedAcquisitionConfig(enumeration, logical, limits)
 		if e == nil {
 			// This ordinary path constructs scopejob.DefaultBudget above. A caller's
@@ -437,8 +447,7 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 			return fail(e)
 		}
 	}
-	config.EnumerationRequireGoRoot = selectedName == "" && o.Server == ""
-	if l := config.AcquisitionLimits; l != nil && l.DefaultUnit == is.InventoryFirstUnitV1 && !o.SemanticFlagsExplicit && config.EnumerationRequireGoRoot && len(l.LanguageRoutes) == 0 && l.Provider == nil {
+	if l := config.AcquisitionLimits; l != nil && l.DefaultUnit == is.InventoryFirstUnitV1 && !o.SemanticFlagsExplicit && len(l.LanguageRoutes) == 0 && (l.Provider == nil || o.FolderInvocation) {
 		l.FirstFolder = true
 		l.PartitionCursorV2 = true
 		config, e = ai.BindFolderEnumerationFunding(config, enumeration.Budget)
@@ -490,7 +499,11 @@ func (o censusCLIOptions) startWithConstruction(out, diagnostic io.Writer, const
 	}
 	if e == nil && config.AcquisitionLimits != nil && config.AcquisitionLimits.DefaultUnit == is.InventoryFirstUnitV1 && v.Capability == "RETAINED_ACQUISITION_READY" {
 		if config.AcquisitionLimits.FirstFolder {
-			if selected, code := firstFolderStart(ctx, o, s, st, construct, out, diagnostic); selected {
+			folderConstruct := construct
+			if provider := config.AcquisitionLimits.Provider; provider != nil {
+				folderConstruct = bindFolderProvider(construct, provider, selection)
+			}
+			if selected, code := firstFolderStart(ctx, o, s, st, folderConstruct, out, diagnostic); selected {
 				return code
 			}
 		}
@@ -831,6 +844,26 @@ func censusInventorySelectedPolicy(run, denominator string) (is.PrivateSelectedC
 	}
 	return is.PrivateSelectedConfigurationV2{RunID: run, SeedNamespace: "inventory-selected-v1", Lineage: "ordinary-census-owned", Mode: "R", Seed: 7, Attempts: [3]string{cat.NativeDigestV3([]byte(run + "/M")), cat.NativeDigestV3([]byte(run + "/P")), cat.NativeDigestV3([]byte(run + "/S"))}, Contract: contract, ContractInput: input, SourceLimits: tp.PrivateSourceLimits{MaxDocumentBytes: 1 << 20, MaxTotalBytes: 8 << 20, MaxObjects: 1000, MaxWork: 10000}, ExpectedSourceAuthorization: denominator}, nil
 }
+
+// bindFolderProvider passes the start's frozen route to the indexed owner. It
+// never reselects a profile from the workspace or launches for unbound members.
+func bindFolderProvider(base censusInventoryConstruction, route *ai.OrdinaryProviderRoute, selection *scopejob.SelectionPolicy) censusInventoryConstruction {
+	return func(b ai.InventoryNativeBatchV1, deadline time.Time, preparation *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
+		if selection == nil || !b.FirstFolder || len(b.Members) == 0 || b.Provider != nil || route == nil || !route.IsolatedEnvironment {
+			return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
+		}
+		for _, m := range b.Members {
+			resolved, err := selection.Resolve(m.Path)
+			if err != nil || resolved != m.LanguageID || (resolved != "" && !slices.Contains(selection.LanguageIDs, resolved)) {
+				return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
+			}
+		}
+		b.Provider = route
+		b.FolderProviderLanguage = selection.DefaultLanguage
+		return base(b, deadline, preparation)
+	}
+}
+
 func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, deadline time.Time, preparation *managedprocess.OrdinaryLinuxPreparationV1) (sessionruntime.PrivateDiscoveryConstruction, error) {
 	var profile resolvedProfile
 	var snapshot []string
@@ -839,7 +872,7 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	if r := batch.Provider; r != nil {
 		// Old explicit routes were built from merged declarations. They carry
 		// no trusted-source evidence; do not replay them as repaired routes.
-		if !r.IsolatedEnvironment || runtime.GOOS != "darwin" || !filepath.IsAbs(r.Executable) || r.Name == "" || len(batch.Members) != 1 || batch.Members[0].LanguageID == "" {
+		if !r.IsolatedEnvironment || runtime.GOOS != "darwin" || !filepath.IsAbs(r.Executable) || r.Name == "" || len(batch.Members) == 0 || (!batch.FirstFolder && len(batch.Members) != 1) {
 			return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
 		}
 		decl := serverProfile{Command: &r.Executable, Args: &r.Args, Environment: &r.Environment}
@@ -847,8 +880,11 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 			return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
 		}
 		name, language = r.Name, batch.Members[0].LanguageID
-		if len(r.Environment) != 0 {
-			return sessionruntime.PrivateDiscoveryConstruction{}, ordinaryProfileErrorV1()
+		if batch.FirstFolder {
+			language = batch.FolderProviderLanguage
+		}
+		if language == "" {
+			return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
 		}
 		profile = resolvedProfile{Command: r.Executable, Args: r.Args}
 	} else if preparation != nil {
@@ -856,15 +892,14 @@ func censusProductionInventoryConstruction(batch ai.InventoryNativeBatchV1, dead
 	} else if runtime.GOOS == "linux" {
 		return sessionruntime.PrivateDiscoveryConstruction{}, ai.ErrDurableInventory
 	} else {
-		// Historical Go route: workspace configuration is not launch authority.
-		profile = resolvedProfile{}
+		return sessionruntime.PrivateDiscoveryConstruction{}, errCensusProviderRequired
 	}
 	if e != nil {
 		return sessionruntime.PrivateDiscoveryConstruction{}, e
 	}
 	command := profile.Command
 	if command == "" {
-		command = "gopls"
+		return sessionruntime.PrivateDiscoveryConstruction{}, errCensusProviderRequired
 	}
 	if preparation != nil {
 		command, e = ordinaryLookPathV1(command, snapshot)

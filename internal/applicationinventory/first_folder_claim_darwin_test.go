@@ -36,7 +36,6 @@ func TestFirstFolderClaimRaceAndSpent(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cfg.EnumerationRequireGoRoot = true
 	cfg.AcquisitionLimits.DefaultUnit = is.InventoryFirstUnitV1
 	cfg.AcquisitionLimits.FirstFolder = true
 	_, st := enumerationRun(t, s, cfg)
