@@ -255,7 +255,7 @@ func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, fold
 		}
 		return h, raw, nil
 	}
-	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || h.Sequence > 102 || !h.State.Valid() || !h.Input.Valid() || !h.validLimits() || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || !h.packetAdmission(0) || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
+	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || !h.sequenceInBounds() || !h.State.Valid() || !h.Input.Valid() || !h.validLimits() || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || !h.packetAdmission(0) || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
 		return h, nil, ErrDurableInventory
 	}
 	if h.Status != "READY" && h.Status != "CLAIMED" {
@@ -277,6 +277,15 @@ func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, fold
 		return h, nil, ErrDurableInventory
 	}
 	return h, raw, nil
+}
+
+// A staged census has at most one Describe per input and three terminal tasks.
+// Phase and cursor validation further narrow this outer bound.
+func (h durableInventoryHead) sequenceInBounds() bool {
+	if h.durableDescribeWait() {
+		return len(h.Completion.Inputs) <= 10000 && h.Sequence <= len(h.Completion.Inputs)+3
+	}
+	return h.Sequence <= 102
 }
 
 // Usage reservations deliberately do not change this semantic acceptance binding.
@@ -347,11 +356,11 @@ func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old [
 
 func (s DurableStore) reserveWithSizingPrepay(ctx context.Context, h durableInventoryHead, old []byte, n uint64, claim, required bool, sizing uint64) (durableInventoryHead, []byte, error) {
 	protected, packets, valid := h.protectedCapacity()
-	if !valid || !h.completionValid() || (h.incremental() && n > h.StepByteLimit) {
+	if !valid || !h.completionValid() || (h.incremental() && n > h.forecastLimit()) {
 		return h, nil, ErrDurableInventory
 	}
 	if required {
-		if h.CompletionCursor >= len(h.Completion.Stages) || n != h.Completion.Stages[h.CompletionCursor] {
+		if h.CompletionCursor >= len(h.Completion.Stages) || (n != h.Completion.Stages[h.CompletionCursor] && !(h.durableDescribeWait() && h.Phase == "Published" && !claim)) {
 			return h, nil, ErrDurableInventory
 		}
 	} else if n > h.remainingBytes()-protected || !h.packetAdmission(packets+1) || n > (h.workLimit()-h.Work-protected*32)/32 {
@@ -1083,7 +1092,13 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	}
 	activeDeadline := h.activeDeadline()
 	if h.durableDescribeWait() {
-		activeDeadline = time.Now().Add(time.Duration(h.Window)).UnixNano()
+		// Window apportions the semantic time ledger, not the machine time
+		// for sealing and publishing the successor. Keep the caller's earlier
+		// cancellation/deadline and the ordinary active-operation watchdog.
+		activeDeadline = time.Now().Add(30 * time.Second).UnixNano()
+		if end, ok := ctx.Deadline(); ok {
+			activeDeadline = min(activeDeadline, end.UnixNano())
+		}
 	} else if h.Completion.StagedDescribe {
 		activeDeadline = min(activeDeadline, time.Now().Add(time.Duration(h.Window)).UnixNano())
 	}
@@ -1513,10 +1528,12 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 	}
 	required := h.CompletionCursor < len(h.Completion.Stages)
 	if required {
-		if allocation > h.Completion.Stages[h.CompletionCursor] {
+		if allocation > h.Completion.Stages[h.CompletionCursor] && !h.durableDescribeWait() {
 			return Report{}, ErrDurableInventory
 		}
-		allocation = h.Completion.Stages[h.CompletionCursor]
+		// Preserve the already-promised stage floor, but do not let an
+		// estimate veto verification of the committed publication.
+		allocation = max(allocation, h.Completion.Stages[h.CompletionCursor])
 	}
 	h, _, e = s.reserve(ctx, h, old, allocation, false, required)
 	if e != nil {
@@ -1588,7 +1605,7 @@ func validateDescriptionOrder(ctx context.Context, v durableInventoryState, b *s
 	// Accepted state owns the ordered description references. Validate its
 	// structural index before reads; reopening is not a historical preparation audit.
 	n := len(v.Report.Census)
-	if len(v.RunID) != 64 || n > 10000 || len(v.Prepared) != n || len(v.Report.Dispositions) != n || v.Cursor < 0 || v.Cursor > n || len(v.Descriptions) > 100 || v.Report.SuccessfulDescriptions != len(v.Descriptions) || b.Reserve(ctx, uint64(n)*1024+4096) != nil {
+	if len(v.RunID) != 64 || n > 10000 || len(v.Prepared) != n || len(v.Report.Dispositions) != n || v.Cursor < 0 || v.Cursor > n || len(v.Descriptions) > n || v.Report.SuccessfulDescriptions != len(v.Descriptions) || b.Reserve(ctx, uint64(n)*1024+4096) != nil {
 		return ErrDurableInventory
 	}
 	if !validDurableID(v.RunID) {

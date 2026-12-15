@@ -49,14 +49,14 @@ func NewReservedCallerBudgetV3(deadline time.Time, allowance, previouslySpent ui
 // NewReservedCompletionStep accounts within an already CAS-paid operation. Prior
 // usage is carried for reports, never made available to spend again.
 func NewReservedCompletionStep(deadline time.Time, amount, prior uint64, semantic time.Duration) (*CallerBudgetV3, error) {
-	b, e := NewCallerBudgetV3(deadline, amount)
-	if e != nil || prior > ^uint64(0)/32-amount || semantic < 0 || semantic > 120*time.Second {
+	// The caller already reserved amount. Do not apply the unreserved
+	// constructor's default ceiling a second time to that reservation.
+	const maxTotal = ^uint64(0) / 32
+	window := time.Until(deadline)
+	if amount == 0 || prior > maxTotal || amount > maxTotal-prior || window <= 0 || window > 180*time.Second || semantic < 0 || semantic > 120*time.Second {
 		return nil, ErrCallerBudgetV3
 	}
-	b.limit += prior
-	b.spent = prior
-	b.semantic = semantic
-	return b, nil
+	return &CallerBudgetV3{deadline: deadline, limit: prior + amount, spent: prior, semantic: semantic}, nil
 }
 
 // NewRecordedCompletionStep records each cumulative debit before releasing it

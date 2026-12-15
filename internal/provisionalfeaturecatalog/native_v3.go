@@ -175,7 +175,9 @@ func buildNativeWithSealV3(ctx context.Context, budget NativeBudgetV3, actor str
 	if len(reviewModes) > 1 || !mode.Valid() {
 		return NativeCatalogV3{}, ErrNativeCatalogV3
 	}
-	if len(actor) == 0 || len(actor) > 256 || len(descriptions) > 100 || budget.Reserve(ctx, uint64(len(descriptions))*4096+4096) != nil {
+	// Evidence rows are not groups or query results. Fund the row traversal;
+	// sealNativeV3 enforces the serialized catalog byte bound.
+	if len(actor) == 0 || len(actor) > 256 || uint64(len(descriptions)) > (^uint64(0)-4096)/4096 || budget.Reserve(ctx, uint64(len(descriptions))*4096+4096) != nil {
 		return NativeCatalogV3{}, ErrNativeCatalogV3
 	}
 	w := NativeCatalogWireV3{Version: "lsp-trace.native-catalog.v3", Status: "PROVISIONAL", Feature: "UNRESOLVED", Consumer: "UNRESOLVED", Completeness: "UNKNOWN", Absence: "PROHIBITED", Origin: "SUPPLIED_UNAUTHENTICATED", Actor: actor, ReviewIdentity: "NOT_AUTHENTICATED", Evidence: []SelectedEvidenceV3{}, Groups: []NativeGroupV3{}, Affected: []string{}}

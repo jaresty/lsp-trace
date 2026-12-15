@@ -47,7 +47,7 @@ func pastCharges(h durableInventoryHead) uint64 {
 const completionPacketWindow uint64 = 64
 
 func (h durableInventoryHead) packetAdmission(need uint64) bool {
-	if need > completionPacketWindow || need > ^uint64(0)-h.Packets {
+	if (need > completionPacketWindow && !h.durableDescribeWait()) || need > ^uint64(0)-h.Packets {
 		return false
 	}
 	limit := uint64(completionPacketWindow)

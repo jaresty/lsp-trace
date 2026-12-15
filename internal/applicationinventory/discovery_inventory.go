@@ -257,11 +257,7 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 		stream.bytes, stream.digest, e = stream.pass(stream.ctx, io.Discard)
 		return nil, e
 	}
-	raw, e := json.Marshal(d)
-	if e != nil || len(raw) > localInventoryBytes {
-		return nil, ErrDurableInventory
-	}
-	return raw, nil
+	return json.Marshal(d)
 }
 
 // Link only the exact selected source from the retained range trace, not a name or file match.

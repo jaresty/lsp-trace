@@ -51,6 +51,10 @@ func (p *durableCompletionPlan) fundDiscoveryProjection(incremental bool) error 
 	return p.fundDiscoveryView(incremental, p.ProposedUpper, 0)
 }
 func (p *durableCompletionPlan) fundDiscoveryView(incremental bool, proposalUpper int, reopen uint64) error {
+	return p.fundDiscoveryViewWithin(incremental, proposalUpper, reopen, durableRunLimit)
+}
+
+func (p *durableCompletionPlan) fundDiscoveryViewWithin(incremental bool, proposalUpper int, reopen, limit uint64) error {
 	n := len(p.Stages)
 	if n < 3 || p.ProposedUpper <= 0 || p.ProposedUpper > 8<<20 || proposalUpper < 1 || proposalUpper > 8<<20 || p.PortableDiscovery {
 		return ErrDurableInventory
@@ -60,16 +64,16 @@ func (p *durableCompletionPlan) fundDiscoveryView(incremental bool, proposalUppe
 	if reopen != 0 {
 		proposal = reopen
 	}
-	review, ok := capacitySum(p.Stages[n-2], proposal, uint64(p.ProposedUpper), localInventoryBytes)
+	review, ok := sumWithin(limit, p.Stages[n-2], proposal, uint64(p.ProposedUpper), localInventoryBytes)
 	if !ok {
-		if !incremental {
+		if !incremental || limit != durableRunLimit {
 			return ErrDurableInventory
 		}
 		review = overStepQuote
 	}
-	result, ok := capacitySum(p.Stages[n-1], 8*localInventoryBytes)
+	result, ok := sumWithin(limit, p.Stages[n-1], 8*localInventoryBytes)
 	if !ok {
-		if !incremental {
+		if !incremental || limit != durableRunLimit {
 			return ErrDurableInventory
 		}
 		result = overStepQuote
@@ -114,10 +118,12 @@ type CompletionQuoteRefusal struct{ Required, Limit uint64 }
 func (*CompletionQuoteRefusal) Error() string { return "COMPLETION_STAGES_EXCEED_RUN_LIMIT" }
 func (*CompletionQuoteRefusal) Unwrap() error { return ErrDurableInventory }
 
-func capacitySum(xs ...uint64) (uint64, bool) {
+func capacitySum(xs ...uint64) (uint64, bool) { return sumWithin(durableRunLimit, xs...) }
+
+func sumWithin(limit uint64, xs ...uint64) (uint64, bool) {
 	var n uint64
 	for _, x := range xs {
-		if x > durableRunLimit-n {
+		if x > limit-n {
 			return 0, false
 		}
 		n += x
@@ -179,6 +185,10 @@ func firstDescribePlan(refs []publication.StoredObject, cursor int, input public
 }
 
 func completionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int, incremental bool) (durableCompletionPlan, error) {
+	return completionBoundsWithin(refs, stateBytes, manifest, limits, sealPayloads, adapters, incremental, durableRunLimit)
+}
+
+func completionBoundsWithin(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int, incremental bool, stageLimit uint64) (durableCompletionPlan, error) {
 	bad := func() (durableCompletionPlan, error) { return durableCompletionPlan{}, ErrDurableInventory }
 	if adapters != nil && len(adapters) != len(refs) {
 		return bad()
@@ -243,7 +253,9 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 		ins = append(ins, uint64(r.Bytes))
 		p++
 	}
-	if p > 100 {
+	// Incremental replanning has actual adapter lengths. The bounded input
+	// table, catalog byte limit, and per-operation grant still apply.
+	if p > 100 && !(incremental && adapters != nil) {
 		return bad()
 	}
 	// Closed catalog keys/statuses/digests plus maximum escaped256-byte actor
@@ -306,7 +318,7 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 	plan.Stages = append(plan.Stages, group, review, result)
 	if incremental {
 		for i, n := range plan.Stages {
-			if n > durableRunLimit {
+			if n > stageLimit {
 				plan.Stages[i] = overStepQuote
 			}
 		}
@@ -326,10 +338,31 @@ func completionBounds(refs []publication.StoredObject, stateBytes int, manifest 
 
 func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 	p := h.Completion
-	if h.SuccessorReserve > durableRunLimit || h.SuccessorPackets > 64 {
+	if h.SuccessorReserve > durableRunLimit || h.SuccessorPackets > completionPacketWindow {
+		// A large escrow is valid only for the specific bounded successor
+		// from which it was computed, not an arbitrary head-supplied amount.
+		if h.durableDescribeWait() {
+			reserve, packets, err := successorEscrow(h)
+			if err != nil || reserve != h.SuccessorReserve || packets != h.SuccessorPackets {
+				return 0, 0, false
+			}
+		} else {
+			return 0, 0, false
+		}
+	}
+	if h.SuccessorReserve > h.forecastLimit() {
 		return 0, 0, false
 	}
 	shape := len(p.Stages) >= 3 && len(p.Stages) <= 103
+	if p.DurableWait && !p.StagedDescribe && h.durableDescribeWait() {
+		active := 0
+		for _, n := range p.Inputs {
+			if n > 0 {
+				active++
+			}
+		}
+		shape = len(p.Inputs) <= 10000 && len(p.Stages) == active+3
+	}
 	if p.StagedDescribe {
 		shape = h.stagedDescribeValid()
 	}
@@ -340,7 +373,7 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 		if h.incremental() && i >= h.CompletionCursor && q == overStepQuote {
 			continue
 		}
-		if q == 0 || q > durableRunLimit {
+		if q == 0 || q > h.forecastLimit() {
 			return 0, 0, false
 		}
 	}
@@ -352,12 +385,12 @@ func (h durableInventoryHead) protectedCapacity() (uint64, uint64, bool) {
 			stages = stages[:1]
 		}
 	}
-	n, ok := capacitySum(stages...)
+	n, ok := sumWithin(h.forecastLimit(), stages...)
 	delivery, packets, valid := h.deliveryRemaining()
-	n, summed := capacitySum(n, delivery, h.SuccessorReserve)
+	n, summed := sumWithin(h.forecastLimit(), n, delivery, h.SuccessorReserve)
 	if h.ReviewGate != nil && !h.ReviewGate.Claimed {
 		var fits bool
-		n, fits = capacitySum(n, reviewActivationQuote)
+		n, fits = sumWithin(h.forecastLimit(), n, reviewActivationQuote)
 		summed = summed && fits
 		packets++
 	}

@@ -33,6 +33,16 @@ func successorInputUpper(h durableInventoryHead) int {
 	}
 	return 0
 }
+
+// A durable folder tracks cumulative work separately; a sum of forecast
+// operands needs overflow protection, not a default single-operation cap.
+func (h durableInventoryHead) forecastLimit() uint64 {
+	if h.incremental() && h.Completion.DurableWait {
+		return ^uint64(0) / 32
+	}
+	return durableRunLimit
+}
+
 func successorEscrow(h durableInventoryHead) (uint64, uint64, error) {
 	n := successorInputUpper(h)
 	if n == 0 {
@@ -43,7 +53,7 @@ func successorEscrow(h durableInventoryHead) (uint64, uint64, error) {
 		return 0, 0, e
 	}
 	delivery, packets, e := chunkDeliveryQuote(n, int(chunkIndexUpper(n)), 0)
-	total, ok := capacitySum(build, delivery)
+	total, ok := sumWithin(h.forecastLimit(), build, delivery)
 	if e != nil || !ok {
 		return 0, 0, ErrDurableInventory
 	}
@@ -145,7 +155,8 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 			refs[i] = publication.StoredObject{ID: strings.Repeat("0", 64), Bytes: n}
 		}
 	}
-	next, e := completionBounds(refs, p.InitialStateBytes, p.Manifest, p.Limits, p.Payloads, adapters, h.incremental())
+	limit := h.forecastLimit()
+	next, e := completionBoundsWithin(refs, p.InitialStateBytes, p.Manifest, p.Limits, p.Payloads, adapters, h.incremental(), limit)
 	if e != nil || (!p.StagedDescribe && len(next.Stages) != len(p.Stages)) || (p.StagedDescribe && len(next.Stages) != len(p.Stages)+3) {
 		return p, 0, 0, ErrDurableInventory
 	}
@@ -163,7 +174,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 			projectionWrite = decisionViewWrite(proposalUpper)
 			reopen = decisionViewRead(proposalUpper)
 		}
-		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryView(h.incremental(), proposalUpper, reopen) != nil {
+		if h.Schema != discoveryInventoryHeadVersion || next.fundDiscoveryViewWithin(h.incremental(), proposalUpper, reopen, limit) != nil {
 			return p, 0, 0, ErrDurableInventory
 		}
 	}
@@ -211,7 +222,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 				return p, 0, 0, ErrDurableInventory
 			}
 			var ok bool
-			next.Stages[i], ok = capacitySum(p.Stages[i], next.Stages[i]-semantic)
+			next.Stages[i], ok = sumWithin(limit, p.Stages[i], next.Stages[i]-semantic)
 			if !ok {
 				return p, 0, 0, ErrDurableInventory
 			}
@@ -255,7 +266,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 			return p, 0, 0, e
 		}
 	}
-	allocation, ok := capacitySum(next.Stages[h.CompletionCursor], build, projectionWrite)
+	allocation, ok := sumWithin(min(limit, h.remainingBytes()), next.Stages[h.CompletionCursor], build, projectionWrite)
 	if !ok {
 		return p, 0, 0, ErrDurableInventory
 	}
@@ -277,7 +288,7 @@ func submitPlan(h durableInventoryHead, answerBytes int) (durableCompletionPlan,
 	if e != nil {
 		return p, 0, 0, e
 	}
-	delivery, ok = capacitySum(delivery, escrow)
+	delivery, ok = sumWithin(limit, delivery, escrow)
 	if !ok {
 		return p, 0, 0, ErrDurableInventory
 	}
@@ -369,8 +380,13 @@ func (s DurableStore) claimSubmit(ctx context.Context, h durableInventoryHead, o
 	if h.incremental() && len(futureStages) > 0 {
 		futureStages = futureStages[:1]
 	}
+	if original.incremental() && original.Completion.DurableWait {
+		// Only this claim spends the top-up and any unread current pages.
+		// The next operation checks its own grant before doing work.
+		futureStages, delivery, packets = nil, 0, 0
+	}
 	tail, ok := capacitySum(futureStages...)
-	required, sumOK := capacitySum(topup, currentRead, tail, delivery)
+	required, sumOK := sumWithin(original.forecastLimit(), topup, currentRead, tail, delivery)
 
 	diag("arithmetic topup=%d current_read=%d tail=%d delivery=%d required=%d tail_ok=%t sum_ok=%t", topup, currentRead, tail, delivery, required, ok, sumOK)
 

@@ -13,12 +13,12 @@ import (
 // deliberately no raw DTO-to-catalog constructor. The durable controller owns
 // predecessor/claim/sequence checks; this restores semantic data, not native grants.
 func ReopenStoredNativeV3(ctx context.Context, root *publication.Root, ref publication.StoredObject, budget NativeBudgetV3, interpreter string, corrected bool) (NativeCatalogV3, error) {
-	if !ref.Valid() || budget.Reserve(ctx, uint64(ref.Bytes)*8+16384) != nil {
+	if !ref.Valid() || ref.Bytes > 8<<20 || budget.Reserve(ctx, uint64(ref.Bytes)*8+16384) != nil {
 		return NativeCatalogV3{}, ErrNativeCatalogV3
 	}
 	raw, e := publication.ReadObject(root, "inventory-catalog-", ref)
 	var w NativeCatalogWireV3
-	if e != nil || DecodeNativeV3(raw, &w) != nil || w.Version != "lsp-trace.native-catalog.v3" || w.Authority != 0 || w.Accepted || w.Status != "PROVISIONAL" || w.Completeness != "UNKNOWN" || !w.ReviewMode.Valid() || len(w.Evidence) > 100 || len(w.Groups) > 100 || interpreter == "" {
+	if e != nil || DecodeNativeV3(raw, &w) != nil || w.Version != "lsp-trace.native-catalog.v3" || w.Authority != 0 || w.Accepted || w.Status != "PROVISIONAL" || w.Completeness != "UNKNOWN" || !w.ReviewMode.Valid() || len(w.Groups) > 100 || interpreter == "" {
 		return NativeCatalogV3{}, ErrNativeCatalogV3
 	}
 	canonical, e := json.Marshal(w)
