@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	dw "lsp-trace/internal/describeworker"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 )
@@ -51,7 +52,8 @@ func TestFixtureReviewReopened(t *testing.T) {
 		short bool
 		admit bool
 	}{
-		{"exact", answer, false, true}, {"wrong-text", wrong, false, false}, {"short-result", answer, true, false},
+		{"exact", answer, false, true}, {"wrong-text", wrong, false, false}, {"short-result", answer, true, true},
+		{"wrong-length", answer[:len(answer)-1], false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, err := os.MkdirTemp(os.Getenv("GRAMMAR_RETENTION"), tc.name+"-")
@@ -74,7 +76,11 @@ func TestFixtureReviewReopened(t *testing.T) {
 			now := time.Now()
 			deadline := now.Add(30 * time.Second).UnixNano()
 			stages := []uint64{1, 1, 1, 1, 1, 1, 1, 1, 1, 6 * localInventoryBytes, 8 * localInventoryBytes}
-			plan := durableCompletionPlan{Version: durableQuoteVersion, PortableDiscovery: true, Stages: stages, Inputs: make([]int, 8), StateUpper: 4096, OrdinaryV1Review: q}
+			plan := durableCompletionPlan{Version: durableQuoteVersion, PortableDiscovery: true, Stages: stages, Inputs: make([]int, 8), Payloads: make([]uint64, 8), Adapters: make([]int, 8), Limits: dw.SuppliedResponseLimits{MaxAdapterBytes: 65536, MaxSemanticBytes: 32768}, StateUpper: 4096, OrdinaryV1Review: q}
+			// Sequence 10 means eight eligible descriptions precede grouping/review.
+			for i := range plan.Inputs {
+				plan.Inputs[i], plan.Payloads[i], plan.Adapters[i] = 1, 1, 1
+			}
 			const upper = 32 << 10 // mechanism control only, not issued whole-output evidence
 			if err = plan.fundOrdinaryV1(upper); err != nil {
 				t.Fatal(err)
@@ -86,6 +92,11 @@ func TestFixtureReviewReopened(t *testing.T) {
 			h := durableInventoryHead{Schema: discoveryInventoryHeadVersion, RunID: strings.Repeat("a", 64), TaskID: strings.Repeat("b", 64), Input: input, State: state, InputPrefix: "inventory-catalog-", Role: "reviewer", Actor: "reviewer", Phase: "Reviewer", Status: "READY", Sequence: 10, CompletionCursor: 9, Used: 9, Work: 9 * 32, Packets: 9, StepByteLimit: durableRunLimit, Issued: now.UnixNano(), Deadline: deadline, RunDeadline: now.Add(180 * time.Second).UnixNano(), Window: int64(30 * time.Second), SemanticNS: int64(30 * time.Second), AcceptanceDeadline: deadline, Completion: plan}
 			h.DiscoveryCompletion = "sha256:" + strings.Repeat("d", 64)
 			h.Acceptance = "inventory-accepted-" + h.RunID + "-" + h.TaskID
+			invalid := h
+			invalid.Completion.Inputs = make([]int, 8)
+			if _, err = store.change(ctx, nil, invalid); err == nil {
+				t.Fatal("ineligible sequence sealed")
+			}
 			if _, err = store.change(ctx, nil, h); err != nil {
 				t.Fatal("seal", err)
 			}
@@ -108,6 +119,13 @@ func TestFixtureReviewReopened(t *testing.T) {
 			}
 			if err := store.accepted(got); err != nil {
 				t.Fatal("ASSERT_ACCEPTANCE_REOPEN", err)
+			}
+			if tc.short {
+				legacy := got
+				legacy.OrdinaryReader = &ordinaryReader{}
+				if fixtureReviewPreclaim(legacy, tc.raw) {
+					t.Fatal("nonsemantic fixture pricing silently migrated")
+				}
 			}
 			if got := fixtureReviewPreclaim(got, tc.raw); got != tc.admit {
 				t.Fatalf("ASSERT_PRECLAIM got=%t want=%t", got, tc.admit)

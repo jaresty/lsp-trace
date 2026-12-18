@@ -155,33 +155,21 @@ func describeStageWork(stateIO, inputBytes, evidenceBytes uint64, limits dw.Supp
 // firstDescribePlan binds the first active slot, retaining only the measured
 // lengths of later inputs. Empty slots are gaps, not zero-length tasks.
 func firstDescribePlan(refs []publication.StoredObject, cursor int, input publication.StoredObject, stateBytes int, limits dw.SuppliedResponseLimits) (durableCompletionPlan, error) {
-	bad := durableCompletionPlan{}
-	if len(refs) > 10000 || cursor < 0 || cursor >= len(refs) || !input.Valid() || refs[cursor] != input || stateBytes <= 0 || stateBytes > 8<<20 || !limits.Valid() {
-		return bad, ErrDurableInventory
-	}
-	state := uint64(stateBytes) + uint64(len(refs))*256 + 4096
-	if state > 8<<20 {
-		return bad, ErrDurableInventory
+	if cursor < 0 || cursor >= len(refs) || !input.Valid() || refs[cursor] != input || stateBytes <= 0 || !limits.Valid() {
+		return durableCompletionPlan{}, ErrDurableInventory
 	}
 	inputs := make([]int, len(refs))
 	for i, r := range refs {
 		if r == (publication.StoredObject{}) {
 			continue
 		}
-		if i < cursor || !r.Valid() || r.Bytes > 8<<20 {
-			return bad, ErrDurableInventory
+		if i < cursor || !r.Valid() {
+			return durableCompletionPlan{}, ErrDurableInventory
 		}
 		inputs[i] = r.Bytes
 	}
-	evidence := uint64(input.Bytes) + uint64(limits.MaxAdapterBytes) + 2048
-	if evidence > 8<<20 {
-		return bad, ErrDurableInventory
-	}
-	stage := describeStageWork(16*state+65536+durablePlanningQuote(len(refs)), uint64(input.Bytes), evidence, limits)
-	if stage > durableRunLimit {
-		return bad, ErrDurableInventory
-	}
-	return durableCompletionPlan{StagedDescribe: true, Version: durableQuoteVersion, PortableDiscovery: true, Inputs: inputs, Stages: []uint64{stage}, StateUpper: state, Limits: limits, InitialStateBytes: stateBytes}, nil
+	// Measured metadata, not credits. Keep the historical stage slot at zero.
+	return durableCompletionPlan{StagedDescribe: true, Version: durableQuoteVersion, PortableDiscovery: true, Inputs: inputs, Stages: []uint64{0}, StateUpper: uint64(stateBytes), Limits: limits, InitialStateBytes: stateBytes}, nil
 }
 
 func completionBounds(refs []publication.StoredObject, stateBytes int, manifest uint64, limits dw.SuppliedResponseLimits, sealPayloads []uint64, adapters []int, incremental bool) (durableCompletionPlan, error) {
@@ -426,6 +414,9 @@ func (h durableInventoryHead) stagedDescribeValid() bool {
 }
 
 func (h durableInventoryHead) completionValid() bool {
+	if h.observationalSemantic() {
+		return h.semanticCompletionShape()
+	}
 	if upper := h.Completion.OrdinaryV1Upper; upper != 0 && (!h.Completion.ordinaryFixtureUpperValid(upper) || (upper != ordinaryV1SyntheticUpper && h.Completion.OrdinaryV1Review == nil) || !h.incremental() || !h.Completion.PortableDiscovery || h.Completion.CommitmentReview) {
 		return false
 	}

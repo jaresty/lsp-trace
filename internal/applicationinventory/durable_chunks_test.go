@@ -107,13 +107,13 @@ func TestChunkBoundariesAndVariableOffsets(t *testing.T) {
 		})
 	}
 }
-func TestChunkOptionalStarvationAndDuplicate(t *testing.T) {
+func TestChunkObservationalReadsAndDuplicate(t *testing.T) {
 	raw := bytes.Repeat([]byte("x"), 70000)
 	s, h := chunkFixture(t, raw, true)
 	original, _, _ := s.head(h.RunID)
 	for _, span := range [][2]int{{0, 1}, {1, 32768}, {32768, 32768}} {
-		if _, e := s.Read(context.Background(), h.RunID, h.TaskID, "input", span[0], span[1]); e == nil {
-			t.Fatal("optional stole protected tail")
+		if _, e := s.Read(context.Background(), h.RunID, h.TaskID, "input", span[0], span[1]); e != nil {
+			t.Fatal("estimate denied valid read", e)
 		}
 	}
 	for off := 0; off < len(raw); off += 32768 {
@@ -121,18 +121,14 @@ func TestChunkOptionalStarvationAndDuplicate(t *testing.T) {
 			t.Fatal("required tail denied", e)
 		}
 	}
-	if _, e := s.Read(context.Background(), h.RunID, h.TaskID, "input", 0, 32768); e == nil {
-		t.Fatal("duplicate free")
+	if _, e := s.Read(context.Background(), h.RunID, h.TaskID, "input", 0, 32768); e != nil {
+		t.Fatal("explicit reread denied", e)
 	}
 	after, _, e := s.head(h.RunID)
-	if e != nil || after.Delivery.Next != len(raw) || after.Packets != 3 || after.CompletionCursor != original.CompletionCursor || after.Used != original.Used+after.DeliverySpent {
+	if e != nil || after.Delivery.Next != len(raw) || after.Packets != 7 || after.CompletionCursor != original.CompletionCursor || after.Used <= original.Used+after.DeliverySpent {
 		t.Fatal("reservation conservation", e)
 	}
-	n, _, _ := after.protectedCapacity()
-	if after.Used+n != after.Limit {
-		t.Fatal("tail refund")
-	}
-	t.Log("ASSERT_OPTIONAL_TAIL: PASS")
+	t.Log("ASSERT_READ_ATTEMPTS_OBSERVED: PASS")
 }
 func TestChunkConcurrentFirstReservation(t *testing.T) {
 	s, h := chunkFixture(t, bytes.Repeat([]byte("x"), 65536), true)
@@ -228,7 +224,7 @@ func TestChunkReadDoesNotReopenOriginal(t *testing.T) {
 	t.Log("ASSERT_NO_FULL_OBJECT_REREAD: PASS")
 }
 
-func TestChunkStagedAdmissionRefusesBeforeAnswerEffects(t *testing.T) {
+func TestChunkClaimDoesNotPriceUnreadWork(t *testing.T) {
 	s, h := chunkFixture(t, []byte("input"), true)
 	before, e := os.ReadDir(s.Directory)
 	if e != nil {
@@ -238,12 +234,12 @@ func TestChunkStagedAdmissionRefusesBeforeAnswerEffects(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, _, _, e = s.claimSubmit(context.Background(), h, old, 65536); e == nil {
-		t.Fatal("unfunded next delivery admitted")
+	if _, _, _, e = s.claimSubmit(context.Background(), h, old, 65536); e != nil {
+		t.Fatal("estimate denied authenticated claim", e)
 	}
 	after, _, e := s.head(h.RunID)
-	if e != nil || after.Status != "CLAIMED" || after.CompletionCursor != 1 || after.Used != h.Used+h.Completion.Stages[0] || after.Packets != 1 {
-		t.Fatal("preflight failure not conservatively spent", e)
+	if e != nil || after.Status != "CLAIMED" || after.CompletionCursor != 1 || after.Used != h.Used || after.DeliverySpent != h.DeliverySpent || after.Delivery.Next != h.Delivery.Next || after.Packets != 1 {
+		t.Fatal("claim manufactured unread work", e)
 	}
 	files, e := os.ReadDir(s.Directory)
 	if e != nil || len(files) != len(before) {
@@ -253,7 +249,7 @@ func TestChunkStagedAdmissionRefusesBeforeAnswerEffects(t *testing.T) {
 }
 
 func TestChunkInvalidQuotes(t *testing.T) {
-	for _, v := range [][4]int{{0, 1, 0, 1}, {8<<20 + 1, 1, 0, 1}, {1, 0, 0, 1}, {1, 999999, 0, 1}, {1, 1, -1, 1}, {1, 1, 1, 1}, {1, 1, 0, 0}, {1, 1, 0, 32769}} {
+	for _, v := range [][4]int{{0, 1, 0, 1}, {1, 0, 0, 1}, {1, 999999, 0, 1}, {1, 1, -1, 1}, {1, 1, 1, 1}, {1, 1, 0, 0}, {1, 1, 0, 32769}} {
 		if _, _, e := chunkPageQuote(v[0], v[1], v[2], v[3]); e == nil {
 			t.Fatal("invalid quote", v)
 		}
@@ -273,8 +269,13 @@ func TestChunkKilledAfterReservation(t *testing.T) {
 		if _, _, e = s.reserveChunkRead(context.Background(), h, old, 0, 32768); e != nil {
 			t.Fatal(e)
 		}
-		syscall.Kill(os.Getpid(), syscall.SIGKILL)
-		t.Fatal("kill returned")
+		if e := syscall.Kill(os.Getpid(), syscall.SIGKILL); e != nil {
+			t.Fatal(e)
+		}
+		// Delivery may follow syscall return. Do not race SIGKILL with a test
+		// failure exit; the parent still requires the actual SIGKILL status.
+		time.Sleep(time.Second)
+		t.Fatal("survived SIGKILL")
 		return
 	}
 	s, h := chunkFixture(t, bytes.Repeat([]byte("x"), 65536), true)
@@ -296,10 +297,19 @@ func TestChunkKilledAfterReservation(t *testing.T) {
 	if e != nil || task.RequiredInputNextOffset != 32768 || task.Status != "PENDING" {
 		t.Fatal("lost response observation", e)
 	}
-	if _, e = s.Read(context.Background(), h.RunID, h.TaskID, "input", 0, 32768); e == nil {
-		t.Fatal("lost response got free retry")
+	page, e := s.Read(context.Background(), h.RunID, h.TaskID, "input", 0, 32768)
+	if e != nil || !bytes.Equal(page.Data, bytes.Repeat([]byte("x"), 32768)) {
+		t.Fatal("explicit repeated read lost bytes", e)
 	}
-	if _, e = s.Read(context.Background(), h.RunID, h.TaskID, "input", 32768, 32768); e != nil {
+	repeated, _, e := s.head(h.RunID)
+	// Independent read quote: index verification, full chunk verification, copy,
+	// and fixed overhead. Lost output does not refund the first observation.
+	observed := 8*uint64(h.Delivery.Index.Bytes) + 8*32768 + 16384
+	if e != nil || repeated.Used != after.Used+observed || repeated.Work != repeated.Used*32 || repeated.Packets != after.Packets+1 || repeated.Delivery.Next != after.Delivery.Next || repeated.CompletionCursor != after.CompletionCursor {
+		t.Fatal("repeated read not independently observed", e)
+	}
+	page, e = s.Read(context.Background(), h.RunID, h.TaskID, "input", 32768, 32768)
+	if e != nil || !bytes.Equal(page.Data, bytes.Repeat([]byte("x"), 32768)) {
 		t.Fatal("required tail lost", e)
 	}
 	t.Log("ASSERT_KILL_RESERVATION_SPENT: PASS")

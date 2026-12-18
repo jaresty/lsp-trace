@@ -25,10 +25,15 @@ type inventoryDelivery struct {
 	Next int
 }
 
-func chunkCount(n int) int         { return (n + inventoryChunkBytes - 1) / inventoryChunkBytes }
+func chunkCount(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return (n-1)/inventoryChunkBytes + 1
+}
 func chunkIndexUpper(n int) uint64 { return 1024 + 128*uint64(chunkCount(n)) }
 func chunkBuildQuote(n int) (uint64, error) {
-	if n < 1 || n > 8<<20 {
+	if n < 1 || uint64(n) > (^uint64(0)-32768-16*chunkIndexUpper(n))/14 {
 		return 0, ErrDurableInventory
 	}
 	// Full original read/hash (6n), chunk publication and verified readback (8n),
@@ -36,12 +41,15 @@ func chunkBuildQuote(n int) (uint64, error) {
 	return 14*uint64(n) + 16*chunkIndexUpper(n) + 32768, nil
 }
 func chunkPageQuote(total, indexBytes, offset, limit int) (uint64, int, error) {
-	if total < 1 || total > 8<<20 || indexBytes < 1 || uint64(indexBytes) > chunkIndexUpper(total) || offset < 0 || offset >= total || limit < 1 || limit > inventoryChunkBytes {
+	if total < 1 || indexBytes < 1 || uint64(indexBytes) > chunkIndexUpper(total) || offset < 0 || offset >= total || limit < 1 || limit > inventoryChunkBytes {
 		return 0, 0, ErrDurableInventory
 	}
 	count := min(limit, total-offset)
 	first, last := offset/inventoryChunkBytes, (offset+count-1)/inventoryChunkBytes
-	verified := min(total, (last+1)*inventoryChunkBytes) - first*inventoryChunkBytes
+	// Start offsets are representable; adding only the remaining final bytes
+	// avoids overflowing (last+1)*chunkBytes at a maximum-int object length.
+	lastStart := last * inventoryChunkBytes
+	verified := lastStart + min(inventoryChunkBytes, total-lastStart) - first*inventoryChunkBytes
 	return 8*uint64(indexBytes) + 6*uint64(verified) + 2*uint64(count) + 16384, count, nil
 }
 func chunkDeliveryQuote(total, indexBytes, offset int) (uint64, uint64, error) {
@@ -78,7 +86,7 @@ func (s DurableStore) buildDelivery(ctx context.Context, h *durableInventoryHead
 	if e != nil || b.Reserve(ctx, quote) != nil {
 		return ErrDurableInventory
 	}
-	raw, e := publication.ReadObject(s.Root, h.InputPrefix, h.Input)
+	raw, e := s.readRecordObject(ctx, h.InputPrefix, h.Input)
 	if e != nil {
 		return ErrDurableInventory
 	}
@@ -124,6 +132,17 @@ func (s DurableStore) reserveChunkRead(ctx context.Context, h durableInventoryHe
 	quote, count, e := chunkPageQuote(h.Input.Bytes, h.Delivery.Index.Bytes, offset, limit)
 	if e != nil || ctx == nil || ctx.Err() != nil || h.Status != "READY" || s.accepted(h) != nil {
 		return bad()
+	}
+	if h.observationalSemantic() {
+		if offset == h.Delivery.Next && count == min(inventoryChunkBytes, h.Input.Bytes-offset) {
+			if quote > ^uint64(0)-h.DeliverySpent {
+				return bad()
+			}
+			h.Delivery.Next += count
+			h.DeliverySpent += quote
+		}
+		h, _, e = s.reserve(ctx, h, old, quote, false, false)
+		return h, count, e
 	}
 	required := offset == h.Delivery.Next && count == min(inventoryChunkBytes, h.Input.Bytes-offset)
 	if !required {

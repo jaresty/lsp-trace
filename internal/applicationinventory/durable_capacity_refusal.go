@@ -36,6 +36,12 @@ func capacityRefusal(reason, unit string, spent, protected, limit uint64) error 
 // policy. The existing quote/byte/work/packet precedence and equality admission
 // are preserved. Malformed counters cannot turn subtraction into underflow.
 func (h durableInventoryHead) startCapacityRefusal() error {
+	if h.observationalSemantic() {
+		if !h.validLimits() || !h.completionValid() {
+			return ErrDurableInventory
+		}
+		return nil
+	}
 	protected, packets, ok := h.protectedCapacity()
 	if !ok || !h.validLimits() || h.Work > h.workLimit() {
 		return &CapacityRefusal{Reason: CapacityInvalidQuote}

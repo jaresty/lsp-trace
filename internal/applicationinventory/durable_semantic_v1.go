@@ -45,7 +45,7 @@ func semanticConfigValid(c OwnedInventoryConfig) bool {
 }
 func (h durableInventoryHead) semanticTimingValid() bool {
 	if h.Schema != is.InventorySemanticHeadVersionV1 {
-		return h.SemanticPolicy == nil && h.TaskIssuedNS == 0 && h.Window > 0 && h.Window <= int64(30*time.Second) && h.SemanticNS >= 0 && h.SemanticNS <= int64(120*time.Second)
+		return h.SemanticPolicy == nil && h.TaskIssuedNS == 0 && h.Window > 0 && h.Window <= int64(30*time.Second) && h.SemanticNS >= 0 && (h.observationalSemantic() || h.SemanticNS <= int64(120*time.Second))
 	}
 	p := h.SemanticPolicy
 	if p == nil || !p.Valid() || h.Window != p.TaskWindowNS || h.RunDeadline != 0 || h.Sequence < 1 || h.Sequence > 5 || h.TaskIssuedNS <= 0 || h.TaskIssuedNS > math.MaxInt64-h.Window || h.Deadline != h.TaskIssuedNS+h.Window {

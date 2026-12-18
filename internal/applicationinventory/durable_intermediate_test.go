@@ -323,8 +323,13 @@ func TestIntermediateInitialProjection(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Semantic heads no longer prepay successor delivery. The historical golden
+	// included 261204 bytes of escrow; all other quote terms stay unchanged.
+	if escrow != 0 || ep != 0 {
+		t.Fatal("semantic projection manufactured successor escrow", escrow, ep)
+	}
 	initial := uint64(12662532) + stages + delivery + escrow
-	if initial != 66082293 {
+	if initial != 66082293-261204 {
 		t.Fatalf("baseline changed: %d", initial)
 	}
 	// Existing description upper: input + maximum adapter + fixed metadata.

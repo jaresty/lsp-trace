@@ -65,14 +65,9 @@ func TestCompletionConsumptionValidation(t *testing.T) {
 	}
 	h.CompletionCursor = 1
 	h.Status = "CLAIMED"
-	if h.completionValid() {
-		t.Fatal("transfer without spend accepted")
-	}
-	h.Used += 1000
-	h.Work = h.Used * 32
 	h.Packets++
-	if !h.completionValid() {
-		t.Fatal("charged transfer rejected")
+	if !h.completionValid() || h.Used != h.Completion.PreparationUsed {
+		t.Fatal("authenticated claim requires an imaginary stage debit")
 	}
 	h.Status = "READY"
 	h.Sequence++
@@ -84,9 +79,31 @@ func TestCompletionConsumptionValidation(t *testing.T) {
 	if !ok || n != 5000 || p != 2 {
 		t.Fatal("tail refunded", n, p)
 	}
-	h.Used = h.Limit - 4999
+	h.Used = h.Limit + 1
 	h.Work = h.Used * 32
-	if h.completionValid() {
-		t.Fatal("tail starvation accepted")
+	if !h.completionValid() {
+		t.Fatal("observed work refused by historical ceiling")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*durableInventoryHead)
+	}{
+		{"wrong-work", func(h *durableInventoryHead) { h.Work++ }},
+		{"work-overflow", func(h *durableInventoryHead) { h.Used = ^uint64(0)/32 + 1; h.Work = h.Used * 32 }},
+		{"wrong-sequence", func(h *durableInventoryHead) { h.Sequence++ }},
+		{"wrong-cursor", func(h *durableInventoryHead) { h.CompletionCursor++ }},
+		{"wrong-status", func(h *durableInventoryHead) { h.Status = "PENDING" }},
+		{"wrong-stage", func(h *durableInventoryHead) { h.Phase = "Describe" }},
+		{"wrong-version", func(h *durableInventoryHead) { h.Completion.Version = "unknown" }},
+		{"missing-payload", func(h *durableInventoryHead) { h.Completion.Inputs = []int{1} }},
+		{"preparation-underflow", func(h *durableInventoryHead) { h.Completion.PreparationUsed = h.Used + 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := h
+			tc.mutate(&bad)
+			if bad.completionValid() {
+				t.Fatal("invalid semantic completion accepted")
+			}
+		})
 	}
 }

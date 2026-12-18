@@ -36,6 +36,8 @@ type DurableStore struct {
 	Directory string
 }
 type durableInventoryState struct {
+	RecordsVersion                       string `json:",omitempty"`
+	Completed                            []int  `json:",omitempty"` // census indexes, sorted with Descriptions
 	Schema, RunID, Interpreter, Reviewer string
 	Policy                               sc.DurableDescribePolicyV1
 	Report                               Report
@@ -86,6 +88,10 @@ func (x nativePrepHead) validDeadlines() bool {
 }
 
 type durableInventoryHead struct {
+	RetainedDescribeRevision                             *retainedDescribeRevisionV4    `json:",omitempty"`
+	RecordsVersion                                       string                         `json:",omitempty"`
+	ClaimedRecord                                        *RecordBinding                 `json:",omitempty"`
+	recordSelection                                      *RecordBinding                 // transient; never modifies frozen acceptance
 	Candidate                                            *candidateHead                 `json:",omitempty"`
 	PreparedAudit                                        *is.PreparedTerminalAudit      `json:",omitempty"`
 	TerminalReceipt                                      *publication.StoredObject      `json:",omitempty"`
@@ -217,14 +223,14 @@ func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, fold
 	if !validDurableID(run) {
 		return h, nil, ErrDurableInventory
 	}
-	raw, e := publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, inventoryHeadName(run), ownedBootstrapMaxBytes)
+	raw, e := s.readInventoryHeadBytes(ctx, run)
 	if e != nil {
-		return h, nil, ErrDurableInventory
+		return h, nil, errors.Join(ErrDurableInventory, e)
 	}
 	if e = decodeInventoryHead(raw, &h); e != nil {
 		return durableInventoryHead{}, nil, e
 	}
-	if len(raw) > inventoryHeadLimit(h) || h.Phase != "Creating" && h.Creation != nil {
+	if !h.observationalSemantic() && len(raw) > inventoryHeadLimit(h) || h.Phase != "Creating" && h.Creation != nil {
 		return h, nil, ErrDurableInventory
 	}
 	if !s.preparedPartitionActivated(ctx, h) {
@@ -255,7 +261,7 @@ func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, fold
 		}
 		return h, raw, nil
 	}
-	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || !h.sequenceInBounds() || !h.State.Valid() || !h.Input.Valid() || !h.validLimits() || h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || h.Work > h.workLimit() || !h.packetAdmission(0) || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
+	if (h.Schema != durableHeadVersion && h.Schema != discoveryInventoryHeadVersion && !h.independentTaskLeases()) || h.RunID != run || !validDurableID(h.TaskID) || h.Sequence < 1 || !h.sequenceInBounds() || !h.State.Valid() || !h.Input.Valid() || !h.validLimits() || !h.observationalSemantic() && h.OutputBytes > 32<<20 || h.Phase == "Published" && (!h.Manifest.Valid() || h.Manifest.Bytes > 65536) || !h.observationalSemantic() && h.Work > h.workLimit() || !h.packetAdmission(0) || !h.semanticTimingValid() || !validInventoryDeadlines(h) {
 		return h, nil, ErrDurableInventory
 	}
 	if h.Status != "READY" && h.Status != "CLAIMED" {
@@ -282,6 +288,9 @@ func (s DurableStore) headWithFolderConfig(ctx context.Context, run string, fold
 // A staged census has at most one Describe per input and three terminal tasks.
 // Phase and cursor validation further narrow this outer bound.
 func (h durableInventoryHead) sequenceInBounds() bool {
+	if h.observationalSemantic() {
+		return h.Sequence > 0
+	}
 	if h.durableDescribeWait() {
 		return len(h.Completion.Inputs) <= 10000 && h.Sequence <= len(h.Completion.Inputs)+3
 	}
@@ -300,6 +309,9 @@ func inventoryAcceptance(h durableInventoryHead) []byte {
 func (s DurableStore) accepted(h durableInventoryHead) error {
 	if h.Acceptance == "" {
 		return ErrDurableInventory
+	}
+	if h.RetainedDescribeRevision != nil {
+		return s.acceptedRetainedDescribeV4(h)
 	}
 	return verifyInventoryAcceptance(s.Root, h.Acceptance, inventoryAcceptance(h), h)
 }
@@ -327,7 +339,7 @@ func (s DurableStore) changeWithLockWait(ctx context.Context, old []byte, h dura
 	if e != nil {
 		return nil, e
 	}
-	if (h.ProposalTaskID != "" || h.FolderPrep != nil || h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
+	if (h.ProposalTaskID != "" || h.FolderPrep != nil || h.independentTaskLeases() || h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) && (!h.observationalSemantic() && len(raw) > inventoryHeadLimit(h) || ctx == nil || ctx.Err() != nil) {
 		return nil, ErrDurableInventory
 	}
 	pred := publication.BoundFilePredecessor{Absent: old == nil, Selector: inventoryHeadName(h.RunID), Digest: cat.NativeDigestV3(old), ByteLength: uint64(len(old))}
@@ -355,6 +367,9 @@ func (s DurableStore) reserve(ctx context.Context, h durableInventoryHead, old [
 }
 
 func (s DurableStore) reserveWithSizingPrepay(ctx context.Context, h durableInventoryHead, old []byte, n uint64, claim, required bool, sizing uint64) (durableInventoryHead, []byte, error) {
+	if h.observationalSemantic() {
+		return s.reserveSemantic(ctx, h, old, n, claim, required)
+	}
 	protected, packets, valid := h.protectedCapacity()
 	if !valid || !h.completionValid() || (h.incremental() && n > h.forecastLimit()) {
 		return h, nil, ErrDurableInventory
@@ -407,9 +422,46 @@ func (s DurableStore) state(ctx context.Context, h durableInventoryHead, b *sc.C
 	if b.Reserve(ctx, uint64(h.State.Bytes)*8+32768) != nil {
 		return v, ErrDurableInventory
 	}
-	raw, e := publication.ReadObject(s.Root, "inventory-state-", h.State)
-	if e != nil || strictInventory(raw, &v) != nil || (h.independentTaskLeases() && v.Schema != "lsp-trace.inventory-state.v2" || !h.independentTaskLeases() && v.Schema != "lsp-trace.inventory-state.v1") || v.RunID != h.RunID || len(v.Prepared) != len(v.Report.Census) || len(v.Report.Dispositions) != len(v.Prepared) || v.Cursor < 0 || v.Cursor > len(v.Prepared) || len(v.Descriptions) > v.Cursor || v.Report.Authority != 0 || v.Report.Accepted || v.Report.Completeness != "UNKNOWN" {
+	raw, e := s.readRecordObject(ctx, "inventory-state-", h.State)
+	if e != nil {
+		return v, e
+	}
+	if strictInventory(raw, &v) != nil || (h.independentTaskLeases() && v.Schema != "lsp-trace.inventory-state.v2" || !h.independentTaskLeases() && v.Schema != "lsp-trace.inventory-state.v1") || v.RunID != h.RunID || len(v.Prepared) != len(v.Report.Census) || len(v.Report.Dispositions) != len(v.Prepared) || v.Cursor < 0 || v.Cursor > len(v.Prepared) || v.RecordsVersion == "" && len(v.Descriptions) > v.Cursor || v.RecordsVersion != h.RecordsVersion || v.Report.Authority != 0 || v.Report.Accepted || v.Report.Completeness != "UNKNOWN" {
 		return v, ErrDurableInventory
+	}
+	if v.RecordsVersion == "" && len(v.Completed) != 0 {
+		return v, ErrDurableInventory
+	}
+	if v.RecordsVersion != "" {
+		if e := validateRecordCompletions(ctx, v, b); e != nil {
+			return v, e
+		}
+		expected := len(v.Completed) + 1
+		switch h.Phase {
+		case "Describe":
+			if v.Cursor == len(v.Prepared) || h.Input != v.Prepared[v.Cursor] {
+				return v, ErrDurableInventory
+			}
+		case "GroupDecision":
+			if v.Cursor != len(v.Prepared) {
+				return v, ErrDurableInventory
+			}
+		case "Reviewer":
+			expected++
+			if v.Cursor != len(v.Prepared) {
+				return v, ErrDurableInventory
+			}
+		case "Published":
+			expected += 2
+			if v.Cursor != len(v.Prepared) {
+				return v, ErrDurableInventory
+			}
+		default:
+			return v, ErrDurableInventory
+		}
+		if h.Sequence != expected {
+			return v, ErrDurableInventory
+		}
 	}
 	if is.InventoryReferenceHead(h.Schema) {
 		if len(v.PreparedAdmissions) != 2 {
@@ -473,7 +525,10 @@ func (s DurableStore) base(ctx context.Context, v *durableInventoryState, b *sc.
 	return publication.StoreObject(s.Root, "inventory-catalog-", raw)
 }
 func nextPrepared(v *durableInventoryState) {
-	for v.Cursor < len(v.Prepared) && !v.Prepared[v.Cursor].Valid() {
+	if v.RecordsVersion != "" {
+		v.Cursor = 0
+	}
+	for v.Cursor < len(v.Prepared) && (!v.Prepared[v.Cursor].Valid() || v.RecordsVersion != "" && v.Report.Dispositions[v.Cursor].Status != "PREPARED") {
 		v.Cursor++
 	}
 }
@@ -483,6 +538,9 @@ func (s DurableStore) issueNext(h *durableInventoryHead, v durableInventoryState
 
 // Pure clock seam: production always supplies time.Now; no persisted clock or renewal.
 func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventoryState, now time.Time) error {
+	if h.Sequence == int(^uint(0)>>1) {
+		return ErrDurableInventory
+	}
 	id, e := newDurableID()
 	if e != nil {
 		return e
@@ -491,6 +549,7 @@ func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventorySta
 	h.TaskID = id
 	h.Sequence++
 	h.Status = "READY"
+	h.ClaimedRecord = nil
 	if h.Phase != "Published" {
 		ceiling := int64(120 * time.Second)
 		if h.Schema == is.InventorySemanticHeadVersionV1 {
@@ -499,6 +558,9 @@ func (s DurableStore) issueNextAt(h *durableInventoryHead, v durableInventorySta
 			}
 			ceiling = h.SemanticPolicy.CumulativeWindowNS
 			h.TaskIssuedNS = now.UnixNano()
+		}
+		if h.observationalSemantic() && h.Schema != is.InventorySemanticHeadVersionV1 {
+			ceiling = int64(^uint64(0) >> 1)
 		}
 		if h.SemanticNS > ceiling-h.Window {
 			return ErrDurableInventory
@@ -737,7 +799,10 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	// Captured folders use the durable semantic handoff regardless of size.
 	// The acquisition deadline bounds preparation, not the caller's wait.
 	if q.IncrementalFolder && out.PartitionAccounting != nil && len(slots) > 0 {
-		if e = b.Reserve(ctx, uint64(len(v.Prepared))*128+4096); e != nil {
+		// The captured-slot loop below only verifies and copies references.
+		// Prepay its per-slot work here, before touching any slot, rather
+		// than replacing the durable journal once for each reference.
+		if e = b.Reserve(ctx, uint64(len(v.Prepared))*(128+4096)+4096); e != nil {
 			return bad(e)
 		}
 		prep = &folderPreparation{Pins: q.Pins, Limits: q.ResponseLimits, Slots: make([]preparationSlot, len(v.Prepared))}
@@ -752,7 +817,10 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 		if len(ranges) == 0 && i >= q.MaxNativeAttempts {
 			break
 		}
-		if b.Reserve(ctx, 4096) != nil {
+		if err := ctx.Err(); err != nil {
+			return bad(err)
+		}
+		if prep == nil && b.Reserve(ctx, 4096) != nil {
 			return bad(ErrDurableInventory)
 		}
 		v.Report.Dispositions[i] = Disposition{l.ID, "PREPARATION_FAILED", "CALLER_PREPARER_REFUSED"}
@@ -985,11 +1053,14 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		t.InputSHA256 = "sha256:" + h.Input.ID
 		t.TaskIssuedNS = h.TaskIssuedNS
 	}
-	t.Contract = taskContract(t)
+	t.Contract = taskContractWithAccounting(t, h.observationalSemantic())
+	if h.usesRetainedDescribeV4() && h.Phase == "Describe" {
+		applyRetainedDescribeContractV4(&t.Contract)
+	}
 	if h.Completion.PortableDiscovery && status == "PUBLISHED" {
 		t.Contract.ResponseSchema += " The verified result supplies InventoryPath for the private portable inventory.json; copy only that file for offline reading."
 	}
-	if h.independentTaskLeases() && h.Phase == "Describe" {
+	if h.Phase == "Describe" && h.Completion.Limits.Valid() {
 		t.Contract.MaxSubmissionBytes = h.Completion.Limits.MaxAdapterBytes
 		t.Contract.MaxSemanticBytes = h.Completion.Limits.MaxSemanticBytes
 		t.Contract.Rules += " For this configured job, MaxSubmissionBytes and MaxSemanticBytes are the binding ceilings even where the general grammar describes larger absolute maxima."
@@ -1006,7 +1077,11 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		t.Contract.Operations = nil // Slice 1 is API-only; do not advertise CLI dispatch.
 		t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "RunByteLimit is the stored run byte ceiling (at most 67108864);", "RunByteLimit is the stored initial connected-profile ceiling;")
 		t.Contract.Rules = strings.TrimPrefix(t.Contract.Rules, "Operations are argv arrays, not shell strings. ")
-		t.Contract.Rules = "API-only connected profile: call DurableStore.Task, Read, Submit and Result with this RunID and current TaskID. No CLI operation is activated. RunByteLimit is the stored cumulative profile limit, not the historical 64MiB enclosure. Distinct configured actors are declarations, not authenticated independent judgment. " + t.Contract.Rules
+		profile := "API-only connected profile: call DurableStore.Task, Read, Submit and Result with this RunID and current TaskID. No CLI operation is activated. "
+		if !h.observationalSemantic() {
+			profile += "RunByteLimit is the stored cumulative profile limit, not the historical 64MiB enclosure. "
+		}
+		t.Contract.Rules = profile + "Distinct configured actors are declarations, not authenticated independent judgment. " + t.Contract.Rules
 	}
 	if is.InventoryReferenceHead(h.Schema) {
 		t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "$.Request.Envelope.Prompt", "$.Request.envelope.prompt")
@@ -1017,6 +1092,18 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		t.Contract.Version = "lsp-trace.census-task-contract.v3"
 		t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "same cumulative 120-second semantic allowance", "frozen SemanticPolicy.CumulativeWindowNS allowance")
 		t.Contract.Rules += " Frozen SemanticPolicy and TaskIssuedNS define this task's finite response lease; SemanticReservedNS is cumulative issued-window capacity, not measured active time. No job expiry. Waiting does not charge byte IO. Task/Read never renew; expired or spent tasks cannot restart. Active durable operations remain bounded separately to at most 30 seconds, native/source authority is unchanged."
+	}
+	if h.RecordsVersion == RecordsVersionV1 {
+		if t.Contract.Operations == nil {
+			t.Contract.Operations = make(map[string][]string)
+		}
+		t.Contract.Operations["work"] = []string{"lsp-trace", "census", "durable", "work", run}
+	}
+	if h.observationalSemantic() {
+		t.Contract.RunByteLimit, t.Contract.StepByteLimit, t.Contract.RunPacketLimit, t.Contract.StepPacketLimit = 0, 0, 0, 0
+		if h.SemanticPolicy == nil {
+			t.Contract.Rules = strings.ReplaceAll(t.Contract.Rules, "same cumulative 120-second semantic allowance", "per-operation deadline and caller cancellation")
+		}
 	}
 	return t, nil
 }
@@ -1082,16 +1169,36 @@ func (s DurableStore) Read(ctx context.Context, run, task, artifact string, offs
 	return sc.DurableDescribePageV1{RunID: run, TaskID: task, ArtifactID: artifact, Offset: offset, Total: len(raw), Data: append([]byte(nil), raw[offset:offset+count]...)}, nil
 }
 func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer []byte) (DurableTask, error) {
-	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
-	h, old, e := s.head(run)
+	return s.submitRecordOrTask(ctx, run, task, role, answer, nil, nil)
+}
+
+func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role string, answer []byte, selected *RecordBinding, checkpoint func(string)) (DurableTask, error) {
+	bad := func(e error) (DurableTask, error) { return DurableTask{}, recordError(ctx, e) }
+	if ctx == nil {
+		return bad(ErrDurableInventory)
+	}
+	if e := ctx.Err(); e != nil {
+		return bad(e)
+	}
+	h, old, e := s.headContext(ctx, run)
 	if e != nil {
 		return bad(e)
+	}
+	// Record bindings cannot be discarded by delegation to a legacy handler.
+	if selected != nil && (h.RecordsVersion != RecordsVersionV1 || h.Schema != discoveryInventoryHeadVersion || h.MixedDescribe != nil) {
+		return bad(ErrDurableInventory)
 	}
 	if h.MixedDescribe != nil {
 		return s.submitMixed(ctx, h, old, task, role, answer)
 	}
 	if ctx == nil || h.ReviewGate != nil || h.FolderPrep != nil || ownedPhase(h) || task != h.TaskID || role != h.Role || h.Phase == "Published" {
 		return bad(ErrDurableInventory)
+	}
+	if selected != nil {
+		if _, e = s.recordState(ctx, h, *selected, true); e != nil {
+			return bad(e)
+		}
+		h.recordSelection = selected
 	}
 	activeDeadline := h.activeDeadline()
 	if h.durableDescribeWait() {
@@ -1119,6 +1226,10 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	h, claimed, allocation, e := s.claimSubmit(ctx, h, old, len(answer), &sizingAllowance)
 	if e != nil {
 		return bad(e)
+	}
+	// Private fault-observation seam; public entry points always pass nil.
+	if checkpoint != nil {
+		checkpoint("claimed")
 	}
 	var diag func(string, ...any)
 	if h.Phase == "GroupDecision" && os.Getenv("CENSUS_FIRST_DESCRIBE_CHILD") == "consumer" && denseFixtureDiagnosticEnabled() {
@@ -1164,26 +1275,44 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if diag != nil {
 		diag("stateReopen ok")
 	}
-	if len(answer) > 64<<10 {
-		if diag != nil {
-			diag("answerCap return required=%d available=%d", len(answer), 64<<10)
-		}
-		return bad(ErrDurableInventory)
-	}
 	switch h.Phase {
 	case "Describe":
-		if v.Cursor >= len(v.Prepared) || h.Input != v.Prepared[v.Cursor] {
+		if e = validateDescriptionOrder(ctx, v, b); e != nil {
+			return bad(e)
+		}
+		index := v.Cursor
+		input := h.Input
+		if selected != nil {
+			index = selected.Index
+			input = v.Prepared[index]
+		}
+		if index >= len(v.Prepared) || input != v.Prepared[index] || v.Report.Dispositions[index].Status != "PREPARED" {
 			return bad(ErrDurableInventory)
+		}
+		// Discriminate the stored schema even without a revision marker: V4
+		// evidence cannot opt an unmarked task into the successor contract.
+		if b.Reserve(ctx, 8*uint64(input.Bytes)+32768) != nil {
+			return bad(ErrDurableInventory)
+		}
+		evidenceRaw, readErr := s.readRecordObject(ctx, "inventory-evidence-", input)
+		var evidenceHeader struct{ Schema string }
+		if readErr != nil || json.Unmarshal(evidenceRaw, &evidenceHeader) != nil {
+			return bad(ErrDurableInventory)
+		}
+		if h.RetainedDescribeRevision != nil || evidenceHeader.Schema == sc.RetainedWorkspaceEvidenceVersionV3 || evidenceHeader.Schema == sc.RetainedWorkspaceEvidenceVersionV4 {
+			if h.RetainedDescribeRevision != nil && !h.usesRetainedDescribeV4() || !retainedDescribeEvidenceMatchesV4(h, evidenceHeader.Schema) {
+				return bad(ErrDurableInventory)
+			}
 		}
 		var d sc.BoundSelectedDescriptionV3
 		if is.InventoryReferenceHead(h.Schema) {
-			d, e = sc.CompleteInventoryReferenceEvidenceV1(ctx, s.Root, h.Input, v.PreparedAdmissions[v.Cursor], run, v.Report.Census[v.Cursor].ID, v.Interpreter, time.Unix(0, activeDeadline), b, answer)
+			d, e = sc.CompleteInventoryReferenceEvidenceV1(ctx, s.Root, input, v.PreparedAdmissions[index], run, v.Report.Census[index].ID, v.Interpreter, time.Unix(0, activeDeadline), b, answer)
 		} else {
 			end := h.Deadline
 			if h.durableDescribeWait() {
 				end = activeDeadline
 			}
-			d, e = sc.CompleteInventoryEvidence(ctx, s.Root, h.Input, run, v.Report.Census[v.Cursor].ID, v.Interpreter, time.Unix(0, end), b, answer)
+			d, e = sc.CompleteInventoryEvidence(ctx, s.Root, input, run, v.Report.Census[index].ID, v.Interpreter, time.Unix(0, end), b, answer)
 		}
 		if e != nil {
 			return bad(e)
@@ -1196,8 +1325,12 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		if e != nil {
 			return bad(e)
 		}
-		v.Descriptions = append(v.Descriptions, ref)
-		recordInventoryDescription(&v.Report, v.Cursor)
+		if v.RecordsVersion != "" {
+			insertRecordCompletion(&v, index, ref)
+		} else {
+			v.Descriptions = append(v.Descriptions, ref)
+		}
+		recordInventoryDescription(&v.Report, index)
 		v.Cursor++
 		nextPrepared(&v)
 		if v.Cursor == len(v.Prepared) {
@@ -1268,7 +1401,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		if diag != nil {
 			diag("Bytes ok bytes=%d", len(raw))
 		}
-		if !review && h.incremental() {
+		if !review && h.incremental() && !h.observationalSemantic() {
 			if diag != nil {
 				diag("proposalDeliveryUpper begin")
 			}
@@ -1413,6 +1546,15 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	default:
 		return bad(ErrDurableInventory)
 	}
+	if h.observationalSemantic() {
+		h.Completion.StagedDescribe = h.Phase == "Describe" && h.Completion.DurableWait
+		if v.Base.Valid() {
+			h.Completion.BaseUpper = v.Base.Bytes
+		}
+		if v.Proposed.Valid() {
+			h.Completion.ProposedUpper = v.Proposed.Bytes
+		}
+	}
 	priorDeadline := h.Deadline
 	if h.durableDescribeWait() {
 		priorDeadline = activeDeadline
@@ -1437,7 +1579,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 		return bad(e)
 	}
 	// Disposable fixture only: opt in during the paid GroupDecision successor build.
-	if h.Phase == "Reviewer" && h.incremental() && h.Completion.PortableDiscovery {
+	if !h.observationalSemantic() && h.Phase == "Reviewer" && h.incremental() && h.Completion.PortableDiscovery {
 		if arm := os.Getenv("V6_REVIEW_FUNDING_FIXTURE"); arm == "exact" || arm == "short" {
 			if h.Completion.OrdinaryV1Review != nil {
 				fixtureBoundDiag(b, "fixtureWholeOutputUpper.enter", nil)
@@ -1494,6 +1636,10 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	if e != nil {
 		return bad(e)
 	}
+	if h.observationalSemantic() {
+		h.Used, _ = b.Usage()
+		h.Work = h.Used * 32
+	}
 	h.Acceptance = "inventory-accepted-" + run + "-" + h.TaskID
 	if h.ReviewGate != nil {
 		h.Acceptance = "inventory-accepted-" + run + "-" + h.ReviewGate.ID
@@ -1501,6 +1647,9 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	h.AcceptanceDeadline = priorDeadline
 	if boundDiag {
 		fixtureBoundDiag(b, "successor.commit.enter", nil)
+	}
+	if checkpoint != nil {
+		checkpoint("successor-CAS")
 	}
 	_, e = s.change(ctx, claimed, h)
 	if boundDiag {
@@ -1529,7 +1678,7 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 	if h.Completion.OrdinaryV1Upper != 0 {
 		allocation += portableWindow
 	}
-	required := h.CompletionCursor < len(h.Completion.Stages)
+	required := !h.observationalSemantic() && h.CompletionCursor < len(h.Completion.Stages)
 	if required {
 		if allocation > h.Completion.Stages[h.CompletionCursor] && !h.durableDescribeWait() {
 			return Report{}, ErrDurableInventory
@@ -1605,6 +1754,9 @@ func (s DurableStore) Result(ctx context.Context, run, task string) (Report, err
 }
 
 func validateDescriptionOrder(ctx context.Context, v durableInventoryState, b *sc.CallerBudgetV3) error {
+	if v.RecordsVersion != "" {
+		return validateRecordCompletions(ctx, v, b)
+	}
 	// Accepted state owns the ordered description references. Validate its
 	// structural index before reads; reopening is not a historical preparation audit.
 	n := len(v.Report.Census)

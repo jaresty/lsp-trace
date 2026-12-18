@@ -151,6 +151,22 @@ func readInventoryEvidence(ctx context.Context, root *publication.Root, ref publ
 	}
 	raw, e := publication.ReadObject(root, "inventory-evidence-", ref)
 	var header struct{ Schema string }
+	if e == nil && json.Unmarshal(raw, &header) == nil && (header.Schema == RetainedWorkspaceEvidenceVersionV3 || header.Schema == RetainedWorkspaceEvidenceVersionV4) {
+		manifest, err := ParseRetainedWorkspaceReferenceEvidence(raw, run, lead)
+		if err != nil {
+			return p, err
+		}
+		// Recompute source/root/shared joins and stream-verify all chunks before
+		// consuming the answer. This is availability/integrity, not a read receipt.
+		if err = replayRetainedReferenceStageV3(ctx, root, manifest, budget); err != nil {
+			return p, err
+		}
+		var m mixedFolderEvidence
+		if durableStrict(raw, &m) != nil {
+			return p, ErrDurableDescribeV1
+		}
+		return retainedInventoryEvidence{Schema: m.Schema, RunID: run, LeadID: lead, Interpreter: m.Interpreter, Unit: m.Unit, Request: m.Request, Host: m.Host, Limits: m.Limits, MixedTrace: m.Trace, Handoff: "sha256:" + ref.ID, Checkpoint: m.Unit.ID}, nil
+	}
 	if e == nil && json.Unmarshal(raw, &header) == nil && header.Schema == "lsp-trace.mixed-folder-describe.v1" {
 		var m mixedFolderEvidence
 		if durableStrict(raw, &m) != nil || m.RunID != run || m.LeadID != lead || m.Interpreter == "" || !m.Limits.Valid() || m.Unit.ID != cat.NativeDigestV3(m.Trace) || m.Request.Envelope.AdmissionID != m.Unit.ID || describerequest.ValidateRecord(m.Request) != nil || m.Host.RequestRecordID != m.Request.RecordID || m.Host.Custody.GraphDigest != m.Unit.ID || m.Host.Pins.PromptSHA256 != "sha256:"+m.Request.Envelope.InputSHA256 {
@@ -254,6 +270,33 @@ func reopenInventoryDescription(ctx context.Context, root *publication.Root, ref
 	var p SelectedEvidenceV3
 	if e != nil || durableStrict(raw, &p) != nil || p.ID == "" || p.HandoffID == "" || p.CheckpointID == "" || p.Unit.ID != p.Request.Envelope.AdmissionID || describerequest.ValidateRecord(p.Request) != nil {
 		return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
+	}
+	var manifestHeader struct{ Version string }
+	_ = json.Unmarshal(p.MixedTrace, &manifestHeader)
+	if p.Request.Lineage.AlternativeID == "RETAINED_WORKSPACE_REFERENCE_V3" || p.Request.Lineage.AlternativeID == describerequest.RetainedDescribeContractV4 || manifestHeader.Version == RetainedWorkspaceManifestVersionV3 {
+		var identity RetainedWorkspaceRootManifestV3
+		if durableStrict(p.MixedTrace, &identity) != nil {
+			return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
+		}
+		expectedRun, expectedLead := run, lead
+		if expectedRun == "" {
+			expectedRun, expectedLead = identity.RunID, identity.LeadID
+		}
+		manifest, err := ValidateRetainedWorkspaceManifestV3(p.MixedTrace, p.Unit, expectedRun, expectedLead)
+		if err != nil || p.CheckpointID != p.Unit.ID {
+			return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
+		}
+		formatter := describerequest.FormatRetainedWorkspaceReferenceRequest
+		if p.Request.Lineage.AlternativeID == describerequest.RetainedDescribeContractV4 {
+			formatter = describerequest.FormatRetainedWorkspaceReferenceRequestV4
+		}
+		request, err := formatter(p.Unit, p.MixedTrace, p.Request.Envelope.DeadlineMS, 1<<20)
+		if err != nil || !reflect.DeepEqual(request, p.Request) {
+			return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
+		}
+		if err = replayRetainedReferenceStageV3(ctx, root, manifest, budget); err != nil {
+			return BoundSelectedDescriptionV3{}, err
+		}
 	}
 	if expected != nil && (len(p.OriginalReferences) == 0 || p.InventoryAdmission == nil || p.InventoryAdmission.RunID != expected.RunID || p.InventoryAdmission.LeadID != expected.LeadID || p.InventoryAdmission.AdmissionSHA256 != expected.AdmissionSHA256 || p.InventoryAdmission.EvidenceSHA256 != expected.EvidenceSHA256) {
 		return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1

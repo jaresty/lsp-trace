@@ -198,25 +198,41 @@ func witnessFixtureStageReopen(t *testing.T, h durableInventoryHead, specimen []
 		t.Fatal("ASSERT_ONE_SHORT_SEAL", err)
 	}
 	shortReady, shortBefore, err := store.head(short.RunID)
-	if err != nil || !bytes.Equal(shortRaw, shortBefore) || shortReady.Status != "READY" || fixtureReviewPreclaim(shortReady, answer) {
+	if err != nil || !bytes.Equal(shortRaw, shortBefore) || shortReady.Status != "READY" || !fixtureReviewPreclaim(shortReady, answer) {
 		t.Fatal("ASSERT_ONE_SHORT", err)
 	}
 	_, shortAfter, err := store.head(short.RunID)
 	if err != nil || !bytes.Equal(shortBefore, shortAfter) {
 		t.Fatal("ASSERT_ONE_SHORT_UNCHANGED", err)
 	}
-	t.Logf("ASSERT_ONE_SHORT PASS: reopened READY unchanged; result_required=%d result_available=%d", shortFunding.Result, shortReady.Completion.Stages[10])
+	t.Logf("ASSERT_SHORT_QUOTE_OBSERVATIONAL PASS: exact review admitted, READY unchanged; historical_required=%d historical_available=%d", shortFunding.Result, shortReady.Completion.Stages[10])
 	over := got
 	over.Completion.OrdinaryV1Upper = allowance + 1
 	if _, _, _, err := submitPlan(over, 0); err == nil {
 		t.Fatal("ASSERT_REPLAN_OVER_ALLOWANCE")
 	}
-	if _, err := store.change(ctx, sealed, over); err == nil {
-		t.Fatal("ASSERT_SEAL_OVER_ALLOWANCE")
+	// submitPlan remains a legacy pricing calculator. Its allowance refusal is
+	// not a semantic sealing rule: observational heads retain the stored quote.
+	overRaw, err := store.change(ctx, sealed, over)
+	if err != nil {
+		t.Fatal("ASSERT_OBSERVATIONAL_SEAL_OVER_QUOTE", err)
 	}
 	after, raw, err := store.head(h.RunID)
-	if err != nil || after.Status != "READY" || !bytes.Equal(sealed, raw) {
-		t.Fatal("ASSERT_REFUSAL_UNCHANGED", err)
+	if err != nil || after.Status != "READY" || !bytes.Equal(overRaw, raw) || after.Completion.OrdinaryV1Upper != allowance+1 || !fixtureReviewPreclaim(after, answer) {
+		t.Fatal("ASSERT_OBSERVATIONAL_REOPEN", err)
 	}
-	t.Log("ASSERT_REPLAN_AND_SEAL_OVER_ALLOWANCE PASS: exact READY bytes unchanged")
+	invalid := after
+	invalid.Completion.Payloads = nil
+	if _, err := store.change(ctx, raw, invalid); err == nil {
+		t.Fatal("ASSERT_MALFORMED_PLAN_REFUSED")
+	}
+	if _, unchanged, err := store.head(h.RunID); err != nil || !bytes.Equal(raw, unchanged) {
+		t.Fatal("ASSERT_MALFORMED_REFUSAL_UNCHANGED", err)
+	}
+	wrong := append([]byte(nil), answer...)
+	wrong[len(wrong)-2] ^= 1
+	if fixtureReviewPreclaim(after, wrong) || fixtureReviewPreclaim(after, answer[:len(answer)-1]) {
+		t.Fatal("ASSERT_REVIEW_INTEGRITY")
+	}
+	t.Log("ASSERT_OBSERVATIONAL_QUOTE_AND_INTEGRITY PASS: legacy calculator isolated; malformed shape and altered review refused")
 }

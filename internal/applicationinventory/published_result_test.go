@@ -29,6 +29,8 @@ func TestPublishedResultExceedsForecast(t *testing.T) {
 			h.CompletionCursor = 3
 			h.Completion.StagedDescribe = false
 			h.Completion.Inputs = []int{2000}
+			h.Completion.Payloads = []uint64{6000}
+			h.Completion.Adapters = []int{4096}
 			h.Completion.Stages = []uint64{1, 1, 1, 1}
 			h.Used, h.Work, h.Packets = 3, 96, 3
 			dir := filepath.Join(s.Directory, "inventory-output-"+h.RunID)
@@ -68,6 +70,11 @@ func TestPublishedResultExceedsForecast(t *testing.T) {
 			}
 			h.Manifest = publication.StoredObject{ID: fmt.Sprintf("%x", sha256.Sum256(raw)), Bytes: len(raw)}
 			h.Acceptance = "inventory-accepted-" + h.RunID + "-" + h.TaskID
+			invalid := h
+			invalid.Completion.Adapters = nil
+			if _, err = s.change(ctx, nil, invalid); err == nil {
+				t.Fatal("malformed published plan sealed")
+			}
 			if _, err = s.change(ctx, nil, h); err != nil {
 				t.Fatal(err)
 			}

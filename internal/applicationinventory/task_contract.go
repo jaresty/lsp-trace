@@ -12,24 +12,32 @@ import (
 // Static bounded task metadata, like status, is uncharged. This does not enlarge
 // persisted prompts, claim allocations, evidence limits or semantic budgets.
 type TaskContract struct {
-	RouteHeader        string `json:",omitempty"` // mixed-only first line, excluding LF
-	Version            string
-	ResponseSchema     string
-	Encoding           string
-	Rules              string
-	Example            string
-	Operations         map[string][]string
-	MaxSubmissionBytes int
-	MaxSemanticBytes   int
-	StepByteLimit      uint64 `json:",omitempty"`
-	RunByteLimit       uint64
-	StepPacketLimit    uint64 `json:",omitempty"`
-	RunPacketLimit     uint64
+	RetainedDescribeContract string `json:",omitempty"`
+	RouteHeader              string `json:",omitempty"` // mixed-only first line, excluding LF
+	Version                  string
+	ResponseSchema           string
+	Encoding                 string
+	Rules                    string
+	Example                  string
+	Operations               map[string][]string
+	MaxSubmissionBytes       int
+	MaxSemanticBytes         int
+	StepByteLimit            uint64 `json:",omitempty"`
+	RunByteLimit             uint64
+	StepPacketLimit          uint64 `json:",omitempty"`
+	RunPacketLimit           uint64
 }
 
 const describeSemanticExample = `{"verdict":"COMPLETE","target_role":"performs the source-visible operation","consumer_need":{"status":"UNRESOLVED","value":""},"provided_behavior":{"value":"provides the behavior shown in the retained source body","consumer_relative":false},"boundary_contribution":"participates in the boundary shown in retained evidence","limitations":["illustrative schema specimen only; replace prose with evidence-supported judgment; consumer remains unresolved"]}`
 
 func taskContract(t DurableTask) TaskContract {
+	return taskContractWithAccounting(t, false)
+}
+
+// The persisted head selects accounting policy; the task schema alone does not.
+// Legacy semantic and record heads share observations, while acquisition owners
+// retain their separately declared accounting contract.
+func taskContractWithAccounting(t DurableTask, observational bool) TaskContract {
 	c := TaskContract{Version: "lsp-trace.census-task-contract.v1", MaxSubmissionBytes: 65536, RunPacketLimit: 64,
 		Operations: map[string][]string{
 			"task":         {"lsp-trace", "census", "durable", "task", t.RunID},
@@ -39,7 +47,13 @@ func taskContract(t DurableTask) TaskContract {
 			"submit":       {"lsp-trace", "census", "durable", "submit", t.RunID, t.TaskID, t.Role},
 			"result":       {"lsp-trace", "census", "durable", "result", t.RunID, t.TaskID},
 		},
-		Rules: "Operations are argv arrays, not shell strings. Read Data is base64: decode it, advance offset by decoded byte length until Total; page limit 1..32768. Read the entire input before judging. Submit only PENDING tasks: send the response on stdin and close stdin. EXPIRED and UNCERTAIN_SPENT tasks cannot be replayed. Use the returned next task, never replay a predecessor. If submit output is lost or ambiguous, do not automatically repeat this command: run current_task (task is its alias) to observe the current run task/status, including a successor, PUBLISHED, EXPIRED or UNCERTAIN_SPENT; never resubmit the predecessor. exact_task is only a current-ID check and becomes stale after advancement. DeadlineUnixNano and RunDeadlineUnixNano are absolute Unix nanoseconds and are not renewed by task/read. Complete malformed or oversized responses consume the claim and leave UNCERTAIN_SPENT; transport errors do not submit partial bytes. Same-thread/subagent actor declarations are unverified; review is always a separate sequential task. PUBLISHED is provisional, Authority 0, Accepted false, completeness UNKNOWN. These bounded instructions/status are uncharged metadata; read/submit/result retain existing cumulative charges. RunByteLimit is the stored run byte ceiling (at most 67108864); RunPacketLimit is 64. Used and Packets are cumulative, not remaining allowances. InputIndexBytes>0 selects verified immutable chunk delivery. Each read reserves 8*InputIndexBytes + 6*(whole intersecting 32768-byte chunks, with the actual last-chunk length) + 2*(returned byte count) + 16384 bytes and one packet. The one protected forward attempt uses offset RequiredInputNextOffset and limit 32768; partial, overlapping, out-of-order and repeated reads are optional charged work and cannot steal that tail. RequiredInputNextOffset records reserved attempts, not receipt: after lost output use current_task, never assume bytes were received or retry for free. A repeated read may be attempted only as separately charged optional work and can refuse. InputIndexBytes=0 (Published) retains whole-object verification: 6*Artifacts[0].Bytes + 2*(returned byte count) + 16384. Admission is staged: submission first permanently claims its existing slice, then admits successor construction/delivery before interpreting the answer. If that admission fails the task is UNCERTAIN_SPENT, with no semantic answer effects; not every maximal future answer is promised to fit. Already-spent allocations never shrink; only unspent future bounds may tighten to accepted adapter lengths. Submit and result also reserve bytes/work and packets; task/current_task/exact_task observation makes no reservation. No operation resets accounting or deadlines."}
+		Rules: "Operations are argv arrays, not shell strings. Read Data is base64: decode it, advance offset by decoded byte length until Total; page limit 1..32768. Read the entire input before judging. Submit only PENDING tasks: send the response on stdin and close stdin. EXPIRED and UNCERTAIN_SPENT tasks cannot be replayed. Use the returned next task, never replay a predecessor. If submit output is lost or ambiguous, do not automatically repeat this command: run current_task (task is its alias) to observe the current run task/status, including a successor, PUBLISHED, EXPIRED or UNCERTAIN_SPENT; never resubmit the predecessor. exact_task is only a current-ID check and becomes stale after advancement. DeadlineUnixNano and RunDeadlineUnixNano are absolute Unix nanoseconds and are not renewed by task/read. Complete malformed or oversized responses consume the claim and leave UNCERTAIN_SPENT; transport errors do not submit partial bytes. Same-thread/subagent actor declarations are unverified; review is always a separate sequential task. PUBLISHED is provisional, Authority 0, Accepted false, completeness UNKNOWN."}
+	if observational {
+		c.Rules += " Internal accounting estimates are observational, not admission limits: no credit-based refusals. Used and Packets are cumulative observations; Work is the checked 32*Used accounting counter, not measured execution time. RunByteLimit, StepByteLimit, RunPacketLimit and StepPacketLimit are zero for this policy. Each read records its verification/copy estimate and one packet before delivery; partial, overlapping, out-of-order and repeated reads remain legitimate independently accounted attempts. RequiredInputNextOffset records reserved forward attempts, not receipt. Lost read output may be retrieved by another accounted read; this never permits replay of an uncertain submission. Submission authenticates the exact accepted READY predecessor and persists its claim with checked CAS before interpreting the answer; a claim adds one packet without debiting imaginary unread or future work. Integrity, identity, canonical response validation, checked arithmetic, deadlines and caller cancellation still apply. Task/current_task/exact_task observation makes no reservation and renews no deadline. No operation resets accounting. Record completion is not publication or independent review."
+		c.RunPacketLimit = 0
+	} else {
+		c.Rules += " These bounded instructions/status are uncharged metadata; read/submit/result retain existing cumulative charges. RunByteLimit is the stored run byte ceiling (at most 67108864); RunPacketLimit is 64. Used and Packets are cumulative, not remaining allowances. InputIndexBytes>0 selects verified immutable chunk delivery. Each read reserves 8*InputIndexBytes + 6*(whole intersecting 32768-byte chunks, with the actual last-chunk length) + 2*(returned byte count) + 16384 bytes and one packet. The one protected forward attempt uses offset RequiredInputNextOffset and limit 32768; partial, overlapping, out-of-order and repeated reads are optional charged work and cannot steal that tail. RequiredInputNextOffset records reserved attempts, not receipt: after lost output use current_task, never assume bytes were received or retry for free. A repeated read may be attempted only as separately charged optional work and can refuse. InputIndexBytes=0 (Published) retains whole-object verification: 6*Artifacts[0].Bytes + 2*(returned byte count) + 16384. Admission is staged: submission first permanently claims its existing slice, then admits successor construction/delivery before interpreting the answer. If that admission fails the task is UNCERTAIN_SPENT, with no semantic answer effects; not every maximal future answer is promised to fit. Already-spent allocations never shrink; only unspent future bounds may tighten to accepted adapter lengths. Submit and result also reserve bytes/work and packets; task/current_task/exact_task observation makes no reservation. No operation resets accounting or deadlines."
+	}
 	switch t.Phase {
 	case "Describe":
 		c.MaxSemanticBytes = 32768

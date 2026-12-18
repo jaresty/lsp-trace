@@ -9,6 +9,9 @@ func (h durableInventoryHead) incremental() bool {
 	return h.StepByteLimit == durableRunLimit && h.Schema == discoveryInventoryHeadVersion
 }
 func (h durableInventoryHead) validLimits() bool {
+	if h.observationalSemantic() {
+		return h.Used <= ^uint64(0)/32 && h.Work == h.Used*32
+	}
 	if h.StepByteLimit != 0 {
 		return h.incremental() && h.Limit <= ^uint64(0)/32 && (h.Limit == 0 || h.Used <= h.Limit) && h.Used <= ^uint64(0)/32
 	}
@@ -47,6 +50,9 @@ func pastCharges(h durableInventoryHead) uint64 {
 const completionPacketWindow uint64 = 64
 
 func (h durableInventoryHead) packetAdmission(need uint64) bool {
+	if h.observationalSemantic() {
+		return need <= ^uint64(0)-h.Packets
+	}
 	if (need > completionPacketWindow && !h.durableDescribeWait()) || need > ^uint64(0)-h.Packets {
 		return false
 	}

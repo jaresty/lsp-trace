@@ -46,7 +46,10 @@ func TestPrivateStreamWitness(t *testing.T) {
 		t.Fatal("ignored stream funding")
 	}
 	other := []ArtifactV3{{"report.json", []byte("{}")}}
-	quote := uint64(4*(16384+2+len(want)) + 16384)
+	// This uses the explicitly limited legacy budget, not semantic observations.
+	// The publication reserves final payload lengths plus the manifest allowance
+	// once before effects; copying/verification is not a second byte reservation.
+	quote := uint64(16384 + len(other[0].Bytes) + len(want))
 	for _, arm := range []string{"exact", "one-short", "tamper-before-install", "cancel-before-install"} {
 		t.Run(arm, func(t *testing.T) {
 			parent, e := filepath.EvalSymlinks(t.TempDir())
@@ -95,6 +98,9 @@ func TestPrivateStreamWitness(t *testing.T) {
 					t.Fatal("partial output")
 				}
 				return
+			}
+			if used, _ := b.Usage(); used != quote || m.CallerBytes != quote {
+				t.Fatal("publication reservation arithmetic", used, m.CallerBytes, quote)
 			}
 			got, re := os.ReadFile(filepath.Join(dest, "inventory.json"))
 			if e != nil || re != nil || !bytes.Equal(got, want) || len(m.Artifacts) != 2 || m.Artifacts[1].SHA256 != s.digest {

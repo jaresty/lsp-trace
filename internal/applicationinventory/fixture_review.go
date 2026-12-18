@@ -75,7 +75,9 @@ func fixtureReviewPreclaim(h durableInventoryHead, raw []byte) bool {
 	if h.Phase != "Reviewer" || q == nil {
 		return true
 	}
-	return q.valid() && len(raw) == q.Bytes && reviewerFundingFits(h) && sha256.Sum256(raw) == q.Digest
+	// The binding authenticates exact fixture text; a forecast is not authority
+	// to refuse an observational semantic claim. Keep legacy funding separate.
+	return q.valid() && len(raw) == q.Bytes && (h.observationalSemantic() || reviewerFundingFits(h)) && sha256.Sum256(raw) == q.Digest
 }
 
 // The native evidence carries the exact JSON from the checked admitted object.

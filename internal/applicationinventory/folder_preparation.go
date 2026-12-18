@@ -26,6 +26,7 @@ func resetTaskID(origin, phase string) string {
 }
 
 type folderPreparation struct {
+	RecordsVersion string `json:",omitempty"`
 	Origin         string `json:",omitempty"`
 	Captured, Paid uint64
 	RangePackets   uint64 `json:",omitempty"`
@@ -37,6 +38,9 @@ type folderPreparation struct {
 
 func (h durableInventoryHead) preparationValid() bool {
 	p := h.FolderPrep
+	if p != nil && p.RecordsVersion != "" && p.RecordsVersion != RecordsVersionV1 {
+		return false
+	}
 	if p == nil || !h.incremental() || !h.validLimits() || !h.packetAdmission(0) || h.Phase != "PrepareInputs" || h.Role != "controller" || h.DiscoveryCompletion == "" || !h.State.Valid() || !validDurableID(h.RunID) || !validDurableID(h.TaskID) || h.Work != 32*h.Used || h.Status != "READY" && h.Status != "CLAIMED" || h.Deadline != h.RunDeadline || h.Window <= 0 || h.Window > int64(30*time.Second) || h.AcceptanceDeadline != h.RunDeadline || !p.Limits.Valid() || len(p.Slots) == 0 || len(p.Slots) > 10000 || p.Next < 0 || p.Next > len(p.Slots) || h.Sequence != p.Next+1 {
 		return false
 	}
@@ -70,6 +74,7 @@ func (h durableInventoryHead) preparationValid() bool {
 
 func (s DurableStore) startFolderPreparation(ctx context.Context, h durableInventoryHead, v durableInventoryState, q Request, p *folderPreparation, b *sc.CallerBudgetV3) (DurableTask, error) {
 	var e error
+	p.RecordsVersion = RecordsVersionV1 // Only newly created preparations opt in.
 	h.FolderPrep = p
 	h.Phase = "PrepareInputs"
 	h.Sequence = 1
@@ -186,9 +191,6 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		}
 		quote += 32*uint64(h.State.Bytes) + build + 262144 + durablePlanningQuote(len(p.Slots))
 	}
-	if quote > h.StepByteLimit {
-		return bad(ErrDurableInventory)
-	}
 	if quote > h.remainingBytes() {
 		if h.Limit != 0 {
 			return bad(capacityRefusal(CapacityBytes, "bytes", h.Used, quote, h.Limit))
@@ -267,6 +269,8 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	if v.Cursor >= len(v.Prepared) {
 		return bad(ErrDurableInventory)
 	}
+	v.RecordsVersion = p.RecordsVersion
+	h.RecordsVersion = p.RecordsVersion
 	h.FolderPrep = nil
 	h.Phase = "Describe"
 	h.Sequence = 0

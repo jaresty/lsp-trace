@@ -15,7 +15,7 @@ type StoredObject struct {
 
 func (v StoredObject) Valid() bool {
 	b, e := hex.DecodeString(v.ID)
-	return e == nil && len(b) == 32 && hex.EncodeToString(b) == v.ID && v.Bytes > 0 && v.Bytes <= 8<<20
+	return e == nil && len(b) == 32 && hex.EncodeToString(b) == v.ID && v.Bytes > 0
 }
 func StoreObject(root *Root, prefix string, raw []byte) (StoredObject, error) {
 	v := StoredObject{DigestForTest(raw)[7:], len(raw)}

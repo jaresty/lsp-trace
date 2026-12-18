@@ -51,6 +51,10 @@ func RetainMixedFolderDescribe(ctx context.Context, root *publication.Root, run,
 	return retainMixedSelection(ctx, root, run, lead, sel, interpreter, pins, limits, b)
 }
 func retainMixedSelection(ctx context.Context, root *publication.Root, run, lead string, sel MixedFolderSelection, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3) (publication.StoredObject, uint64, error) {
+	return retainMixedSelectionSchema(ctx, root, run, lead, sel, interpreter, pins, limits, b, "lsp-trace.mixed-folder-describe.v1")
+}
+
+func retainMixedSelectionSchema(ctx context.Context, root *publication.Root, run, lead string, sel MixedFolderSelection, interpreter string, pins dw.HostPinsV2, limits dw.SuppliedResponseLimits, b *CallerBudgetV3, schema string) (publication.StoredObject, uint64, error) {
 	bad := func(e error) (publication.StoredObject, uint64, error) { return publication.StoredObject{}, 0, e }
 	u, q := sel.unit, sel.request
 	pins.PromptSHA256 = "sha256:" + q.Envelope.InputSHA256
@@ -63,7 +67,7 @@ func retainMixedSelection(ctx context.Context, root *publication.Root, run, lead
 	if b.Reserve(ctx, 8*n+32768) != nil {
 		return bad(ErrSelectedConsumerV3)
 	}
-	p := mixedFolderEvidence{"lsp-trace.mixed-folder-describe.v1", run, lead, interpreter, u, q, host, limits, sel.trace}
+	p := mixedFolderEvidence{schema, run, lead, interpreter, u, q, host, limits, sel.trace}
 	raw, e := json.Marshal(p)
 	if e != nil || len(raw) > 1<<20 {
 		return bad(ErrSelectedConsumerV3)

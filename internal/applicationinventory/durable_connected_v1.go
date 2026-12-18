@@ -114,6 +114,9 @@ func (h durableInventoryHead) independentTaskLeases() bool {
 	return h.Schema == is.InventoryLinuxHeadVersionV1 || h.Schema == retainedAcquisitionHeadVersion || h.Schema == ownedHeadVersion || is.InventoryConnectedHead(h.Schema)
 }
 func (h durableInventoryHead) sliceBudget(deadline time.Time, amount, prior uint64, semantic time.Duration) (*cat.CallerBudgetV3, error) {
+	if h.observationalSemantic() {
+		return cat.NewObservationalCallerBudgetV3(deadline, prior)
+	}
 	if h.incremental() {
 		return cat.NewReservedCompletionStep(deadline, amount, prior, semantic)
 	}
