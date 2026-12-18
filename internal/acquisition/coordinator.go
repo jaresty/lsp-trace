@@ -124,6 +124,9 @@ func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 }
 
 func validateRequest(r Request, grouped bool) error {
+	if r.SelfResolutionPolicy != "" && (r.SelfResolutionPolicy != IdentityOnlySelfResolutionV2 || r.Mode != Slice) {
+		return errors.New("unsupported self-resolution policy")
+	}
 	if r.Mode != Slice && r.Mode != Incoming {
 		return errors.New("mode must be SLICE or INCOMING")
 	}
@@ -187,28 +190,39 @@ type retainedSupply struct {
 	record string
 }
 type runner struct {
-	sourceBindings  map[string]retainedSupply
-	definitionProbe DefinitionProbePrivate
-	ctx             context.Context
-	client          Client
-	result          Result
-	items           map[string]lsp.CallHierarchyItem
-	nodes           map[string]graph.Node
-	resolutions     map[string]Resolution
-	queries         map[string]queryResult
-	members         []map[string]bool
-	relations       []map[string]bool
-	replay          *recordReplay // offline validation only; never invokes a client
+	sourceBoundaries      []SourceBoundaryEvent
+	boundary              ExecutionBoundary
+	boundaryErr           error
+	operations            []OperationEvent
+	localUses             []LocalUseEvent
+	operationItems        map[string]OperationDependency
+	operationCapabilities map[string]any
+	operationDirection    Direction
+	operationDepth        int
+	sourceBindings        map[string]retainedSupply
+	definitionProbe       DefinitionProbePrivate
+	ctx                   context.Context
+	client                Client
+	result                Result
+	items                 map[string]lsp.CallHierarchyItem
+	nodes                 map[string]graph.Node
+	resolutions           map[string]Resolution
+	queries               map[string]queryResult
+	members               []map[string]bool
+	relations             []map[string]bool
+	replay                *recordReplay // offline validation only; never invokes a client
 }
 type neighbor struct {
 	item lsp.CallHierarchyItem
 	edge graph.Edge
 }
 type queryResult struct {
-	methods           []MethodOutcome
-	status            ExpansionStatus
-	reason, requestID string
-	neighbors         []neighbor
+	identityOnlyTerminal bool
+	executionIDs         []string // typed local projection provenance, never legacy records
+	methods              []MethodOutcome
+	status               ExpansionStatus
+	reason, requestID    string
+	neighbors            []neighbor
 }
 
 // Acquire performs all resolution and seed admission before any neighborhood
@@ -259,9 +273,15 @@ type DefinitionObservation struct {
 	Locations syntax.Result `json:"-"`
 }
 
-type DefinitionProbePrivate func(context.Context, AcquisitionContext, Supply, string, lsp.Position, int, int) (DefinitionObservation, error)
+// MixedLocationProbe observes a scheduled D/R query against retained source supply.
+// A returned location is evidence, not source-supply or query authority.
+type MixedLocationProbe func(context.Context, AcquisitionContext, Supply, string, lsp.Position, int, int) (DefinitionObservation, error)
 
-// AcquireDefinitionProbePrivate runs the existing scheduler with a distinct, non-publishable evidence policy.
+// DefinitionProbePrivate preserves the private qualification API.
+type DefinitionProbePrivate = MixedLocationProbe
+
+// AcquireDefinitionProbePrivate is the raw private qualification entry; it does
+// not itself qualify an output carrier or authorize public publication.
 func AcquireDefinitionProbePrivate(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
 	request.frozenFolderOwner = false
 	return acquireMixedPrivate(parent, client, request, probe)
@@ -293,6 +313,9 @@ const MixedRelationPolicy = "SLICE_MIXED_RELATION_LAYERS_V1"
 const definitionProbePolicy = MixedRelationPolicy
 
 func acquire(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
+	if request.SelfResolutionPolicy != "" && probe == nil {
+		return Result{}, errors.New("self-resolution policy requires mixed acquisition")
+	}
 	if parent == nil || client == nil {
 		return Result{}, errors.New("context and client required")
 	}
@@ -301,15 +324,12 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 	}
 	ctx, cancel := context.WithTimeout(parent, request.Limits.Timeout)
 	defer cancel()
-	c := &runner{ctx: ctx, client: client, result: Result{Request: request, Policy: Policy, PathProjection: "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1", AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
+	c := newRunner(ctx, client, request)
 	if probe != nil {
 		c.definitionProbe = probe
 		c.result.Policy = definitionProbePolicy
 	}
-	if err := c.acquireEvidence(); err != nil {
-		return Result{}, err
-	}
-	if err := c.connect(); err != nil {
+	if err := c.runSchedule(); err != nil {
 		return Result{}, err
 	}
 	if probe != nil {
@@ -417,12 +437,12 @@ func (c *runner) admit(i lsp.CallHierarchyItem) bool {
 	if _, ok := c.nodes[n.ID]; ok {
 		return true
 	}
-	if len(c.nodes) >= c.result.Request.Limits.MaxNodes {
+	if c.boundary == nil && len(c.nodes) >= c.result.Request.Limits.MaxNodes {
 		return false
 	}
 	c.nodes[n.ID] = n
 	c.items[n.ID] = cloneItem(i)
-	c.result.Usage.Nodes++
+	c.result.Usage.Nodes = len(c.nodes)
 	return true
 }
 
@@ -453,6 +473,9 @@ func boundedJSON(v any, limit int) (json.RawMessage, int, error) {
 	}
 	return append(json.RawMessage(nil), bytes.TrimSuffix(w.Bytes(), []byte("\n"))...), w.Len(), nil
 }
+
+// invoke is the unchanged legacy accounting/exchange backend. Scheduler callers
+// use invokeOperation; only that adapter and legacy-specific tests call invoke.
 func (c *runner) invoke(target, method, id string, params any, call func(context.Context) (any, error)) (any, *RequestRecord) {
 	if c.replay != nil {
 		return c.replay.invoke(c, target, method, id, params)
@@ -563,7 +586,7 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 	c.result.Requests = append(c.result.Requests, rec)
 	return value, &c.result.Requests[len(c.result.Requests)-1]
 }
-func recordResolution(rec *RequestRecord) Resolution {
+func recordResolution(rec *OperationResult) Resolution {
 	status := ResolutionFailed
 	if rec.Outcome == "BUDGET_BLOCKED" || rec.Outcome == "CAPTURE_INCOMPLETE" {
 		status = ResolutionBlocked
@@ -595,17 +618,24 @@ func (c *runner) resolve(t Target) Resolution {
 	var binding Supply
 	var supplyID string
 	if r, ok := c.resolutions[key]; ok {
+		if err := c.recordLocalUses(t.ID, resolutionID(r), "resolution", r.RequestIDs); err != nil {
+			return Resolution{Status: ResolutionFailed, Reason: err.Error(), RequestIDs: r.RequestIDs}
+		}
 		return r
 	}
 	r := Resolution{Status: Missing, RequestIDs: []string{}}
 	defer func() { c.resolutions[key] = r }()
-	add := func(rec *RequestRecord) { r.RequestIDs = append(r.RequestIDs, rec.ID) }
-	failure := func(rec *RequestRecord) { ids := r.RequestIDs; r = recordResolution(rec); r.RequestIDs = ids }
+	add := func(rec *OperationResult) { r.RequestIDs = append(r.RequestIDs, rec.EvidenceID()) }
+	failure := func(rec *OperationResult) { ids := r.RequestIDs; r = recordResolution(rec); r.RequestIDs = ids }
 	if prior, ok := c.sourceBindings[t.Locator.URI]; t.definitionLocation && ok {
 		binding, supplyID = prior.supply, prior.record
 		r.RequestIDs = append(r.RequestIDs, prior.record)
-	} else if supplier, ok := c.client.(DocumentSupplier); ok {
-		v, rec := c.invoke(t.ID, "source/prepareDocument", "", t.Locator, func(ctx context.Context) (any, error) {
+		if err := c.recordLocalUses(t.ID, "", "supply", []string{prior.record}); err != nil {
+			r.Status, r.Reason = ResolutionFailed, err.Error()
+			return r
+		}
+	} else if supplier, ok := c.client.(DocumentSupplier); ok || c.boundary != nil {
+		v, rec := c.invokeOperation(t.ID, "source/prepareDocument", "", t.Locator, func(ctx context.Context) (any, error) {
 			if t.definitionLocation {
 				ctx = context.WithValue(ctx, definitionSupplyKey{}, true)
 			}
@@ -616,20 +646,20 @@ func (c *runner) resolve(t Target) Resolution {
 			failure(rec)
 			return r
 		}
-		supply := v.(Supply)
-		binding, supplyID = supply, rec.ID
+		supply := *v.Supply
+		binding, supplyID = supply, rec.EvidenceID()
 		if supply.URI != t.Locator.URI {
 			r.Status = ResolutionFailed
 			r.Reason = "SUPPLY_URI_MISMATCH"
 			return r
 		}
-		c.retainSupply(supply, rec.ID)
+		c.retainSupply(supply, rec.EvidenceID())
 	}
 	var symbol *lsp.DocumentSymbol
 	position := lsp.Position{}
 	if t.Locator.Symbol != "" || t.referenceSelection != nil {
 		params := lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}}
-		v, rec := c.invoke(t.ID, "textDocument/documentSymbol", "", params, func(ctx context.Context) (any, error) {
+		v, rec := c.invokeOperation(t.ID, "textDocument/documentSymbol", "", params, func(ctx context.Context) (any, error) {
 			if supplyID != "" {
 				ctx = context.WithValue(ctx, scheduledSymbolSourceKey{}, binding)
 			}
@@ -641,7 +671,7 @@ func (c *runner) resolve(t Target) Resolution {
 			return r
 		}
 		// Iterative forest scan, bounded by the captured response; no recursive DFS.
-		stack := append([]lsp.DocumentSymbol(nil), v.([]lsp.DocumentSymbol)...)
+		stack := append([]lsp.DocumentSymbol(nil), (*v.Symbols)...)
 		matches := []lsp.DocumentSymbol{}
 		for len(stack) > 0 {
 			s := stack[len(stack)-1]
@@ -683,7 +713,7 @@ func (c *runner) resolve(t Target) Resolution {
 		}
 		localAttempts++
 		params := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: t.Locator.URI}, Position: position}
-		v, rec := c.invoke(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) {
+		v, rec := c.invokeOperation(t.ID, "textDocument/prepareCallHierarchy", "", params, func(ctx context.Context) (any, error) {
 			if t.definitionLocation {
 				ctx = context.WithValue(ctx, scheduledSupplyKey{}, c.sourceBindings[t.Locator.URI].record)
 				ctx = context.WithValue(ctx, definitionPrepareKey{}, binding)
@@ -699,7 +729,7 @@ func (c *runner) resolve(t Target) Resolution {
 			failure(rec)
 			return r
 		}
-		items := v.([]lsp.CallHierarchyItem)
+		items := *v.Prepared
 		valid := map[string]lsp.CallHierarchyItem{}
 		for _, i := range items {
 			n := node(i)
@@ -846,7 +876,7 @@ func (c *runner) expandTopmostSiblings() {
 		seenSeed[t.Resolution.Identity.ID] = true
 		uri := t.Resolution.Prepared.URI
 		params := lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: uri}}
-		value, record := c.invoke(t.Requested.ID, "textDocument/documentSymbol", t.Resolution.Identity.ID, params, func(ctx context.Context) (any, error) {
+		value, record := c.invokeOperation(t.Requested.ID, "textDocument/documentSymbol", t.Resolution.Identity.ID, params, func(ctx context.Context) (any, error) {
 			return c.client.DocumentSymbols(ctx, params)
 		})
 		if record.Outcome != "SUCCESS" {
@@ -854,11 +884,11 @@ func (c *runner) expandTopmostSiblings() {
 			if record.Outcome == "BUDGET_BLOCKED" {
 				reason = OmissionRequestBudgetBlocked
 			}
-			c.result.Omissions = append(c.result.Omissions, Omission{Reason: reason, NodeID: t.Resolution.Identity.ID, RequestID: record.ID})
+			c.result.Omissions = append(c.result.Omissions, Omission{Reason: reason, NodeID: t.Resolution.Identity.ID, RequestID: record.EvidenceID()})
 			c.result.AcquisitionComplete = false
 			continue
 		}
-		all := flattenSymbols(value.([]lsp.DocumentSymbol))
+		all := flattenSymbols(*value.Symbols)
 		children := []lsp.DocumentSymbol{}
 		var container *lsp.DocumentSymbol
 		for i := range all {
@@ -890,7 +920,7 @@ func (c *runner) expandTopmostSiblings() {
 			}
 			declared := node(lsp.CallHierarchyItem{Name: sibling.Name, Kind: sibling.Kind, URI: uri, Range: sibling.Range, SelectionRange: sibling.SelectionRange})
 			if graph.ValidateItem(declared.Item) != nil {
-				c.result.Omissions = append(c.result.Omissions, Omission{Reason: OmissionInvalidDeclaration, Declaration: sibling.Name, RequestID: record.ID})
+				c.result.Omissions = append(c.result.Omissions, Omission{Reason: OmissionInvalidDeclaration, Declaration: sibling.Name, RequestID: record.EvidenceID()})
 				c.result.AcquisitionComplete = false
 				continue
 			}
@@ -910,10 +940,10 @@ func (c *runner) expandTopmostSiblings() {
 					break
 				}
 				prepare := lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: uri}, Position: position}
-				prepared, prepRecord := c.invoke(t.Requested.ID, "textDocument/prepareCallHierarchy", t.Resolution.Identity.ID, prepare, func(ctx context.Context) (any, error) {
+				prepared, prepRecord := c.invokeOperation(t.Requested.ID, "textDocument/prepareCallHierarchy", t.Resolution.Identity.ID, prepare, func(ctx context.Context) (any, error) {
 					return c.client.PrepareCallHierarchy(ctx, prepare)
 				})
-				lastRequestID = prepRecord.ID
+				lastRequestID = prepRecord.EvidenceID()
 				if prepRecord.Outcome != "SUCCESS" {
 					c.result.AcquisitionComplete = false
 					if sibling.Flat && prepRecord.CaptureComplete && strings.Contains(prepRecord.Reason, "json-rpc error 0: identifier not found") {
@@ -925,12 +955,12 @@ func (c *runner) expandTopmostSiblings() {
 						reason = OmissionRequestBudgetBlocked
 					}
 					declaration := node(lsp.CallHierarchyItem{Name: sibling.Name, Kind: sibling.Kind, URI: uri, Range: sibling.Range, SelectionRange: sibling.SelectionRange})
-					c.result.Omissions = append(c.result.Omissions, Omission{Reason: reason, NodeID: declaration.ID, RequestID: prepRecord.ID})
+					c.result.Omissions = append(c.result.Omissions, Omission{Reason: reason, NodeID: declaration.ID, RequestID: prepRecord.EvidenceID()})
 					requestFailed = true
 					break
 				}
 				lastPrepareFailed = false
-				for _, item := range prepared.([]lsp.CallHierarchyItem) {
+				for _, item := range *prepared.Prepared {
 					candidate := node(item)
 					exact := canonicalURI(item.URI) && item.URI == uri && graph.ValidateItem(candidate.Item) == nil
 					if sibling.Flat {
@@ -996,7 +1026,8 @@ func observedParams(method string, p lsp.PrepareCallHierarchyParams) any {
 
 // locationNeighbors records source-bound observations. Only independently
 // resolved targets enter the queue; reference occurrences survive refusal.
-func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.CallHierarchyItem) ([]neighbor, MethodOutcome) {
+func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.CallHierarchyItem) ([]neighbor, MethodOutcome, bool) {
+	identityOnly := 0
 	var neighbors []neighbor
 
 	relation := "textDocument/definition"
@@ -1007,21 +1038,24 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 	// A CALLS endpoint may have a live server identity but no document supply yet.
 	source := c.sourceBindings[item.URI].supply
 	if source.URI == "" && canonicalURI(item.URI) && c.result.Request.queryAllowedPrivate(item.URI) {
-		if supplier, ok := c.client.(DocumentSupplier); ok {
+		if supplier, ok := c.client.(DocumentSupplier); ok || c.boundary != nil {
 			l := Locator{URI: item.URI, Line: &p.Position.Line, Character: &p.Position.Character}
-			v, r := c.invoke(target, "source/prepareDocument", id, l, func(ctx context.Context) (any, error) {
+			v, r := c.invokeOperation(target, "source/prepareDocument", id, l, func(ctx context.Context) (any, error) {
 				return supplier.PrepareDocument(context.WithValue(ctx, definitionSupplyKey{}, true), c.result.Request.Context, l)
 			})
+			if r.Outcome == "SCOPE_BOUNDARY" {
+				return nil, MethodOutcome{relation, "", Unavailable, r.Reason}, false
+			}
 			if r.Outcome == "SUCCESS" {
-				s := v.(Supply)
+				s := *v.Supply
 				if s.URI == item.URI && len(s.Observation) > 0 {
 					source = s
-					c.retainSupply(s, r.ID)
+					c.retainSupply(s, r.EvidenceID())
 				}
 			}
 		}
 	}
-	value, record := c.invoke(target, relation, id, observedParams(relation, p), func(ctx context.Context) (any, error) {
+	value, record := c.invokeOperation(target, relation, id, observedParams(relation, p), func(ctx context.Context) (any, error) {
 		scope := ctx.Value(callScopeKey{}).(callScope)
 		if source.URI == item.URI {
 			ctx = context.WithValue(ctx, scheduledSupplyKey{}, c.sourceBindings[item.URI].record)
@@ -1031,10 +1065,10 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 		return nil, errors.New("definition query source unavailable")
 	})
 	if record.Outcome == "SUCCESS" {
-		for _, loc := range value.(DefinitionObservation).Locations.Items {
+		for _, loc := range value.Locations.Locations.Items {
 			var ref *ReferenceOccurrence
 			if d == IncomingDirection {
-				c.result.References = append(c.result.References, ReferenceOccurrence{RequestID: record.ID, Ordinal: loc.Ordinal, SourceURI: loc.URI, SourceRange: graph.Range{Start: graph.Position(loc.Range.Start), End: graph.Position(loc.Range.End)}, TargetNodeID: id})
+				c.result.References = append(c.result.References, ReferenceOccurrence{RequestID: record.EvidenceID(), Ordinal: loc.Ordinal, SourceURI: loc.URI, SourceRange: graph.Range{Start: graph.Position(loc.Range.Start), End: graph.Position(loc.Range.End)}, TargetNodeID: id})
 				ref = &c.result.References[len(c.result.References)-1]
 			}
 			gap := func(reason string, ids []string) {
@@ -1044,7 +1078,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 					c.result.AcquisitionComplete = false
 					return
 				}
-				c.result.DefinitionGaps = append(c.result.DefinitionGaps, DefinitionGap{RequestID: record.ID, Ordinal: loc.Ordinal, Reason: reason, BindingRequests: ids})
+				c.result.DefinitionGaps = append(c.result.DefinitionGaps, DefinitionGap{RequestID: record.EvidenceID(), Ordinal: loc.Ordinal, Reason: reason, BindingRequests: ids})
 				c.result.AcquisitionComplete = false
 			}
 			if !canonicalURI(loc.URI) || !c.result.Request.queryAllowedPrivate(loc.URI) {
@@ -1074,13 +1108,19 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 				ref.BoundSourceNodeID = resolution.Identity.ID
 				ref.BindingRequests = resolution.RequestIDs
 			} else {
-				c.result.Definitions = append(c.result.Definitions, graph.DefinitionOccurrence{SourceNodeID: id, TargetNodeID: resolution.Identity.ID, RequestID: record.ID, Ordinal: loc.Ordinal, SelectionRange: toRange(match.SelectionRange), BindingRequests: resolution.RequestIDs})
+				c.result.Definitions = append(c.result.Definitions, graph.DefinitionOccurrence{SourceNodeID: id, TargetNodeID: resolution.Identity.ID, RequestID: record.EvidenceID(), Ordinal: loc.Ordinal, SelectionRange: toRange(match.SelectionRange), BindingRequests: resolution.RequestIDs})
+			}
+			// Binding and raw ordinal retention precede identity classification.
+			// The exact selection check above excludes interior reference sites.
+			if c.result.Request.SelfResolutionPolicy == IdentityOnlySelfResolutionV2 && graph.SameNodeIdentity(node(item), *resolution.Identity) {
+				identityOnly++
+				continue
 			}
 			neighbors = append(neighbors, neighbor{item: *match})
 		}
 	}
-	facet := MethodOutcome{relation, record.ID, requestStatus(record), record.Reason}
-	if record.Outcome == "SUCCESS" && len(value.(DefinitionObservation).Locations.Items) > 0 {
+	facet := MethodOutcome{relation, record.EvidenceID(), requestStatus(record), record.Reason}
+	if record.Outcome == "SUCCESS" && len(value.Locations.Locations.Items) > 0 {
 		facet.Status = SuccessNonempty
 	}
 	if record.Outcome == "FAILED" && (source.URI == "" || strings.Contains(record.Reason, "DOCUMENT_SUPPLY_UNAVAILABLE")) {
@@ -1096,12 +1136,14 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 			facet.Status = Unavailable
 		}
 	}
-	return neighbors, facet
+	return neighbors, facet, facet.Status == SuccessNonempty && identityOnly > 0 && identityOnly == len(value.Locations.Locations.Items)
 }
-func requestStatus(rec *RequestRecord) ExpansionStatus {
+func requestStatus(rec *OperationResult) ExpansionStatus {
 	switch rec.Outcome {
 	case "BUDGET_BLOCKED", "CAPTURE_INCOMPLETE":
 		return BudgetBlocked
+	case "SCOPE_BOUNDARY":
+		return Unavailable
 	case "UNSUPPORTED":
 		return Unsupported
 	case "FAILED", "CAPTURE_FAILED":
@@ -1121,19 +1163,25 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 		if err := c.ctx.Err(); err != nil {
 			return queryResult{status: BudgetBlocked, reason: err.Error(), requestID: q.requestID}, true
 		}
+		if err := c.recordLocalUses(target, id, "query", q.executionIDs); err != nil {
+			return queryResult{status: Failed, reason: err.Error(), requestID: q.requestID}, true
+		}
 		return q, true
 	}
+	operationStart, localStart := len(c.operations), len(c.localUses)
+	boundaryStart := len(c.sourceBoundaries)
 	item := c.items[id]
 	var locationNeighbors []neighbor
 	var facet MethodOutcome
+	var identityOnly bool
 	if c.result.Policy == definitionProbePolicy {
-		locationNeighbors, facet = c.locationNeighbors(target, id, d, item)
+		locationNeighbors, facet, identityOnly = c.locationNeighbors(target, id, d, item)
 	}
 	method := "callHierarchy/incomingCalls"
 	if d == Outgoing {
 		method = "callHierarchy/outgoingCalls"
 	}
-	v, rec := c.invoke(target, method, id, struct {
+	v, rec := c.invokeOperation(target, method, id, struct {
 		Item lsp.CallHierarchyItem `json:"item"`
 	}{item}, func(ctx context.Context) (any, error) {
 		if d == Outgoing {
@@ -1149,16 +1197,16 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 		}
 		return calls, e
 	})
-	q := queryResult{requestID: rec.ID, reason: rec.Reason}
+	q := queryResult{requestID: rec.EvidenceID(), reason: rec.Reason}
 	q.status = requestStatus(rec)
 	if rec.Outcome == "SUCCESS" {
 		candidates := []neighbor{}
 		if d == Outgoing {
-			for _, call := range v.([]lsp.CallHierarchyOutgoingCall) {
+			for _, call := range *v.Outgoing {
 				candidates = append(candidates, neighbor{item: call.To, edge: graph.Edge{CallerNodeID: id, CalleeNodeID: node(call.To).ID, CallSites: ranges(call.FromRanges)}})
 			}
 		} else {
-			for _, call := range v.([]lsp.CallHierarchyIncomingCall) {
+			for _, call := range *v.Incoming {
 				candidates = append(candidates, neighbor{item: call.From, edge: graph.Edge{CallerNodeID: node(call.From).ID, CalleeNodeID: id, CallSites: ranges(call.FromRanges)}})
 			}
 		}
@@ -1193,15 +1241,32 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 			one := graph.MergeEdge(nil, n.edge)[0]
 			n.edge = one
 			q.neighbors = append(q.neighbors, n)
-			c.observe(rec.ID, one)
+			c.observe(rec.EvidenceID(), one)
 		}
 	}
+	// This is narrower than no unvisited neighbors: recursive CALLs, cycles,
+	// failed/unbound locations and distinct neighbors are never terminals here.
+	q.identityOnlyTerminal = d == Outgoing && identityOnly && q.status == SuccessEmpty
 	q.neighbors = append(q.neighbors, locationNeighbors...)
 	if facet.Method != "" {
-		q.methods = []MethodOutcome{facet, {method, rec.ID, q.status, q.reason}}
+		q.methods = []MethodOutcome{facet, {method, rec.EvidenceID(), q.status, q.reason}}
 		q.status = aggregate([]Expansion{{Status: facet.Status}, {Status: q.status}})
 	}
-	c.queries[key] = q
+	if c.boundary != nil {
+		for _, event := range c.operations[operationStart:] {
+			if execution := event.Result.EvidenceID(); execution != "" {
+				q.executionIDs = append(q.executionIDs, execution)
+			}
+		}
+		for _, event := range c.localUses[localStart:] {
+			q.executionIDs = append(q.executionIDs, event.Binding.ExecutionID)
+		}
+	}
+	// A stopped branch is re-attributed through the owner's local boundary ledger
+	// on each use, never projected as a completed native execution cache hit.
+	if len(c.sourceBoundaries) == boundaryStart {
+		c.queries[key] = q
+	}
 	return q, false
 }
 func ranges(rs []lsp.Range) []graph.Range {
@@ -1240,6 +1305,7 @@ func (c *runner) traverse(d Direction) {
 		starts := []string{t.Resolution.Identity.ID}
 		if d == IncomingDirection && c.result.Request.Mode == Slice {
 			starts = append(append([]string{}, t.Outgoing.FrontierIDs...), t.Outgoing.SuccessfulEmptyIDs...)
+			starts = append(starts, t.Outgoing.IdentityOnlyTerminalIDs...)
 		}
 		sort.Strings(starts)
 		starts = unique(starts)
@@ -1283,12 +1349,17 @@ func (c *runner) traverse(d Direction) {
 				e.Status = Frontier
 				out.FrontierIDs = append(out.FrontierIDs, q.id)
 			} else {
+				c.operationDirection, c.operationDepth = d, q.depth
 				observed, cached := c.query(t.Requested.ID, q.id, d)
+				c.operationDirection, c.operationDepth = "", 0
 				e.Methods = observed.methods
 				e.Status = observed.status
 				e.RequestID = observed.requestID
 				e.Cached = cached
 				e.Reason = observed.reason
+				if observed.identityOnlyTerminal {
+					out.IdentityOnlyTerminalIDs = append(out.IdentityOnlyTerminalIDs, q.id)
+				}
 				if e.Status == SuccessEmpty {
 					out.SuccessfulEmptyIDs = append(out.SuccessfulEmptyIDs, q.id)
 				}
@@ -1328,6 +1399,7 @@ func (c *runner) traverse(d Direction) {
 		}
 		sort.Strings(out.FrontierIDs)
 		sort.Strings(out.SuccessfulEmptyIDs)
+		sort.Strings(out.IdentityOnlyTerminalIDs)
 		if len(out.Expansions) > 0 {
 			out.Status = aggregate(out.Expansions)
 		}
@@ -1460,6 +1532,9 @@ func PathInput(g graph.Result, contextID string) ([]string, []retainedpath.Edge)
 func (c *runner) connect() error {
 	nodes, edges := PathInput(c.result.Graph, c.result.Request.Context.ID)
 	budget := &retainedpath.Budget{Context: c.ctx, Left: c.result.Request.Limits.MaxPathWork}
+	if c.boundary != nil {
+		budget = retainedpath.NewObservationBudget(c.ctx)
+	}
 	root := c.result.Targets[0]
 	for i := 1; i < len(c.result.Targets); i++ {
 		t := &c.result.Targets[i]
@@ -1470,18 +1545,21 @@ func (c *runner) connect() error {
 		if c.result.Request.Mode == Incoming {
 			from, to = to, from
 		}
-		before := budget.Left
+		before := budget.Work
 		result, err := retainedpath.Search(nodes, edges, from, to, budget)
 		if err != nil {
 			return err
 		}
-		t.Connection = Connection{From: from, To: to, Direction: "CALLER_TO_CALLEE", Status: result.Status, Reason: result.Reason, Path: result.Path, Work: before - budget.Left}
+		t.Connection = Connection{From: from, To: to, Direction: "CALLER_TO_CALLEE", Status: result.Status, Reason: result.Reason, Path: result.Path, Work: budget.Work - before}
 		if result.Status != "INCOMPLETE" {
 			if err := retainedpath.Prove(edges, from, to, result.Status, result.Path); err != nil {
 				return err
 			}
 		}
 	}
-	c.result.Usage.PathWork = c.result.Request.Limits.MaxPathWork - budget.Left
+	c.result.Usage.PathWork = budget.Work
+	if budget.Reason == "OVERFLOW" {
+		return errors.New("path work counter overflow")
+	}
 	return nil
 }

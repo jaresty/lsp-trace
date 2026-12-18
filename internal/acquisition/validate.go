@@ -25,6 +25,9 @@ func validateResultForPolicy(r Result, policy string) error {
 	return validateResultForPolicyWithOwner(r, policy, nil)
 }
 func validateResultForPolicyWithOwner(r Result, policy string, owner SymbolOriginal) error {
+	if r.Request.SelfResolutionPolicy != "" && policy != MixedRelationPolicy {
+		return errors.New("self-resolution policy requires mixed acquisition")
+	}
 	if err := validateRequest(r.Request, policy == definitionProbePolicy && r.Request.folderGroupWidth != 0); err != nil {
 		return err
 	}
@@ -240,7 +243,7 @@ func validateResultForPolicyWithOwner(r Result, policy string, owner SymbolOrigi
 					return errors.New("unknown expansion status")
 				}
 			}
-			for _, ids := range [][]string{out.StartIDs, out.FrontierIDs, out.SuccessfulEmptyIDs} {
+			for _, ids := range [][]string{out.StartIDs, out.FrontierIDs, out.SuccessfulEmptyIDs, out.IdentityOnlyTerminalIDs} {
 				for _, id := range ids {
 					if !seen[id] {
 						return errors.New("directional set is not expanded/frontier")

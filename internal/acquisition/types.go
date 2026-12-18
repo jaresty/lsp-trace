@@ -91,7 +91,12 @@ type Limits struct {
 	MaxResponseBytes int           `json:"max_response_bytes"`
 	MaxMessages      int           `json:"max_messages"`
 }
+
+// IdentityOnlySelfResolutionV2 is opt-in. Empty preserves historical V1 traversal.
+const IdentityOnlySelfResolutionV2 = "IDENTITY_ONLY_SELF_RESOLUTION_V2"
+
 type Request struct {
+	SelfResolutionPolicy string `json:"self_resolution_policy,omitempty"`
 	// Native-only scheduling metadata; never accepted from a public manifest.
 	folderGroupWidth  int
 	frozenFolderOwner bool               // Issued by the live private census owner; never decoded from wire.
@@ -187,7 +192,10 @@ type DirectionResult struct {
 	Layers             []graph.SliceLayer `json:"layers"`
 	FrontierIDs        []string           `json:"frontier_ids"`
 	SuccessfulEmptyIDs []string           `json:"successful_empty_ids"`
-	StartIDs           []string           `json:"start_ids"`
+	// IdentityOnlyTerminalIDs is not a successful-empty raw facet. It records
+	// validated self-only D plus empty CALLS, eligible for bounded incoming work.
+	IdentityOnlyTerminalIDs []string `json:"identity_only_terminal_ids,omitempty"`
+	StartIDs                []string `json:"start_ids"`
 }
 type Connection struct {
 	From      string            `json:"from,omitempty"`

@@ -127,6 +127,7 @@ func validateTargetJoins(r Result, records map[string]RequestRecord) error {
 			}
 		} else if t.Admission == Admitted {
 			union := append(append([]string{}, t.Outgoing.FrontierIDs...), t.Outgoing.SuccessfulEmptyIDs...)
+			union = append(union, t.Outgoing.IdentityOnlyTerminalIDs...)
 			sort.Strings(union)
 			union = unique(union)
 			if len(union) != len(t.Incoming.StartIDs) {

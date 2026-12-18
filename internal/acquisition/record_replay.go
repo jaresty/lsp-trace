@@ -167,6 +167,15 @@ func (p *recordReplay) beforeQuery(c *runner, target, id string, d Direction) {
 		}
 	}
 }
+
+// invokeOperation adapts an actual retained legacy request to the scheduler's
+// typed view. Legacy replay still consumes and accounts the original record;
+// it never constructs a reused native request or interprets workspace evidence.
+func (p *recordReplay) invokeOperation(c *runner, target, method, id string, params any) (OperationValue, *OperationResult) {
+	value, record := p.invoke(c, target, method, id, params)
+	return legacyOperationResult(method, value, record)
+}
+
 func (p *recordReplay) invoke(c *runner, target, method, id string, params any) (any, *RequestRecord) {
 	if p.err != nil {
 		return p.fail("replay already invalid")
