@@ -8,6 +8,7 @@ import (
 )
 
 var ErrCallerBudgetV3 = errors.New("caller inventory v3 limit or deadline")
+var ErrObservationOverflowV3 = errors.New("inventory work observation arithmetic overflow")
 
 // CallerBudgetV3 is a cumulative logical payload/copy/work allowance, not native
 // credit, an OS heap bound or physical containment of callbacks. Failed attempts
@@ -20,6 +21,7 @@ type CallerBudgetV3 struct {
 	semantic            time.Duration
 	exhausted           bool
 	dataOnly            bool
+	observational       bool
 	record              func(context.Context, uint64, uint64) error
 	recordCost          uint64
 }
@@ -79,6 +81,19 @@ func NewRecordedUntimedDataStep(amount, prior, cost uint64, record func(context.
 	return &CallerBudgetV3{limit: amount + prior, spent: prior, record: record, recordCost: cost, dataOnly: true}, nil
 }
 
+// NewObservationalCallerBudgetV3 records logical work without issuing credits.
+// Existing limited constructors remain explicit caller contracts. The integer
+// bound protects the durable 32x work counter; it is not a spending allowance.
+func NewObservationalCallerBudgetV3(deadline time.Time, prior uint64) (*CallerBudgetV3, error) {
+	if prior > ^uint64(0)/32 {
+		return nil, ErrObservationOverflowV3
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return nil, ErrCallerBudgetV3
+	}
+	return &CallerBudgetV3{deadline: deadline, spent: prior, observational: true}, nil
+}
+
 func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b == nil || ctx == nil {
 		return ErrCallerBudgetV3
@@ -88,6 +103,13 @@ func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	if b.exhausted || ctx.Err() != nil || !b.deadline.IsZero() && !time.Now().Before(b.deadline) || bytes == 0 {
 		b.exhausted = true
 		return ErrCallerBudgetV3
+	}
+	if b.observational {
+		if bytes > ^uint64(0)/32-b.spent {
+			return ErrObservationOverflowV3
+		}
+		b.spent += bytes
+		return nil
 	}
 	remaining := b.limit - b.spent
 	if bytes > remaining || b.recordCost > remaining-bytes {
@@ -113,13 +135,13 @@ func (b *CallerBudgetV3) Exchange(ctx context.Context, window time.Duration) (co
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.dataOnly || b.exhausted || ctx.Err() != nil || window <= 0 || window > 30*time.Second || window > 120*time.Second-b.semantic || !time.Now().Before(b.deadline) {
+	if b.dataOnly || b.exhausted || ctx.Err() != nil || window <= 0 || window > 30*time.Second || window > time.Duration(1<<63-1)-b.semantic || !b.observational && window > 120*time.Second-b.semantic || !b.deadline.IsZero() && !time.Now().Before(b.deadline) {
 		b.exhausted = true
 		return nil, nil, ErrCallerBudgetV3
 	}
 	b.semantic += window
 	end := time.Now().Add(window)
-	if b.deadline.Before(end) {
+	if !b.deadline.IsZero() && b.deadline.Before(end) {
 		end = b.deadline
 	}
 	c, cancel := context.WithDeadline(ctx, end)
@@ -152,15 +174,19 @@ func (b *CallerBudgetV3) DeniedRecordedDebit() (spent, need, limit uint64, ok bo
 }
 
 // FixtureReservedSealData spends only the budget already charged by the caller.
-func FixtureReservedSealData(amount uint64) (*CallerBudgetV3,error) {
- if amount==0 || amount>64<<20 {return nil,ErrCallerBudgetV3}
- return &CallerBudgetV3{limit:amount,dataOnly:true},nil
+func FixtureReservedSealData(amount uint64) (*CallerBudgetV3, error) {
+	if amount == 0 || amount > 64<<20 {
+		return nil, ErrCallerBudgetV3
+	}
+	return &CallerBudgetV3{limit: amount, dataOnly: true}, nil
 }
 
 // FixtureReservationSnapshot reads existing ledger state without charging it.
 func (b *CallerBudgetV3) FixtureReservationSnapshot() (deadline time.Time, remaining, recordCost, denied uint64) {
- if b == nil { return }
- b.mu.Lock()
- defer b.mu.Unlock()
- return b.deadline, b.limit-b.spent, b.recordCost, b.deniedRecordedBytes
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.deadline, b.limit - b.spent, b.recordCost, b.deniedRecordedBytes
 }
