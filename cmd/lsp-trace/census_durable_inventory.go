@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,14 +25,34 @@ func censusOwnerArgv(store, op, run string, tail ...string) []string {
 	a := append([]string{"lsp-trace", "census", "durable", op, run}, tail...)
 	return append(a, "--store", store)
 }
+
+// Re-decoration must not accumulate store flags. Preserve parent-root versus
+// exact-store meaning while replacing any previous pin.
+func censusPinOperation(argv []string, flag, path string) []string {
+	out := make([]string, 0, len(argv)+2)
+	for i := 0; i < len(argv); i++ {
+		if argv[i] == "--store" || argv[i] == "--publication-root" {
+			if i+1 < len(argv) {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(argv[i], "--publication-root=") {
+			continue
+		}
+		out = append(out, argv[i])
+	}
+	return append(out, flag, path)
+}
+
 func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 	if t.Schema != "lsp-trace.durable-inventory-task.v3" && !(t.Schema == "lsp-trace.durable-inventory-task.v2" && len(t.Contract.Operations) == 0) {
 		for name, argv := range t.Contract.Operations {
-			t.Contract.Operations[name] = append(argv, "--store", store)
+			t.Contract.Operations[name] = censusPinOperation(argv, "--store", store)
 		}
 		return censusAdvertiseSemanticIO(t)
 	}
-	t.Contract.Operations = map[string][]string{"task": censusOwnerArgv(store, "task", t.RunID), "current_task": censusOwnerArgv(store, "task", t.RunID), "exact_task": censusOwnerArgv(store, "task", t.RunID, t.TaskID), "status": censusOwnerArgv(store, "status", t.RunID)}
+	t.Contract.Operations = map[string][]string{"task": censusOwnerArgv(store, "task", t.RunID), "current_task": censusOwnerArgv(store, "task", t.RunID), "exact_task": censusOwnerArgv(store, "task", t.RunID, t.TaskID)}
 	if t.Status == "PENDING" {
 		offset := t.RequiredInputNextOffset
 		if len(t.Artifacts) > 0 && offset >= t.Artifacts[0].Bytes {
@@ -51,7 +72,7 @@ func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 func censusTaskStoreContext(task ai.DurableTask, explicit string) ai.DurableTask {
 	if explicit != "" {
 		for name, argv := range task.Contract.Operations {
-			task.Contract.Operations[name] = append(argv, "--publication-root", explicit)
+			task.Contract.Operations[name] = censusPinOperation(argv, "--publication-root", explicit)
 		}
 	}
 	return censusAdvertiseSemanticIO(task)
@@ -156,12 +177,16 @@ func preflightCensusInventoryStore(workspace, explicit string) (string, string, 
 }
 
 func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer) int {
+	// Fresh retained preparation has no existing run and must precede lookup.
+	if len(args) > 0 && args[0] == "start-retained" {
+		return runCensusStartRetained(args[1:], input, out, diagnostic)
+	}
 	stage := censusStageSyntax
 	trustedRun := "" // Set only after an owned-store current-run observation succeeds.
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare", "packet", "answer", "aggregate-view":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -222,7 +247,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare", "packet", "answer", "aggregate-view":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -272,6 +297,109 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	var result any
 	switch args[0] {
+	case "work":
+		if len(args) != 2 {
+			e = ai.ErrDurableInventory
+		} else {
+			result, e = store.Work(ctx, run)
+		}
+	case "record-packet":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		index, err := strconv.Atoi(args[2])
+		if err != nil {
+			e = err
+			break
+		}
+		var work ai.WorkManifest
+		work, e = store.Work(ctx, run)
+		if e != nil {
+			break
+		}
+		if index < 0 || index >= len(work.Records) {
+			e = ai.ErrDurableInventory
+			break
+		}
+		var packet ai.RecordEvidencePacket
+		packet, e = store.RecordPacket(ctx, work.Records[index].Binding)
+		if e != nil {
+			break
+		}
+		// Refuse a mixed snapshot if the task advanced during evidence access.
+		// A later concurrent transition is still governed by the native submit CAS.
+		var current ai.DurableTask
+		current, e = store.Task(ctx, run, work.Task.TaskID)
+		if e != nil {
+			break
+		}
+		if current.Status != work.Task.Status || current.Phase != work.Task.Phase {
+			e = ai.ErrDurableInventory
+			break
+		}
+		result, e = censusAssignRecord(current, work.Records[index], packet)
+	case "record-read", "record-view":
+		if args[0] == "record-read" && len(args) != 6 || args[0] == "record-view" && len(args) != 7 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		offsetArg, limitArg := args[4], args[5]
+		if args[0] == "record-view" {
+			offsetArg, limitArg = args[5], "32768"
+		}
+		offset, oe := strconv.Atoi(offsetArg)
+		limit, le := strconv.Atoi(limitArg)
+		if oe != nil || le != nil {
+			e = ai.ErrDurableInventory
+			break
+		}
+		var raw []byte
+		raw, e = readCensusDurableInputBound(ctx, input, 4096)
+		if e != nil {
+			break
+		}
+		if len(raw) > 4096 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		var binding ai.RecordBinding
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if e = decoder.Decode(&binding); e != nil {
+			break
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF || binding.RunID != run {
+			e = ai.ErrDurableInventory
+			break
+		}
+		if args[0] == "record-view" {
+			var document censusRecordViewDocument
+			if offset < 0 {
+				e = ai.ErrDurableInventory
+				break
+			}
+			document, e = censusRecordView(ctx, store, task, binding, args[3], args[4], args[6])
+			if e == nil {
+				result, e = censusBoundRecordView(document, offset, dir)
+				if ctx.Err() != nil {
+					result, e = nil, ctx.Err()
+				}
+			}
+		} else {
+			result, e = store.RecordRead(ctx, task, binding, args[3], offset, limit)
+		}
+	case "record-answer":
+		if len(args) != 3 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		var raw []byte
+		raw, e = readCensusDurableInputBound(ctx, input, 0)
+		if e == nil {
+			result, e = censusRecordAnswer(ctx, store, run, task, raw)
+		}
 	case "aggregate-view":
 		if len(args) != 6 {
 			e = ai.ErrDurableInventory
@@ -397,11 +525,50 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		}
 		return fail(e)
 	}
-	if task, ok := result.(ai.DurableTask); ok {
-		result = censusTaskStoreContext(task, explicit)
-		if direct != "" {
-			result = censusOwnerTask(task, dir)
+	decorate := func(task ai.DurableTask) ai.DurableTask {
+		if explicit != "" {
+			return censusTaskStoreContext(task, explicit)
 		}
+		return censusOwnerTask(task, dir)
+	}
+	switch value := result.(type) {
+	case []byte:
+		// record-view is already encoded and bounded including pinned operations.
+		if _, e = out.Write(value); e != nil {
+			return fail(e)
+		}
+		return 0
+	case ai.DurableTask:
+		result = decorate(value)
+	case censusRecordResponse:
+		value.Task = decorate(value.Task)
+		result = value
+	case censusRecordPacket:
+		for name, argv := range value.Assignment.Operations {
+			if explicit != "" {
+				argv = censusPinOperation(argv, "--publication-root", explicit)
+			} else {
+				argv = censusPinOperation(argv, "--store", dir)
+			}
+			value.Assignment.Operations[name] = argv
+		}
+		result = value
+	case ai.WorkManifest:
+		value.Task = decorate(value.Task)
+		for i := range value.Records {
+			if len(value.Records[i].Operations["record_read"]) > 0 {
+				value.Records[i].Operations["record_root"] = []string{"lsp-trace", "census", "durable", "record-view", run, value.Task.TaskID, "root", "-", "0", "text"}
+			}
+			for name, argv := range value.Records[i].Operations {
+				if explicit != "" {
+					argv = censusPinOperation(argv, "--publication-root", explicit)
+				} else {
+					argv = censusPinOperation(argv, "--store", dir)
+				}
+				value.Records[i].Operations[name] = argv
+			}
+		}
+		result = value
 	}
 	if e = json.NewEncoder(out).Encode(result); e != nil {
 		return fail(e)

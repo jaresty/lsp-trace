@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 
 	ai "lsp-trace/internal/applicationinventory"
@@ -131,6 +133,52 @@ func censusSemanticAnswer(ctx context.Context, s censusSemanticStore, run, id st
 		return bad(e)
 	}
 	return s.Submit(ctx, run, id, t.Role, raw)
+}
+
+type censusRecordStore interface {
+	SubmitRecord(context.Context, string, ai.RecordBinding, []byte) (ai.DurableTask, error)
+}
+
+type censusRecordResponse struct {
+	Binding ai.RecordBinding
+	Task    ai.DurableTask
+}
+
+// The worker echoes identity supplied by record-packet. Only caller-authored
+// semantics are adapted; the store owns binding validation and the single CAS.
+func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task string, raw []byte) (censusRecordResponse, error) {
+	var input struct {
+		Binding ai.RecordBinding
+		Answer  json.RawMessage
+	}
+	var out censusRecordResponse
+	if ctx == nil || task == "" {
+		return out, ai.ErrDurableInventory
+	}
+	if e := ctx.Err(); e != nil {
+		return out, e
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if e := d.Decode(&input); e != nil {
+		return out, e
+	}
+	var extra any
+	if e := d.Decode(&extra); e != io.EOF {
+		return out, ai.ErrDurableInventory
+	}
+	if input.Binding.RunID != run {
+		return out, ai.ErrDurableInventory
+	}
+	_, canonical, e := dw.ParseSemanticResponseV2(input.Answer)
+	if e != nil {
+		return out, e
+	}
+	next, e := s.SubmitRecord(ctx, task, input.Binding, dw.EncodeAdapterResultV2(string(canonical)))
+	if e != nil {
+		return out, e
+	}
+	return censusRecordResponse{Binding: input.Binding, Task: next}, nil
 }
 
 func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {

@@ -17,11 +17,40 @@ import (
 // Only known nonblocking memory readers or owned OS descriptors are admitted.
 // An arbitrary io.Reader cannot promise that Close interrupts Read. In particular,
 // a goroutine around ReadAll is not cancellation or a bounded lifecycle.
+func readCensusInputChunks(ctx context.Context, r io.Reader, ceiling int64) ([]byte, error) {
+	var data []byte
+	var page [32768]byte
+	for {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		next := len(page)
+		if ceiling > 0 {
+			next = int(min(int64(next), ceiling+1-int64(len(data))))
+			if next == 0 {
+				return data, nil
+			}
+		}
+		n, e := r.Read(page[:next])
+		data = append(data, page[:n]...)
+		if e == io.EOF {
+			return data, ctx.Err()
+		}
+		if e != nil {
+			return nil, e
+		}
+		if n == 0 {
+			return nil, io.ErrNoProgress
+		}
+	}
+}
+
 func readCensusDurableInput(ctx context.Context, input io.Reader) ([]byte, error) {
 	return readCensusDurableInputBound(ctx, input, 64<<10)
 }
 func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling int64) (data []byte, returnErr error) {
-	if ceiling <= 0 || ceiling > 64<<10 {
+	// Zero reads to EOF under cancellation; positive values are explicit limits.
+	if ceiling < 0 || ceiling == int64(^uint64(0)>>1) {
 		return nil, errors.New("invalid durable input bound")
 	}
 	if ctx == nil || ctx.Err() != nil {
@@ -29,7 +58,7 @@ func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling i
 	}
 	switch r := input.(type) {
 	case *bytes.Reader, *bytes.Buffer, *strings.Reader:
-		raw, err := io.ReadAll(io.LimitReader(r, ceiling+1))
+		raw, err := readCensusInputChunks(ctx, r, ceiling)
 		return raw, errors.Join(err, ctx.Err())
 	case *os.File:
 		fd, err := unix.Dup(int(r.Fd()))
@@ -62,7 +91,7 @@ func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling i
 			return nil, err
 		}
 		if info.Mode().IsRegular() {
-			raw, err := io.ReadAll(io.LimitReader(owned, ceiling+1))
+			raw, err := readCensusInputChunks(ctx, owned, ceiling)
 			return raw, errors.Join(err, ctx.Err())
 		}
 		deadline, ok := ctx.Deadline()
@@ -74,7 +103,7 @@ func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling i
 		}
 		done := make(chan struct{})
 		stop := context.AfterFunc(ctx, func() { defer close(done); _ = owned.SetReadDeadline(time.Now()) })
-		raw, readErr := io.ReadAll(io.LimitReader(owned, ceiling+1))
+		raw, readErr := readCensusInputChunks(ctx, owned, ceiling)
 		// The poller's deadline can fire before the context timer is scheduled.
 		// This descriptor has only our context deadline (or its cancellation
 		// callback's immediate deadline), so join that notification before
