@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 )
 
@@ -38,9 +39,18 @@ type Result struct {
 // construction and independent proof do not consume path-search work, matching
 // the historical policy. Cancellation is checked before the remaining work.
 type Budget struct {
-	Context context.Context
-	Left    int
-	Reason  string
+	Context         context.Context
+	Left            int
+	Reason          string
+	Work            int
+	observationOnly bool
+}
+
+// NewObservationBudget counts path work without an aggregate policy ceiling.
+// It preserves cancellation and representability checks, and does not change
+// the existing bounded-budget constructor or search algorithm.
+func NewObservationBudget(ctx context.Context) *Budget {
+	return &Budget{Context: ctx, observationOnly: true}
 }
 
 func (b *Budget) Tick() bool {
@@ -48,11 +58,18 @@ func (b *Budget) Tick() bool {
 		b.Reason = "CANCELLED"
 		return false
 	}
-	if b.Left <= 0 {
+	if !b.observationOnly && b.Left <= 0 {
 		b.Reason = "LIMIT"
 		return false
 	}
-	b.Left--
+	if b.Work == math.MaxInt {
+		b.Reason = "OVERFLOW"
+		return false
+	}
+	b.Work++
+	if !b.observationOnly {
+		b.Left--
+	}
 	return true
 }
 
