@@ -1,5 +1,22 @@
 # Native census semantic I/O
 
+## Pi workflow entry point
+
+Use `/skill:lsp-trace-feature-inventory` in Pi for start, continue, progress or
+result requests. Its [native workflow reference](../.pi/skills/lsp-trace-feature-inventory/references/native-pi-workflow.md)
+provides complete-reading, interruption and single-submitter guidance. This is
+agent guidance over the operations below, not a scheduler or acquisition permit.
+After editing an installed project skill, use Pi's `/reload` to refresh discovery.
+
+For aggregate reading, distinguish a forecast about remaining capacity from an
+observed bound. Do not infer tokens from bytes or confuse a per-response allowance
+with retained context. Continue bounded pages while required evidence remains
+available and no actual limit is observed; stop without an answer on lost context,
+compaction, unrecovered truncation, cancellation or an actual configured bound.
+A resumed worker may continue at its saved NextOperation only after confirming
+prior reading remains in context and the current native task/input is unchanged.
+Record steering or recovery as assistance, not an unassisted pass.
+
 After `lsp-trace census FOLDER` returns a pending semantic task, use the exact
 `packet` and `answer` argv arrays in `Contract.Operations`. They include the run,
 task, and store selection. No Python decoder, numbered state files, or adapter
@@ -79,3 +96,433 @@ the current task and no automatic retry after an uncertain submission.
 The low-level `read` and `submit` operations remain available. `packet` and
 `answer` use the same durable read and submit implementation, not a second
 acquisition, validation, or publication policy.
+
+## Start retained-only, leave, and continue
+
+A supported **retained-only provisional** start accepts one explicitly pinned
+mixed-seal file, not a publication receipt, checkout, arbitrary JSON import,
+an empty RunID, or a live provider. This is an input path into the existing seal
+validator, provisional grouping and fresh V4 initializer, not a new acquisition
+or continuation capability. Existing runs can continue without another start.
+It does not pass through public acquisition admission or qualify grouping policy.
+
+```sh
+lsp-trace census durable start-retained \
+  --store /absolute/canonical/private/parent/new-store \
+  --timeout 30s < retained-start.json
+```
+
+`--store` is the exact **nonexistent** destination; its existing parent must
+be canonical and private. The pinned file's containing directory and destination
+cannot overlap. Existing stores, symlink aliases, noncanonical paths, and
+reuse/overwrite are refused. Input is read-only; no source URI or epoch is rebased.
+There is no `--source-root` option and no receipt input alternative.
+Supply exactly one UTF-8 JSON object, close stdin, and keep it within 64 KiB.
+Unknown, null or duplicate fields and trailing values are refused.
+The input fields are:
+
+- `pinned_seal`: a closed object containing exactly `path`, `digest`, `byte_length`.
+  `path` is the explicit canonical absolute path of an existing private (0600),
+  single-link regular file in an existing private (0700) directory. Symlink files
+  and ancestor aliases, directories, FIFOs and other nonregular files are refused.
+  `digest` is `sha256:` followed by exactly 64 lowercase hexadecimal digits.
+  `byte_length` is the exact positive integer byte count, strictly below
+  9223372036854775807, matching the existing mixed-publication reader's domain.
+  Out-of-range declarations are refused before file read/allocation. The existing
+  no-follow, nonblocking, context-aware checked reader bounds consumption by the
+  declared length plus one, checks file metadata/identity, and closes all handles.
+  Exact length and digest of the bytes read are verified; `OpenMixedSeal` then
+  enforces its existing closed schema, canonical bytes and replay consistency.
+  These checks do **not** authenticate a provider or prove historical publication.
+- `interpreter`: nonempty caller-declared actor name.
+- `reviewer`: nonempty caller-declared reviewer name.
+- `review_mode`: `SUBAGENTS`, `SAME_THREAD`, or the existing legacy empty default.
+  Only `SAME_THREAD` allows equal interpreter/reviewer names. A declared mode does
+  not prove actor authentication, context isolation, or independent review.
+
+There is no qualification/override acknowledgement flag and no caller-controlled
+limit or host-pin elevation. Role prompts, declaration-only host pins,
+64-KiB adapter / 32-KiB semantic limits, and the 30-second formatter parameter use
+the ordinary configuration defaults. `--timeout` bounds stdin and preparation;
+it defaults to 60 seconds and may be reduced, not raised. Signals cancel the
+operation. The initializer clears waiting deadlines under its existing semantics:
+leaving a pending task does not retain this preparation deadline as a new lease.
+
+For example (the digest and length must describe the exact file bytes):
+
+```json
+{
+  "pinned_seal": {
+    "path": "/absolute/canonical/private/capture/mixed-collection.json",
+    "digest": "sha256:<64 lowercase hexadecimal digits>",
+    "byte_length": 12345
+  },
+  "interpreter": "caller-interpreter",
+  "reviewer": "caller-reviewer",
+  "review_mode": "SUBAGENTS"
+}
+```
+
+The command validates the supplied pinned bytes, evaluates retained V2 grouping
+provisionally, and invokes the existing fresh V4 reference owner. The separate,
+bounded `retained-start-input.json` in the new store records the input digest,
+byte length, `SUPPLIED_BYTES_DIGEST_VALIDATED_ONLY`, and `NO_PUBLIC_ADMISSION`.
+It describes this invocation only: it is not a historical publication receipt,
+does not alter accepted evidence identity, and does not confer provider authority.
+It performs no source lookup, provider execution, model request, reconciliation,
+or migration. Claim ceilings remain **CANDIDATE_UNQUALIFIED**, authority 0,
+accepted false, completeness UNKNOWN, absence PROHIBITED, and
+ANALYZED_VERSION_UNVERIFIED. Integrity and numerical grouping are not qualification
+or accepted feature identity; public live acquisition remains closed.
+
+Success returns the **native Task**, not a registry token. Keep its RunID and exact
+canonical store together, preferably by retaining its `Contract.Operations`
+argv arrays. This pair is the portable reference; there is no service or schema
+warehouse to recover a missing store. You can leave and, in a fresh process:
+
+1. Execute the returned `current_task` (or `task`) argv to observe the current Task.
+2. Execute its `work` argv to obtain pending records and stable Binding objects.
+3. Execute the selected record's `record_root` argv with its exact Binding object
+   on stdin; read Assignment and follow its evidence/answer instructions using
+   the existing caller harness. No new API key or semantic-worker launcher is
+   supplied by this start command, and it submits no answer.
+
+Execute argv arrays directly, not shell strings. Operations selected implicitly
+(including the environment-selected store) are pinned to `--store EXACT_STORE`;
+explicit `--publication-root PARENT` preserves its distinct parent-root meaning.
+There is no `status` operation: use task observation. Historical task-wide and
+record-level continuation routes remain available, without automatic migration.
+
+Failure diagnostics include the available store, RunID/TaskID, preparation receipt,
+and observation argv when available. `state_may_be_committed` is conservative once
+the exclusive destination is created. Preserve the destination and spent evidence:
+do not automatically retry start, replay a submission, rebase, clean up, or assume
+that missing output means no commit. If no RunID is available, stop and inspect the
+retained preparation rather than creating a replacement owner.
+
+## Fresh retained preparation: V4 reading contract
+
+The retained-only `start-retained` command invokes
+`StartRetainedWorkspaceReferenceCandidateV4`. This is a fresh owner: its first
+Describe task and evidence use `RETAINED_WORKSPACE_REFERENCE_V4`, with complete
+selected-root and claim-critical context reading instructions and explicit
+coverage/unread limitations. Shared source manifests, context and chunk indexes
+remain V3 backing; they do not select the Describe contract.
+
+The accepted head carries `lsp-trace.retained-describe-initial.v4`, stage `INITIAL`,
+with no predecessor, successor, or migration deadline. It uses the ordinary
+fresh-task acceptance receipt. No V3 task/evidence is created first and no
+reconciliation is run. The historical V3 entry below remains V3;
+`ReconcileRetainedWorkspaceDescribeV4` remains a separate, internal, once-only
+migration of eligible historical V3 tasks, including its all-PREPARED restriction.
+It refuses initial V4 owners.
+
+This command **does not enable public acquisition** or alter the ordinary live
+workspace route. It accepts already-retained, explicitly pinned bytes only;
+`GROUPING_POLICY_UNQUALIFIED` is not overridden. Acquisition selection, depths,
+response limits and deadline policy are unchanged.
+
+Preparation retains original census ordinals and unavailable slots. Work lists
+eligible records as PENDING and unavailable records as UNAVAILABLE without a
+binding or record operations. Mixed availability works in either order;
+all-unavailable preparation still fails rather than fabricating an empty task.
+Follow the returned Work, record-packet and record-read argv arrays, including
+the exact store. Use the unchanged Binding object for shared-context pages.
+Preparation and access complete no semantic description and create no analyst,
+GroupDecision, review or semantic-publication result. Retained acquisition and
+numerical grouping artifacts are still preparation inputs.
+
+Work and RecordPacket are non-persisting observations. Read and RecordRead
+persist reservations before delivery (RecordRead reserves metadata and page
+work separately). Used/Work/Packets are logical accounting observations, not
+counts or bytes of persisted artifacts; Work is 32*Used, not measured CPU time.
+Failed reads may spend reservations, but never renew a semantic lease, silently
+rebase, or authorize replay of uncertain submissions.
+
+## Reference-backed retained workspace records (historical explicit V3)
+
+The internal `StartRetainedWorkspaceReferenceCandidateV3` entry prepares
+reference-backed source/evidence V3. It does **not** enable public start or change
+the historical V1/V2 readers/defaults. Source V3 is distinct from the retained
+acquisition and grouping versions, which remain bound by their original digests.
+
+For these records, `record-packet` preserves its `Binding` and `Evidence` fields;
+the CLI adds the `Assignment` metadata described below. Evidence
+contains a bounded root manifest, the actual bounded request and prompt hash,
+root source, host pins and limits—not an expanded shared context. Work advertises:
+
+```sh
+lsp-trace census durable record-read RUN_ID CURRENT_TASK_ID shared-context OFFSET LIMIT --store EXACT_STORE < binding.json
+```
+
+`binding.json` is the **Binding object itself**, copied unchanged from Work or
+RecordPacket (Version, RunID, Index, LeadID, SHA256, Bytes), not an index and not
+`{"Binding": ...}`. Stdin is bounded to 4096 bytes, unknown fields/trailing values
+are refused, and the CLI does not resolve an index into a replacement binding.
+`LIMIT` is 1–32768 bytes. `shared-context` is the only logical artifact selector;
+paths, object digests and arbitrary filenames are not accepted.
+
+Reference reads remain available with the **current** task during Describe,
+GroupDecision, Reviewer, and Published. Completed records are read-only; they are
+not re-advertised for answers. Published reads use an I/O watchdog, not a renewed
+semantic lease. The owned store is still required to resolve published references.
+
+Each page returns `Binding`, `TaskID`, `Artifact`, `Index`, `Original`, `Offset`,
+`Next`, `Total`, and base64-encoded `Data`. Before using context:
+
+1. Check every Binding and TaskID against the requested record and current task.
+2. Check Index and Original against the root manifest's SharedIndex and
+   SharedContext; verify Artifact is `shared-context` and Total is Original.Bytes.
+3. Start at offset zero, decode Data, and require Offset to equal the requested
+   offset, nonempty Data of at most 32768 bytes, and Next = Offset + decoded length.
+4. Fetch the next sequential offset. Reject gaps, reordering, cross-binding
+   pages, early EOF, or Next beyond Total. Do not retry/rebase automatically.
+5. At exactly Total bytes, verify SHA-256 equals Original.ID and the exact length
+   equals Original.Bytes. Interpret the root manifest **and** this complete shared
+   context. Reuse reconstructed context across roots only when both immutable
+   references match; retain each root's separate manifest and binding.
+
+The immutable shared index is distinct from the mutable task-delivery index.
+Reads verify only the index and touched chunks, not the whole context on each
+page. Metadata and page work are reserved through the existing durable ledger
+before access; failed/lost fetches remain spent. Current-task CAS, cancellation
+and the I/O watchdog remain enforced, and fetching does not renew semantic time.
+Completion and description reopen validate source/reference joins and full shared
+integrity under their operation budget. This proves availability/integrity only,
+**not** that an interpreter retrieved, read or understood the context.
+
+The existing 1 MiB formatter/evidence limits remain; oversized roots are refused,
+not truncated. Helper members are context, not census roots; numerical communities
+are not feature boundaries. Authority remains 0, Accepted false, completeness
+UNKNOWN, absence PROHIBITED, source ANALYZED_VERSION_UNVERIFIED.
+
+## Independent prepared records (v1)
+
+Fresh ordinary folder preparations opt into `lsp-trace.census-records.v1`.
+Previously persisted preparations and semantic runs without that optional mode
+remain legacy runs: opening them does not migrate or rewrite their serialization.
+The shared semantic claim policy is observational for accounting in both modes;
+internal estimates do not grant or deny a claim. Explicit semantic response
+contracts, exact identity, source integrity, cancellation, and checked CAS remain
+constraints. Usage counters are logical observations, not proof of source reading,
+physical resource containment, or permission. Unread delivery is not fabricated as
+performed work.
+
+```sh
+lsp-trace census durable work RUN_ID --publication-root STORE_PARENT
+lsp-trace census durable record-packet RUN_ID INDEX --publication-root STORE_PARENT
+lsp-trace census durable record-answer RUN_ID CURRENT_TASK_ID --publication-root STORE_PARENT < record-answer.json
+```
+
+`--store EXACT_STORE` is also supported. Prefer the returned argv arrays: every
+work record advertises the same store selection as the enclosing task. Indexes
+are zero-based census indexes, including non-source/unavailable dispositions;
+they are not completion sequence numbers.
+
+`work` returns every census disposition and the current task. Eligible records
+have `PENDING` or `COMPLETED` status and a stable `Binding`. `record-packet` returns
+`{ "Binding": ..., "Evidence": ..., "Assignment": ... }` only after the official
+store reader has verified the complete exact-length, content-addressed evidence. Packets are
+independently available before any answer. There is no whole-job packet export
+cap; each read remains context-cancellable. No private acquisition capability is
+exported.
+
+## Bounded existing-run evidence navigation
+
+For reference-backed V3/V4 records, `work` now advertises `record_root` as a
+bounded alternative to handing a worker the raw `record-packet`. This is a
+presentation adapter, not a startup command, admission policy, resolver, source
+acquisition, or historical replay. Raw `record-packet` and `record-read` are unchanged.
+
+```sh
+lsp-trace census durable work RUN_ID --store EXACT_STORE
+# Copy the selected record's exact Binding object to binding.json.
+# Prefer the store-qualified record_root argv returned by work:
+lsp-trace census durable record-view RUN_ID OBSERVED_TASK_ID root - 0 text --store EXACT_STORE < binding.json
+```
+
+Every view contains the exact Binding and observed TaskID, immutable shared index
+and context identities, Assignment (including original `RetainedInstructions`),
+coverage mapping, selected member status, ContentPath, ContentSHA256, UTF-8 byte
+Offset/Next/Total and a `NextOperation` when more remains. Follow that exact argv
+with the same Binding stdin. Stop on task changes; never replace the task ID
+silently. `ContentSHA256` identifies the entire displayed section, **not** the raw
+context. A later offset is partial coverage, not proof earlier pages were read.
+
+`text` displays a metadata header followed by marked **display-escaped source or
+pretty-printed retained content**. The complete human response uses the published
+inventory reader's safe-display policy: controls other than readable newline/tab,
+Unicode format characters, and U+2028/U+2029 become visible `\\uXXXX`/`\\UXXXXXXXX`
+escapes. Ordinary multiline source remains readable without Base64 or custom JSON
+decoding. This is a display, not a lossless machine representation; its escaped
+metadata header is not a JSON contract. Literal backslash sequences and displayed
+escapes must not be interpreted as original source bytes.
+
+Replace `text` with `json` for a lossless structured page whose Content preserves
+original source. **Offset/Next/Total and ContentSHA256 always refer to original
+UTF-8 source/section bytes, never rendered escape text.** The separator and final
+output LF are not source bytes. The final response, after text escaping and
+including all metadata, pinned argv, continuation and LF, is at most 32768 bytes
+in either format. Fitting source is whole; larger source is paged only at UTF-8
+boundaries with deterministic continuation. Metadata that cannot fit is refused,
+never silently truncated. Semantic-response limits are separate and unchanged.
+
+Follow Assignment.Operations:
+
+| Operation | Content and coverage |
+| --- | --- |
+| `record_root` | Complete retained `Evidence.Trace.RootUnit.Body`, paged only for response fit. |
+| `record_manifest` | All root-manifest fields except RootUnit.Body, supplied by record_root. Read every page. |
+| `record_relations` | Original dispositions touching the root NodeID, plus its retained execution rows (including unbound/outside rows). Direction remains the original Key.Direction/Method; no call edge is inferred. |
+| `record_members` | Stable NodeID/status/execution/URI/SymbolID index; **not** full member evidence. |
+| `record_member`, `record_member_info` | Replace MEMBER_ID with an exact NodeID from relations/index; together give the member's original source and all retained qualifiers. Bare names are not selectors. |
+| `record_member_relations` | Original dispositions touching that exact member. Empty selection is not evidence of absence. |
+| `record_facets` | Complete retained facets, with execution identities and original empty/unavailable/null distinctions; not a fabricated per-member completeness result. |
+| `record_all_relations`, `record_partition` | Complete original sections, available when claim-critical. Communities remain numerical candidates. |
+
+Coverage is reversible at the retained-field level: root + manifest represent
+Evidence.Trace; Assignment.RetainedInstructions preserves the original verified
+prompt prefix, followed in the raw prompt by that manifest. Evidence.Unit repeats
+root source with its manifest-derived ID. Other Request transport fields, Host,
+Interpreter, Schema, RunID, LeadID and Limits remain available in raw record_packet;
+Limits and current return obligations are also in Assignment. Member source/info
+map to the exact shared-context Members row; relations/facets retain original
+rows, not semantic summaries. Omitted scaffolding is explicitly not worker-read.
+
+**Reading obligations:** read the complete assignment (including original retained
+instructions), selected root and manifest, then all context critical to every V4
+claim. Disclose actual sections/members/pages read and unread limitations. Missing
+critical context narrows claims or stops completion. V3 still requires the complete
+shared context through raw record_read; these views do not grant a selective-reading
+exemption. Native integrity checks never certify reading or comprehension.
+
+**Display correction and remaining limitation:** terminal-safe rendering is only
+a presentation correction. It does not establish fresh-worker usability or improve
+the repeated full-backing read cost described below.
+
+**Accounting:** every view currently reads and verifies the entire shared backing
+internally through the existing RecordRead API, one chunk at a time, including its
+metadata/page reservations and exact task checks. The worker need not reconstruct
+that backing. BackingReadCalls and BackingDecodedBytes disclose successful native
+chunk calls and decoded backing bytes; they exclude metadata reads and are **not**
+physical I/O/CPU measurements or a storage-efficiency claim. Each invocation and
+continuation spends again; failed/lost reads may also spend. No lease renewal,
+source-ceiling increase, rebase, or extra resolver is introduced. Work/record-packet
+remain non-persisting observations. Use the existing direct `{Binding,Answer}`
+return template and record_answer operation after coverage is sufficient; all
+existing inability, CAS, uncertain-output and no-replay rules still apply.
+
+## Current-session or subagent record handoff
+
+This is an **existing-run** interface, not a new retained-start route. Public live
+acquisition remains closed by `GROUPING_POLICY_UNQUALIFIED`. No additional model
+runner, API credentials, harness-specific session ID or provider settings are
+needed. The caller can interpret the selected record in its current session or
+hand the same native packet to an optional subagent.
+
+1. Observe `census durable work RUN_ID --store EXACT_STORE`. Choose a `PENDING`
+   record by its census index. `UNAVAILABLE` records remain in the denominator and
+   have no binding or assignment; do not manufacture one.
+2. Prefer the bounded `record_root` argv above for reference-backed records, with
+   that record's exact Binding on stdin; follow its native navigation operations.
+   Alternatively execute `record_packet` for complete raw inspection. The returned `Assignment` has
+   version `lsp-trace.census-record-assignment.v1`, the observed `TaskID`, task and
+   record status, deadlines, selected evidence's `Limits`, reading instructions,
+   response schema, and complete store-qualified argv in `Operations`. `Binding`
+   and the exact `Evidence` bytes are unchanged. No pre-extracted parent packet
+   files or store-internal/code reads are required.
+3. If `CanSubmit` is true, give the interpreter this packet and its assignment.
+   Follow `Assignment.Reading`: read the complete selected root and claim-critical
+   retained context for V4 and disclose actual coverage/unread limitations. V3
+   retains its historical complete-context requirement. Use the advertised
+   `record_read` argv with the **Binding object alone** on stdin; replace only
+   `OFFSET` and `LIMIT`. Decode base64 Data and check page identities and offsets
+   as instructed. RecordRead **persists accounting reservations before delivery**;
+   failed, repeated or lost reads can spend accounting, without semantic completion
+   or deadline renewal. Integrity verification is not evidence of comprehension.
+4. The interpreter copies `Assignment.ResponseTemplate`, preserves `Binding`
+   exactly, and replaces its deliberately invalid `Answer: null` placeholder with
+   its supported semantic JSON object. Return that **whole `{Binding, Answer}`
+   object**, not the packet, Assignment, or task-wide supplied-adapter envelope.
+   No wrapper counters, timing, route header, execution identity, or JSON-string
+   conversion is authored by the interpreter or parent. Follow
+   `Assignment.ResponseSchema`/`Encoding` for this record operation; the historical
+   task-wide `Contract` remains the contract for low-level task submission.
+5. One submitting writer forwards those returned bytes unchanged on stdin to the
+   assignment's `record_answer` argv and closes stdin. For example:
+
+   ```sh
+   lsp-trace census durable record-answer RUN_ID ASSIGNED_TASK_ID --store EXACT_STORE < record-answer.json
+   lsp-trace census durable work RUN_ID --store EXACT_STORE
+   ```
+
+   Prefer the returned argv arrays over manually reconstructing them. Success
+   echoes the Binding and successor Task; observe Work to confirm the selected
+   record is `COMPLETED` and other dispositions are unchanged. A semantic worker
+   may instead return the native object directly to its caller without writing a
+   file; the caller transports the bytes, not a bespoke conversion.
+
+`Limits.MaxSemanticBytes` bounds canonical semantic JSON, and
+`Limits.MaxAdapterBytes` bounds the adapter generated internally, including JSON
+escaping and its final LF—not the `{Binding, Answer}` transport size. These are
+copied from the **selected record's evidence**, not assumed from the first pending
+record. Native validation and the existing claim behavior remain authoritative;
+metadata does not raise a ceiling or guarantee an oversized answer can advance.
+
+If evidence, access or limits cannot support truthful completion, return an
+explicit inability report **to the caller without submitting**. Do not fabricate
+COMPLETE or use native ABSTAINED as a successful fallback. Actor and host pin
+values are declarations, not evidence of which model executed, provider
+authentication, or independent review. Provisional authority and source/custody
+limitations remain unchanged.
+
+Binding is stable across other records' commits, but TaskID advances. Assignment
+is an observation, not a reservation: a later concurrent transition can make it
+stale. If the observed task changes, stop and report it. The submitting caller
+must explicitly re-observe `work`/`current_task`, verify that the binding remains
+pending and evidence is unchanged, and decide whether to issue a new assignment;
+there is no silent rebase. After ambiguous or lost submit output, observe native
+state with **no automatic retry**. Never replay a completed record, predecessor,
+EXPIRED or UNCERTAIN_SPENT submission. Read-only assignments omit the response
+template and `record_answer`; advertisement itself is not permission.
+
+`record-answer.json` has this shape (illustration only, not an answer to copy):
+
+```json
+{
+  "Binding": {
+    "Version": "lsp-trace.census-records.v1",
+    "RunID": "RUN_ID",
+    "Index": 1,
+    "LeadID": "LEAD_FROM_PACKET",
+    "SHA256": "sha256:DIGEST_FROM_PACKET",
+    "Bytes": 12345
+  },
+  "Answer": {
+    "verdict": "COMPLETE",
+    "target_role": "Caller-authored description",
+    "consumer_need": {"status": "UNRESOLVED", "value": ""},
+    "provided_behavior": {"value": "Caller-authored observation", "consumer_relative": false},
+    "boundary_contribution": "Caller-authored scope statement",
+    "limitations": ["Caller-authored qualification"]
+  }
+}
+```
+
+Copy `Binding` unchanged from the packet; author `Answer` using the same native
+semantic v2 grammar as `answer`. The example illustrates the envelope, not a
+semantic judgment. The CLI canonicalizes the semantic object and constructs the
+adapter; its response echoes `Binding` alongside the successor `Task`.
+
+Workers may finish in any order. One writer submits each response against the
+explicit current task. Other records' commits do not change a record's binding,
+but they do change the task CAS authority. A stale submission is rejected, never
+silently rebound to the latest task. After a lost response, inspect `work`:
+completed records are durable and reject repeated answers; `UNCERTAIN_SPENT`
+means the claimed operation must not replay. It does not imply completion.
+
+The existing exact-task `packet`/`answer` routes still address the deterministic
+first pending record. Descriptions are persisted in census order regardless of
+arrival order. `GroupDecision` is issued only when all eligible prepared records
+are completed. Non-source dispositions are retained. Completion does not publish,
+accept a feature identity, or upgrade review independence or authority.

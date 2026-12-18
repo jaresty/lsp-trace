@@ -1,6 +1,6 @@
 ---
 name: lsp-trace-feature-inventory
-description: Prepare and review correction-safe feature inventories from bounded lsp-trace structural evidence. Use for mechanical inventory preparation, reversible grouping hypotheses, semantic adjudication, stakeholder correction, and accepted-inventory boundaries; never use structural evidence alone to accept feature identity.
+description: Start, continue, inspect progress, and read results of native lsp-trace inventory runs in Pi; prepare and review correction-safe provisional inventories. Use for retained-only startup, bounded aggregate reading, interrupted reading, parallel description preparation with coordinated submission, independent review, and stakeholder correction. Never accept feature identity from structural evidence alone.
 ---
 
 # lsp-trace feature inventory
@@ -9,6 +9,7 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 
 Load references progressively:
 
+- For starting or continuing a native run, inspecting progress/results, or handing aggregate reading to a Pi subagent, read [Native Pi workflow](references/native-pi-workflow.md) first. It owns complete-reading, interruption, capacity-forecast and single-submitter guidance; native task contracts remain authoritative for operations and limits.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
 - For structural command details or authority ceilings, also load the `lsp-trace` skill and its relevant reference.
@@ -20,6 +21,8 @@ Mechanical preparation cannot accept feature identity. Technical adjacency, CALL
 CALLS remains server-reported only. Capture sets preserve constituents without inferring cross-capture CALLS or acquiring native single-capture custody. Preserve bounded zero, `UNKNOWN`, failed/successful-empty states, and untouched ambiguity explicitly.
 
 ## Workflow
+
+For an existing native run, follow the native-run reference rather than restarting the preparation sequence below. Use only advertised operations for its current phase. This skill is guidance, not an autonomous controller or acquisition authorization.
 
 1. Retain a transport-neutral technical evidence packet and reconcile all seeds and counts.
 2. Prepare external `PROVISIONAL` candidate records with exact typed evidence references, alternatives, rejection conditions, authority ceilings, and correction lineage.
