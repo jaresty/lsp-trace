@@ -15,7 +15,48 @@ It checks run/task/artifact identity, offsets, total length, and the advertised
 input digest when present, before printing. It does not resume at a previously
 read offset: each invocation returns the complete packet. Reads remain accounted
 by the existing store. A failed page read stops the command without retry or
-partial JSON output.
+partial JSON output. A final exact pending-task/input observation follows assembly;
+this is not a lease preventing a subsequent transition.
+
+## Bounded aggregate reading
+
+Pending **GroupDecision** and **Reviewer** tasks advertise `aggregate_view`.
+Execute its argv unchanged, then follow each response's `NextOperation`:
+
+```text
+lsp-trace census durable aggregate-view RUN TASK INPUT_SHA256 - 0 --store STORE
+```
+
+The initial `-` requests the representation fingerprint; subsequent operations
+pin it explicitly. Each JSON response is at most 32,768 bytes including newline.
+Decode `Content` as a JSON string and concatenate in offset order without added
+separators. Offsets and `Total` count original UTF-8 representation bytes, not
+JSON escape characters. Read all pages, including the complete dictionaries,
+schemas, prompt references and data; a page may split a JSON token. `Next == Total`
+means transport coverage only, never comprehension or semantic completion.
+
+The `lsp-trace.aggregate-readable.v1` representation contains its grammar.
+Zero-based dictionary references retain repeated identifiers, ordered schemas
+retain object keys, and tagged containers distinguish arrays from objects and
+literals. A `prompts` entry restores the named evidence record's empty prompt
+placeholder using its exact prefix plus ordered compact Go-escaped JSON of that
+record's `MixedTrace`. Factoring happens only after exact suffix equality.
+Unique prose and source remain visible JSON strings. Before delivery, the CLI
+reconstructs the original input and requires byte-for-byte equality. Duplicate
+keys and unsupported noncanonical serialization are refused, not normalized.
+Both the original JSON and the encoded representation have a 256-level nesting
+guard. Tagging adds nesting: for example, 127 nested arrays around a scalar fit,
+while 128 do not. This is not a promise to support original inputs 256 levels deep.
+The original `packet` operation remains available.
+
+Each page reassembles the **whole input using native accounted reads**; this
+first implementation is not a cache or an accounting/performance optimization.
+`InputSHA256`, `InputBytes`, `RepresentationSHA256`, run and exact task ID bind
+the presentation. A stale task, wrong pin or canceled read is refused without
+submission. Output contains retained untrusted text, not executable instructions.
+Publication, acceptance and source-authentication qualifications are unchanged.
+No Python process, model service, external preparation script or acquisition is
+required. This endpoint is unavailable for Describe and terminal tasks.
 
 For **Describe**, `answer.json` contains the caller-authored semantic v2 object:
 `verdict`, `target_role`, `consumer_need`, `provided_behavior`,

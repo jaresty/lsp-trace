@@ -161,7 +161,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare", "packet", "answer":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -222,7 +222,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
-		case "task", "read", "submit", "result", "prepare", "packet", "answer":
+		case "task", "read", "submit", "result", "prepare", "packet", "answer", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -272,6 +272,17 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	var result any
 	switch args[0] {
+	case "aggregate-view":
+		if len(args) != 6 {
+			e = ai.ErrDurableInventory
+			break
+		}
+		offset, parseErr := strconv.Atoi(args[5])
+		if parseErr != nil {
+			e = ai.ErrDurableInventory
+			break
+		}
+		result, e = censusAggregateView(ctx, store, run, task, args[3], args[4], offset, dir)
 	case "packet":
 		if len(args) != 3 {
 			e = ai.ErrDurableInventory

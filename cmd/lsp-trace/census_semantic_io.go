@@ -67,7 +67,33 @@ func censusSemanticPacket(ctx context.Context, s censusSemanticStore, run, id st
 	if !json.Valid(raw) {
 		return nil, ai.ErrDurableInventory
 	}
-	return json.RawMessage(raw), ctx.Err()
+	// Reads retain their own accounting and task checks. Observe once more after
+	// assembly so a transition during the final read cannot be silently treated
+	// as a still-current packet. This is an observation, not a delivery lease.
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	final, e := s.Task(ctx, run, id)
+	if e != nil {
+		return nil, e
+	}
+	if final.RunID != run || final.TaskID != id || final.Status != "PENDING" || final.Phase != t.Phase || final.InputSHA256 != t.InputSHA256 {
+		return nil, ai.ErrDurableInventory
+	}
+	finalTotal := -1
+	for _, a := range final.Artifacts {
+		if a.ID == "input" {
+			finalTotal = a.Bytes
+			break
+		}
+	}
+	if finalTotal != total {
+		return nil, ai.ErrDurableInventory
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	return json.RawMessage(raw), nil
 }
 
 // Only caller-authored semantics are wrapped. Mechanical identity and role come
@@ -125,6 +151,13 @@ func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {
 			}
 		}
 		t.Contract.Operations[p.to] = b
+		if p.to == "packet" && t.InputSHA256 != "" && (t.Phase == "GroupDecision" || t.Phase == "Reviewer") {
+			view := append([]string(nil), b[:6]...)
+			view[3] = "aggregate-view"
+			view = append(view, t.InputSHA256, "-", "0")
+			view = append(view, b[6:]...)
+			t.Contract.Operations["aggregate_view"] = view
+		}
 	}
 	return t
 }

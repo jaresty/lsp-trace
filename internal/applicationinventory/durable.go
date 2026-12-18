@@ -973,6 +973,7 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		status = "EXPIRED"
 	}
 	t := DurableTask{Schema: "lsp-trace.durable-inventory-task.v1", RunID: run, TaskID: h.TaskID, PreviousTaskID: h.PreviousTaskID, Phase: h.Phase, Status: status, Role: h.Role, Actor: h.Actor, Prompt: h.Prompt, PromptSHA256: cat.NativeDigestV3([]byte(h.Prompt)), Sequence: h.Sequence, DeadlineUnixNano: h.Deadline, RunDeadlineUnixNano: h.RunDeadline, Used: h.Used, Work: h.Work, Packets: h.Packets, SemanticReservedNS: h.SemanticNS, Artifacts: []sc.DurableDescribeArtifactV1{{ID: "input", Bytes: h.Input.Bytes}}, Completeness: "UNKNOWN"}
+	t.InputSHA256 = "sha256:" + h.Input.ID
 	t.RequiredInputNextOffset = h.Delivery.Next
 	t.InputIndexBytes = h.Delivery.Index.Bytes
 	if h.independentTaskLeases() {
