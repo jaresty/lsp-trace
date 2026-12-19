@@ -536,6 +536,241 @@ func TestDescriptionReviewCancellation(t *testing.T) {
 	}
 }
 
+// TestDescriptionReviewInterleavedHistory exercises fresh native V4 authoring.
+// These identifier-only fixture judgments qualify mechanics, not semantic truth.
+func TestDescriptionReviewInterleavedHistory(t *testing.T) {
+	seal, group, config := referenceV3SmallInputs(t)
+	config.DescriptionReview = DescriptionReviewExactCandidateV1
+	s := ownedTestStore(t)
+	ctx := v4Context(t)
+	start, err := s.StartRetainedWorkspaceReferenceCandidateV4(ctx, seal, group, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := start.Task.RunID
+	task := start.Task
+	work, err := s.Work(ctx, run)
+	if err != nil || len(work.Records) < 2 {
+		t.Fatalf("fixture needs two actual records: %v", err)
+	}
+	a, b := work.Records[1].Binding, work.Records[0].Binding
+	raw := []byte("{\n" + describeSemanticExample[1:])
+	changed := []byte("{\n \t" + describeSemanticExample[1:])
+	type savedObject struct {
+		prefix string
+		ref    publication.StoredObject
+		raw    []byte
+	}
+	var objects []savedObject
+	var history []descriptionReviewHistory
+	latest := map[int]DescriptionCandidate{}
+	feedback := map[int]DescriptionReviewDecision{}
+	completed := map[int]DescriptionCandidate{}
+	packets := map[int][]byte{}
+	for _, binding := range []RecordBinding{a, b} {
+		p, e := s.RecordPacket(ctx, binding)
+		if e != nil {
+			t.Fatal(e)
+		}
+		packets[binding.Index] = append([]byte(nil), p.Evidence...)
+	}
+	snapshot := func() durableInventoryState {
+		t.Helper()
+		h, _, e := s.head(run)
+		if e != nil {
+			t.Fatal(e)
+		}
+		v, e := s.recordSnapshot(ctx, h)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	saveObject := func(prefix string, ref publication.StoredObject) {
+		t.Helper()
+		data, e := s.readRecordObject(ctx, prefix, ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		objects = append(objects, savedObject{prefix, ref, append([]byte(nil), data...)})
+	}
+	check := func(label string) {
+		t.Helper()
+		v := snapshot()
+		if !reflect.DeepEqual(v.DescriptionHistory, history) {
+			t.Fatalf("P1 history changed at %s", label)
+		}
+		for _, obj := range objects {
+			data, e := s.readRecordObject(ctx, obj.prefix, obj.ref)
+			if e != nil || !bytes.Equal(data, obj.raw) {
+				t.Fatalf("P1 immutable object changed at %s: %v", label, e)
+			}
+		}
+		if len(v.Completed) != len(completed) {
+			t.Fatalf("P1 premature/extra completion at %s", label)
+		}
+		if len(completed) < len(work.Records) && v.Base.Valid() {
+			t.Fatalf("P1 premature base at %s", label)
+		}
+		w, e := s.Work(ctx, run)
+		if e != nil {
+			t.Fatalf("P1 Work %s: %v", label, e)
+		}
+		if w.Task.TaskID != task.TaskID || w.Task.Authority != 0 || w.Task.Accepted || w.Task.Completeness != "UNKNOWN" {
+			t.Fatalf("P4 task/authority at %s", label)
+		}
+		for _, r := range w.Records {
+			if c, ok := completed[r.Index]; ok {
+				if r.Status != "COMPLETED" || r.Description == nil || *r.Description != c.Description {
+					t.Fatalf("P1 selected completion at %s", label)
+				}
+			} else if r.Description != nil || r.Status != "PENDING" {
+				t.Fatalf("P1 pending record at %s: %d %s", label, r.Index, r.Status)
+			}
+			c, ok := latest[r.Index]
+			if ok {
+				if r.RejectedCandidate == nil || *r.RejectedCandidate != c || r.RevisionFeedback == nil || *r.RevisionFeedback != feedback[r.Index] {
+					t.Fatalf("P1 latest own feedback at %s record %d", label, r.Index)
+				}
+			} else if r.RejectedCandidate != nil || r.RevisionFeedback != nil {
+				t.Fatalf("P1 unexpected feedback at %s record %d", label, r.Index)
+			}
+		}
+		if task.Phase == "Describe" {
+			for _, binding := range []RecordBinding{a, b} {
+				if _, done := completed[binding.Index]; done {
+					continue
+				}
+				p, e := s.RecordPacket(ctx, binding)
+				if e != nil || p.Binding != binding || !bytes.Equal(p.Evidence, packets[binding.Index]) {
+					t.Fatalf("P1 stable RecordPacket at %s: %v", label, e)
+				}
+			}
+		}
+		t.Logf("P1 checkpoint %s: history=%d completed=%d immutable_objects=%d", label, len(history), len(completed), len(objects))
+	}
+	author := func(binding RecordBinding, answer []byte) DurableTask {
+		t.Helper()
+		previous := task
+		next, e := s.SubmitRecordSemantic(ctx, task.TaskID, binding, answer)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if next.Phase != "DescriptionReview" || next.DescriptionCandidate == nil || next.TaskID == previous.TaskID {
+			t.Fatal("P1 author review barrier")
+		}
+		c := *next.DescriptionCandidate
+		if c.AuthorTask != previous.TaskID || c.ID != c.AuthorTask || c.Binding != binding {
+			t.Fatal("P1 author identity")
+		}
+		h, _, e := s.head(run)
+		if e != nil {
+			t.Fatal(e)
+		}
+		saveObject(descriptionCandidatePrefix, h.Input)
+		saveObject(descriptionRawPrefix, c.Raw)
+		page, e := s.Read(ctx, run, next.TaskID, "candidate", 0, 32768)
+		if e != nil || !bytes.Equal(page.Data, answer) {
+			t.Fatalf("P1 raw exactness: %v", e)
+		}
+		v := snapshot()
+		if len(v.Completed) != len(completed) || v.Base.Valid() || !reflect.DeepEqual(v.DescriptionHistory, history) {
+			t.Fatal("P1 author completed early or changed history")
+		}
+		task = next
+		return next
+	}
+	decide := func(review DurableTask, verdict, reason string) []byte {
+		t.Helper()
+		d := reviewDecisionFor(review, verdict)
+		d.Reason = reason
+		encoded, e := json.Marshal(d)
+		if e != nil {
+			t.Fatal(e)
+		}
+		next, e := s.Submit(ctx, run, task.TaskID, "reviewer", encoded)
+		if e != nil {
+			t.Fatal(e)
+		}
+		v := snapshot()
+		if len(v.DescriptionHistory) != len(history)+1 || !reflect.DeepEqual(v.DescriptionHistory[:len(history)], history) && len(history) != 0 {
+			t.Fatal("P1 history prefix changed")
+		}
+		item := v.DescriptionHistory[len(history)]
+		if item.Result != verdict {
+			t.Fatal("P1 history verdict")
+		}
+		saveObject(descriptionDecisionPrefix, item.Decision)
+		history = append(history, item)
+		c := *review.DescriptionCandidate
+		if verdict == "REJECT" {
+			latest[c.Binding.Index] = c
+			feedback[c.Binding.Index] = d
+		} else {
+			completed[c.Binding.Index] = c
+			delete(latest, c.Binding.Index)
+			delete(feedback, c.Binding.Index)
+		}
+		task = next
+		check(reason)
+		return encoded
+	}
+	// A serialized snapshot is a deep copy, not an alias of mutable slices/pointers.
+	refuse := func(label string, operation func() error) {
+		t.Helper()
+		before, e := s.Task(ctx, run, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		stateBefore, _ := json.Marshal(snapshot())
+		if operation() == nil {
+			t.Fatalf("P1 %s accepted", label)
+		}
+		after, e := s.Task(ctx, run, "")
+		stateAfter, _ := json.Marshal(snapshot())
+		if e != nil || !reflect.DeepEqual(before, after) || !bytes.Equal(stateBefore, stateAfter) {
+			t.Fatalf("P1 %s changed task/history/completion/candidate: %v", label, e)
+		}
+		t.Logf("P1 refusal %s preserved task/history/completion/candidate", label)
+	}
+	first := author(a, raw)
+	firstDecision := decide(first, "REJECT", "A1 needs revision")
+	second := author(b, raw)
+	decide(second, "REJECT", "B1 distinct feedback")
+	third := author(a, raw)
+	if third.DescriptionCandidate.ID == first.DescriptionCandidate.ID || third.DescriptionCandidate.AuthorTask == first.DescriptionCandidate.AuthorTask || third.DescriptionCandidate.Raw != first.DescriptionCandidate.Raw {
+		t.Fatal("P1 identical-byte fresh identity")
+	}
+	refuse("old candidate with current task", func() error { _, e := s.Submit(ctx, run, task.TaskID, "reviewer", firstDecision); return e })
+	thirdDecision := decide(third, "REJECT", "A2 replaces only A1")
+	refuse("duplicate rejection", func() error { _, e := s.Submit(ctx, run, third.TaskID, "reviewer", thirdDecision); return e })
+	refuse("stale author", func() error {
+		_, e := s.SubmitRecordSemantic(ctx, first.DescriptionCandidate.AuthorTask, a, changed)
+		return e
+	})
+	check("after refusal guards")
+	fourth := author(a, changed)
+	if fourth.DescriptionCandidate.ID == third.DescriptionCandidate.ID || fourth.DescriptionCandidate.AuthorTask == third.DescriptionCandidate.AuthorTask || fourth.DescriptionCandidate.Raw == third.DescriptionCandidate.Raw {
+		t.Fatal("P1 changed-byte fresh identity")
+	}
+	approval := decide(fourth, "APPROVE", "approve only latest A")
+	refuse("duplicate approval", func() error { _, e := s.Submit(ctx, run, fourth.TaskID, "reviewer", approval); return e })
+	fifth := author(b, changed)
+	if fifth.DescriptionCandidate.ID == second.DescriptionCandidate.ID || fifth.DescriptionCandidate.Raw == second.DescriptionCandidate.Raw {
+		t.Fatal("P1 B revision identity")
+	}
+	decide(fifth, "APPROVE", "approve only latest B")
+	v := snapshot()
+	if len(work.Records) == 2 {
+		if task.Phase != "GroupDecision" || !v.Base.Valid() {
+			t.Fatal("P1 final approval group barrier")
+		}
+	} else if task.Phase != "Describe" || v.Base.Valid() {
+		t.Fatal("P1 remaining records must stay pending")
+	}
+	t.Logf("P1/P4 PASS: selected approvals=2 remaining=%d phase=%s; no publication or semantic qualification", len(work.Records)-2, task.Phase)
+}
+
 func TestDescriptionReviewConcurrent(t *testing.T) {
 	s, task, _ := descriptionReviewTransitionFixture(t)
 	ctx := v4Context(t)

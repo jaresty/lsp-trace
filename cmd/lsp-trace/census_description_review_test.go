@@ -7,13 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	ai "lsp-trace/internal/applicationinventory"
 	dw "lsp-trace/internal/describeworker"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 type rawRecordReviewFake struct {
@@ -245,6 +248,333 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 	}
 	cli([]string{"answer", run, secondReview.TaskID}, decision(secondReview, "APPROVE"), nil, false)
 	t.Log("P2/P3/P5 fresh CLI start -> rejection -> identical-byte revision -> rejection -> changed revision -> fresh review -> approval PASS; no publication")
+}
+
+// Every durable operation below starts an ordinary binary and waits for exit.
+// Scripted fixture labels are deliberately not genuine semantic review.
+func TestDescriptionReviewCLIProcesses(t *testing.T) {
+	base := os.Getenv("LSP_TRACE_RETAINED_REFERENCE_CASE")
+	if base == "" {
+		t.Skip("offline synthetic retained fixture not supplied")
+	}
+	rawSeal, err := os.ReadFile(filepath.Join(base, "mixed-group-prep-evidence/controlled-delivery/mixed-collection.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := buildStartupSinkCLI(t) // Not the startup sink/server helper.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	inputDir := filepath.Join(parent, "input")
+	if err = os.Mkdir(inputDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sealPath := filepath.Join(inputDir, "mixed-collection.json")
+	if err = os.WriteFile(sealPath, rawSeal, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(parent, "store")
+	starts, waits, discarded, recoveries := 0, 0, 0, 0
+	cli := func(argv []string, input []byte, result any, success, discard bool) {
+		t.Helper()
+		if len(argv) < 4 || argv[0] != "lsp-trace" || argv[1] != "census" || argv[2] != "durable" {
+			t.Fatalf("P2 invalid native argv: %v", argv)
+		}
+		args := append([]string(nil), argv[1:]...)
+		pinned := false
+		for i, arg := range args {
+			if arg == "--store" {
+				if i+1 >= len(args) || args[i+1] != store {
+					t.Fatal("P4 wrong store pin")
+				}
+				pinned = true
+			}
+		}
+		if !pinned {
+			args = append(args, "--store", store)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Stdin = bytes.NewReader(input)
+		var out, diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		if discard {
+			if result != nil {
+				t.Fatal("P3 discarded stdout must have no destination")
+			}
+			cmd.Stdout = io.Discard
+		} else {
+			cmd.Stdout = &out
+		}
+		if e := cmd.Start(); e != nil {
+			t.Fatalf("P2 start %v: %v", args, e)
+		}
+		starts++
+		pid := cmd.Process.Pid
+		t.Logf("PROCESS start=%d pid=%d argv=%q discard_stdout=%t", starts, pid, args, discard)
+		e := cmd.Wait()
+		waits++
+		code := cmd.ProcessState.ExitCode()
+		t.Logf("PROCESS wait=%d pid=%d exit=%d stderr=%q", waits, pid, code, diagnostic.String())
+		if (e == nil && code == 0) != success || ctx.Err() != nil {
+			t.Fatalf("P2 operation %v exit=%d err=%v context=%v stderr=%s", args, code, e, ctx.Err(), diagnostic.String())
+		}
+		if discard {
+			if !success || code != 0 {
+				t.Fatal("P3 lost-output submit must exit successfully")
+			}
+			discarded++
+		}
+		if success && result != nil {
+			v := reflect.ValueOf(result).Elem()
+			v.Set(reflect.Zero(v.Type()))
+			if e := json.Unmarshal(out.Bytes(), result); e != nil {
+				t.Fatalf("P2 decode %v: %v stdout=%s", args, e, out.String())
+			}
+		}
+	}
+	request, err := json.Marshal(map[string]any{"pinned_seal": map[string]any{"path": sealPath, "digest": "sha256:3303bf0cd39f34b9eaf6ab8066cd4064c4dc65b653a5accf6e1f81a38f9948f3", "byte_length": len(rawSeal)}, "interpreter": "scripted-author", "reviewer": "scripted-reviewer", "review_mode": "SUBAGENTS", "description_review": ai.DescriptionReviewExactCandidateV1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task ai.DurableTask
+	cli([]string{"lsp-trace", "census", "durable", "start-retained"}, request, &task, true, false)
+	run := task.RunID
+	var work ai.WorkManifest
+	cli([]string{"lsp-trace", "census", "durable", "work", run}, nil, &work, true, false)
+	if len(work.Records) < 2 {
+		t.Fatal("fixture needs two actual bindings")
+	}
+	a, b := work.Records[1].Binding, work.Records[0].Binding
+	var initial censusRecordPacket
+	cli(work.Records[a.Index].Operations["record_packet"], nil, &initial, true, false)
+	workOp := append([]string(nil), initial.Assignment.Operations["work"]...)
+	currentOp := append([]string(nil), initial.Assignment.Operations["current_task"]...)
+	raw := []byte("{\n \"verdict\":\"COMPLETE\",\"target_role\":\"A\",\"consumer_need\":{\"status\":\"UNRESOLVED\",\"value\":\"\"},\"provided_behavior\":{\"value\":\"A\",\"consumer_relative\":false},\"boundary_contribution\":\"A\",\"limitations\":[\"é <>&\u2028\"]\n}")
+	changed := bytes.ReplaceAll(raw, []byte(`"A"`), []byte(`"revised"`))
+	bindingBytes := func(binding ai.RecordBinding) []byte {
+		data, e := json.Marshal(binding)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return data
+	}
+	envelope := func(binding ai.RecordBinding, answer []byte) []byte {
+		return []byte(fmt.Sprintf("{\"Binding\":%s,\"Answer\": %s }\n", bindingBytes(binding), answer))
+	}
+	latest := map[int]ai.DescriptionCandidate{}
+	feedback := map[int]ai.DescriptionReviewDecision{}
+	answers := map[string][]byte{}
+	completed := map[int]ai.DescriptionCandidate{}
+	observeWork := func() { t.Helper(); cli(workOp, nil, &work, true, false) }
+	packetFor := func(binding ai.RecordBinding) censusRecordPacket {
+		t.Helper()
+		observeWork()
+		var packet censusRecordPacket
+		cli(work.Records[binding.Index].Operations["record_packet"], nil, &packet, true, false)
+		if packet.Binding != binding {
+			t.Fatal("P1 packet binding")
+		}
+		return packet
+	}
+	check := func(label string) {
+		t.Helper()
+		observeWork()
+		if work.Task.TaskID != task.TaskID || work.Task.Authority != 0 || work.Task.Accepted || work.Task.Completeness != "UNKNOWN" {
+			t.Fatalf("P4 task/authority %s", label)
+		}
+		for _, r := range work.Records {
+			if c, done := completed[r.Index]; done {
+				if r.Status != "COMPLETED" || r.Description == nil || *r.Description != c.Description {
+					t.Fatalf("P1 selected completion %s", label)
+				}
+			} else if r.Status != "PENDING" || r.Description != nil {
+				t.Fatalf("P1 premature completion %s record=%d", label, r.Index)
+			}
+			c, rejected := latest[r.Index]
+			if rejected {
+				if r.RejectedCandidate == nil || *r.RejectedCandidate != c || r.RevisionFeedback == nil || *r.RevisionFeedback != feedback[r.Index] {
+					t.Fatalf("P1 latest own Work feedback %s record=%d", label, r.Index)
+				}
+				var packet censusRecordPacket
+				cli(r.Operations["record_packet"], nil, &packet, true, false)
+				if !packet.Assignment.CanSubmit || packet.Assignment.RejectedCandidate == nil || *packet.Assignment.RejectedCandidate != c || packet.Assignment.RevisionFeedback == nil || *packet.Assignment.RevisionFeedback != feedback[r.Index] {
+					t.Fatalf("P1 latest own packet feedback %s record=%d", label, r.Index)
+				}
+				viewOp := append([]string(nil), packet.Assignment.Operations["record_root"]...)
+				for i, arg := range viewOp {
+					if arg == "text" {
+						viewOp[i] = "json"
+					}
+				}
+				var view censusRecordViewPage
+				cli(viewOp, bindingBytes(r.Binding), &view, true, false)
+				if view.Assignment.RejectedCandidate == nil || *view.Assignment.RejectedCandidate != c || view.Assignment.RevisionFeedback == nil || *view.Assignment.RevisionFeedback != feedback[r.Index] {
+					t.Fatalf("P1 latest own view feedback %s record=%d", label, r.Index)
+				}
+				readOp := append([]string(nil), packet.Assignment.Operations["read_rejected_candidate"]...)
+				for i, arg := range readOp {
+					if arg == "OFFSET" {
+						readOp[i] = "0"
+					}
+					if arg == "LIMIT" {
+						readOp[i] = "32768"
+					}
+				}
+				var page ai.RecordReferencePage
+				cli(readOp, bindingBytes(r.Binding), &page, true, false)
+				if page.TaskID != task.TaskID || page.Binding != r.Binding || page.Original != c.Raw || !bytes.Equal(page.Data, answers[c.ID]) {
+					t.Fatalf("P1 exact rejected bytes %s record=%d", label, r.Index)
+				}
+			} else if r.RevisionFeedback != nil || r.RejectedCandidate != nil {
+				t.Fatalf("P1 unexpected feedback %s record=%d", label, r.Index)
+			}
+		}
+		t.Logf("P1 checkpoint %s completed=%d latest_rejections=%d", label, len(completed), len(latest))
+	}
+	// Saved current_task is captured BEFORE submission. No submit output buffer,
+	// result object, or replay participates in discovering the successor.
+	recoverSubmit := func(submit, current []string, input []byte, phase string) {
+		t.Helper()
+		saved := append([]string(nil), current...)
+		old := task.TaskID
+		t.Logf("RECOVERY saved current_task before submit predecessor=%s argv=%q", old, saved)
+		cli(submit, input, nil, true, true)
+		cli(saved, nil, &task, true, false)
+		if task.TaskID == old || task.Phase != phase || task.Status != "PENDING" {
+			t.Fatal("P3 current_task did not reveal successor")
+		}
+		recoveries++
+		t.Logf("P3 recovery=%d exclusively saved current_task predecessor=%s successor=%s phase=%s", recoveries, old, task.TaskID, task.Phase)
+	}
+	author := func(binding ai.RecordBinding, answer []byte, lose bool) ai.DurableTask {
+		t.Helper()
+		packet := packetFor(binding)
+		if !packet.Assignment.CanSubmit {
+			t.Fatal("P1 no author assignment")
+		}
+		old := task.TaskID
+		if lose {
+			recoverSubmit(packet.Assignment.Operations["record_answer"], packet.Assignment.Operations["current_task"], envelope(binding, answer), "DescriptionReview")
+		} else {
+			var response censusRecordResponse
+			cli(packet.Assignment.Operations["record_answer"], envelope(binding, answer), &response, true, false)
+			task = response.Task
+		}
+		if task.Phase != "DescriptionReview" || task.DescriptionCandidate == nil || task.DescriptionCandidate.AuthorTask != old || task.DescriptionCandidate.Binding != binding {
+			t.Fatal("P1 fresh review identity")
+		}
+		c := *task.DescriptionCandidate
+		answers[c.ID] = append([]byte(nil), answer...)
+		readOp := append([]string(nil), task.Contract.Operations["read"]...)
+		if len(readOp) < 9 || readOp[6] != "input" {
+			t.Fatal("P2 missing native read operation")
+		}
+		readOp[6] = "candidate"
+		var page struct{ Data []byte }
+		cli(readOp, nil, &page, true, false)
+		if !bytes.Equal(page.Data, answer) {
+			t.Fatal("P1 raw Answer not exact")
+		}
+		observeWork()
+		for _, r := range work.Records {
+			if r.Index == binding.Index {
+				if r.Status != "AWAITING_REVIEW" || r.Description != nil || r.RevisionFeedback != nil {
+					t.Fatal("P1 review candidate completed early or obsolete feedback")
+				}
+			} else if _, done := completed[r.Index]; !done && (r.Status != "PENDING" || r.Description != nil) {
+				t.Fatal("P1 unrelated completion")
+			}
+		}
+		return task
+	}
+	decision := func(review ai.DurableTask, verdict, reason string) []byte {
+		c := review.DescriptionCandidate
+		data, e := json.Marshal(ai.DescriptionReviewDecision{CandidateID: c.ID, Binding: c.Binding, SHA256: "sha256:" + c.Raw.ID, Bytes: c.Raw.Bytes, Reviewer: review.Actor, Decision: verdict, Reason: reason})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return data
+	}
+	decide := func(review ai.DurableTask, verdict, reason string, lose bool) []byte {
+		t.Helper()
+		data := decision(review, verdict, reason)
+		if lose {
+			recoverSubmit(review.Contract.Operations["submit"], review.Contract.Operations["current_task"], data, "Describe")
+		} else {
+			cli(review.Contract.Operations["submit"], data, &task, true, false)
+		}
+		c := *review.DescriptionCandidate
+		if verdict == "REJECT" {
+			var d ai.DescriptionReviewDecision
+			if json.Unmarshal(data, &d) != nil {
+				t.Fatal("decision")
+			}
+			latest[c.Binding.Index] = c
+			feedback[c.Binding.Index] = d
+		} else {
+			completed[c.Binding.Index] = c
+			delete(latest, c.Binding.Index)
+			delete(feedback, c.Binding.Index)
+		}
+		check(reason)
+		return data
+	}
+	refuse := func(label string, op []string, input []byte) {
+		t.Helper()
+		var before, after ai.WorkManifest
+		cli(workOp, nil, &before, true, false)
+		cli(op, input, nil, false, false)
+		cli(workOp, nil, &after, true, false)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("P1 refusal %s changed native task/candidate/completions", label)
+		}
+		t.Logf("P1 refusal %s preserved native state", label)
+	}
+	staleAuthor := append([]string(nil), initial.Assignment.Operations["record_answer"]...)
+	invalid := bytes.Replace(raw, []byte(`"target_role":"A"`), []byte{'"', 't', 'a', 'r', 'g', 'e', 't', '_', 'r', 'o', 'l', 'e', '"', ':', '"', 0xff, '"'}, 1)
+	refuse("invalid original UTF8", staleAuthor, envelope(a, invalid))
+	first := author(a, raw, true)
+	firstDecision := decide(first, "REJECT", "A1 needs revision", true)
+	second := author(b, raw, false)
+	decide(second, "REJECT", "B1 distinct feedback", false)
+	third := author(a, raw, false)
+	if third.DescriptionCandidate.ID == first.DescriptionCandidate.ID || third.DescriptionCandidate.AuthorTask == first.DescriptionCandidate.AuthorTask || third.DescriptionCandidate.Raw != first.DescriptionCandidate.Raw {
+		t.Fatal("P1 identical-byte fresh identity")
+	}
+	refuse("old candidate current task", third.Contract.Operations["submit"], firstDecision)
+	thirdDecision := decide(third, "REJECT", "A2 replaces only A1", false)
+	// These are deliberate refusal tests, not attempts to recover lost output.
+	refuse("duplicate rejection", third.Contract.Operations["submit"], thirdDecision)
+	refuse("stale author", staleAuthor, envelope(a, changed))
+	fourth := author(a, changed, false)
+	if fourth.DescriptionCandidate.ID == third.DescriptionCandidate.ID || fourth.DescriptionCandidate.Raw == third.DescriptionCandidate.Raw {
+		t.Fatal("P1 changed revision identity")
+	}
+	approval := decide(fourth, "APPROVE", "approve only latest A", false)
+	refuse("duplicate approval", fourth.Contract.Operations["submit"], approval)
+	fifth := author(b, changed, false)
+	if fifth.DescriptionCandidate.ID == second.DescriptionCandidate.ID || fifth.DescriptionCandidate.Raw == second.DescriptionCandidate.Raw {
+		t.Fatal("P1 changed B revision identity")
+	}
+	decide(fifth, "APPROVE", "approve only latest B", false)
+	cli(currentOp, nil, &task, true, false)
+	if len(work.Records) == 2 {
+		if task.Phase != "GroupDecision" {
+			t.Fatal("P1 final group barrier")
+		}
+	} else if task.Phase != "Describe" {
+		t.Fatal("P1 remaining records must stay pending")
+	}
+	if starts != waits || starts < 20 || discarded != 2 || recoveries != 2 {
+		t.Fatalf("P2/P3 process/recovery counts starts=%d waits=%d discarded=%d recoveries=%d", starts, waits, discarded, recoveries)
+	}
+	t.Logf("P1/P2/P3/P4 PASS starts=%d waits=%d discarded=%d recoveries=%d remaining=%d phase=%s; PID uniqueness not assumed; no publication", starts, waits, discarded, recoveries, len(work.Records)-2, task.Phase)
 }
 
 func TestDescriptionReviewCLIGenericBypass(t *testing.T) {
