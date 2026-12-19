@@ -128,6 +128,14 @@ func TestProducerPacketTopologyPrivateV2(t *testing.T) {
 			case "output-tmp":
 				p := t.TempDir()
 				p, _ = filepath.EvalSymlinks(p)
+				// A temporary path alone is not unsafe; this case requires
+				// a non-private output directory, even under umask 077.
+				if e := os.Chmod(p, 0755); e != nil {
+					t.Fatal(e)
+				}
+				if info, e := os.Stat(p); e != nil || info.Mode().Perm() != 0755 {
+					t.Fatalf("output-tmp fixture mode: info=%v err=%v", info, e)
+				}
 				r, e := OpenContentRetentionRoot(ctx, p)
 				if e != nil {
 					return

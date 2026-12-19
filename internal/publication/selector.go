@@ -551,7 +551,7 @@ func (p *Publisher) Publish(req Request) (result Result) {
 	if StorageReservedSelector(req.Selector) {
 		return failure("storage", CodePublicationFailed, true, false, ErrStorageIntegrity)
 	}
-	quota, err := reserveRootStorage(req.Root, uint64(len(req.Bytes))*2)
+	quota, err := reserveMaterializedStorage(nil, req.Root, uint64(len(req.Bytes)))
 	if err != nil {
 		return failure("storage", CodePublicationFailed, true, false, err)
 	}

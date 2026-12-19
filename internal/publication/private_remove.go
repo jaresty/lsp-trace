@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"time"
 )
 
 // PrivateRemoval reports namespace removal separately from directory durability.
@@ -48,8 +47,7 @@ func (r *Root) RemovePrivateFile(selector string) (result PrivateRemoval, return
 	if before.Size() < 0 {
 		return PrivateRemoval{}, ErrStorageIntegrity
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
+	ctx := context.Background()
 	err = retainStorageRetirement(ctx, r, uint64(before.Size()))
 	if err != nil {
 		return PrivateRemoval{}, err

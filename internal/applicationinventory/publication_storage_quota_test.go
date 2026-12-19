@@ -15,7 +15,7 @@ import (
 )
 
 func TestPublicationStorageQuota(t *testing.T) {
-	for _, mode := range []string{"sufficient", "capacity", "cleanup", "cancel"} {
+	for _, mode := range []string{"sufficient", "above-quote", "cleanup", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			path, e := filepath.EvalSymlinks(t.TempDir())
 			if e != nil {
@@ -30,7 +30,7 @@ func TestPublicationStorageQuota(t *testing.T) {
 			}
 			defer root.Close()
 			limit := uint64(1 << 20)
-			if mode == "capacity" {
+			if mode == "above-quote" {
 				limit = 128 << 10
 			}
 			if e = publication.ConfigureStorage(context.Background(), root, limit); e != nil {
@@ -61,7 +61,7 @@ func TestPublicationStorageQuota(t *testing.T) {
 				t.Fatal(se)
 			}
 			t.Logf("PUBLICATION_QUOTA mode=%s elapsed_ns=%d file_bytes=%d allocated_sum=%d uncertain=%d sampled_peak=%d", mode, time.Since(start).Nanoseconds(), status.FileBytes, status.AllocatedBytes, status.UncertainReservedBytes, status.SampledPeakFileBytes)
-			if mode == "sufficient" {
+			if mode == "sufficient" || mode == "above-quote" {
 				if e != nil || len(result.Artifacts) != 2 || status.UncertainReservedBytes != 0 {
 					t.Fatal(e, result, status)
 				}
@@ -75,11 +75,7 @@ func TestPublicationStorageQuota(t *testing.T) {
 				if status.FileBytes != 4096 {
 					t.Fatal("unremoved artifact", status)
 				}
-				if mode == "capacity" {
-					if status.UncertainReservedBytes != 0 {
-						t.Fatal("early refusal charged")
-					}
-				} else if status.UncertainReservedBytes != 216<<10 {
+				if status.UncertainReservedBytes != 216<<10 {
 					t.Fatal("UNSAFE_FAILURE_REFUND", status)
 				}
 			}

@@ -87,7 +87,7 @@ func compareScopedExecutionPrivate(ctx context.Context, j *ScopedExecutionJourna
 	}
 	expected := bytes.Clone(raw)
 	root := j.root.observed.root
-	quota, err := ReserveStorage(ctx, root, uint64(len(raw))*2)
+	quota, err := reserveMaterializedStorage(ctx, root, uint64(len(raw)))
 	if err != nil {
 		return nil, err
 	}

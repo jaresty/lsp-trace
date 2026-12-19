@@ -45,15 +45,12 @@ func TestStorageQuotaCASNoReclamation(t *testing.T) {
 	n := 0
 	for ; n < 32; n++ {
 		_, e := CompareAndReplaceBoundFile(context.Background(), r, "head", BoundFilePredecessor{Selector: "head", Digest: DigestForTest(raw), ByteLength: uint64(len(raw))}, raw, func([]byte) error { return nil })
-		if errors.Is(e, ErrStorageCapacity) {
-			break
-		}
 		if e != nil {
 			t.Fatal(e)
 		}
 	}
 	a, b := quotaStatus(t, r), quotaStatus(t, r)
-	if *a != *b || n != 12 || a.FileBytes != 8192 || a.RetirementReservedBytes != 53248 || a.UncertainReservedBytes != 0 || a.AvailableBytes != 4096 {
+	if *a != *b || n != 32 || a.FileBytes != 8192 || a.RetirementReservedBytes != 32*4096 || a.UncertainReservedBytes != 0 || a.AvailableBytes != 0 {
 		t.Fatal("NO_RECLAMATION_CONTRACT_CHANGED", n, a, b)
 	}
 	t.Logf("NO_RECLAMATION_PRESERVED successful_replacements=%d retired=%d named=%d", n, a.RetirementReservedBytes, a.FileBytes)
@@ -271,7 +268,9 @@ func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 			}
 			assertCASRepairLocksReleased(t, r)
 			if kind == "cancel-before-final-lock" {
-				if !errors.Is(e, context.Canceled) || receipt == nil || receipt.Committed || calls != 2 {
+				// The caller context now also governs the staging observation;
+				// cancellation must stop before publishing that temporary.
+				if !errors.Is(e, context.Canceled) || receipt != nil || calls != 1 {
 					t.Fatal("CANCEL_COMMIT_OR_CALLBACK", receipt, e, calls)
 				}
 				got, e := r.ReadSelector("head", 3)

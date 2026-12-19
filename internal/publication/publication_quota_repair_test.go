@@ -57,7 +57,7 @@ func repairAliasedStore(t *testing.T) (*Root, *Root) {
 	return s, repairOpenRoot(t, filepath.Join(alias, "nested"))
 }
 
-func TestPublicationQuotaAncestorAliasRefusesOversize(t *testing.T) {
+func TestPublicationQuotaAncestorAliasObservesAboveQuote(t *testing.T) {
 	for _, api := range []string{"bound", "generic"} {
 		t.Run(api, func(t *testing.T) {
 			s, aliased := repairAliasedStore(t)
@@ -69,16 +69,16 @@ func TestPublicationQuotaAncestorAliasRefusesOversize(t *testing.T) {
 			} else {
 				err = NewPublisher().Publish(Request{Root: aliased, Selector: "created/payload", Bytes: payload}).Err()
 			}
-			if !errors.Is(err, ErrStorageCapacity) {
-				t.Error("ALIAS_OVERSIZE_NOT_REFUSED", err)
+			if err != nil {
+				t.Fatal("ALIAS_HISTORICAL_QUOTE_VETO", err)
 			}
-			entries, e := os.ReadDir(aliased.Path())
-			if e != nil || len(entries) != 0 {
-				t.Error("ALIAS_REFUSAL_SIDE_EFFECT", entries, e)
+			got, e := aliased.ReadSelector("created/payload", int64(len(payload)))
+			if e != nil || !bytes.Equal(got, payload) {
+				t.Fatal("ALIAS_PUBLISHED_BYTES", e)
 			}
 			after := *quotaStatus(t, s)
-			if after != before {
-				t.Error("ALIAS_REFUSAL_CHANGED_ACCOUNTING", before, after)
+			if after.FileBytes != before.FileBytes+uint64(len(payload)) || after.Reservations != before.Reservations+1 || after.ReservedBytes != before.ReservedBytes || after.AvailableBytes != 0 {
+				t.Error("ALIAS_SHARED_ACCOUNTING", before, after)
 			}
 		})
 	}
@@ -221,8 +221,20 @@ func TestPublicationQuotaRootBeforeConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := PublishBoundFile(r, "too-big", bytes.Repeat([]byte("x"), 128<<10+1), func([]byte) error { return nil })
-	if !errors.Is(err, ErrStorageCapacity) {
-		t.Error("LATE_CONFIGURATION_BYPASSED", err)
+	if err != nil {
+		t.Fatal("LATE_CONFIGURATION_QUOTE_VETO", err)
+	}
+	if v := quotaStatus(t, s); v.FileBytes != storageLedgerBytes+(128<<10)+1 || v.Reservations != 1 || v.AvailableBytes != 0 {
+		t.Error("LATE_CONFIGURATION_NOT_OBSERVED", v)
+	}
+	old := bytes.Repeat([]byte("x"), 128<<10+1)
+	next := bytes.Repeat([]byte("y"), len(old)+1)
+	pred := BoundFilePredecessor{Selector: "too-big", Digest: DigestForTest(old), ByteLength: uint64(len(old))}
+	if receipt, err := CompareAndReplaceBoundFile(context.Background(), r, "too-big", pred, next, func([]byte) error { return nil }); err != nil || receipt == nil || !receipt.Committed {
+		t.Fatal("LATE_CONFIGURATION_CAS", receipt, err)
+	}
+	if v := quotaStatus(t, s); v.RetirementReservedBytes != uint64(len(old)) || v.UncertainReservedBytes != 0 {
+		t.Fatal("LATE_CONFIGURATION_RETIREMENT", v)
 	}
 }
 

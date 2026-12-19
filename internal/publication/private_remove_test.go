@@ -117,8 +117,15 @@ func TestRemovePrivateFileRejectsUnsafeAndNonPrivateTargets(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(outside), filepath.Join(path, "sub-link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, "public"), []byte("keep"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(path, "public"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Creation modes are filtered by umask; establish the negative fixture.
+	if err := os.Chmod(filepath.Join(path, "public"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(path, "public")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("public file fixture mode: info=%v err=%v", info, err)
 	}
 	wide := filepath.Join(path, "wide")
 	if err := os.Mkdir(wide, 0o700); err != nil {

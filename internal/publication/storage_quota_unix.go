@@ -28,6 +28,7 @@ type storageReservationState struct {
 	file     *os.File
 	record   storageRecord
 	upper    uint64
+	ctx      context.Context
 	finished bool
 }
 
@@ -73,12 +74,15 @@ func storageDecode(f *os.File) (storageRecord, error) {
 	}
 	d := json.NewDecoder(bytes.NewReader(payload))
 	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil || r.Schema != "lsp-trace.storage-content-quota.v1" || r.Limit < 128<<10 || r.Limit > 1<<50 || r.Debt > r.Limit || r.Retired > r.Debt {
+	if d.Decode(&r) != nil || r.Schema != "lsp-trace.storage-content-quota.v1" || r.Limit < 128<<10 || r.Limit > 1<<50 || r.Retired > r.Debt {
 		return r, ErrStorageIntegrity
 	}
 	return r, nil
 }
 func storageEncode(s *storageReservationState) error {
+	if err := storageIdentity(s); err != nil {
+		return err
+	}
 	payload, e := json.Marshal(s.record)
 	if e != nil || len(payload) > storageLedgerBytes-64 {
 		return ErrStorageIntegrity
@@ -131,12 +135,38 @@ func storageOpen(ctx context.Context, path string, wait ...time.Duration) (*stor
 		}
 		return nil, e
 	}
+	if e = storageIdentity(s); e != nil {
+		return nil, errors.Join(e, s.close())
+	}
 	s.record, e = storageDecode(s.file)
 	if e != nil {
 		s.close()
 		return nil, e
 	}
 	return s, nil
+}
+
+// Recheck the named ledger after waiting for flock and before updates. A replaced
+// inode must never become a second independent lock owner for this operation.
+func storageIdentity(s *storageReservationState) error {
+	if s.root == nil || s.root.ValidatePrivate() != nil {
+		return ErrStorageIntegrity
+	}
+	namedRoot, err := os.Lstat(s.root.path)
+	if err != nil || !os.SameFile(namedRoot, s.root.info) {
+		return errors.Join(ErrStorageIntegrity, err)
+	}
+	var held, named unix.Stat_t
+	if err := unix.Fstat(int(s.file.Fd()), &held); err != nil {
+		return errors.Join(ErrStorageIntegrity, err)
+	}
+	if err := unix.Fstatat(int(s.root.file.Fd()), storageLedgerName, &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return errors.Join(ErrStorageIntegrity, err)
+	}
+	if held.Dev != named.Dev || held.Ino != named.Ino || held.Mode&unix.S_IFMT != unix.S_IFREG || held.Mode&0777 != 0600 || held.Nlink != 1 || held.Uid != uint32(os.Geteuid()) {
+		return ErrStorageIntegrity
+	}
+	return nil
 }
 
 // Discovery checks canonical ancestry before legacy fallback. Stable ancestor
@@ -165,7 +195,7 @@ func storageFind(root *Root) (string, error) {
 	if e != nil || !os.SameFile(canonicalInfo, root.info) {
 		return "", ErrStorageIntegrity
 	}
-	for n := 0; n < 128; n++ {
+	for {
 		_, e = os.Lstat(filepath.Join(p, storageLedgerName))
 		if e == nil {
 			return p, nil
@@ -182,23 +212,25 @@ func storageFind(root *Root) (string, error) {
 		}
 		p = parent
 	}
-	return "", ErrStorageIntegrity
 }
 
 // scanStorage uses descriptor-relative no-follow traversal and bounded batches.
 // It reads metadata only, not arbitrary orphan bodies; content custody remains
 // the responsibility of existing exact readers. No evidence is deleted.
+// Recursion holds one descriptor and one 128-name batch per ancestor, not an
+// upfront tree listing. Genuine OS descriptor/resource failures are returned;
+// depth, entry counts and byte totals are not admission policies.
 func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 	var out StorageStatus
 	// Each walk consumes a fresh directory description at offset zero. The
 	// parent has already opened and identity-checked a child, so do not open
 	// the same directory a second time simply to enumerate it.
-	var walk func(int, int) error
-	walk = func(fd, depth int) (resultErr error) {
+	var walk func(int) error
+	walk = func(fd int) (resultErr error) {
 		f := os.NewFile(uintptr(fd), "quota-scan")
 		defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
-		if depth > 32 || ctx == nil || ctx.Err() != nil {
-			return ErrStorageIntegrity
+		if err := storageContextError(ctx); err != nil {
+			return err
 		}
 		for {
 			names, e := f.Readdirnames(128)
@@ -206,9 +238,13 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 				return e
 			}
 			for _, name := range names {
-				out.Entries++
-				if out.Entries > 65536 || ctx.Err() != nil {
-					return ErrStorageIntegrity
+				if err := storageContextError(ctx); err != nil {
+					return err
+				}
+				var countErr error
+				out.Entries, countErr = storageAdd(out.Entries, 1)
+				if countErr != nil {
+					return countErr
 				}
 				var st unix.Stat_t
 				if e := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
@@ -228,20 +264,17 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 						unix.Close(child)
 						return ErrStorageIntegrity
 					}
-					e = walk(child, depth+1)
+					e = walk(child)
 					// walk owns and closes child.
 					if e != nil {
 						return e
 					}
 				case unix.S_IFREG:
-					if st.Nlink != 1 || st.Size < 0 || st.Blocks < 0 || uint64(st.Size) > 1<<50 || uint64(st.Blocks) > 1<<41 {
+					if st.Nlink != 1 {
 						return ErrStorageIntegrity
 					}
-					out.Files++
-					out.FileBytes += uint64(st.Size)
-					out.AllocatedBytes += uint64(st.Blocks) * 512
-					if out.FileBytes > 1<<50 || out.AllocatedBytes > 1<<50 {
-						return ErrStorageIntegrity
+					if err := storageObserveFile(&out, st.Size, st.Blocks); err != nil {
+						return err
 					}
 				default:
 					return ErrStorageIntegrity
@@ -252,24 +285,52 @@ func scanStorage(ctx context.Context, root *Root) (StorageStatus, error) {
 			}
 		}
 	}
-	if ctx == nil || ctx.Err() != nil {
-		return out, ErrStorageIntegrity
+	if err := storageContextError(ctx); err != nil {
+		return out, err
 	}
 	defer trace.StartRegion(ctx, "storage.quota.fresh-scan").End()
 	fd, e := unix.Openat(int(root.file.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return out, e
 	}
-	e = walk(fd, 0)
+	e = walk(fd)
 	return out, e
 }
+func storageContextError(ctx context.Context) error {
+	if ctx == nil {
+		return ErrStorageIntegrity
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(ErrStorageIntegrity, err)
+	}
+	return nil
+}
+
+// Keep signed OS metadata validation before conversion. Commit the observation
+// only after every counter and multiplication has been checked.
+func storageObserveFile(v *StorageStatus, size, blocks int64) error {
+	if size < 0 || blocks < 0 {
+		return ErrStorageIntegrity
+	}
+	allocated, mulErr := storageMultiply(uint64(blocks), 512)
+	fileBytes, byteErr := storageAdd(v.FileBytes, uint64(size))
+	allocatedBytes, allocErr := storageAdd(v.AllocatedBytes, allocated)
+	files, countErr := storageAdd(v.Files, 1)
+	if err := errors.Join(mulErr, byteErr, allocErr, countErr); err != nil {
+		return err
+	}
+	v.FileBytes, v.AllocatedBytes, v.Files = fileBytes, allocatedBytes, files
+	return nil
+}
+
 func storageView(r storageRecord, v StorageStatus) StorageStatus {
 	v.Schema = r.Schema
 	v.Limit = r.Limit
 	v.ControlReserve = StorageControlBytes
 	v.ReservedBytes = r.Debt
 	v.RetirementReservedBytes = r.Retired
-	v.UncertainReservedBytes = r.Debt - r.Retired
+	// storageDecode validates Retired <= Debt; keep subtraction checked here too.
+	v.UncertainReservedBytes, _ = storageSubtract(r.Debt, r.Retired)
 	v.PeakReservedBytes = r.PeakReserved
 	v.SampledPeakFileBytes = r.PeakFile
 	v.SampledPeakAllocatedBytes = r.PeakAllocated
@@ -280,8 +341,15 @@ func storageView(r storageRecord, v StorageStatus) StorageStatus {
 		v.SampledPeakAllocatedBytes = v.AllocatedBytes
 	}
 	v.Reservations = r.Reservations
-	if v.FileBytes+r.Debt+StorageControlBytes <= r.Limit {
-		v.AvailableBytes = r.Limit - v.FileBytes - r.Debt - StorageControlBytes
+	// Subtract successively so an overflowing sum cannot invent availability.
+	v.AvailableBytes = r.Limit
+	for _, n := range []uint64{v.FileBytes, r.Debt, StorageControlBytes} {
+		remaining, err := storageSubtract(v.AvailableBytes, n)
+		if err != nil {
+			v.AvailableBytes = 0
+			break
+		}
+		v.AvailableBytes = remaining
 	}
 	return v
 }
@@ -371,19 +439,16 @@ func reserveStorage(ctx context.Context, root *Root, upper uint64, lockWait time
 		s.close()
 		return nil, e
 	}
-	available := storageView(s.record, v).AvailableBytes
-	if upper > available || v.FileBytes+s.record.Debt+StorageControlBytes > s.record.Limit {
-		s.close()
-		return nil, ErrStorageCapacity
+	debt, debtErr := storageAdd(s.record.Debt, upper)
+	reservations, countErr := storageAdd(s.record.Reservations, 1)
+	peak, peakErr := storageAdd(v.FileBytes, debt)
+	if e = errors.Join(debtErr, countErr, peakErr); e != nil {
+		return nil, errors.Join(e, s.close())
 	}
 	s.upper = upper
-	s.record.Debt += upper
-	s.record.Reservations++
-	if s.record.Reservations == 0 {
-		s.close()
-		return nil, ErrStorageIntegrity
-	}
-	peak := v.FileBytes + s.record.Debt
+	s.ctx = ctx
+	s.record.Debt = debt
+	s.record.Reservations = reservations
 	if peak > s.record.PeakReserved {
 		s.record.PeakReserved = peak
 	}
@@ -409,20 +474,22 @@ func observeStorage(r *StorageReservation, f *os.File) error {
 	if s.finished {
 		return ErrStorageIntegrity
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	v, e := scanStorage(ctx, s.root)
+	if err := storageIdentity(s); err != nil {
+		return err
+	}
+	v, e := scanStorage(s.ctx, s.root)
 	if e != nil {
 		return e
 	}
 	if f != nil {
 		var st unix.Stat_t
-		if unix.Fstat(int(f.Fd()), &st) != nil || st.Size < 0 || st.Blocks < 0 {
+		if unix.Fstat(int(f.Fd()), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0077 != 0 || st.Nlink > 1 || st.Size < 0 || st.Blocks < 0 {
 			return ErrStorageIntegrity
 		}
 		if st.Nlink == 0 {
-			v.FileBytes += uint64(st.Size)
-			v.AllocatedBytes += uint64(st.Blocks) * 512
+			if err := storageObserveFile(&v, st.Size, st.Blocks); err != nil {
+				return err
+			}
 		}
 	}
 	if v.FileBytes > s.record.PeakFile {
@@ -430,9 +497,6 @@ func observeStorage(r *StorageReservation, f *os.File) error {
 	}
 	if v.AllocatedBytes > s.record.PeakAllocated {
 		s.record.PeakAllocated = v.AllocatedBytes
-	}
-	if v.FileBytes+StorageControlBytes > s.record.Limit {
-		return ErrStorageCapacity
 	}
 	return nil
 }
@@ -451,9 +515,15 @@ func retainStorageRetirement(ctx context.Context, root *Root, n uint64) error {
 		return nil
 	}
 	r.state.mu.Lock()
-	r.state.record.Retired += n
+	retired, err := storageAdd(r.state.record.Retired, n)
+	if err == nil && retired > r.state.record.Debt {
+		err = ErrStorageIntegrity
+	}
+	if err == nil {
+		r.state.record.Retired = retired
+	}
 	r.state.mu.Unlock()
-	return r.Complete(false)
+	return errors.Join(err, r.Complete(false))
 }
 func completeStorage(r *StorageReservation, success bool) error {
 	if r == nil || r.state == nil {
@@ -468,7 +538,14 @@ func completeStorage(r *StorageReservation, success bool) error {
 	}
 	s.finished = true
 	if success && e == nil {
-		s.record.Debt -= s.upper
+		debt, err := storageSubtract(s.record.Debt, s.upper)
+		if err == nil && debt < s.record.Retired {
+			err = ErrStorageIntegrity
+		}
+		if err == nil {
+			s.record.Debt = debt
+		}
+		e = errors.Join(e, err)
 	}
 	e = errors.Join(e, storageEncode(s))
 	return errors.Join(e, s.close())

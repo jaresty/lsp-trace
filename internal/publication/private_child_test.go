@@ -77,8 +77,15 @@ func TestPrivateChildCapability(t *testing.T) {
 	if _, e = root.OpenPrivateChild("link", false); e == nil {
 		t.Fatal("symlink followed")
 	}
-	if e = os.Mkdir(filepath.Join(dir, "public"), 0755); e != nil {
+	if e = os.Mkdir(filepath.Join(dir, "public"), 0700); e != nil {
 		t.Fatal(e)
+	}
+	// Creation modes are filtered by umask; establish the negative fixture.
+	if e = os.Chmod(filepath.Join(dir, "public"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "public")); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatalf("public child fixture mode: info=%v err=%v", info, err)
 	}
 	if _, e = root.OpenPrivateChild("public", false); e == nil {
 		t.Fatal("public child accepted")

@@ -135,13 +135,7 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "PRIVATE_INVALID", false)
 		return nil, err
 	}
-	var quota *StorageReservation
-	var quotaErr error
-	if preparationQuotaLockWait(ctx) > 0 {
-		quota, quotaErr = ReserveStorage(ctx, root, uint64(len(raw))*2)
-	} else {
-		quota, quotaErr = reserveRootStorage(root, uint64(len(raw))*2)
-	}
+	quota, quotaErr := reserveMaterializedStorage(ctx, root, uint64(len(raw)))
 	if quotaErr != nil {
 		return nil, quotaErr
 	}

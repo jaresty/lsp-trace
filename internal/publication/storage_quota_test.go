@@ -47,30 +47,24 @@ func quotaStatus(t *testing.T, r *Root) *StorageStatus {
 }
 func TestStorageQuotaBoundaryAndReplacement(t *testing.T) {
 	r := quotaRoot(t, 128<<10)
-	before := quotaStatus(t, r)
-	if _, e := PublishBoundFile(r, "too-big", bytes.Repeat([]byte("x"), 30721), func([]byte) error { return nil }); !errors.Is(e, ErrStorageCapacity) {
-		t.Fatal("EXPECTED_EARLY_CAPACITY", e)
-	}
-	if _, e := os.Stat(filepath.Join(r.Path(), "too-big")); !os.IsNotExist(e) {
-		t.Fatal("CAPACITY_WROTE_BEFORE_RESERVE")
-	}
-	if got := quotaStatus(t, r); *got != *before {
-		t.Fatal("refusal mutated storage accounting")
-	}
-	raw := bytes.Repeat([]byte("a"), 30720)
+	raw := bytes.Repeat([]byte("a"), 128<<10+1)
 	if _, e := PublishBoundFile(r, "prefix", raw, func([]byte) error { return nil }); e != nil {
 		t.Fatal(e)
 	}
 	v := quotaStatus(t, r)
-	if v.FileBytes != 4096+30720 || v.UncertainReservedBytes != 0 || v.PeakReservedBytes != 65536 || runtime.GOOS == "darwin" && v.SampledPeakFileBytes != 65536 {
+	if v.FileBytes != 4096+uint64(len(raw)) || v.UncertainReservedBytes != 0 || v.PeakReservedBytes != 4096+2*uint64(len(raw)) || v.AvailableBytes != 0 {
 		t.Fatal("COPY_OVERLAP_ACCOUNTING", v)
 	}
-	if _, e := CompareAndReplaceBoundFile(context.Background(), r, "prefix", BoundFilePredecessor{Selector: "prefix", Digest: DigestForTest(raw), ByteLength: uint64(len(raw))}, raw, func([]byte) error { return nil }); !errors.Is(e, ErrStorageCapacity) {
+	next := bytes.Repeat([]byte("b"), len(raw)+1)
+	if _, e := CompareAndReplaceBoundFile(context.Background(), r, "prefix", BoundFilePredecessor{Selector: "prefix", Digest: DigestForTest(raw), ByteLength: uint64(len(raw))}, next, func([]byte) error { return nil }); e != nil {
 		t.Fatal(e)
 	}
 	got, e := os.ReadFile(filepath.Join(r.Path(), "prefix"))
-	if e != nil || !bytes.Equal(got, raw) {
-		t.Fatal("accepted prefix changed", e)
+	if e != nil || !bytes.Equal(got, next) {
+		t.Fatal("replacement bytes", e)
+	}
+	if v := quotaStatus(t, r); v.RetirementReservedBytes != uint64(len(raw)) || v.AvailableBytes != 0 {
+		t.Fatal("retirement lost above historical limit", v)
 	}
 }
 func TestStorageQuotaGrowthOrphansAndPolicy(t *testing.T) {
@@ -253,8 +247,15 @@ func TestStorageQuotaRetiredReaders(t *testing.T) {
 	if v.RetirementReservedBytes != 8192 || v.ReservedBytes != 8192 || v.UncertainReservedBytes != 0 {
 		t.Fatal("LIVE_RETIRED_INODE_NOT_CHARGED", v)
 	}
-	if _, e = ReserveStorage(context.Background(), r, v.AvailableBytes+1); !errors.Is(e, ErrStorageCapacity) {
-		t.Fatal("RETIRED_BYTES_REUSED", e)
+	q, e := ReserveStorage(context.Background(), r, v.Limit+1)
+	if e != nil {
+		t.Fatal("HISTORICAL_QUOTE_VETOED_WORK", e)
+	}
+	if e = q.Complete(true); e != nil {
+		t.Fatal(e)
+	}
+	if quotaStatus(t, r).RetirementReservedBytes != 8192 {
+		t.Fatal("RETIRED_BYTES_FORGIVEN")
 	}
 	if e = reader.Close(); e != nil {
 		t.Fatal(e)
@@ -282,7 +283,16 @@ func TestStorageQuotaUnsafeReopen(t *testing.T) {
 			case "hardlink":
 				e = os.Link(filepath.Join(r.Path(), storageLedgerName), name)
 			case "nonprivate":
-				e = os.WriteFile(name, []byte("x"), 0644)
+				e = os.WriteFile(name, []byte("x"), 0600)
+				if e == nil {
+					e = os.Chmod(name, 0644)
+				}
+				if e == nil {
+					info, err := os.Stat(name)
+					if err != nil || info.Mode().Perm() != 0644 {
+						t.Fatal("nonprivate fixture mode not established", err)
+					}
+				}
 			}
 			if e != nil {
 				t.Fatal(e)
@@ -371,20 +381,23 @@ func TestStorageQuotaCrossProcessAndRestart(t *testing.T) {
 	}
 	ea, eb := a.Wait(), b.Wait()
 	codes := []int{a.ProcessState.ExitCode(), b.ProcessState.ExitCode()}
-	if !((codes[0] == 0 && codes[1] == 3) || (codes[0] == 3 && codes[1] == 0)) {
-		t.Fatal("CROSS_PROCESS_OVERCOMMIT", codes, ea, eb)
+	if codes[0] != 0 || codes[1] != 0 {
+		t.Fatal("CROSS_PROCESS_OBSERVATION_FAILED", codes, ea, eb)
 	}
-	if quotaStatus(t, r).FileBytes != 44096 {
+	if v := quotaStatus(t, r); v.FileBytes != 84096 || v.Reservations != 2 || v.ReservedBytes != 0 {
 		t.Fatal("unexpected sum")
 	}
 	if out, e := command("interrupt", "interrupted.tmp", 8192).CombinedOutput(); e != nil {
 		t.Fatal(e, string(out))
 	}
 	v := quotaStatus(t, r)
-	if v.UncertainReservedBytes != 8192 || v.FileBytes != 52288 {
+	if v.UncertainReservedBytes != 8192 || v.FileBytes != 92288 {
 		t.Fatal("RESTART_REFUND", v)
 	}
-	if out, e := command("complete", "cannot-fit", 8192).CombinedOutput(); e == nil || !strings.Contains(e.Error(), "exit status 3") {
-		t.Fatal("restart overcommit", e, string(out))
+	if out, e := command("complete", "independent", 128<<10+1).CombinedOutput(); e != nil {
+		t.Fatal("restart historical quote veto", e, string(out))
+	}
+	if v := quotaStatus(t, r); v.UncertainReservedBytes != 8192 || v.FileBytes != 92288+(128<<10)+1 {
+		t.Fatal("restart debt or observation lost", v)
 	}
 }
