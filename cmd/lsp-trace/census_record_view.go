@@ -49,7 +49,40 @@ type censusRecordViewDocument struct {
 	Format  string
 }
 
+// Validate selection before any backing access; kept pure for refusal guards.
+func censusRecordViewSelection(section, member string) error {
+	switch section {
+	case "root", "manifest", "members", "facets", "partition", "all-relations", "dependencies":
+		if member != "-" {
+			return ai.ErrDurableInventory
+		}
+	case "member", "member-info", "relations":
+		if member == "" {
+			return ai.ErrDurableInventory
+		}
+	default:
+		return ai.ErrDurableInventory
+	}
+	return nil
+}
+
 func censusRecordView(ctx context.Context, store ai.DurableStore, task string, binding ai.RecordBinding, section, member, format string) (censusRecordViewDocument, error) {
+	return censusRecordViewProfile(ctx, store, task, binding, section, member, format, false)
+}
+
+func censusRecordViewProfile(ctx context.Context, store ai.DurableStore, task string, binding ai.RecordBinding, section, member, format string, consumer bool) (censusRecordViewDocument, error) {
+	return censusReadViewProfile(ctx, store, store.Directory, task, binding, section, member, format, consumer)
+}
+
+// Injectable only for offline verification; production always supplies DurableStore.
+type censusViewReader interface {
+	Work(context.Context, string) (ai.WorkManifest, error)
+	Task(context.Context, string, string) (ai.DurableTask, error)
+	RecordPacket(context.Context, ai.RecordBinding) (ai.RecordEvidencePacket, error)
+	RecordRead(context.Context, string, ai.RecordBinding, string, int, int) (ai.RecordReferencePage, error)
+}
+
+func censusReadViewProfile(ctx context.Context, store censusViewReader, directory, task string, binding ai.RecordBinding, section, member, format string, consumer bool) (censusRecordViewDocument, error) {
 	bad := func(err error) (censusRecordViewDocument, error) { return censusRecordViewDocument{}, err }
 	if ctx == nil {
 		return bad(ai.ErrDurableInventory)
@@ -60,17 +93,12 @@ func censusRecordView(ctx context.Context, store ai.DurableStore, task string, b
 	if format != "text" && format != "json" {
 		return bad(ai.ErrDurableInventory)
 	}
-	switch section {
-	case "root", "manifest", "members", "facets", "partition", "all-relations":
-		if member != "-" {
-			return bad(ai.ErrDurableInventory)
-		}
-	case "member", "member-info", "relations":
-		if member == "" {
-			return bad(ai.ErrDurableInventory)
-		}
-	default:
-		return bad(ai.ErrDurableInventory)
+	selection := censusRecordViewSelection
+	if consumer {
+		selection = censusConsumerSelection
+	}
+	if err := selection(section, member); err != nil {
+		return bad(err)
 	}
 	work, err := store.Work(ctx, binding.RunID)
 	if err != nil {
@@ -79,17 +107,27 @@ func censusRecordView(ctx context.Context, store ai.DurableStore, task string, b
 	if work.Task.TaskID != task || binding.Index < 0 || binding.Index >= len(work.Records) || work.Records[binding.Index].Binding != binding {
 		return bad(ai.ErrDurableInventory)
 	}
+	if consumer && (work.Task.RunID != binding.RunID || work.Task.Phase != "Published" || work.Task.Status != "PUBLISHED") {
+		return bad(ai.ErrDurableInventory)
+	}
 	packet, err := store.RecordPacket(ctx, binding)
 	if err != nil {
 		return bad(err)
+	}
+	if consumer && (packet.Binding != binding || !censusConsumerEvidence(packet.Evidence)) {
+		return bad(ai.ErrDurableInventory)
 	}
 	m, err := sc.ParseRetainedWorkspaceReferenceEvidence(packet.Evidence, binding.RunID, binding.LeadID)
 	if err != nil {
 		return bad(err)
 	}
-	assignment, err := censusAssignRecord(work.Task, work.Records[binding.Index], packet)
-	if err != nil {
-		return bad(err)
+	var assignmentValue censusRecordAssignment
+	if !consumer {
+		assignment, e := censusAssignRecord(work.Task, work.Records[binding.Index], packet)
+		if e != nil {
+			return bad(e)
+		}
+		assignmentValue = assignment.Assignment
 	}
 	// Deliberately use the existing accounted native reader for every chunk.
 	// This bridge reads the full backing on each invocation. Counts below are
@@ -112,7 +150,17 @@ func censusRecordView(ctx context.Context, store ai.DurableStore, task string, b
 	if err != nil {
 		return bad(err)
 	}
-	content, path, status, id, err := censusViewContent(m, shared, section, member)
+	var content, path, status, id string
+	coverage := censusViewCoverage
+	if consumer {
+		coverage = censusConsumerInstructions
+		content, path, status, id, err = censusConsumerContent(m, shared, binding, task, directory, section, member, format)
+	} else if section == "dependencies" {
+		coverage += " " + censusDependenciesCoverage
+		content, path, status, id, err = censusViewDependencies(m, shared, binding, task, directory, format)
+	} else {
+		content, path, status, id, err = censusViewContent(m, shared, section, member)
+	}
 	if err != nil {
 		return bad(err)
 	}
@@ -120,7 +168,7 @@ func censusRecordView(ctx context.Context, store ai.DurableStore, task string, b
 	if err != nil {
 		return bad(err)
 	}
-	if current.Status != work.Task.Status || current.Phase != work.Task.Phase {
+	if current.Status != work.Task.Status || current.Phase != work.Task.Phase || consumer && (current.RunID != binding.RunID || current.TaskID != task) {
 		return bad(ai.ErrDurableInventory)
 	}
 	if err := ctx.Err(); err != nil {
@@ -133,7 +181,7 @@ func censusRecordView(ctx context.Context, store ai.DurableStore, task string, b
 		ContentSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(content))), Total: len(content), MaxResponseBytes: censusRecordViewBytes,
 		BackingReadCalls: calls, BackingDecodedBytes: len(raw),
 		Accounting: "SPENDING_READ: each backing chunk uses RecordRead metadata and page reservations; failed/repeated reads may spend. Full backing is read internally each invocation. Counts exclude metadata reads and are not physical I/O measurements. No deadline renewal or comprehension claim.",
-		Coverage:   censusViewCoverage, Assignment: assignment.Assignment,
+		Coverage:   coverage, Assignment: assignmentValue,
 	}, Content: content, Format: format}, nil
 }
 
@@ -288,7 +336,7 @@ func censusBoundRecordView(d censusRecordViewDocument, offset int, store string)
 		if end < len(d.Content) {
 			member := p.MemberID
 			switch p.Section {
-			case "root", "manifest", "members", "facets", "partition", "all-relations":
+			case "root", "manifest", "members", "facets", "partition", "all-relations", "dependencies":
 				member = "-"
 			}
 			p.NextOperation = []string{"lsp-trace", "census", "durable", "record-view", p.Binding.RunID, p.TaskID, p.Section, member, strconv.Itoa(end), d.Format, "--store", store}

@@ -45,6 +45,26 @@ func renderHuman(result object, path string, limit int) ([]byte, error) {
 	if view == "source" {
 		h.line("Symbol: %s", h.command("symbol", str(result["selector"])))
 	}
+	if view == "symbol" || view == "source" {
+		h.section("Optional attached evidence navigation")
+		h.line("%s", attachmentHint)
+		argv := attachmentArgv(path, str(result["selector"]), h.snapshot)
+		words := []string{"lsp-trace", "census", "durable", "inventory-context"}
+		for i, arg := range argv[4:] {
+			if i == 2 || i == 4 {
+				words = append(words, arg)
+			} else {
+				words = append(words, shellWord(arg))
+			}
+		}
+		h.line("Attach: %s", strings.Join(words, " "))
+		h.line("%s", consumerAttachmentHint)
+		consumerWords := []string{}
+		for _, arg := range consumerAttachmentArgv(path, str(result["selector"]), h.snapshot) {
+			consumerWords = append(consumerWords, shellWord(arg))
+		}
+		h.line("Consumer: %s", strings.Join(consumerWords, " "))
+	}
 	h.line("Human display escapes control/format characters; source newlines and tabs are preserved. Use --json for exact strings.")
 	if h.err != nil {
 		return nil, h.err

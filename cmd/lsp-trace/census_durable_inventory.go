@@ -177,6 +177,13 @@ func preflightCensusInventoryStore(workspace, explicit string) (string, string, 
 }
 
 func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer) int {
+	if len(args) > 0 && args[0] == "inventory-consumer" {
+		return runCensusInventoryConsumer(args[1:], out, diagnostic)
+	}
+	// Local inventory selection precedes ordinary RunID positional lookup.
+	if len(args) > 0 && args[0] == "inventory-context" {
+		return runCensusInventoryContext(args[1:], out, diagnostic)
+	}
 	// Fresh retained preparation has no existing run and must precede lookup.
 	if len(args) > 0 && args[0] == "start-retained" {
 		return runCensusStartRetained(args[1:], input, out, diagnostic)
@@ -186,6 +193,8 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
+		case "consumer-view", "packet-view":
+			operation = args[0]
 		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
@@ -247,12 +256,20 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
+		case "consumer-view", "packet-view":
+			operation = args[0]
 		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
 	}
 	if len(args) < 2 {
 		return fail(errors.New("usage: census durable task RUN_ID [TASK_ID] | prepare|read|submit|result RUN_ID TASK_ID ..."))
+	}
+	if args[0] == "consumer-view" && (direct == "" || explicit != "") {
+		return fail(ai.ErrDurableInventory)
+	}
+	if args[0] == "packet-view" && direct == "" && explicit == "" {
+		return fail(ai.ErrDurableInventory)
 	}
 	stage = censusStageConfig
 	selected := direct
@@ -339,13 +356,13 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			break
 		}
 		result, e = censusAssignRecord(current, work.Records[index], packet)
-	case "record-read", "record-view":
-		if args[0] == "record-read" && len(args) != 6 || args[0] == "record-view" && len(args) != 7 {
+	case "record-read", "record-view", "consumer-view":
+		if args[0] == "record-read" && len(args) != 6 || args[0] != "record-read" && len(args) != 7 {
 			e = ai.ErrDurableInventory
 			break
 		}
 		offsetArg, limitArg := args[4], args[5]
-		if args[0] == "record-view" {
+		if args[0] != "record-read" {
 			offsetArg, limitArg = args[5], "32768"
 		}
 		offset, oe := strconv.Atoi(offsetArg)
@@ -374,15 +391,19 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			e = ai.ErrDurableInventory
 			break
 		}
-		if args[0] == "record-view" {
+		if args[0] != "record-read" {
 			var document censusRecordViewDocument
 			if offset < 0 {
 				e = ai.ErrDurableInventory
 				break
 			}
-			document, e = censusRecordView(ctx, store, task, binding, args[3], args[4], args[6])
+			document, e = censusRecordViewProfile(ctx, store, task, binding, args[3], args[4], args[6], args[0] == "consumer-view")
 			if e == nil {
-				result, e = censusBoundRecordView(document, offset, dir)
+				if args[0] == "consumer-view" {
+					result, e = censusBoundConsumerView(document, offset, dir)
+				} else {
+					result, e = censusBoundRecordView(document, offset, dir)
+				}
 				if ctx.Err() != nil {
 					result, e = nil, ctx.Err()
 				}
@@ -400,6 +421,8 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		if e == nil {
 			result, e = censusRecordAnswer(ctx, store, run, task, raw)
 		}
+	case "packet-view":
+		result, e = censusPacketViewOperation(ctx, store, args, dir)
 	case "aggregate-view":
 		if len(args) != 6 {
 			e = ai.ErrDurableInventory

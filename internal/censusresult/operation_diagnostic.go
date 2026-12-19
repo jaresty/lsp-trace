@@ -62,7 +62,7 @@ func ValidateOperationDiagnostic(d OperationDiagnostic) error {
 			return bad
 		}
 		switch d.Operation {
-		case "task", "read", "submit", "result", "prepare":
+		case "task", "read", "submit", "result", "prepare", "packet-view":
 			return nil
 		default:
 			return bad
@@ -72,7 +72,7 @@ func ValidateOperationDiagnostic(d OperationDiagnostic) error {
 		return bad
 	}
 	switch d.Operation {
-	case "start", "task", "read", "submit", "result", "prepare", "unknown":
+	case "start", "task", "read", "submit", "result", "prepare", "packet-view", "unknown":
 	default:
 		return bad
 	}

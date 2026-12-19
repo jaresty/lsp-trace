@@ -9,6 +9,23 @@ claims, not a new semantic analysis, authenticated review, accepted inventory,
 runtime call graph, completeness finding, or proof of current source authenticity.
 Every successful view includes the global ceiling and retained publication fields.
 
+## Opt-in published V4 consumer contract
+
+For narrow read-only implementation explanation, symbol/source navigation also advertises:
+
+```text
+lsp-trace census durable inventory-consumer FILE ANCHOR --store STORE --snapshot HASH
+lsp-trace census durable consumer-view RUN TASK SECTION MEMBER OFFSET text|json --store STORE
+```
+
+Send the returned **Binding object itself** on stdin for consumer-view, then close stdin. Sections are `context`, `root`, `dependencies` (MEMBER `-`), and `member`, `member-info` (exact NodeID). The versioned consumer contract requires Published/PUBLISHED and actual evidence Schema V4, not the reused manifest version. Attachment requires one exact complete-manifest match and the inventory snapshot; this does not authenticate local inventory prose.
+
+Read context, root and dependencies, following native continuation to the end. Read both body and full member-info for claim-critical targets; disclose unread helpers. Dependencies preserve directed root CALLS order and multiplicity, observation direction, complete relations and associated execution facets, including explicit missing facet coverage. Empty body is not unavailable source. Context preserves all manifest fields except the separately readable root body and includes complete root-member metadata without its body.
+
+Consumer pages contain no authoring assignment, response schema, verdict or submission. JSON is lossless; text is display-safe. Each final encoded page including metadata, argv and newline is at most 32768 bytes. Each invocation internally verifies and accounts for the complete native backing; this is not zero-write access and never renews a semantic lease. The consumer performs no source resolution, acquisition or caching.
+
+Raw record-packet, record-read, record-view and inventory-context remain separate **legacy inspection**, governed by their original V3/V4 reading and authoring rules. They are not prerequisites for narrow consumer interpretation; this new contract imposes no full-manifest human-reading obligation. Unshown evidence and unread helpers must be disclosed. Authority stays 0, Accepted false, Completeness UNKNOWN, Absence PROHIBITED and source ANALYZED_VERSION_UNVERIFIED; feature identity and consumer purpose remain unresolved. No runtime, source authenticity, completeness or acceptance upgrade follows.
+
 ## Navigation
 
 Flags come **after the view and its selector**, not before FILE:
@@ -26,7 +43,7 @@ Use IDs/anchors verbatim from results. There are no fuzzy selectors. Unknown and
 ambiguous identities fail. Default output uses view-specific headings, retained
 prose, member selectors, labeled identity/qualification blocks and snapshot-bound
 navigation commands. Source is displayed as actual multiline text, before its
-supporting metadata. `--json` emits the unchanged machine-readable JSON envelope;
+supporting metadata. `--json` emits the machine-readable JSON envelope;
 it is the lossless interface for exact strings. See **Human display** below for
 control-character escaping and display-only source delimiters.
 
@@ -213,6 +230,126 @@ The snapshot binds the local file's bytes, not the truth of its claims.
 No cache, generic query language, semantic regrouping or external backing-object
 resolver is provided. Long indivisible metadata is intentionally unsupported.
 
+## Explicitly attach retained comparison evidence (Darwin/Linux)
+
+Standalone `symbol` and `source` views advertise a companion command in human
+output and `navigation.inventory_context.argv` in JSON. It carries the exact local
+FILE, ANCHOR and snapshot; **STORE is a placeholder**, never an automatically
+selected store. Ordinary offline views still open only the inventory file.
+
+Use an executable built from this source, rather than assuming a previously
+installed binary has this endpoint. From the repository root, with cached
+dependencies and the Go version required by `go.mod`:
+
+```sh
+export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off
+go version
+mkdir -p /tmp/lsp-trace-navigation-build
+go build -o /tmp/lsp-trace-navigation-build/lsp-trace ./cmd/lsp-trace
+go version -m /tmp/lsp-trace-navigation-build/lsp-trace
+/tmp/lsp-trace-navigation-build/lsp-trace census inventory
+```
+
+The final usage response intentionally fails without arguments; verify that it
+mentions `census durable inventory-context`. Use that same executable for the
+whole journey (or put its directory first on PATH). This does not install or
+replace an existing binary. Inspect build information and source revision/dirty
+state together; a version string alone does not establish these changes exist.
+
+1. Read `overview`, then a `group`, then `symbol` or `source`, preserving the
+   returned snapshot and exact anchor. Read the provisional qualifications.
+2. Supply the **exact existing owned store directory**, not its parent publication
+   root. It must satisfy the existing canonical/private-store checks. The store
+   environment variable and default discovery are not attachment alternatives.
+3. Run the advertised command after replacing STORE:
+
+   ```sh
+   lsp-trace census durable inventory-context "$FILE" "$ANCHOR" --store "$STORE" --snapshot "$HASH"
+   ```
+
+   Both flags are required exactly once, after FILE and ANCHOR. Unknown flags,
+   extras, missing/unsupported manifests and changed snapshots are refused.
+4. Read the JSON handoff's task identity/status, exact `Binding`, `NodeID`,
+   `Qualification`, `Instructions` and `Operations`. `CanSubmit` is always false.
+   Operations are argv arrays pinned to the selected store; do not interpolate
+   untrusted arguments as shell code. If saving the handoff locally, extract just
+   its Binding, for example `jq '.Binding' handoff.json > binding.json`.
+5. For implementation navigation, start with `record_dependencies`, sending
+   **Binding itself on stdin** (`< binding.json`), not the handoff and not
+   `{Binding: ...}`. Each available target carries concrete `record_member` and
+   `record_member_info` argv with its exact NodeID, run, task, format and store;
+   follow both for source and qualifiers, without filtering relations/member indexes.
+   Follow each result's `NextOperation`, keeping Binding on stdin, until that
+   section ends. Also read `record_root`, `record_manifest` and the original
+   `Assignment.RetainedInstructions`; historical V3 still requires the complete
+   shared context. Compact navigation does not waive these reading obligations.
+   `record_relations` and `record_members` remain the fallback for broader evidence;
+   their `MEMBER_ID` placeholders require exact retained NodeIDs, never names or
+   record order. `record_member_relations`, facets and partition remain available
+   for claim-critical context. `current_task`, `work` and `record_packet` are
+   observations and do not require Binding stdin.
+
+Attachment searches native verified packets in the local inventory's RunID and
+requires **exactly one complete manifest match**, not just the same NodeID. Object
+key order is ignored, but missing fields, null, array order and numeric values
+are preserved (numbers are not rounded through float64; alternate numeric
+spellings are conservatively distinct). The current task must be
+`Published`/`PUBLISHED` and is rechecked before emitting the buffered handoff.
+Missing/ambiguous matches or a changed task fail without partial stdout. The JSON
+handoff is at most 48KiB; external sink errors may still accept partial bytes.
+
+An explicit portable inventory copy may attach: its path need not be inside the
+store. **This correspondence does not authenticate arbitrary inventory prose,
+verify whole published inventory-byte identity, or confer semantic acceptance.**
+It is not current-source resolution. No URI is opened and no provider is started.
+The handoff performs no backing extraction: existing `record-view`/`record-read`
+operations do that later. Those reads spend accounting, including failed or
+repeated reads, but never renew a semantic lease. Observe task changes rather
+than silently rebasing. No answers or submissions are offered by this route.
+Retain source/custody limitations and actual reading coverage; an index or a hash
+check does not establish comprehension or completeness.
+
+### Immediate dependencies view
+
+```sh
+lsp-trace census durable record-view "$RUN" "$TASK" dependencies - 0 text --store "$STORE" < binding.json
+# Use json instead of text for exact machine-readable strings.
+```
+
+Only `-` is accepted for this root-only section. `Content` contains `RootNodeID`,
+`Coverage`, `Instructions` and `Relations`. Each row retains the entire original
+relation and a compact `Target` containing availability, exact identity, retained
+status/execution, URI/symbol, source coordinates/encoding/claim ceiling and read
+operations. `Unit.Body` is intentionally absent; read member and member-info.
+An empty retained body does not imply missing source. Missing/empty target IDs or
+absent members yield `UNAVAILABLE_TARGET_MEMBER`, without fabricated operations.
+Ambiguous retained member identities fail rather than selecting a first match.
+
+Selection is exactly retained `Kind == CALLS` and `From == root NodeID`, in
+original order. Incoming observations can describe that same directed relation
+and are included. Repeated observations and identical names with distinct IDs
+are not merged. No recursive traversal or name-based resolution occurs.
+Unattributed/unbound-origin rows and broader execution evidence remain in the
+legacy `relations` / `all-relations` views. A null relation collection remains
+null; an empty collection or zero selected rows is **not evidence of no dependencies**.
+Nothing upgrades runtime, feature, source-authenticity, completeness or acceptance
+claims.
+
+Every final record-view response is at most **32768 bytes**, including assignment,
+identities, accounting, qualifications, escaped display and continuation argv.
+Large dependency lists use the existing UTF-8 byte pagination without a top-N
+cutoff. Follow `NextOperation` unchanged; offsets and `ContentSHA256` bind the
+complete original section content, including store- and format-specific argv.
+Changing store or format changes that content identity: do not combine pages
+across those changes. JSON is lossless; text uses the existing display escaping.
+Fixed metadata that cannot fit still fails rather than silently truncating.
+
+This is a presentation-only path over the existing verified, accounted reader.
+Every invocation still reads the full shared backing. Measure invocation count,
+final response bytes, backing read calls/decoded bytes, accounting deltas and
+elapsed time **separately**; counters are not physical disk I/O measurements and
+neither lower output volume nor a compact index proves reading/comprehension.
+
 ## Focused offline verification
 
 Run from the repository root with the Go version declared in `go.mod` and
@@ -222,7 +359,7 @@ required dependencies already cached. These commands do not download dependencie
 umask 077
 export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off
 go test ./internal/inventoryview -p=1 -count=1 -timeout=120s
-go test ./cmd/lsp-trace -run '^TestCensusOfflineInventoryDispatch$' -p=1 -count=1 -timeout=120s
+go test ./cmd/lsp-trace -run '^(TestCensusOfflineInventoryDispatch|TestInventoryContext.*|TestRecordDependencies.*|TestRecordView.*|TestRecordAssignment.*)$' -p=1 -count=1 -timeout=120s
 ```
 
 An optional read-only smoke accepts no implicit private fixture path:

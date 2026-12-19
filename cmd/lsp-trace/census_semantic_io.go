@@ -182,6 +182,8 @@ func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task stri
 }
 
 func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {
+	// Re-decoration must not retain an ineligible readable Describe operation.
+	delete(t.Contract.Operations, "packet_view")
 	if t.Status != "PENDING" {
 		return t
 	}
@@ -205,6 +207,17 @@ func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {
 			view = append(view, t.InputSHA256, "-", "0")
 			view = append(view, b[6:]...)
 			t.Contract.Operations["aggregate_view"] = view
+		}
+		if p.to == "packet" && t.Phase == "Describe" {
+			pin := t.InputSHA256
+			if pin == "" {
+				pin = "-"
+			}
+			view := append([]string(nil), b[:6]...)
+			view[3] = "packet-view"
+			view = append(view, pin, "-", "0", "text")
+			view = append(view, b[6:]...)
+			t.Contract.Operations["packet_view"] = view
 		}
 	}
 	return t

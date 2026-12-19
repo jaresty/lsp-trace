@@ -25,7 +25,7 @@ const ceiling = "Retained caller claims only: provisional, unauthenticated; no s
 const lexical = "Observation.Basis describes lexical attribution, not blanket evidence availability. An UNKNOWN lexical observation can coexist with an embedded retained body. References below are byte sizes, not content; no backing objects or source URIs are opened."
 
 // Usage intentionally places flags after the view and its exact selector.
-const Usage = "census inventory FILE overview|rationale|scope [--offset N --limit N] [--json] [--snapshot SHA256]; census inventory FILE group GROUP_ID|symbol ANCHOR|source ANCHOR [--json] [--snapshot SHA256] [--offset N --limit N (group/source only)]"
+const Usage = "census inventory FILE overview|rationale|scope [--offset N --limit N] [--json] [--snapshot SHA256]; census inventory FILE group GROUP_ID|symbol ANCHOR|source ANCHOR [--json] [--snapshot SHA256] [--offset N --limit N (group/source only)]; optional explicit attachment: census durable inventory-context FILE ANCHOR --store STORE --snapshot HASH"
 
 type object = map[string]any
 
@@ -547,6 +547,8 @@ func Run(args []string, out io.Writer) error {
 		result["data"] = data
 		result["page"] = paging(len(members), *offset, len(p), n, "members")
 	case "symbol", "source":
+		obj(result["navigation"])["inventory_context"] = object{"argv": attachmentArgv(path, selector, hash), "qualification": attachmentHint}
+		obj(result["navigation"])["inventory_consumer"] = object{"argv": consumerAttachmentArgv(path, selector, hash), "qualification": consumerAttachmentHint}
 		if in.members[selector] == nil {
 			return errors.New("unknown symbol anchor")
 		}
