@@ -11,6 +11,14 @@ import (
 	"lsp-trace/internal/lsp"
 )
 
+// PlanDiscovery plans the public mixed path without acquiring evidence. Unlike
+// the private V5 planner it has no aggregate target/resource ceiling. The
+// existing per-carrier window remains: larger discoveries are partitioned.
+func (c WorkspaceCore) PlanDiscovery(s SessionIdentity, d Discovery) ([]BatchRequest, error) {
+	batches, _, err := planWorkspace(s, d, c.Planning)
+	return batches, err
+}
+
 func planWorkspace(s SessionIdentity, d Discovery, config *PlanningConfig) ([]BatchRequest, []captureset.TargetV2, error) {
 	if err := s.Validate(); err != nil {
 		return nil, nil, err
