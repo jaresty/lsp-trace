@@ -1,0 +1,27 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "$id":"https://lsp-trace.dev/schema/lsp-trace.capture-set.v2.schema.json",
+ "title":"Capture-set V2 full mixed public carriers (non-authoritative)",
+ "type":"object","additionalProperties":false,
+ "required":["schema_version","logical_digest","immutable_selector","disclosure","authority","source_graph_complete","grouping_admissible","cross_capture_edges","workspace","session_id","generation","census_policy","duplicate_policy","file_ledger","symbol_ledger","targets","constituents","batches"],
+ "properties":{
+  "schema_version":{"const":"lsp-trace.capture-set.v2"},
+  "logical_digest":{"$ref":"#/$defs/digest"},
+  "immutable_selector":{"type":"string","pattern":"^capture-set:v2:[0-9a-f]{64}$"},
+  "disclosure":{"const":"FULL"},"authority":{"const":0},"source_graph_complete":{"const":"UNKNOWN"},"grouping_admissible":{"const":false},"cross_capture_edges":{"type":"array","maxItems":0},
+  "workspace":{"$ref":"#/$defs/text"},"session_id":{"$ref":"#/$defs/text"},"generation":{"type":"integer","minimum":1},
+  "census_policy":{"$ref":"#/$defs/text"},"duplicate_policy":{"$ref":"#/$defs/text"},
+  "file_ledger":{"$ref":"#/$defs/ledger"},"symbol_ledger":{"$ref":"#/$defs/ledger"},
+  "targets":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/target"}},
+  "constituents":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/constituent"}},
+  "batches":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/batch"}}
+ },
+ "$defs":{
+  "text":{"type":"string","minLength":1},"digest":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"ordinal":{"type":"integer","minimum":0},
+  "entry":{"type":"object","additionalProperties":false,"required":["ordinal","identity","disposition"],"properties":{"ordinal":{"$ref":"#/$defs/ordinal"},"identity":{"$ref":"#/$defs/text"},"disposition":{"$ref":"#/$defs/text"}}},
+  "ledger":{"type":"object","additionalProperties":false,"required":["denominator","entries"],"properties":{"denominator":{"type":"integer","minimum":0},"entries":{"type":"array","items":{"$ref":"#/$defs/entry"}}}},
+  "target":{"type":"object","additionalProperties":false,"required":["census_ordinal","canonical_seed_v2","canonical_seed_v2_sha256","file_ordinal","symbol_identity","language_id"],"properties":{"census_ordinal":{"$ref":"#/$defs/ordinal"},"canonical_seed_v2":{"$ref":"#/$defs/text"},"canonical_seed_v2_sha256":{"$ref":"#/$defs/digest"},"file_ordinal":{"$ref":"#/$defs/ordinal"},"symbol_identity":{"$ref":"#/$defs/text"},"language_id":{"type":"string"}}},
+  "constituent":{"type":"object","additionalProperties":false,"required":["immutable_selector","schema_id","sha256","byte_length","artifact_identity"],"properties":{"immutable_selector":{"type":"string","pattern":"^graph-provenance-v3/sha256/[0-9a-f]{64}$"},"schema_id":{"const":"lsp-trace.graph-provenance.v3"},"sha256":{"$ref":"#/$defs/digest"},"byte_length":{"type":"integer","minimum":1},"artifact_identity":{"type":"string","pattern":"^lsp-trace.graph-provenance.v3/sha256/[0-9a-f]{64}$"}}},
+  "batch":{"type":"object","additionalProperties":false,"required":["ordinal","target_start","target_count","constituent_index","canonical_seeds_v2","canonical_seeds_v2_sha256","down_depth","up_depth"],"properties":{"ordinal":{"$ref":"#/$defs/ordinal"},"target_start":{"$ref":"#/$defs/ordinal"},"target_count":{"type":"integer","minimum":1},"constituent_index":{"$ref":"#/$defs/ordinal"},"canonical_seeds_v2":{"$ref":"#/$defs/text"},"canonical_seeds_v2_sha256":{"$ref":"#/$defs/digest"},"down_depth":{"type":"integer","minimum":0,"maximum":64},"up_depth":{"type":"integer","minimum":0,"maximum":64}}}
+ }
+}
