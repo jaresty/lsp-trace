@@ -113,6 +113,17 @@ func validateDescriptionReviewState(h durableInventoryHead, v durableInventorySt
 // their canonical adapter behavior. Direct adapter Submit/SubmitRecord is refused
 // for opted-in authors because adapter text cannot prove original value bytes.
 func (s DurableStore) SubmitRecordSemantic(ctx context.Context, task string, binding RecordBinding, raw []byte) (DurableTask, error) {
+	// Inspect original bytes before the parser can replace malformed UTF-8.
+	// Legacy runs continue through the existing parser unchanged.
+	if !utf8.Valid(raw) {
+		h, _, err := s.headContext(ctx, binding.RunID)
+		if err != nil {
+			return DurableTask{}, err
+		}
+		if h.exactDescriptionReview() {
+			return DurableTask{}, ErrDurableInventory
+		}
+	}
 	_, canonical, err := dw.ParseSemanticResponseV2(raw)
 	if err != nil {
 		return DurableTask{}, err
@@ -157,7 +168,7 @@ func clearDescriptionFeedback(v *durableInventoryState, index int) {
 }
 
 func (s DurableStore) prepareDescriptionCandidate(ctx context.Context, h *durableInventoryHead, v *durableInventoryState, binding RecordBinding, description publication.StoredObject, raw []byte) error {
-	if h.DescriptionTransitions == int(^uint(0)>>1) || len(raw) == 0 || len(raw) > h.Completion.Limits.MaxSemanticBytes || !json.Valid(raw) {
+	if h.DescriptionTransitions == int(^uint(0)>>1) || len(raw) == 0 || len(raw) > h.Completion.Limits.MaxSemanticBytes || !utf8.Valid(raw) || !json.Valid(raw) {
 		return ErrDurableInventory
 	}
 	ref, err := publication.StoreObject(s.Root, descriptionRawPrefix, raw)
@@ -224,6 +235,66 @@ func (s DurableStore) applyDescriptionReview(ctx context.Context, h *durableInve
 		v.Base, err = s.base(ctx, v, b)
 	}
 	return err
+}
+
+// checkedRejectedCandidate resolves only the latest decision for this pending
+// record through immutable history. Feedback alone never authorizes object reads.
+// beforeRead lets spending reads reserve each verified object before opening it;
+// Work remains an uncharged, non-persisting observation like its other metadata.
+func (s DurableStore) checkedRejectedCandidate(ctx context.Context, h durableInventoryHead, v durableInventoryState, binding RecordBinding, beforeRead func(publication.StoredObject) error) (DescriptionCandidate, publication.StoredObject, error) {
+	bad := func() (DescriptionCandidate, publication.StoredObject, error) {
+		return DescriptionCandidate{}, publication.StoredObject{}, ErrDurableInventory
+	}
+	if !h.exactDescriptionReview() || h.Phase != "Describe" || h.Status != "READY" || binding.Index < 0 || binding.Index >= len(v.Prepared) || binding != recordBinding(v, binding.Index) || v.Report.Dispositions[binding.Index].Status != "PREPARED" {
+		return bad()
+	}
+	var feedback *DescriptionReviewDecision
+	for i := range v.DescriptionFeedback {
+		if v.DescriptionFeedback[i].Binding == binding {
+			feedback = &v.DescriptionFeedback[i]
+			break
+		}
+	}
+	if feedback == nil {
+		return bad()
+	}
+	read := func(prefix string, ref publication.StoredObject) ([]byte, error) {
+		if beforeRead != nil {
+			if err := beforeRead(ref); err != nil {
+				return nil, err
+			}
+		}
+		return s.readRecordObject(ctx, prefix, ref)
+	}
+	for i := len(v.DescriptionHistory) - 1; i >= 0; i-- {
+		item := v.DescriptionHistory[i]
+		raw, err := read(descriptionCandidatePrefix, item.Candidate)
+		if err != nil {
+			return DescriptionCandidate{}, publication.StoredObject{}, err
+		}
+		var c DescriptionCandidate
+		if strictInventory(raw, &c) != nil || c.Version != DescriptionReviewExactCandidateV1 || !validDurableID(c.ID) || c.ID != c.AuthorTask || !c.Binding.valid() || !c.Raw.Valid() || !c.Description.Valid() {
+			return bad()
+		}
+		if c.Binding != binding {
+			continue
+		}
+		// The first matching entry is authoritative; never search past a newer
+		// decision to resurrect obsolete feedback.
+		if item.Result != "REJECT" {
+			return bad()
+		}
+		raw, err = read(descriptionDecisionPrefix, item.Decision)
+		if err != nil {
+			return DescriptionCandidate{}, publication.StoredObject{}, err
+		}
+		d, err := decodeDescriptionReview(raw, c, v.Reviewer)
+		if err != nil || d != *feedback || d.Decision != "REJECT" {
+			return bad()
+		}
+		return c, item.Candidate, nil
+	}
+	return bad()
 }
 
 func (s DurableStore) readDescriptionCandidate(ctx context.Context, h durableInventoryHead, old []byte, task string, offset, limit int) (sc.DurableDescribePageV1, error) {

@@ -40,13 +40,14 @@ func recordBinding(v durableInventoryState, index int) RecordBinding {
 }
 
 type RecordWork struct {
-	RevisionFeedback *DescriptionReviewDecision `json:",omitempty"`
-	Index            int
-	LeadID           string
-	Status           string
-	Binding          RecordBinding
-	Description      *publication.StoredObject `json:",omitempty"`
-	Operations       map[string][]string       `json:",omitempty"`
+	RevisionFeedback  *DescriptionReviewDecision `json:",omitempty"`
+	RejectedCandidate *DescriptionCandidate      `json:",omitempty"`
+	Index             int
+	LeadID            string
+	Status            string
+	Binding           RecordBinding
+	Description       *publication.StoredObject `json:",omitempty"`
+	Operations        map[string][]string       `json:",omitempty"`
 }
 type WorkManifest struct {
 	ClaimedRecord *RecordBinding `json:",omitempty"`
@@ -186,6 +187,14 @@ func (s DurableStore) Work(ctx context.Context, run string) (WorkManifest, error
 			}
 			r.Operations = map[string][]string{"record_packet": {"lsp-trace", "census", "durable", "record-packet", run, strconv.Itoa(i)}}
 			if r.Status == "PENDING" && task.Status == "PENDING" && h.Phase == "Describe" {
+				if r.RevisionFeedback != nil {
+					candidate, _, err := s.checkedRejectedCandidate(ctx, h, v, r.Binding, nil)
+					if err != nil {
+						return WorkManifest{}, err
+					}
+					r.RejectedCandidate = &candidate
+					r.Operations["read_rejected_candidate"] = []string{"lsp-trace", "census", "durable", "record-read", run, task.TaskID, "rejected-candidate", "OFFSET", "LIMIT"}
+				}
 				r.Operations["record_answer"] = []string{"lsp-trace", "census", "durable", "record-answer", run, task.TaskID}
 			}
 			if (task.Status == "PENDING" || task.Status == "PUBLISHED") && referenceReadPhase(h.Phase) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
@@ -269,6 +270,170 @@ func TestDescriptionReviewTransition(t *testing.T) {
 		})
 	}
 }
+func TestDescriptionReviewRepairClaimContract(t *testing.T) {
+	s, task, _ := descriptionReviewTransitionFixture(t)
+	if strings.Contains(task.Contract.Rules, "Complete malformed or oversized responses consume the claim") || !strings.Contains(task.Contract.Rules, "preclaim") || !strings.Contains(task.Contract.Rules, "observe current_task") {
+		t.Error("P4 review instructions misstate preclaim refusal")
+	}
+	before, err := s.Task(context.Background(), task.RunID, task.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{[]byte("null"), bytes.Repeat([]byte(" "), 65537)} {
+		if _, err = s.Submit(context.Background(), task.RunID, task.TaskID, "reviewer", raw); err == nil {
+			t.Fatal("P4 malformed/oversized review accepted")
+		}
+		after, err := s.Task(context.Background(), task.RunID, task.TaskID)
+		if err != nil || after.Status != "PENDING" || after.Packets != before.Packets || after.Used != before.Used || after.TaskID != before.TaskID {
+			t.Fatal("P4 preclaim refusal progressed", err)
+		}
+	}
+	legacy := taskContract(DurableTask{Phase: "Describe"})
+	if !strings.Contains(legacy.Rules, "Complete malformed or oversized responses consume the claim") {
+		t.Fatal("P4 legacy claim wording changed")
+	}
+}
+
+func TestDescriptionReviewRepairRawLimit(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		t.Run(fmt.Sprint(extra), func(t *testing.T) {
+			seal, group, config := referenceV3SmallInputs(t)
+			config.DescriptionReview = DescriptionReviewExactCandidateV1
+			s := ownedTestStore(t)
+			ctx := v4Context(t)
+			start, err := s.StartRetainedWorkspaceReferenceCandidateV4(ctx, seal, group, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, err := s.Work(ctx, start.Task.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			limit := start.Task.Contract.MaxSemanticBytes
+			raw := []byte("{" + strings.Repeat(" ", limit-len(describeSemanticExample)+extra) + describeSemanticExample[1:])
+			next, err := s.SubmitRecordSemantic(ctx, start.Task.TaskID, work.Records[1].Binding, raw)
+			if extra == 0 {
+				if err != nil || next.Phase != "DescriptionReview" || next.DescriptionCandidate.Raw.Bytes != limit {
+					t.Fatal("P1 exact raw cap refused", err)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("P1 raw cap relaxed by canonicalization")
+				}
+				after, err := s.Task(ctx, start.Task.RunID, start.Task.TaskID)
+				if err != nil || after.Status != "UNCERTAIN_SPENT" {
+					t.Fatal("P1 oversized author claim behavior changed", err)
+				}
+			}
+		})
+	}
+}
+
+func TestDescriptionReviewRepairRejectedRead(t *testing.T) {
+	s, review, raw := descriptionReviewTransitionFixture(t)
+	ctx := v4Context(t)
+	decision, _ := json.Marshal(reviewDecisionFor(review, "REJECT"))
+	author, err := s.Submit(ctx, review.RunID, review.TaskID, "reviewer", decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := review.DescriptionCandidate.Binding
+	before, err := s.Task(ctx, author.RunID, author.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.RecordRead(ctx, author.TaskID, binding, "rejected-candidate", 0, 5)
+	if err != nil || !bytes.Equal(page.Data, raw[:5]) || page.Next != 5 || page.Total != len(raw) {
+		t.Fatal("P3 bounded rejected read", err)
+	}
+	after, err := s.Task(ctx, author.RunID, author.TaskID)
+	if err != nil || after.Packets <= before.Packets || after.Used <= before.Used || after.DeadlineUnixNano != before.DeadlineUnixNano || after.TaskID != before.TaskID {
+		t.Fatal("P3 read accounting/lease", err)
+	}
+	h, _, err := s.head(author.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.recordSnapshot(ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := v.DescriptionFeedback[0]
+	v.DescriptionFeedback[0].CandidateID = strings.Repeat("f", 64)
+	if _, _, err = s.checkedRejectedCandidate(ctx, h, v, binding, nil); err == nil {
+		t.Fatal("P3 unchecked feedback identity")
+	}
+	v.DescriptionFeedback[0] = original
+	v.DescriptionHistory[len(v.DescriptionHistory)-1].Result = "APPROVE"
+	if _, _, err = s.checkedRejectedCandidate(ctx, h, v, binding, nil); err == nil {
+		t.Fatal("P3 obsolete rejection accepted")
+	}
+	// A competing accounted read changes the exact predecessor. No silent CAS rebase.
+	called := false
+	_, err = s.recordReadReference(ctx, author.TaskID, binding, "rejected-candidate", 0, 5, func(string) {
+		called = true
+		if _, e := s.RecordRead(ctx, author.TaskID, binding, "rejected-candidate", 0, 5); e != nil {
+			t.Fatal(e)
+		}
+	})
+	if !called || err == nil {
+		t.Fatal("P3 rejected read silently rebased")
+	}
+}
+
+func TestDescriptionReviewRepairLegacyUTF8(t *testing.T) {
+	s, task := recordFixture(t, 1)
+	ctx := v4Context(t)
+	work, err := s.Work(ctx, task.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := json.Marshal(work)
+	if bytes.Contains(wire, []byte("RejectedCandidate")) || bytes.Contains(wire, []byte("RevisionFeedback")) {
+		t.Fatal("P5 legacy optional fields emitted")
+	}
+	if _, err = s.RecordRead(ctx, task.TaskID, work.Records[0].Binding, "rejected-candidate", 0, 1); err == nil {
+		t.Fatal("P5 legacy rejected-candidate read accepted")
+	}
+	after, err := s.Task(ctx, task.RunID, task.TaskID)
+	if err != nil || after.Packets != task.Packets || after.Used != task.Used {
+		t.Fatal("P5 legacy invalid read changed accounting", err)
+	}
+	var adapter struct{ Text string }
+	if json.Unmarshal(recordAnswer(), &adapter) != nil {
+		t.Fatal("fixture adapter")
+	}
+	raw := bytes.Replace([]byte(adapter.Text), []byte(`"target_role":"`), append([]byte(`"target_role":"`), 0xff), 1)
+	next, err := s.SubmitRecordSemantic(ctx, task.TaskID, work.Records[0].Binding, raw)
+	if err != nil || next.Phase != "GroupDecision" {
+		t.Fatal("P2 legacy parser behavior changed", err)
+	}
+}
+
+func TestDescriptionReviewRepairOriginalUTF8(t *testing.T) {
+	seal, group, config := referenceV3SmallInputs(t)
+	config.DescriptionReview = DescriptionReviewExactCandidateV1
+	s := ownedTestStore(t)
+	ctx := v4Context(t)
+	start, err := s.StartRetainedWorkspaceReferenceCandidateV4(ctx, seal, group, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := s.Work(ctx, start.Task.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Encoding correctness only: a malformed UTF-8 scalar must not be replaced.
+	raw := bytes.Replace([]byte(describeSemanticExample), []byte("performs"), []byte{0xff}, 1)
+	if _, err = s.SubmitRecordSemantic(ctx, start.Task.TaskID, work.Records[1].Binding, raw); err == nil {
+		t.Fatal("P2 original invalid UTF-8 normalized and accepted")
+	}
+	after, err := s.Task(ctx, start.Task.RunID, start.Task.TaskID)
+	if err != nil || after.Status != "PENDING" || after.Packets != start.Task.Packets {
+		t.Fatal("P2 UTF-8 refusal changed claim", err)
+	}
+}
+
 func TestDescriptionReviewDecisionGuards(t *testing.T) {
 	s, task, _ := descriptionReviewTransitionFixture(t)
 	ctx := v4Context(t)

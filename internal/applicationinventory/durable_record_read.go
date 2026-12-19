@@ -31,7 +31,7 @@ func (s DurableStore) RecordRead(ctx context.Context, task string, binding Recor
 // checkpoint is a package-private deterministic CAS interleaving test seam.
 func (s DurableStore) recordReadReference(ctx context.Context, task string, binding RecordBinding, artifact string, offset, limit int, checkpoint func(string)) (RecordReferencePage, error) {
 	bad := func(err error) (RecordReferencePage, error) { return RecordReferencePage{}, recordError(ctx, err) }
-	if ctx == nil || ctx.Err() != nil || !binding.valid() || !validDurableID(task) || artifact != "shared-context" || offset < 0 || limit < 1 || limit > inventoryChunkBytes {
+	if ctx == nil || ctx.Err() != nil || !binding.valid() || !validDurableID(task) || (artifact != "shared-context" && artifact != "rejected-candidate") || offset < 0 || limit < 1 || limit > inventoryChunkBytes {
 		return bad(ErrDurableInventory)
 	}
 	h, old, err := s.headContext(ctx, binding.RunID)
@@ -39,6 +39,9 @@ func (s DurableStore) recordReadReference(ctx context.Context, task string, bind
 		return bad(err)
 	}
 	if h.TaskID != task || h.Status != "READY" || !referenceReadPhase(h.Phase) || h.RecordsVersion != RecordsVersionV1 {
+		return bad(ErrDurableInventory)
+	}
+	if artifact == "rejected-candidate" && (!h.exactDescriptionReview() || h.Phase != "Describe") {
 		return bad(ErrDurableInventory)
 	}
 	// A bounded I/O watchdog is not a semantic lease renewal. No deadline or
@@ -62,9 +65,42 @@ func (s DurableStore) recordReadReference(ctx context.Context, task string, bind
 	if err != nil {
 		return bad(err)
 	}
-	v, err := s.recordState(ctx, h, binding, false)
+	v, err := s.recordState(ctx, h, binding, artifact == "rejected-candidate")
 	if err != nil {
 		return bad(err)
+	}
+	if artifact == "rejected-candidate" {
+		candidate, descriptor, err := s.checkedRejectedCandidate(ctx, h, v, binding, func(ref publication.StoredObject) error {
+			if !ref.Valid() || uint64(ref.Bytes) > (^uint64(0)-32768)/8 {
+				return ErrDurableInventory
+			}
+			var err error
+			h, old, err = s.reserve(ctx, h, old, uint64(ref.Bytes)*8+32768, false, false)
+			return err
+		})
+		if err != nil {
+			return bad(err)
+		}
+		quote, count, err := durablePageQuote(candidate.Raw.Bytes, offset, limit)
+		if err != nil {
+			return bad(err)
+		}
+		if checkpoint != nil {
+			checkpoint("before-page-reservation")
+		}
+		if _, _, err = s.reserve(ctx, h, old, quote, false, false); err != nil {
+			return bad(err)
+		}
+		raw, err := s.readRecordObject(ctx, descriptionRawPrefix, candidate.Raw)
+		if err != nil {
+			return bad(err)
+		}
+		current, _, err := s.headContext(ctx, binding.RunID)
+		if err != nil || current.TaskID != task || current.Status != "READY" || current.Phase != "Describe" {
+			return bad(ErrDurableInventory)
+		}
+		end := offset + count
+		return RecordReferencePage{Binding: binding, TaskID: task, Artifact: artifact, Index: descriptor, Original: candidate.Raw, Offset: offset, Next: end, Total: len(raw), Data: append([]byte(nil), raw[offset:end]...)}, ctx.Err()
 	}
 	raw, err := s.readRecordObject(ctx, "inventory-evidence-", v.Prepared[binding.Index])
 	if err != nil {

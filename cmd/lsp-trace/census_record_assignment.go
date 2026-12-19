@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,8 @@ type censusRecordPacket struct {
 }
 
 type censusRecordAssignment struct {
+	RevisionFeedback                          *ai.DescriptionReviewDecision `json:",omitempty"`
+	RejectedCandidate                         *ai.DescriptionCandidate      `json:",omitempty"`
 	Version, TaskID, TaskStatus, RecordStatus string
 	CanSubmit                                 bool
 	DeadlineUnixNano, RunDeadlineUnixNano     int64
@@ -66,6 +69,15 @@ func censusAssignRecord(t ai.DurableTask, r ai.RecordWork, p ai.RecordEvidencePa
 			"current_task":  {"lsp-trace", "census", "durable", "task", t.RunID},
 			"work":          {"lsp-trace", "census", "durable", "work", t.RunID},
 		},
+	}
+	if t.DescriptionReview == ai.DescriptionReviewExactCandidateV1 {
+		a.Rules = strings.Replace(a.Rules, "Limits.MaxSemanticBytes bounds canonical semantic JSON; Limits.MaxAdapterBytes bounds the generated canonical adapter including escaping and final LF, not the transport envelope.", fmt.Sprintf("Limits.MaxSemanticBytes=%d bounds both the original Answer JSON value bytes (interior whitespace included) and canonical semantic JSON. Limits.MaxAdapterBytes=%d bounds the generated canonical adapter including escaping and final LF. The {Binding,Answer} transport has no separate byte cap: record-answer reads to EOF under cancellation; transport whitespace outside Answer is not part of the raw Answer bound.", evidence.Limits.MaxSemanticBytes, evidence.Limits.MaxAdapterBytes), 1)
+		if r.RevisionFeedback != nil && r.RejectedCandidate != nil {
+			a.RevisionFeedback = r.RevisionFeedback
+			a.RejectedCandidate = r.RejectedCandidate
+			a.Operations["read_rejected_candidate"] = append([]string(nil), r.Operations["read_rejected_candidate"]...)
+			a.Reading += " RevisionFeedback and RejectedCandidate describe this selected record's latest rejection, including prior candidate/AuthorTask identity and Raw digest/length. Retrieve prior bytes with read_rejected_candidate: stdin is the exact Binding; substitute OFFSET and LIMIT (1..32768). Validate page TaskID, Binding, Artifact=rejected-candidate, Original=RejectedCandidate.Raw, offsets and final digest/length. Reads spend accounting, never renew a lease, and refuse obsolete handoffs. Author a fresh Answer; even identical bytes receive a new candidate ID and require fresh review. Do not reconstruct storage paths or replay old decisions."
+		}
 	}
 	if a.CanSubmit {
 		a.ResponseSchema = censusRecordSemanticSchema

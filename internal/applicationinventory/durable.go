@@ -1103,7 +1103,8 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		t.Contract.Rules += " Per-description review is declarative/provisional, not actor authentication or whole-run acceptance; ABSENCE is PROHIBITED. Raw candidate bytes are the original semantic Answer JSON value, not its canonical adapter."
 		if h.Phase == "Describe" {
 			delete(t.Contract.Operations, "submit")
-			t.Contract.Rules += " Use work and record-answer with Binding and original Answer; generic answer/submit is refused. Candidate submission leaves the record incomplete until exact review approval."
+			t.Contract.Rules += " Use work and record-answer with Binding and original Answer; generic answer/submit is refused. Candidate submission leaves the record incomplete until exact review approval. Read the selected record-packet/record-view Assignment for that record's actual Limits; do not substitute another pending record's limits."
+			t.Contract.Encoding = fmt.Sprintf("One UTF-8 JSON {Binding,Answer} object. MaxSemanticBytes=%d bounds both the original Answer value bytes (interior whitespace included) and canonical semantic JSON. MaxSubmissionBytes=%d bounds the generated canonical adapter including escaping and final LF, not the transport. record-answer transport has no separate byte cap and reads to EOF under cancellation. These task limits describe the current delivery; the selected record Assignment supplies its actual bounds. Original invalid UTF-8 is refused before normalization; other admitted author validation failures retain existing claim behavior.", h.Completion.Limits.MaxSemanticBytes, h.Completion.Limits.MaxAdapterBytes)
 		}
 		if h.Phase == "DescriptionReview" {
 			t.Artifacts = append(t.Artifacts, sc.DurableDescribeArtifactV1{ID: "candidate", Bytes: h.DescriptionCandidate.Raw.Bytes})

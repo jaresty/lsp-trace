@@ -35,8 +35,15 @@ Author submission remains one object, sent unchanged to the advertised
 The exact **Answer JSON value bytes**, including interior whitespace, are kept
 separately from the canonical adapter and validated bound description. Outer
 transport whitespace is not part of the candidate. Raw Answer must fit the
-configured MaxSemanticBytes; the generated canonical adapter must independently
-fit MaxSubmissionBytes. Direct adapter `Submit`/`SubmitRecord`, raw `submit`,
+selected record's Limits.MaxSemanticBytes, as must canonical semantic JSON;
+the generated canonical adapter must independently fit Limits.MaxAdapterBytes
+(including JSON escaping and final LF; named MaxSubmissionBytes on the task).
+Use the selected record-packet/record-view Assignment's actual numeric bounds,
+not another pending record's task limits. The record-answer transport has no
+separate byte cap: it reads to EOF under cancellation; outer transport whitespace
+does not count toward the original Answer value's bound. Opted-in owner ingress
+checks original UTF-8 before normalization. Invalid UTF-8 is a preclaim refusal;
+raw-size overflow retains the author's existing postclaim UNCERTAIN_SPENT behavior. Direct adapter `Submit`/`SubmitRecord`, raw `submit`,
 and generic `answer` cannot bypass the opt-in author ingress.
 
 Author submission returns `DescriptionReview`, with reviewer role and the frozen
@@ -64,12 +71,26 @@ nulls and mismatched candidate/evidence/actor bindings are refused. Approval
 cannot edit the candidate. APPROVE completes only that already-validated
 record, then selects the next pending Describe or GroupDecision. REJECT retains
 the candidate and decision, leaves the record incomplete, and issues a fresh
-Describe task; `work` exposes RevisionFeedback. The caller must explicitly author
-a revision. Every resubmission, even byte-identical, is a new candidate attempt
+Describe task. `work` and the selected record-packet/record-view Assignment expose
+RevisionFeedback, RejectedCandidate (including prior candidate ID, AuthorTask,
+Raw.ID and Raw.Bytes), and `read_rejected_candidate`. Invoke that advertised
+`record-read ... rejected-candidate OFFSET LIMIT` operation with the unchanged
+Binding object on stdin. Decode Data pages and check TaskID, Binding, Artifact,
+Original=RejectedCandidate.Raw, offsets, exact length and SHA-256. The read checks
+the latest immutable history descriptor and decision against current feedback;
+it cannot retrieve arbitrary objects or an obsolete rejection. Reads use existing
+accounting and exact predecessor CAS, never renew the lease, and may refuse after
+a competing operation. New candidate submission clears the handoff. Other pending
+records may still be selected out of order; metadata belongs to the selected record.
+The caller must explicitly author a revision. Every resubmission, even byte-identical, is a new candidate attempt
 requiring a new review; stale decisions cannot approve it. History remains in the
 existing immutable store and durable state, not a second journal.
 
-After cancellation or lost/ambiguous submission output, observe current_task;
+DescriptionReview validates complete decisions **before** claiming: malformed,
+oversized, or identity-mismatched decisions are no-progress preclaim refusals,
+with no claim or accounting change. This exception does not change legacy phases.
+Errors after a successful claim can leave UNCERTAIN_SPENT. On every error, and
+after cancellation or lost/ambiguous submission output, observe current_task;
 do not retry automatically. The existing claim/CAS owner remains authoritative,
 and uncertainty after claim stays conservatively UNCERTAIN_SPENT. This is a
 provisional declarative review workflow, not semantic qualification or proof of
@@ -633,6 +654,9 @@ escaping and its final LF—not the `{Binding, Answer}` transport size. These ar
 copied from the **selected record's evidence**, not assumed from the first pending
 record. Native validation and the existing claim behavior remain authoritative;
 metadata does not raise a ceiling or guarantee an oversized answer can advance.
+For fresh exact-candidate-v1 runs only, Limits.MaxSemanticBytes additionally bounds
+the original Answer JSON value bytes, including interior whitespace. Their Assignment
+states both bounds explicitly; legacy canonical-only instructions are unchanged.
 
 If evidence, access or limits cannot support truthful completion, return an
 explicit inability report **to the caller without submitting**. Do not fabricate
