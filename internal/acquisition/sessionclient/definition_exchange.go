@@ -15,8 +15,14 @@ import (
 	"time"
 )
 
-// CanonicalDefinitionProbePrivate uses the resolver's retained supply, never a returned location, as the query source.
+// CanonicalDefinitionProbePrivate preserves the private qualification adapter.
 func CanonicalDefinitionProbePrivate(rt Runtime) acquisition.DefinitionProbePrivate {
+	return CanonicalMixedLocationProbe(rt)
+}
+
+// CanonicalMixedLocationProbe uses the resolver's retained supply, never a
+// returned location, as query authority for the public mixed scheduler.
+func CanonicalMixedLocationProbe(rt Runtime) acquisition.MixedLocationProbe {
 	return canonicalLocationProbe(func(ctx context.Context, ac acquisition.AcquisitionContext, source sessionruntime.OwnedDocumentBinding, method string, pos lsp.Position, b int64, m int) (sessionruntime.OwnedMethodPair, mr.Result, error) {
 		return observeLocations(ctx, rt, ac, source, method, pos, b, m)
 	})

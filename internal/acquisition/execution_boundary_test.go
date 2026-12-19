@@ -33,7 +33,7 @@ func TestExecutionBoundaryLegacyParity(t *testing.T) {
 		var got Result
 		var err error
 		if scenario == "mixed" {
-			got, err = AcquireDefinitionProbePrivate(context.Background(), f, r, func(context.Context, AcquisitionContext, Supply, string, lsp.Position, int, int) (DefinitionObservation, error) {
+			got, err = AcquireMixed(context.Background(), f, r, func(context.Context, AcquisitionContext, Supply, string, lsp.Position, int, int) (DefinitionObservation, error) {
 				return DefinitionObservation{}, errors.New("controlled unavailable location")
 			})
 		} else {

@@ -280,6 +280,14 @@ type MixedLocationProbe func(context.Context, AcquisitionContext, Supply, string
 // DefinitionProbePrivate preserves the private qualification API.
 type DefinitionProbePrivate = MixedLocationProbe
 
+// AcquireMixed is the public mixed Slice acquisition entry. It uses the same
+// deterministic scheduler and policies as private qualification; publication
+// requires a complete mixed carrier and remains the engine's responsibility.
+func AcquireMixed(parent context.Context, client Client, request Request, probe MixedLocationProbe) (Result, error) {
+	request.frozenFolderOwner = false
+	return acquireMixedPrivate(parent, client, request, probe)
+}
+
 // AcquireDefinitionProbePrivate is the raw private qualification entry; it does
 // not itself qualify an output carrier or authorize public publication.
 func AcquireDefinitionProbePrivate(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
