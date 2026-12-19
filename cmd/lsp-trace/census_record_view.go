@@ -24,7 +24,7 @@ import (
 // at preparation. No current files, provider, or historical replay are consulted.
 const censusRecordViewBytes = 32768
 
-const censusViewCoverage = "root selects original Evidence.Trace.RootUnit.Body (text escapes controls; json is lossless); manifest displays all Evidence.Trace fields except RootUnit.Body (read via root). member displays shared-context.Members[exact NodeID].Unit.Body; member-info displays that complete member except Unit.Body. members is an index of NodeID/Status/DocumentSymbolExecution/URI/SymbolID, not full member evidence. relations selects original shared-context.Relations rows touching the exact member; for the selected root it also includes its retained execution rows, including unbound/outside dispositions. all-relations, facets and partition expose complete original sections. No missing edges or source are inferred. Empty selection is not evidence of absence. Omitted raw scaffolding: Evidence.Unit repeats root source with manifest-derived ID; Evidence.Request.Envelope.Prompt is represented losslessly by Assignment.RetainedInstructions plus the manifest/root sections; its other transport fields remain raw; Evidence.Host, Interpreter, Schema, RunID, LeadID and Limits remain in raw record_packet. Native validation checks these joins; it does not make omitted fields worker-read. Raw record_packet and record_read remain available without modification. Read Assignment including original RetainedInstructions and all root and manifest pages; V4 additionally requires every claim-critical context member/info/relation/facet, with actual coverage and unread limitations; V3 still requires the complete shared context via record_read. Integrity is not reading/comprehension."
+const censusViewCoverage = "root selects original Evidence.Trace.RootUnit.Body (text escapes controls; json is lossless); manifest displays all Evidence.Trace fields except RootUnit.Body (read via root). member displays shared-context.Members[exact NodeID].Unit.Body; member-info displays that complete member except Unit.Body. members is an index of NodeID/Status/DocumentSymbolExecution/URI/SymbolID, not full member evidence. relations selects original shared-context.Relations rows touching the exact member; for the selected root it also includes its retained execution rows, including unbound/outside dispositions. all-relations, facets and partition expose complete original sections. No missing edges or source are inferred. Empty selection is not evidence of absence. Omitted raw scaffolding: Evidence.Unit repeats root source with manifest-derived ID; Evidence.Request.Envelope.Prompt is represented losslessly by Assignment.RetainedInstructions plus the manifest/root sections; its other transport fields remain raw; Evidence.Host, Interpreter, Schema, RunID, LeadID and Limits remain in the internal native RecordPacket. Native validation checks these joins; it does not make omitted fields worker-read. Native RecordPacket is internal; CLI record-packet requires the private reading request/destination. Diagnostic record_read remains available. Read Assignment including original RetainedInstructions and all root and manifest pages; V4 additionally requires every claim-critical context member/info/relation/facet, with actual coverage and unread limitations; V3 still requires the complete shared context via record_read. Integrity is not reading/comprehension."
 
 type censusRecordViewPage struct {
 	Version                                      string
@@ -132,19 +132,9 @@ func censusReadViewProfile(ctx context.Context, store censusViewReader, director
 	// Deliberately use the existing accounted native reader for every chunk.
 	// This bridge reads the full backing on each invocation. Counts below are
 	// decoded backing bytes/calls, NOT physical I/O, CPU, or total metadata work.
-	var raw []byte
-	calls := 0
-	for offset := 0; offset < m.SharedContext.Bytes; {
-		p, e := store.RecordRead(ctx, task, binding, "shared-context", offset, sc.RetainedWorkspaceChunkBytesV3)
-		if e != nil {
-			return bad(e)
-		}
-		if p.Binding != binding || p.TaskID != task || p.Artifact != "shared-context" || p.Offset != offset || p.Next != offset+len(p.Data) || len(p.Data) == 0 || p.Next > m.SharedContext.Bytes || p.Total != m.SharedContext.Bytes || p.Index != m.SharedIndex || p.Original != m.SharedContext {
-			return bad(ai.ErrDurableInventory)
-		}
-		raw = append(raw, p.Data...)
-		offset = p.Next
-		calls++
+	raw, calls, err := censusReadingBacking(ctx, store, task, binding, m)
+	if err != nil {
+		return bad(err)
 	}
 	shared, err := censusViewShared(raw, m)
 	if err != nil {

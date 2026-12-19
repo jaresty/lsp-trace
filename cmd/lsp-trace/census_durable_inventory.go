@@ -46,6 +46,7 @@ func censusPinOperation(argv []string, flag, path string) []string {
 }
 
 func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
+	t = censusAdvertiseReading(t)
 	if t.Schema != "lsp-trace.durable-inventory-task.v3" && !(t.Schema == "lsp-trace.durable-inventory-task.v2" && len(t.Contract.Operations) == 0) {
 		for name, argv := range t.Contract.Operations {
 			t.Contract.Operations[name] = censusPinOperation(argv, "--store", store)
@@ -70,6 +71,7 @@ func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 }
 
 func censusTaskStoreContext(task ai.DurableTask, explicit string) ai.DurableTask {
+	task = censusAdvertiseReading(task)
 	if explicit != "" {
 		for name, argv := range task.Contract.Operations {
 			task.Contract.Operations[name] = censusPinOperation(argv, "--publication-root", explicit)
@@ -253,6 +255,18 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		}
 	}
 	args = positional
+	if len(args) > 0 && args[0] == "record-packet" {
+		preflight, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		request, err := censusReadingPreflight(preflight, args, input)
+		stop()
+		if err != nil {
+			// Bounded actionable usage, never echo caller source or request bytes.
+			_, _ = io.WriteString(diagnostic, censusReadingUsage+"\n")
+			return fail(err)
+		}
+		raw, _ := json.Marshal(request)
+		input = bytes.NewReader(raw)
+	}
 	operation = "unknown"
 	if len(args) > 0 {
 		switch args[0] {
@@ -321,41 +335,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 			result, e = store.Work(ctx, run)
 		}
 	case "record-packet":
-		if len(args) != 3 {
-			e = ai.ErrDurableInventory
-			break
-		}
-		index, err := strconv.Atoi(args[2])
-		if err != nil {
-			e = err
-			break
-		}
-		var work ai.WorkManifest
-		work, e = store.Work(ctx, run)
-		if e != nil {
-			break
-		}
-		if index < 0 || index >= len(work.Records) {
-			e = ai.ErrDurableInventory
-			break
-		}
-		var packet ai.RecordEvidencePacket
-		packet, e = store.RecordPacket(ctx, work.Records[index].Binding)
-		if e != nil {
-			break
-		}
-		// Refuse a mixed snapshot if the task advanced during evidence access.
-		// A later concurrent transition is still governed by the native submit CAS.
-		var current ai.DurableTask
-		current, e = store.Task(ctx, run, work.Task.TaskID)
-		if e != nil {
-			break
-		}
-		if current.Status != work.Task.Status || current.Phase != work.Task.Phase {
-			e = ai.ErrDurableInventory
-			break
-		}
-		result, e = censusAssignRecord(current, work.Records[index], packet)
+		result, e = censusRecordPacketDelivery(ctx, store, dir, args, input)
 	case "record-read", "record-view", "consumer-view":
 		if args[0] == "record-read" && len(args) != 6 || args[0] != "record-read" && len(args) != 7 {
 			e = ai.ErrDurableInventory
@@ -579,6 +559,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	case ai.WorkManifest:
 		value.Task = decorate(value.Task)
 		for i := range value.Records {
+			value.Records[i] = censusAdvertiseReadingRecord(value.Task, value.Records[i])
 			if len(value.Records[i].Operations["record_read"]) > 0 {
 				value.Records[i].Operations["record_root"] = []string{"lsp-trace", "census", "durable", "record-view", run, value.Task.TaskID, "root", "-", "0", "text"}
 			}

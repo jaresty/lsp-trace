@@ -81,11 +81,7 @@ func TestDescriptionReviewRecordAssignmentRawBounds(t *testing.T) {
 // Native CLI start and subsequent dispatcher calls. No candidate is seeded.
 // Identifier-only fixture judgments qualify mechanics, not semantic truth.
 func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
-	base := os.Getenv("LSP_TRACE_RETAINED_REFERENCE_CASE")
-	if base == "" {
-		t.Skip("offline synthetic retained fixture not supplied")
-	}
-	rawSeal, err := os.ReadFile(filepath.Join(base, "mixed-group-prep-evidence/controlled-delivery/mixed-collection.json"))
+	rawSeal, err := os.ReadFile("testdata/description-review/mixed-collection.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,16 +127,27 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 			}
 		}
 	}
-	request, _ := json.Marshal(map[string]any{"pinned_seal": map[string]any{"path": sealPath, "digest": "sha256:3303bf0cd39f34b9eaf6ab8066cd4064c4dc65b653a5accf6e1f81a38f9948f3", "byte_length": len(rawSeal)}, "interpreter": "scripted-author", "reviewer": "scripted-reviewer", "review_mode": "SUBAGENTS", "description_review": ai.DescriptionReviewExactCandidateV1})
+	request, _ := json.Marshal(map[string]any{"pinned_seal": map[string]any{"path": sealPath, "digest": censusReadingDigest(rawSeal), "byte_length": len(rawSeal)}, "interpreter": "scripted-author", "reviewer": "scripted-reviewer", "review_mode": "SUBAGENTS", "description_review": ai.DescriptionReviewExactCandidateV1})
 	var start ai.DurableTask
 	cli([]string{"start-retained"}, request, &start, true)
 	run := start.RunID
 	var work ai.WorkManifest
 	cli([]string{"work", run}, nil, &work, true)
+	if len(work.Records) < 2 {
+		t.Fatal("synthetic fixture needs at least two bindings")
+	}
 	binding := work.Records[1].Binding // Exercise non-cursor selection.
 	bindingJSON, _ := json.Marshal(binding)
 	var packet censusRecordPacket
-	cli([]string{"record-packet", run, "1"}, nil, &packet, true)
+	readPacket := func() {
+		var current ai.WorkManifest
+		cli([]string{"work", run}, nil, &current, true)
+		request, parent := readingRequestForTest(t, current.Task.TaskID, current.Records[1].Binding)
+		var receipt censusReadingReceipt
+		cli([]string{"record-packet", run, "1", "--reading-dir", parent}, request, &receipt, true)
+		packet = readingAssignmentForTest(t, receipt)
+	}
+	readPacket()
 	if !packet.Assignment.CanSubmit {
 		t.Fatal("P5 fresh assignment unavailable")
 	}
@@ -163,6 +170,10 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 		t.Fatal("P5 no review barrier")
 	}
 	first := *review.DescriptionCandidate
+	cli([]string{"task", run}, nil, &observed, true)
+	descriptionReviewHandoffForTest(t, observed, observed.Contract.Operations["record_packet"], raw, func(argv []string, input []byte, result any) {
+		cli(argv[3:], input, result, true)
+	})
 	decision := func(task ai.DurableTask, verdict string) []byte {
 		c := task.DescriptionCandidate
 		b, _ := json.Marshal(ai.DescriptionReviewDecision{CandidateID: c.ID, Binding: c.Binding, SHA256: "sha256:" + c.Raw.ID, Bytes: c.Raw.Bytes, Reviewer: task.Actor, Decision: verdict, Reason: "scripted fixture feedback"})
@@ -178,7 +189,7 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 		t.Fatal("P5 premature completion")
 	}
 	cli([]string{"answer", run, review.TaskID}, decision(review, "REJECT"), &observed, true)
-	cli([]string{"record-packet", run, "1"}, nil, &packet, true)
+	readPacket()
 	encoded, _ := json.Marshal(packet.Assignment)
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(encoded, &fields)
@@ -224,7 +235,7 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 		t.Fatal("P3 obsolete feedback retained")
 	}
 	cli([]string{"answer", run, secondReview.TaskID}, decision(secondReview, "REJECT"), &observed, true)
-	cli([]string{"record-packet", run, "1"}, nil, &packet, true)
+	readPacket()
 	if packet.Assignment.RejectedCandidate == nil || packet.Assignment.RejectedCandidate.ID != secondReview.DescriptionCandidate.ID {
 		t.Fatal("P3 latest rejection not selected")
 	}
@@ -253,11 +264,7 @@ func TestDescriptionReviewCLIFreshRevision(t *testing.T) {
 // Every durable operation below starts an ordinary binary and waits for exit.
 // Scripted fixture labels are deliberately not genuine semantic review.
 func TestDescriptionReviewCLIProcesses(t *testing.T) {
-	base := os.Getenv("LSP_TRACE_RETAINED_REFERENCE_CASE")
-	if base == "" {
-		t.Skip("offline synthetic retained fixture not supplied")
-	}
-	rawSeal, err := os.ReadFile(filepath.Join(base, "mixed-group-prep-evidence/controlled-delivery/mixed-collection.json"))
+	rawSeal, err := os.ReadFile("testdata/description-review/mixed-collection.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +345,7 @@ func TestDescriptionReviewCLIProcesses(t *testing.T) {
 			}
 		}
 	}
-	request, err := json.Marshal(map[string]any{"pinned_seal": map[string]any{"path": sealPath, "digest": "sha256:3303bf0cd39f34b9eaf6ab8066cd4064c4dc65b653a5accf6e1f81a38f9948f3", "byte_length": len(rawSeal)}, "interpreter": "scripted-author", "reviewer": "scripted-reviewer", "review_mode": "SUBAGENTS", "description_review": ai.DescriptionReviewExactCandidateV1})
+	request, err := json.Marshal(map[string]any{"pinned_seal": map[string]any{"path": sealPath, "digest": censusReadingDigest(rawSeal), "byte_length": len(rawSeal)}, "interpreter": "scripted-author", "reviewer": "scripted-reviewer", "review_mode": "SUBAGENTS", "description_review": ai.DescriptionReviewExactCandidateV1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,8 +358,19 @@ func TestDescriptionReviewCLIProcesses(t *testing.T) {
 		t.Fatal("fixture needs two actual bindings")
 	}
 	a, b := work.Records[1].Binding, work.Records[0].Binding
-	var initial censusRecordPacket
-	cli(work.Records[a.Index].Operations["record_packet"], nil, &initial, true, false)
+	readingPacket := func(binding ai.RecordBinding) censusRecordPacket {
+		request, parent := readingRequestForTest(t, work.Task.TaskID, binding)
+		argv := append([]string(nil), work.Records[binding.Index].Operations["record_packet"]...)
+		for i, arg := range argv {
+			if arg == "PRIVATE_PARENT" {
+				argv[i] = parent
+			}
+		}
+		var receipt censusReadingReceipt
+		cli(argv, request, &receipt, true, false)
+		return readingAssignmentForTest(t, receipt)
+	}
+	initial := readingPacket(a)
 	workOp := append([]string(nil), initial.Assignment.Operations["work"]...)
 	currentOp := append([]string(nil), initial.Assignment.Operations["current_task"]...)
 	raw := []byte("{\n \"verdict\":\"COMPLETE\",\"target_role\":\"A\",\"consumer_need\":{\"status\":\"UNRESOLVED\",\"value\":\"\"},\"provided_behavior\":{\"value\":\"A\",\"consumer_relative\":false},\"boundary_contribution\":\"A\",\"limitations\":[\"é <>&\u2028\"]\n}")
@@ -375,8 +393,7 @@ func TestDescriptionReviewCLIProcesses(t *testing.T) {
 	packetFor := func(binding ai.RecordBinding) censusRecordPacket {
 		t.Helper()
 		observeWork()
-		var packet censusRecordPacket
-		cli(work.Records[binding.Index].Operations["record_packet"], nil, &packet, true, false)
+		packet := readingPacket(binding)
 		if packet.Binding != binding {
 			t.Fatal("P1 packet binding")
 		}
@@ -401,8 +418,7 @@ func TestDescriptionReviewCLIProcesses(t *testing.T) {
 				if r.RejectedCandidate == nil || *r.RejectedCandidate != c || r.RevisionFeedback == nil || *r.RevisionFeedback != feedback[r.Index] {
 					t.Fatalf("P1 latest own Work feedback %s record=%d", label, r.Index)
 				}
-				var packet censusRecordPacket
-				cli(r.Operations["record_packet"], nil, &packet, true, false)
+				packet := readingPacket(r.Binding)
 				if !packet.Assignment.CanSubmit || packet.Assignment.RejectedCandidate == nil || *packet.Assignment.RejectedCandidate != c || packet.Assignment.RevisionFeedback == nil || *packet.Assignment.RevisionFeedback != feedback[r.Index] {
 					t.Fatalf("P1 latest own packet feedback %s record=%d", label, r.Index)
 				}
@@ -482,6 +498,9 @@ func TestDescriptionReviewCLIProcesses(t *testing.T) {
 			t.Fatal("P1 raw Answer not exact")
 		}
 		observeWork()
+		descriptionReviewHandoffForTest(t, work.Task, work.Records[binding.Index].Operations["record_packet"], answer, func(argv []string, input []byte, result any) {
+			cli(argv, input, result, true, false)
+		})
 		for _, r := range work.Records {
 			if r.Index == binding.Index {
 				if r.Status != "AWAITING_REVIEW" || r.Description != nil || r.RevisionFeedback != nil {

@@ -49,13 +49,17 @@ func (f *consumerNativeFixture) RecordRead(_ context.Context, task string, b ai.
 	}
 	return p, nil
 }
-func consumerNative(t *testing.T, schema string) *consumerNativeFixture {
+func consumerNative(t *testing.T, schema string, source ...string) *consumerNativeFixture {
 	t.Helper()
+	body := "func root() {}"
+	if len(source) > 0 {
+		body = source[0]
+	}
 	digest := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 	ref := publication.StoredObject{ID: strings.Repeat("a", 64), Bytes: 1}
 	run := strings.Repeat("b", 64)
 	lead := "retained-root-000000"
-	unit := tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, ID: "sha256:" + strings.Repeat("c", 64), InputID: "root", URI: "file:///synthetic.go", Body: "func root() {}", SourceDigest: "sha256:" + digest([]byte("func root() {}")), ClaimCeiling: tp.PrivateSourceCeiling, SessionID: "synthetic", Workspace: "file:///synthetic", SymbolID: "root", PositionEncoding: "utf-16"}
+	unit := tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, ID: "sha256:" + strings.Repeat("c", 64), InputID: "root", URI: "file:///synthetic.go", Body: body, SourceDigest: "sha256:" + digest([]byte(body)), ClaimCeiling: tp.PrivateSourceCeiling, SessionID: "synthetic", Workspace: "file:///synthetic", SymbolID: "root", PositionEncoding: "utf-16"}
 	m := sc.RetainedWorkspaceRootManifestV3{Version: sc.RetainedWorkspaceManifestVersionV3, SourceVersion: sc.RetainedWorkspaceStageVersionV3, RunID: run, LeadID: lead, Root: census.MixedGroupingRoot{NodeID: "root"}, RootUnit: unit, Seal: ref, GlobalPartition: ref, SharedIndex: ref, SealDigest: "sha256:" + ref.ID, GroupingDigest: "sha256:" + ref.ID, PolicyStatus: "CANDIDATE_UNQUALIFIED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Completeness: "UNKNOWN", Absence: "PROHIBITED"}
 	s := sc.RetainedWorkspaceSharedContextV3{Version: sc.RetainedWorkspaceSharedVersionV3, SourceVersion: m.SourceVersion, SealDigest: m.SealDigest, GroupingDigest: m.GroupingDigest, GlobalPartition: m.GlobalPartition, PolicyStatus: m.PolicyStatus, SourceCeiling: m.SourceCeiling, Completeness: m.Completeness, Absence: m.Absence, Members: []sc.RetainedWorkspaceMemberContext{{NodeID: "root", Status: "RETAINED", Unit: unit}}}
 	backing, _ := json.Marshal(s)

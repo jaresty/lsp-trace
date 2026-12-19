@@ -60,7 +60,7 @@ func writeCensusInventoryConsumer(ctx context.Context, reader censusContextReade
 	for _, section := range []string{"member", "member-info"} {
 		h.Operations[section] = censusConsumerArgv(h.Binding, h.TaskID, section, "MEMBER_ID", "0", "text", store)
 	}
-	for _, name := range []string{"record_packet", "record_manifest", "record_read"} {
+	for _, name := range []string{"record_manifest", "record_read"} {
 		if argv := legacy[name]; argv != nil {
 			h.Operations["legacy_inspection_"+name] = argv
 		}

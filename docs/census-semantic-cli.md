@@ -1,5 +1,121 @@
 # Native census semantic I/O
 
+## Default Describe reading handoff (V4 only)
+
+`record-packet` delivers selected reading files without running a
+model, acquiring source, submitting an answer, or advancing a semantic phase:
+
+```sh
+lsp-trace census durable record-packet RUN INDEX \
+  --reading-dir /absolute/canonical/private-parent \
+  --store /absolute/canonical/store < reading-request.json
+```
+
+The parent must already exist, be canonical (no symlink aliases or `..`), and
+have mode `0700`. Its permissions are checked, never silently changed. It must
+not overlap the native store in either direction or the retained source workspace
+when that workspace is known. A fresh unpredictable `reading-*` child is created;
+no caller-named existing output directory is reused. Files are exclusive `0600`
+creates under rooted filesystem handles, with generated names, never NodeID paths.
+
+Stdin is one strict UTF-8 JSON object of at most 65536 bytes. `TaskID`, `Binding`
+and `Members` are required; `Sections` and the four size/count limits are optional. Use the complete unchanged Binding and current
+TaskID observed from `work`;  illustrative placeholders are not
+valid bindings. Duplicate keys, unknown fields, case aliases, nulls, trailing
+values, duplicate selections and out-of-range limits are refused.
+
+```json
+{
+  "TaskID": "CURRENT_TASK_ID",
+  "Binding": {"Version":"lsp-trace.census-records.v1","RunID":"RUN","Index":0,"LeadID":"LEAD","SHA256":"sha256:EVIDENCE_DIGEST","Bytes":123},
+  "Members": ["EXACT_RETAINED_NODE_ID"],
+  "Sections": [{"Section":"relations","MemberID":"EXACT_RETAINED_NODE_ID"}, {"Section":"facets","MemberID":"-"}]
+}
+```
+
+Ordinary callers need not supply tuning values. Each omitted limit independently
+uses these conservative defaults (also the hard caps):
+
+| Optional key | Default / maximum |
+|---|---:|
+| `MaxFileBytes` | 32768 |
+| `MaxFileLines` | 1400 |
+| `MaxTotalBytes` | 8388608 (8 MiB) |
+| `MaxFiles` | 4096 |
+
+Explicit overrides must be positive integers no larger than their cap. Explicit
+null, zero, negative, oversized or malformed values fail; they do not select a
+default. Limits cover all materialized content **and metadata**, including the
+completion manifest.
+Smaller limits may refuse even a small source because complete instructions and
+metadata still have to fit. `Members:[]` is allowed but does not assert complete
+reading. Every explicit member includes both original source and member-info.
+Root, complete manifest projection, and dependencies are always included.
+Optional sections are `relations` (exact NodeID, or `-` for the root), `facets`,
+`partition`, `all-relations`, and `members` (the latter four require `-`). There
+is no semantic selection inference. Unknown member identities are refused when
+the verified shared backing resolves the explicit selection; syntactically
+invalid selections are refused before spending reads.
+
+Eligibility is based on evidence **Schema V4**, not the manifest version.
+Authors need a pending Describe/interpreter task and PENDING selected record.
+Exact-candidate-v1 reviewers need a pending DescriptionReview/reviewer task and
+the current candidate's AWAITING_REVIEW record. Other phases, V3, stale task IDs,
+and other candidate indexes refuse. Eligible tasks, Work records and assignments
+advertise `record_packet`; substitute `PRIVATE_PARENT` (and `INDEX_FROM_WORK`
+when present) and provide this explicit request on stdin. `--reading-dir` is a
+required destination, not an optional mode switch. Missing destination or request
+fails input preflight before opening a store or spending reads. There is no raw
+packet fallback and no automatically chosen destination. Native RecordPacket and
+RecordRead retain their internal contracts; historical V3 still requires complete
+input and shared-context reading, and is ineligible for this delivery.
+
+One accounted full shared-context pass supplies every selected section. The
+same projections as JSON `record-view` are used, with original source as raw
+UTF-8; files are not display-escaped. Byte offsets and digests describe the exact
+content. Concatenate each section's parts in index order **without separators**.
+Splits prefer line boundaries; an overlong line splits only on UTF-8 boundaries.
+No newline is invented. Empty content has an explicit file and EMPTY status.
+JSON null/empty collection projections remain explicit JSON representations.
+
+Authors receive the complete selected-record assignment, original retained
+instructions, limits, and revision feedback when present. Advertised rejected
+candidates are read through native accounted `record-read`, checked against the
+original descriptor and raw digest, and included only for authors. Reviewers
+receive the original reviewer Task/Contract/Prompt, retained source instructions,
+source coverage, the complete accounted input descriptor, and exact original
+candidate bytes. Candidate whitespace is preserved; candidate identity is not
+reconstructed from a remarshal. Review files do not contain author return
+rules/templates or rejection material. Operations in files pin the actual store.
+
+The bounded stdout JSON receipt identifies `Directory`, `Manifest`, `SHA256`,
+`Bytes`, `Binding`, `TaskID`, `Role`, and, for review, `Candidate`. The last-created
+`completion.json` contains shared object identities, accounted backing call and
+decoded-byte counts, additional read-call counts, coverage warning, and section
+and file indexes with offsets, lengths, line counts and digests. It is delivery
+metadata, not a persistent workflow journal or native authority. Read/accounting
+counts are not physical I/O measurements, comprehension, or complete-inventory
+speed claims. Unselected members and supplemental sections remain unread scope.
+
+Native code performs transport, reconstruction, digest and identity checks; no
+per-record caller verification script is required. The caller supplies the current
+binding/task, an explicit member/section selection and a private destination, then
+actually reads the complete delivered instructions/evidence and reports unread
+scope. Files and the completion manifest serve distinct functions: bounded actual
+reading, exact reconstruction, and detection of incomplete delivery. They do not
+replace semantic judgment or separately authorized native submission.
+
+Task identity, phase/status, role/actor, input digest, candidate, instructions,
+contract and deadlines are checked before writing and after materialization;
+native accounting/delivery counters may advance. A handoff is an observation,
+not a lease. Native submit/CAS remains the sole transition owner. On cancellation,
+read/accounting failure or stale identity, no successful receipt is returned;
+partial output is cleaned where safe and no completion marker is retained by
+the delivery routine. A later CLI output-write failure may leave materialized
+files: observe current task, report the failure, and do not replay, renew, or
+infer semantic completion from files alone. No old run is migrated or advanced
+by this delivery.
+
 ## Fresh opt-in exact-candidate description review
 
 Only a **fresh** `census durable start-retained --store NEW_PRIVATE_STORE`
@@ -24,7 +140,8 @@ Actors and host pins remain declarations, not execution authentication. The
 existing review mode alone determines whether same-thread fallback is allowed.
 Authority stays 0, Accepted false, completeness UNKNOWN and absence PROHIBITED.
 
-Use `work` and `record-packet` to obtain the selected record's exact `Binding`.
+Use `work` to obtain the selected record's exact `Binding`, then invoke its
+`record_packet` reading handoff with the required private destination and request.
 Author submission remains one object, sent unchanged to the advertised
 `record_answer` argv (including its exact store and current task):
 
@@ -418,7 +535,8 @@ Preparation and access complete no semantic description and create no analyst,
 GroupDecision, review or semantic-publication result. Retained acquisition and
 numerical grouping artifacts are still preparation inputs.
 
-Work and RecordPacket are non-persisting observations. Read and RecordRead
+Work and internal native RecordPacket are non-persisting observations. CLI
+record-packet materializes private files using accounted reads. Read and RecordRead
 persist reservations before delivery (RecordRead reserves metadata and page
 work separately). Used/Work/Packets are logical accounting observations, not
 counts or bytes of persisted artifacts; Work is 32*Used, not measured CPU time.
@@ -432,10 +550,11 @@ reference-backed source/evidence V3. It does **not** enable public start or chan
 the historical V1/V2 readers/defaults. Source V3 is distinct from the retained
 acquisition and grouping versions, which remain bound by their original digests.
 
-For these records, `record-packet` preserves its `Binding` and `Evidence` fields;
-the CLI adds the `Assignment` metadata described below. Evidence
-contains a bounded root manifest, the actual bounded request and prompt hash,
-root source, host pins and limits—not an expanded shared context. Work advertises:
+For these historical records, internal native RecordPacket preserves its Binding
+and Evidence. The new CLI `record-packet` refuses V3 rather than weakening its
+complete-input obligations or migrating it. Retained evidence contains a bounded
+root manifest, actual request and prompt hash, root source, host pins and limits,
+not an expanded shared context. Existing diagnostic reads remain available:
 
 ```sh
 lsp-trace census durable record-read RUN_ID CURRENT_TASK_ID shared-context OFFSET LIMIT --store EXACT_STORE < binding.json
@@ -496,7 +615,8 @@ performed work.
 
 ```sh
 lsp-trace census durable work RUN_ID --publication-root STORE_PARENT
-lsp-trace census durable record-packet RUN_ID INDEX --publication-root STORE_PARENT
+# Only eligible V4 pending Describe/current DescriptionReview records:
+lsp-trace census durable record-packet RUN_ID INDEX --reading-dir PRIVATE_PARENT --publication-root STORE_PARENT < reading-request.json
 lsp-trace census durable record-answer RUN_ID CURRENT_TASK_ID --publication-root STORE_PARENT < record-answer.json
 ```
 
@@ -505,20 +625,21 @@ work record advertises the same store selection as the enclosing task. Indexes
 are zero-based census indexes, including non-source/unavailable dispositions;
 they are not completion sequence numbers.
 
-`work` returns every census disposition and the current task. Eligible records
-have `PENDING` or `COMPLETED` status and a stable `Binding`. `record-packet` returns
-`{ "Binding": ..., "Evidence": ..., "Assignment": ... }` only after the official
-store reader has verified the complete exact-length, content-addressed evidence. Packets are
-independently available before any answer. There is no whole-job packet export
-cap; each read remains context-cancellable. No private acquisition capability is
-exported.
+`work` returns every census disposition and the current task, including stable
+Bindings. Only eligible V4 PENDING author records and the current candidate's
+AWAITING_REVIEW record advertise the required `record_packet` reading delivery.
+It returns a bounded directory/completion-manifest receipt, not raw Evidence;
+the complete assignment and selected reading live in bounded private files.
+Completed, unsupported and historical records have no raw fallback. No private
+acquisition capability is exported.
 
 ## Bounded existing-run evidence navigation
 
 For reference-backed V3/V4 records, `work` now advertises `record_root` as a
-bounded alternative to handing a worker the raw `record-packet`. This is a
-presentation adapter, not a startup command, admission policy, resolver, source
-acquisition, or historical replay. Raw `record-packet` and `record-read` are unchanged.
+diagnostic evidence view. The normal supported Describe delivery is the required
+`record-packet` handoff above. Views are presentation adapters, not startup,
+admission, resolvers, source acquisition, or historical replay. `record-read`
+retains its accounted diagnostic contract; there is no raw CLI record-packet.
 
 ```sh
 lsp-trace census durable work RUN_ID --store EXACT_STORE
@@ -570,7 +691,7 @@ Coverage is reversible at the retained-field level: root + manifest represent
 Evidence.Trace; Assignment.RetainedInstructions preserves the original verified
 prompt prefix, followed in the raw prompt by that manifest. Evidence.Unit repeats
 root source with its manifest-derived ID. Other Request transport fields, Host,
-Interpreter, Schema, RunID, LeadID and Limits remain available in raw record_packet;
+Interpreter, Schema, RunID, LeadID and Limits remain in internal native RecordPacket;
 Limits and current return obligations are also in Assignment. Member source/info
 map to the exact shared-context Members row; relations/facets retain original
 rows, not semantic summaries. Omitted scaffolding is explicitly not worker-read.
@@ -593,8 +714,8 @@ that backing. BackingReadCalls and BackingDecodedBytes disclose successful nativ
 chunk calls and decoded backing bytes; they exclude metadata reads and are **not**
 physical I/O/CPU measurements or a storage-efficiency claim. Each invocation and
 continuation spends again; failed/lost reads may also spend. No lease renewal,
-source-ceiling increase, rebase, or extra resolver is introduced. Work/record-packet
-remain non-persisting observations. Use the existing direct `{Binding,Answer}`
+source-ceiling increase, rebase, or extra resolver is introduced. Work remains a
+non-persisting observation; record-packet spends reads and materializes files. Use the existing direct `{Binding,Answer}`
 return template and record_answer operation after coverage is sufficient; all
 existing inability, CAS, uncertain-output and no-replay rules still apply.
 

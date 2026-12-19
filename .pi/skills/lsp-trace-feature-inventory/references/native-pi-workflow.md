@@ -27,10 +27,26 @@ Use the configured executable; do not guess missing operations or flags.
 
 ## Phase dispatch and single submission owner
 
-- **Describe / PENDING:** use `work`, each record's advertised packet/view/read
-  operations, and the assignment's limits. Read the complete selected root and
-  every context portion critical to claims. Narrow claims and disclose unread
-  dependencies; no fabricated COMPLETE or parser-valid ABSTAINED substitution.
+- **Describe / PENDING:** observe `work`, then use the eligible record's advertised
+  `record_packet` reading handoff. Replace `PRIVATE_PARENT` with an existing
+  canonical absolute 0700 directory outside the store/source workspace; send the
+  strict request with current TaskID, full Binding and explicit Members on stdin;
+  Sections and conservative file/line/total/count overrides are optional (see `docs/census-semantic-cli.md`).
+  This is the default delivery, not an optional raw-packet alternative: missing
+  destination/request or unsupported V3 fails without fallback. It spends native
+  reads and writes private files. Read the completed manifest and every ordered
+  part of instructions, root, manifest, dependencies and claim-critical selected
+  context; concatenation adds no separators. Native code handles mechanical
+  integrity checks; do not invent per-record transport-verification scripts.
+  Disclose unread scope. Historical
+  V3 full-input obligations remain; no migration or historical replay is implied.
+- **DescriptionReview / PENDING:** only exact-candidate-v1's current
+  AWAITING_REVIEW record is eligible for the same required reading delivery.
+  Read original reviewer instructions, descriptor, exact raw candidate bytes and
+  selected evidence; no author return template/rejection material is supplied.
+  Preserve candidate attempt identity and submit only through the native review
+  contract. Materialized files and completion metadata are observations, not
+  leases, acceptance, comprehension, or permission to replay after failure.
 - **GroupDecision / PENDING:** prefer `Contract.Operations.aggregate_view` for
   bounded complete aggregate reading. The proposer owns its independent judgment,
   not native numerical communities or an earlier specimen's grouping.

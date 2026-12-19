@@ -15,8 +15,9 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 )
 
-// Uses an existing pinned capture and fresh temporary destination only. No
-// provider, workspace acquisition, semantic answer, or old owner is invoked.
+// Optional real-source qualification, distinct from synthetic description-review
+// regressions. Uses an existing pinned capture and fresh temporary destination
+// only. No provider, workspace acquisition, semantic answer, or old owner is invoked.
 func TestRetainedStartPinnedOfflineCLI(t *testing.T) {
 	binary := os.Getenv("LSP_RECORD_CLI")
 	base := os.Getenv("LSP_TRACE_RETAINED_REFERENCE_CASE")
@@ -73,8 +74,13 @@ func TestRetainedStartPinnedOfflineCLI(t *testing.T) {
 	if err = json.Unmarshal(invoke(nil, "census", "durable", "work", task.RunID, "--store", store), &work); err != nil || len(work.Records) != 8 || work.Task.TaskID != task.TaskID {
 		t.Fatal("fresh-process work manifest", err)
 	}
-	var packet censusRecordPacket
-	if err = json.Unmarshal(invoke(nil, "census", "durable", "record-packet", task.RunID, "0", "--store", store), &packet); err != nil || packet.Binding != work.Records[0].Binding || len(packet.Evidence) == 0 {
-		t.Fatal("fresh-process record binding", err)
+	readingRequest, readingParent := readingRequestForTest(t, work.Task.TaskID, work.Records[0].Binding)
+	var receipt censusReadingReceipt
+	if err = json.Unmarshal(invoke(readingRequest, "census", "durable", "record-packet", task.RunID, "0", "--reading-dir", readingParent, "--store", store), &receipt); err != nil || receipt.Binding != work.Records[0].Binding {
+		t.Fatal("fresh-process reading binding", err)
+	}
+	packet := readingAssignmentForTest(t, receipt)
+	if packet.Assignment.TaskID != work.Task.TaskID || !packet.Assignment.CanSubmit {
+		t.Fatal("fresh-process reading assignment")
 	}
 }

@@ -5,7 +5,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	ai "lsp-trace/internal/applicationinventory"
@@ -63,11 +62,10 @@ func censusAssignRecord(t ai.DurableTask, r ai.RecordWork, p ai.RecordEvidencePa
 		DeadlineUnixNano: t.DeadlineUnixNano, RunDeadlineUnixNano: t.RunDeadlineUnixNano,
 		Limits: evidence.Limits, Rules: censusRecordReturnRules,
 		ResponseSchema: "No submission: this observed record/task is read-only.",
-		Reading:        "Read the complete selected record Evidence and source before judging; bind it to the packet Binding SHA256 and Bytes. Preserve the retained source/custody limitations; integrity verification does not certify reading or comprehension. Disclose actual coverage and unread limitations. Do not reacquire source or run a provider. Work and record-packet are non-persisting observations. Native record-read persists metadata/page reservations before delivery; failed or repeated reads can spend accounting without completing a record or renewing a deadline.",
+		Reading:        "Read the complete selected record Evidence and source before judging; bind it to the packet Binding SHA256 and Bytes. Preserve the retained source/custody limitations; integrity verification does not certify reading or comprehension. Disclose actual coverage and unread limitations. Do not reacquire source or run a provider. Work is a non-persisting observation. CLI record-packet spends accounted reads and materializes private reading files. Native record-read persists metadata/page reservations before delivery; failed or repeated reads can spend accounting without completing a record or renewing a deadline.",
 		Operations: map[string][]string{
-			"record_packet": {"lsp-trace", "census", "durable", "record-packet", t.RunID, strconv.Itoa(r.Index)},
-			"current_task":  {"lsp-trace", "census", "durable", "task", t.RunID},
-			"work":          {"lsp-trace", "census", "durable", "work", t.RunID},
+			"current_task": {"lsp-trace", "census", "durable", "task", t.RunID},
+			"work":         {"lsp-trace", "census", "durable", "work", t.RunID},
 		},
 	}
 	if t.DescriptionReview == ai.DescriptionReviewExactCandidateV1 {
@@ -100,7 +98,7 @@ func censusAssignRecord(t ai.DurableTask, r ai.RecordWork, p ai.RecordEvidencePa
 		} {
 			a.Operations[name] = []string{"lsp-trace", "census", "durable", "record-view", t.RunID, t.TaskID, selection[0], selection[1], "0", "text"}
 		}
-		a.Reading += " For implementation navigation, start with record_dependencies: its exact retained root CALLS targets carry concrete member and member-info argv, with no name matching or custom relation/member-index filtering. Use record_relations and record_members as fallback for broader evidence. This route does not waive root/manifest reading or original retained instructions. Native record_root and record_manifest are bounded selected views; follow NextOperation until Next=Total for each. Views carry exact Binding/TaskID and immutable context/index identities. MEMBER_ID is an exact retained NodeID from relations or members, never a bare function name; member and member-info together supply source and qualifiers. Text renders source directly; replace text with json for structured output. Every view internally uses accounted record_read calls to verify the full shared backing; this is a spending read, not a non-persisting observation, and neither verification nor an index counts as worker reading. Coverage maps displayed, omitted raw scaffolding and available further evidence; raw record_packet is unchanged. Raw record_read remains available for complete inspection and historical V3 whole-context reading. Stdin is the Binding object itself, not {Binding:...}; replace only OFFSET and LIMIT (1..32768). Data is base64: decode it and validate Binding, TaskID, Artifact=shared-context, Offset, Next=Offset+decoded length, Total, Index and Original against the manifest SharedIndex and SharedContext. Reject gaps, unexpected identities, empty pages or Next beyond Total. For complete reconstruction require exact byte length and SHA-256=Original.ID; partial retrieval must retain page/offset provenance and must not claim whole-context hash verification."
+		a.Reading += " For implementation navigation, start with record_dependencies: its exact retained root CALLS targets carry concrete member and member-info argv, with no name matching or custom relation/member-index filtering. Use record_relations and record_members as fallback for broader evidence. This route does not waive root/manifest reading or original retained instructions. Native record_root and record_manifest are bounded selected views; follow NextOperation until Next=Total for each. Views carry exact Binding/TaskID and immutable context/index identities. MEMBER_ID is an exact retained NodeID from relations or members, never a bare function name; member and member-info together supply source and qualifiers. Text renders source directly; replace text with json for structured output. Every view internally uses accounted record_read calls to verify the full shared backing; this is a spending read, not a non-persisting observation, and neither verification nor an index counts as worker reading. Coverage maps displayed, omitted raw scaffolding and available further evidence; native RecordPacket remains internal; CLI record-packet is the required private reading handoff, not a raw endpoint. Raw record_read remains available for complete inspection and historical V3 whole-context reading. Stdin is the Binding object itself, not {Binding:...}; replace only OFFSET and LIMIT (1..32768). Data is base64: decode it and validate Binding, TaskID, Artifact=shared-context, Offset, Next=Offset+decoded length, Total, Index and Original against the manifest SharedIndex and SharedContext. Reject gaps, unexpected identities, empty pages or Next beyond Total. For complete reconstruction require exact byte length and SHA-256=Original.ID; partial retrieval must retain page/offset provenance and must not claim whole-context hash verification."
 		a.RetainedInstructions = describerequest.VariantEPromptPrefix + describerequest.RetainedReferenceInstructions
 		if evidence.Schema == sc.RetainedWorkspaceEvidenceVersionV4 {
 			a.RetainedInstructions = describerequest.VariantEPromptPrefix + describerequest.RetainedReferenceInstructionsV4
@@ -108,6 +106,10 @@ func censusAssignRecord(t ai.DurableTask, r ai.RecordWork, p ai.RecordEvidencePa
 		} else {
 			a.Reading += " Historical V3 requires the complete selected root manifest and complete shared context before judgment; do not reinterpret it as the V4 selective claim-critical reading contract."
 		}
+	}
+	if argv := censusReadingOperation(t, r, p); len(argv) > 0 {
+		a.Operations["record_packet"] = argv
+		a.Reading = censusReadingUsage + " " + a.Reading
 	}
 	return censusRecordPacket{RecordEvidencePacket: p, Assignment: a}, nil
 }
