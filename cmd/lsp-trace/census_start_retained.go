@@ -37,10 +37,11 @@ type censusRetainedPinnedSeal struct {
 }
 
 type censusRetainedStartInput struct {
-	PinnedSeal  *censusRetainedPinnedSeal `json:"pinned_seal"`
-	Interpreter string                    `json:"interpreter"`
-	Reviewer    string                    `json:"reviewer"`
-	ReviewMode  cat.ReviewModeV3          `json:"review_mode"`
+	DescriptionReview string                    `json:"description_review,omitempty"`
+	PinnedSeal        *censusRetainedPinnedSeal `json:"pinned_seal"`
+	Interpreter       string                    `json:"interpreter"`
+	Reviewer          string                    `json:"reviewer"`
+	ReviewMode        cat.ReviewModeV3          `json:"review_mode"`
 }
 
 func runCensusStartRetained(args []string, input io.Reader, out, diagnostic io.Writer) int {
@@ -134,13 +135,16 @@ func runCensusStartRetainedContext(parent context.Context, args []string, input 
 	}
 	for key := range fields {
 		switch key {
-		case "pinned_seal", "interpreter", "reviewer", "review_mode":
+		case "pinned_seal", "interpreter", "reviewer", "review_mode", "description_review":
 		default:
 			return fail(ai.ErrDurableInventory)
 		}
 		if bytes.Equal(bytes.TrimSpace(fields[key]), []byte("null")) {
 			return fail(ai.ErrDurableInventory)
 		}
+	}
+	if _, present := fields["description_review"]; present && request.DescriptionReview != ai.DescriptionReviewExactCandidateV1 {
+		return fail(ai.ErrDurableInventory)
 	}
 	{
 		pin := request.PinnedSeal
@@ -240,7 +244,7 @@ func runCensusStartRetainedContext(parent context.Context, args []string, input 
 		return fail(err)
 	}
 	pin := cat.NativeDigestV3([]byte("UNSPECIFIED_CALLER_DECLARATION_NO_EXECUTION_AUTHENTICATION"))
-	config := ai.RetainedWorkspacePreparationConfig{Interpreter: request.Interpreter,
+	config := ai.RetainedWorkspacePreparationConfig{Interpreter: request.Interpreter, DescriptionReview: request.DescriptionReview,
 		Policy: sc.DurableDescribePolicyV1{Reviewer: request.Reviewer, ReviewMode: request.ReviewMode, RolePrompts: [2]string{product.InventoryRolePromptV3("interpreter"), product.InventoryRolePromptV3("reviewer")}},
 		Pins:   dw.HostPinsV2{WorkerSHA256: pin, ModelSHA256: pin, GrammarSHA256: pin},
 		Limits: dw.SuppliedResponseLimits{MaxAdapterBytes: 64 << 10, MaxSemanticBytes: 32 << 10}, DeadlineMS: int(censusrequest.DefaultRequestTimeoutMS)}

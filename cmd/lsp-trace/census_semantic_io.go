@@ -15,6 +15,7 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
+	"lsp-trace/internal/strictjson"
 )
 
 type censusSemanticStore interface {
@@ -112,8 +113,11 @@ func censusSemanticAnswer(ctx context.Context, s censusSemanticStore, run, id st
 	if t.RunID != run || t.TaskID != id || t.Status != "PENDING" {
 		return bad(ai.ErrDurableInventory)
 	}
-	if t.Phase != "Describe" && t.Phase != "GroupDecision" && t.Phase != "Reviewer" {
+	if t.Phase != "Describe" && t.Phase != "DescriptionReview" && t.Phase != "GroupDecision" && t.Phase != "Reviewer" {
 		return bad(errors.New("task does not accept semantic answers"))
+	}
+	if t.Phase == "Describe" && t.DescriptionReview != "" {
+		return bad(errors.New("exact-candidate authoring requires record-answer with Binding and original Answer"))
 	}
 	raw, e := read()
 	if e != nil {
@@ -158,6 +162,32 @@ func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task stri
 	if e := ctx.Err(); e != nil {
 		return out, e
 	}
+	if owner, ok := s.(interface {
+		Task(context.Context, string, string) (ai.DurableTask, error)
+	}); ok {
+		current, err := owner.Task(ctx, run, task)
+		if err != nil {
+			return out, err
+		}
+		if current.DescriptionReview != "" {
+			if err = strictjson.RejectDuplicates(raw); err != nil {
+				return out, err
+			}
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || len(fields["Binding"]) == 0 || len(fields["Answer"]) == 0 || bytes.Equal(bytes.TrimSpace(fields["Answer"]), []byte("null")) {
+				return out, ai.ErrDurableInventory
+			}
+			var binding map[string]json.RawMessage
+			if json.Unmarshal(fields["Binding"], &binding) != nil || len(binding) != 6 {
+				return out, ai.ErrDurableInventory
+			}
+			for _, key := range []string{"Version", "RunID", "Index", "LeadID", "SHA256", "Bytes"} {
+				if len(binding[key]) == 0 || bytes.Equal(bytes.TrimSpace(binding[key]), []byte("null")) {
+					return out, ai.ErrDurableInventory
+				}
+			}
+		}
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if e := d.Decode(&input); e != nil {
@@ -169,6 +199,15 @@ func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task stri
 	}
 	if input.Binding.RunID != run {
 		return out, ai.ErrDurableInventory
+	}
+	if native, ok := s.(interface {
+		SubmitRecordSemantic(context.Context, string, ai.RecordBinding, []byte) (ai.DurableTask, error)
+	}); ok {
+		next, err := native.SubmitRecordSemantic(ctx, task, input.Binding, input.Answer)
+		if err != nil {
+			return out, err
+		}
+		return censusRecordResponse{Binding: input.Binding, Task: next}, nil
 	}
 	_, canonical, e := dw.ParseSemanticResponseV2(input.Answer)
 	if e != nil {

@@ -19,10 +19,11 @@ import (
 const RetainedWorkspacePreparationVersion = "lsp-trace.retained-workspace-preparation.v1"
 
 type RetainedWorkspacePreparationConfig struct {
-	Interpreter string
-	Policy      sc.DurableDescribePolicyV1
-	Pins        dw.HostPinsV2
-	Limits      dw.SuppliedResponseLimits
+	DescriptionReview string `json:",omitempty"`
+	Interpreter       string
+	Policy            sc.DurableDescribePolicyV1
+	Pins              dw.HostPinsV2
+	Limits            dw.SuppliedResponseLimits
 	// DeadlineMS is the retained stage/formatter deadline parameter, not the
 	// wall-clock preparation budget. Preparation requires ctx.Deadline().
 	DeadlineMS int
@@ -96,6 +97,9 @@ func (s DurableStore) StartRetainedWorkspaceReferenceCandidateV4(ctx context.Con
 
 func (s DurableStore) startRetainedWorkspaceCandidate(ctx context.Context, seal census.MixedSeal, g census.RetainedWorkspaceGrouping, c RetainedWorkspacePreparationConfig, references, freshV4 bool) (RetainedWorkspaceStart, error) {
 	var out RetainedWorkspaceStart
+	if c.DescriptionReview != "" && (c.DescriptionReview != DescriptionReviewExactCandidateV1 || !references || !freshV4) {
+		return out, ErrDurableInventory
+	}
 	if ctx == nil || s.Root == nil || !filepath.IsAbs(s.Directory) || s.Root.Path() != s.Directory || c.Interpreter == "" || !c.Policy.ReviewMode.Valid() || c.Policy.Reviewer == "" || !c.Policy.ReviewMode.AllowsSameActor() && c.Policy.Reviewer == c.Interpreter || !c.Limits.Valid() || c.DeadlineMS <= 0 {
 		return out, ErrDurableInventory
 	}
@@ -137,6 +141,7 @@ func (s DurableStore) startRetainedWorkspaceCandidate(ctx context.Context, seal 
 		}
 	}
 	v := durableInventoryState{Schema: "lsp-trace.inventory-state.v1", RunID: run, Interpreter: c.Interpreter, Reviewer: c.Policy.Reviewer, Policy: c.Policy, Report: initialInventoryReport(), RecordsVersion: RecordsVersionV1}
+	v.DescriptionReview = c.DescriptionReview
 	v.Report.ReviewMode = c.Policy.ReviewMode
 	v.Report.UntouchedGaps = append(v.Report.UntouchedGaps, "RETAINED_WORKSPACE_CANDIDATE_UNQUALIFIED;ANALYZED_VERSION_UNVERIFIED;NO_PROVIDER_AUTHENTICATION;NO_SOURCE_OWNER_RESTART;ABSENCE_PROHIBITED")
 	prep := RetainedWorkspacePreparation{Status: "PROVISIONAL", Completeness: "UNKNOWN", Absence: "PROHIBITED", Version: RetainedWorkspacePreparationVersion, RunID: run, SourceVersion: sc.RetainedWorkspaceStageVersionV2, SealDigest: seal.Digest(), GlobalPartitionDigest: g.Digest(), PolicyStatus: "CANDIDATE_UNQUALIFIED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED"}
@@ -183,6 +188,7 @@ func (s DurableStore) startRetainedWorkspaceCandidate(ctx context.Context, seal 
 	}
 	now := time.Now()
 	h := durableInventoryHead{Schema: discoveryInventoryHeadVersion, DiscoveryCompletion: cat.NativeDigestV3(raw), RunID: run, RecordsVersion: RecordsVersionV1, Phase: "Describe", Window: int64(30 * time.Second), Issued: now.UnixNano(), RunDeadline: deadline.UnixNano(), StepByteLimit: durableRunLimit}
+	h.DescriptionReview = c.DescriptionReview
 	if freshV4 {
 		h.RetainedDescribeRevision = initialRetainedDescribeV4()
 	}

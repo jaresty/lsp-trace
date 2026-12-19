@@ -40,12 +40,13 @@ func recordBinding(v durableInventoryState, index int) RecordBinding {
 }
 
 type RecordWork struct {
-	Index       int
-	LeadID      string
-	Status      string
-	Binding     RecordBinding
-	Description *publication.StoredObject `json:",omitempty"`
-	Operations  map[string][]string       `json:",omitempty"`
+	RevisionFeedback *DescriptionReviewDecision `json:",omitempty"`
+	Index            int
+	LeadID           string
+	Status           string
+	Binding          RecordBinding
+	Description      *publication.StoredObject `json:",omitempty"`
+	Operations       map[string][]string       `json:",omitempty"`
 }
 type WorkManifest struct {
 	ClaimedRecord *RecordBinding `json:",omitempty"`
@@ -171,8 +172,20 @@ func (s DurableStore) Work(ctx context.Context, run string) (WorkManifest, error
 				r.Description = &d
 				completed++
 			}
+			if h.exactDescriptionReview() {
+				if h.DescriptionCandidate != nil && h.DescriptionCandidate.Binding.Index == i {
+					r.Status = "AWAITING_REVIEW"
+				}
+				for _, feedback := range v.DescriptionFeedback {
+					if feedback.Binding.Index == i {
+						copy := feedback
+						r.RevisionFeedback = &copy
+						break
+					}
+				}
+			}
 			r.Operations = map[string][]string{"record_packet": {"lsp-trace", "census", "durable", "record-packet", run, strconv.Itoa(i)}}
-			if r.Status == "PENDING" && task.Status == "PENDING" {
+			if r.Status == "PENDING" && task.Status == "PENDING" && h.Phase == "Describe" {
 				r.Operations["record_answer"] = []string{"lsp-trace", "census", "durable", "record-answer", run, task.TaskID}
 			}
 			if (task.Status == "PENDING" || task.Status == "PUBLISHED") && referenceReadPhase(h.Phase) {

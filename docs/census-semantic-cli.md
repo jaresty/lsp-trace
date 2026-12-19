@@ -1,5 +1,81 @@
 # Native census semantic I/O
 
+## Fresh opt-in exact-candidate description review
+
+Only a **fresh** `census durable start-retained --store NEW_PRIVATE_STORE`
+request can opt in by adding `"description_review":"exact-candidate-v1"`:
+
+```json
+{
+  "pinned_seal": {"path":"/absolute/retained/mixed-collection.json","digest":"sha256:REPLACE_WITH_EXACT_DIGEST","byte_length":12345},
+  "interpreter":"declared-author",
+  "reviewer":"declared-reviewer",
+  "review_mode":"SUBAGENTS",
+  "description_review":"exact-candidate-v1"
+}
+```
+
+Replace the pin with the actual supplied file identity. Omission retains the
+legacy one-step description behavior; explicit empty, null and unknown policy
+values are refused. There is no migration, upgrade, policy-change, replay or
+renewal endpoint. Existing runs are unaffected. This policy adds a sequential
+per-description review; it **does not replace the final whole-run Reviewer**.
+Actors and host pins remain declarations, not execution authentication. The
+existing review mode alone determines whether same-thread fallback is allowed.
+Authority stays 0, Accepted false, completeness UNKNOWN and absence PROHIBITED.
+
+Use `work` and `record-packet` to obtain the selected record's exact `Binding`.
+Author submission remains one object, sent unchanged to the advertised
+`record_answer` argv (including its exact store and current task):
+
+```json
+{"Binding":{"Version":"lsp-trace.census-records.v1","RunID":"RUN","Index":0,"LeadID":"LEAD","SHA256":"sha256:EVIDENCE_DIGEST","Bytes":123},"Answer":{"verdict":"COMPLETE","target_role":"evidence-supported role","consumer_need":{"status":"UNRESOLVED","value":""},"provided_behavior":{"value":"evidence-supported behavior","consumer_relative":false},"boundary_contribution":"evidence-supported contribution","limitations":["replace this illustrative text with actual qualifications"]}}
+```
+
+The exact **Answer JSON value bytes**, including interior whitespace, are kept
+separately from the canonical adapter and validated bound description. Outer
+transport whitespace is not part of the candidate. Raw Answer must fit the
+configured MaxSemanticBytes; the generated canonical adapter must independently
+fit MaxSubmissionBytes. Direct adapter `Submit`/`SubmitRecord`, raw `submit`,
+and generic `answer` cannot bypass the opt-in author ingress.
+
+Author submission returns `DescriptionReview`, with reviewer role and the frozen
+reviewer declaration. The record is `AWAITING_REVIEW`, incomplete, and no base
+catalog is built. Only one candidate is active. `packet`/`read input` supplies a
+candidate descriptor with ID, author task, full evidence Binding, raw object
+identity/length and validated bound-description reference. The task advertises
+`read_candidate`: concatenate base64-decoded Data pages to inspect the original
+semantic bytes, checking length and `sha256:` plus the descriptor's Raw.ID.
+Use `record_packet`, `work` and the record's advertised `record_read`/`record-view`
+operations for original evidence and claim-critical context. No Python
+reconstruction or model runner is required. No record authoring operation is
+advertised while review is pending.
+
+Submit this closed decision shape with the advertised `answer` operation (or
+`submit` with reviewer role); the task's Example contains the current bindings:
+
+```json
+{"CandidateID":"CURRENT_CANDIDATE_ID","Binding":{"Version":"lsp-trace.census-records.v1","RunID":"RUN","Index":0,"LeadID":"LEAD","SHA256":"sha256:EVIDENCE_DIGEST","Bytes":123},"SHA256":"sha256:RAW_CANDIDATE_DIGEST","Bytes":456,"Reviewer":"declared-reviewer","Decision":"APPROVE","Reason":"evidence-grounded review reason"}
+```
+
+`Decision` is exactly APPROVE or REJECT; Reason is nonblank and at most 4096
+UTF-8 bytes, total decision at most 65536 bytes. Unknown fields, duplicate keys,
+nulls and mismatched candidate/evidence/actor bindings are refused. Approval
+cannot edit the candidate. APPROVE completes only that already-validated
+record, then selects the next pending Describe or GroupDecision. REJECT retains
+the candidate and decision, leaves the record incomplete, and issues a fresh
+Describe task; `work` exposes RevisionFeedback. The caller must explicitly author
+a revision. Every resubmission, even byte-identical, is a new candidate attempt
+requiring a new review; stale decisions cannot approve it. History remains in the
+existing immutable store and durable state, not a second journal.
+
+After cancellation or lost/ambiguous submission output, observe current_task;
+do not retry automatically. The existing claim/CAS owner remains authoritative,
+and uncertainty after claim stays conservatively UNCERTAIN_SPENT. This is a
+provisional declarative review workflow, not semantic qualification or proof of
+independent execution. If evidence cannot support a truthful COMPLETE answer,
+stop and report inability without submitting; structured inability is not added.
+
 ## Pi workflow entry point
 
 Use `/skill:lsp-trace-feature-inventory` in Pi for start, continue, progress or

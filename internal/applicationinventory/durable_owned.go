@@ -142,7 +142,7 @@ func (h durableInventoryHead) durableDescribeWait() bool {
 	switch h.Phase {
 	case "Describe":
 		return h.Completion.StagedDescribe || h.Status == "CLAIMED"
-	case "GroupDecision", "Reviewer", "Published":
+	case "DescriptionReview", "GroupDecision", "Reviewer", "Published":
 		return !h.Completion.StagedDescribe
 	}
 	return false

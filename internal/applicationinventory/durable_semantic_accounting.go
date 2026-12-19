@@ -15,7 +15,7 @@ func (h durableInventoryHead) observationalSemantic() bool {
 		return false
 	}
 	switch h.Phase {
-	case "Describe", "GroupDecision", "Reviewer", "Published":
+	case "Describe", "DescriptionReview", "GroupDecision", "Reviewer", "Published":
 		return true
 	}
 	return false
@@ -23,6 +23,9 @@ func (h durableInventoryHead) observationalSemantic() bool {
 
 func (h durableInventoryHead) semanticCompletionShape() bool {
 	if h.RecordsVersion != "" && (h.RecordsVersion != RecordsVersionV1 || h.Schema != discoveryInventoryHeadVersion) {
+		return false
+	}
+	if !h.descriptionReviewShape() {
 		return false
 	}
 	if !h.validLimits() || h.Status != "READY" && h.Status != "CLAIMED" || h.Sequence < 1 || h.CompletionCursor < 0 {
@@ -48,22 +51,38 @@ func (h durableInventoryHead) semanticCompletionShape() bool {
 		}
 		eligible++
 	}
-	switch h.Phase {
-	case "Describe":
-		if h.Sequence > eligible {
+	if h.exactDescriptionReview() {
+		if h.DescriptionTransitions > int(^uint(0)>>1)-3 {
 			return false
 		}
-	case "GroupDecision":
-		if h.Sequence-1 != eligible {
+		expected := h.DescriptionTransitions + 1
+		if h.Phase == "Reviewer" {
+			expected++
+		}
+		if h.Phase == "Published" {
+			expected += 2
+		}
+		if h.Sequence != expected {
 			return false
 		}
-	case "Reviewer":
-		if h.Sequence-2 != eligible {
-			return false
-		}
-	case "Published":
-		if h.Sequence-3 != eligible {
-			return false
+	} else {
+		switch h.Phase {
+		case "Describe":
+			if h.Sequence > eligible {
+				return false
+			}
+		case "GroupDecision":
+			if h.Sequence-1 != eligible {
+				return false
+			}
+		case "Reviewer":
+			if h.Sequence-2 != eligible {
+				return false
+			}
+		case "Published":
+			if h.Sequence-3 != eligible {
+				return false
+			}
 		}
 	}
 	if c := h.ClaimedRecord; c != nil {

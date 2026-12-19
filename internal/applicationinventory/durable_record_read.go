@@ -21,7 +21,7 @@ type RecordReferencePage struct {
 }
 
 func referenceReadPhase(phase string) bool {
-	return phase == "Describe" || phase == "GroupDecision" || phase == "Reviewer" || phase == "Published"
+	return phase == "DescriptionReview" || phase == "Describe" || phase == "GroupDecision" || phase == "Reviewer" || phase == "Published"
 }
 
 func (s DurableStore) RecordRead(ctx context.Context, task string, binding RecordBinding, artifact string, offset, limit int) (RecordReferencePage, error) {
