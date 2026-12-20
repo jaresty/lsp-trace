@@ -482,6 +482,10 @@ func recoveryObserve(ctx context.Context, stage string) {
 }
 
 func (s DurableStore) validateReviewerRecovery(ctx context.Context, q ReviewerRecoveryRequest, h durableInventoryHead, raw []byte, b *cat.CallerBudgetV3) (durableInventoryState, cat.NativeCatalogV3, []byte, error) {
+	return s.validateReviewerRecoveryForHandoff(ctx, q, h, raw, b, nil)
+}
+
+func (s DurableStore) validateReviewerRecoveryForHandoff(ctx context.Context, q ReviewerRecoveryRequest, h durableInventoryHead, raw []byte, b *cat.CallerBudgetV3, handoff *validatedRecoveryDescriptions) (durableInventoryState, cat.NativeCatalogV3, []byte, error) {
 	recoveryObserve(ctx, "semantic-validation")
 	bad := func() (durableInventoryState, cat.NativeCatalogV3, []byte, error) {
 		return durableInventoryState{}, cat.NativeCatalogV3{}, nil, recoveryFailure(ctx, b, ErrReviewerRecoveryBinding)
@@ -541,7 +545,21 @@ func (s DurableStore) validateReviewerRecovery(ctx context.Context, q ReviewerRe
 			return bad()
 		}
 	}
-	if _, err = s.descriptions(ctx, v, b); err != nil {
+	if handoff == nil {
+		_, err = s.descriptions(ctx, v, b)
+	} else {
+		// Publish the handoff only to this caller; a later validation failure
+		// causes verifyRecoveryPlan to discard it without reuse.
+		handoff.root, handoff.stateRef = s.Root, h.State
+		handoff.stateBytes, err = json.Marshal(v)
+		if err == nil {
+			err = b.Reserve(ctx, uint64(len(handoff.stateBytes))) // owned state encoding, not semantic replay
+		}
+		if err == nil {
+			_, err = s.descriptionsForHandoff(ctx, v, b, &handoff.descriptions)
+		}
+	}
+	if err != nil {
 		return bad()
 	}
 	c, err := cat.ReopenStoredNativeV3(ctx, s.Root, v.Proposed, b, v.Interpreter, false)
@@ -829,7 +847,8 @@ func (s DurableStore) verifyRecoveryPlan(ctx context.Context, i reviewerRecovery
 	if decodeInventoryHead(i.ClaimedHead, &h) != nil {
 		return ErrReviewerRecoveryBinding
 	}
-	v, next, corrected, e := s.validateReviewerRecovery(ctx, i.Request, h, i.ClaimedHead, b)
+	var handoff validatedRecoveryDescriptions
+	v, next, corrected, e := s.validateReviewerRecoveryForHandoff(ctx, i.Request, h, i.ClaimedHead, b, &handoff)
 	if e != nil {
 		return e
 	}
@@ -849,12 +868,14 @@ func (s DurableStore) verifyRecoveryPlan(ctx context.Context, i reviewerRecovery
 	if e != nil || *a != frozen {
 		return ErrReviewerRecoveryAccounting
 	}
-	recordInventoryStage(&v.Report, "review", true)
-	recordInventoryStage(&v.Report, "catalog", true)
-	ds, e := s.descriptions(ctx, v, b)
+	recoveryObserve(ctx, "description-handoff")
+	ds, e := handoff.recheck(ctx, s, h.State, v, b)
 	if e != nil {
 		return e
 	}
+	recoveryObserve(ctx, "description-handoff-checked")
+	recordInventoryStage(&v.Report, "review", true)
+	recordInventoryStage(&v.Report, "catalog", true)
 	r, final, e := reconcileInventory(ctx, b, v.Report, ds, next)
 	if e != nil || !bytes.Equal(final, corrected) {
 		return ErrReviewerRecoveryBinding

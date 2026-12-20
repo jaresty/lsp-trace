@@ -263,6 +263,10 @@ func ReopenInventoryReferenceDescriptionV1(ctx context.Context, root *publicatio
 	return reopenInventoryDescription(ctx, root, ref, budget, run, lead, expected)
 }
 func reopenInventoryDescription(ctx context.Context, root *publication.Root, ref publication.StoredObject, budget *CallerBudgetV3, run, lead string, expected *cat.NativeInventoryAdmissionV1) (BoundSelectedDescriptionV3, error) {
+	return reopenInventoryDescriptionWithCustody(ctx, root, ref, budget, run, lead, expected, nil)
+}
+
+func reopenInventoryDescriptionWithCustody(ctx context.Context, root *publication.Root, ref publication.StoredObject, budget *CallerBudgetV3, run, lead string, expected *cat.NativeInventoryAdmissionV1, custody *[]inventoryDescriptionRead) (BoundSelectedDescriptionV3, error) {
 	if !ref.Valid() || budget.Reserve(ctx, uint64(ref.Bytes)*6+16384) != nil {
 		return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
 	}
@@ -294,7 +298,7 @@ func reopenInventoryDescription(ctx context.Context, root *publication.Root, ref
 		if err != nil || !reflect.DeepEqual(request, p.Request) {
 			return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
 		}
-		if err = replayRetainedReferenceStageV3(ctx, root, manifest, budget); err != nil {
+		if err = replayRetainedReferenceStageWithCustodyV3(ctx, root, manifest, budget, custody); err != nil {
 			return BoundSelectedDescriptionV3{}, err
 		}
 	}

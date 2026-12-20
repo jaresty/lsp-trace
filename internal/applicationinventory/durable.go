@@ -511,6 +511,11 @@ func (s DurableStore) saveState(ctx context.Context, v durableInventoryState, b 
 	return publication.StoreObject(s.Root, "inventory-state-", raw)
 }
 func (s DurableStore) descriptions(ctx context.Context, v durableInventoryState, b *sc.CallerBudgetV3) ([]sc.BoundSelectedDescriptionV3, error) {
+	return s.descriptionsForHandoff(ctx, v, b, nil)
+}
+
+func (s DurableStore) descriptionsForHandoff(ctx context.Context, v durableInventoryState, b *sc.CallerBudgetV3, handoff *[]sc.InventoryDescriptionHandoff) ([]sc.BoundSelectedDescriptionV3, error) {
+	recoveryObserve(ctx, "description-reconstruction")
 	if e := validateDescriptionOrder(ctx, v, b); e != nil {
 		return nil, e
 	}
@@ -522,7 +527,18 @@ func (s DurableStore) descriptions(ctx context.Context, v durableInventoryState,
 		}
 		var d sc.BoundSelectedDescriptionV3
 		var e error
-		if len(v.PreparedAdmissions) == 2 {
+		if handoff != nil {
+			i := len(out)
+			var admission, evidence publication.StoredObject
+			if len(v.PreparedAdmissions) == 2 {
+				admission, evidence = v.PreparedAdmissions[i], v.Prepared[i]
+			}
+			var snapshot sc.InventoryDescriptionHandoff
+			d, snapshot, e = sc.ReopenInventoryDescriptionForHandoff(ctx, s.Root, v.Descriptions[i], b, v.RunID, disposition.LeadID, admission, evidence)
+			if e == nil {
+				*handoff = append(*handoff, snapshot)
+			}
+		} else if len(v.PreparedAdmissions) == 2 {
 			i := len(out)
 			d, e = sc.ReopenInventoryReferenceDescriptionV1(ctx, s.Root, v.Descriptions[i], b, v.RunID, disposition.LeadID, v.PreparedAdmissions[i], v.Prepared[i])
 		} else {

@@ -82,6 +82,10 @@ func readRetainedReferenceObject(ctx context.Context, root *publication.Root, pr
 // VerifyRetainedWorkspaceReferencesV3 proves availability/integrity only. It
 // never claims that an interpreter retrieved or understood the source context.
 func VerifyRetainedWorkspaceReferencesV3(ctx context.Context, root *publication.Root, m RetainedWorkspaceRootManifestV3, b *CallerBudgetV3) error {
+	return verifyRetainedWorkspaceReferencesV3(ctx, root, m, b, nil)
+}
+
+func verifyRetainedWorkspaceReferencesV3(ctx context.Context, root *publication.Root, m RetainedWorkspaceRootManifestV3, b *CallerBudgetV3, custody *[]inventoryDescriptionRead) error {
 	if b == nil || !m.SharedIndex.Valid() || !m.SharedContext.Valid() {
 		return ErrSelectedConsumerV3
 	}
@@ -89,7 +93,7 @@ func VerifyRetainedWorkspaceReferencesV3(ctx context.Context, root *publication.
 	if !retainedReferenceQuoteAddV3(&quote, m.SharedIndex.Bytes, 8) || !retainedReferenceQuoteAddV3(&quote, m.SharedContext.Bytes, 6) || b.Reserve(ctx, quote) != nil {
 		return ErrSelectedConsumerV3
 	}
-	raw, err := readRetainedReferenceObject(ctx, root, RetainedWorkspaceIndexPrefixV3, m.SharedIndex)
+	raw, err := readInventoryDescriptionReference(ctx, root, RetainedWorkspaceIndexPrefixV3, m.SharedIndex, custody)
 	if err != nil {
 		return err
 	}
@@ -100,7 +104,7 @@ func VerifyRetainedWorkspaceReferencesV3(ctx context.Context, root *publication.
 	h := sha256.New()
 	total := 0
 	for _, ref := range index.Chunks {
-		raw, err = readRetainedReferenceObject(ctx, root, RetainedWorkspaceChunkPrefixV3, ref)
+		raw, err = readInventoryDescriptionReference(ctx, root, RetainedWorkspaceChunkPrefixV3, ref, custody)
 		if err != nil {
 			return err
 		}
@@ -147,13 +151,17 @@ func prepareRetainedReferenceStage(ctx context.Context, root *publication.Root, 
 }
 
 func replayRetainedReferenceStageV3(ctx context.Context, root *publication.Root, m RetainedWorkspaceRootManifestV3, b *CallerBudgetV3) error {
+	return replayRetainedReferenceStageWithCustodyV3(ctx, root, m, b, nil)
+}
+
+func replayRetainedReferenceStageWithCustodyV3(ctx context.Context, root *publication.Root, m RetainedWorkspaceRootManifestV3, b *CallerBudgetV3, custody *[]inventoryDescriptionRead) error {
 	// Standalone replay is intentionally stricter and more expensive than an
 	// operation-owned Prepare. It never writes, stages, or silently repairs data.
 	quote := uint64(32768)
 	if b == nil || !retainedReferenceQuoteAddV3(&quote, m.Seal.Bytes, 16) || !retainedReferenceQuoteAddV3(&quote, m.GlobalPartition.Bytes, 16) || !retainedReferenceQuoteAddV3(&quote, m.SharedContext.Bytes, 16) || b.Reserve(ctx, quote) != nil {
 		return ErrSelectedConsumerV3
 	}
-	raw, err := readRetainedReferenceObject(ctx, root, retainedSealPrefix, m.Seal)
+	raw, err := readInventoryDescriptionReference(ctx, root, retainedSealPrefix, m.Seal, custody)
 	if err != nil {
 		return err
 	}
@@ -165,7 +173,7 @@ func replayRetainedReferenceStageV3(ctx context.Context, root *publication.Root,
 	if json.Unmarshal(raw, &collection) != nil {
 		return ErrSelectedConsumerV3
 	}
-	raw, err = readRetainedReferenceObject(ctx, root, retainedGroupingPrefix, m.GlobalPartition)
+	raw, err = readInventoryDescriptionReference(ctx, root, retainedGroupingPrefix, m.GlobalPartition, custody)
 	if err != nil {
 		return err
 	}
@@ -200,9 +208,9 @@ func replayRetainedReferenceStageV3(ctx context.Context, root *publication.Root,
 	if err != nil || !found || len(raw) != m.SharedContext.Bytes || cat.NativeDigestV3(raw) != "sha256:"+m.SharedContext.ID {
 		return ErrSelectedConsumerV3
 	}
-	stored, err := readRetainedReferenceObject(ctx, root, RetainedWorkspaceSharedPrefixV3, m.SharedContext)
+	stored, err := readInventoryDescriptionReference(ctx, root, RetainedWorkspaceSharedPrefixV3, m.SharedContext, custody)
 	if err != nil || !bytes.Equal(raw, stored) {
 		return ErrSelectedConsumerV3
 	}
-	return VerifyRetainedWorkspaceReferencesV3(ctx, root, m, b)
+	return verifyRetainedWorkspaceReferencesV3(ctx, root, m, b, custody)
 }
