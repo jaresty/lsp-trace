@@ -471,12 +471,14 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		SeedBindingRequested(string, uint64) bool
 		AdmitSeedBinding(context.Context, string, uint64, time.Time, int, int64) seedbinding.ValidationResult
 	}); ok && e.scopedSelection == nil && binding.SeedBindingRequested(id, generation) {
-		if req.Limits.MaxRequests < 1 {
+		if req.Limits.MaxRequests != nil && *req.Limits.MaxRequests < 1 {
 			return fail(string(session.ResourceExhausted), fmt.Errorf("semantic seed admission requires one shared acquisition request"))
 		}
 		deadline := time.Now().Add(req.Limits.RequestTimeout)
 		admission := binding.AdmitSeedBinding(ctx, id, generation, deadline, req.Limits.MaxMessages, int64(req.Limits.MaxResponseBytes))
-		req.Limits.MaxRequests--
+		if req.Limits.MaxRequests != nil {
+			req.Limits.MaxRequests = new(*req.Limits.MaxRequests - 1)
+		}
 		switch admission.Status {
 		case seedbinding.Match:
 		case seedbinding.Mismatch:

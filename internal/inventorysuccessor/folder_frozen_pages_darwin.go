@@ -17,7 +17,6 @@ import (
 const (
 	folderRangePageMax        = 64 << 10
 	FolderRangeIndexMax       = 16 << 10
-	FolderRangePrefixMax      = 4 << 10
 	folderPriorObservationMax = 64 << 10
 	folderContinuationDebit   = 8*folderRangePageMax + 12*(16<<10) + 4*FolderRangeIndexMax + 12*FolderRangePrefixMax + folderPriorObservationMax + 4*(16<<10) + 80<<10
 )

@@ -41,7 +41,7 @@ func TestFolderMixedRetentionBeforeRequests(t *testing.T) {
 					return fmt.Errorf("bad calibration %d", left)
 				}
 				z := uint32(0)
-				q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, LanguageID: "go", Line: &z, Character: &z}}, Limits: acquisition.Limits{MaxRequests: 16, MaxNodes: 16, MaxEvidenceBytes: evidence, MaxPathWork: 10000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+				q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, LanguageID: "go", Line: &z, Character: &z}}, Limits: acquisition.Limits{MaxRequests: new(16), MaxNodes: 16, MaxEvidenceBytes: evidence, MaxPathWork: 10000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 				before, _ := p.mark()
 				attempted = true
 				e := s.RunFolderMixed(ctx, q, func(context.Context, acquisition.AcquisitionContext, acquisition.Supply, string, lsp.Position, int, int) (acquisition.DefinitionObservation, error) {

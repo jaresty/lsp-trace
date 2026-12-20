@@ -86,6 +86,7 @@ func TestScopeJobRepairLegitimateInterruptionPlacement(t *testing.T) {
 }
 func TestScopeJobRepairOriginalWorkModelReadback(t *testing.T) {
 	c, root, _ := fixture(t)
+	c.Budget.OperationTimeout = 30 * time.Second // historical positive contract
 	c, e := Canonical(c)
 	if e != nil {
 		t.Fatal(e)

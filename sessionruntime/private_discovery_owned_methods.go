@@ -79,7 +79,7 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Contex
 		Supply    DocumentSupply
 		Pair      OwnedMethodPair
 	}{"lsp-trace.retained-method-original.v1", s.workspace, s.deadline, s.metadata, *source, p})
-	if err != nil || uint64(len(raw)) > PrivateGroupingQueryMaxBytes || ctx.Err() != nil || !time.Now().Before(s.deadline) {
+	if err != nil || uint64(len(raw)) > PrivateGroupingQueryMaxBytes || ctx.Err() != nil || !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 		return ErrPrivateDiscovery
 	}
 	// Preserve the owner's originals against callback mutation.
@@ -89,7 +89,7 @@ func (o PrivateDiscoveryOwnedMethods) ConsumeRetainedMethodV1(ctx context.Contex
 	if err := consume(raw, p); err != nil {
 		return err
 	}
-	if ctx.Err() != nil || !time.Now().Before(s.deadline) {
+	if ctx.Err() != nil || !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 		return ErrPrivateDiscovery
 	}
 	return nil
@@ -116,7 +116,7 @@ func (o PrivateDiscoveryOwnedMethods) DocumentSymbolDisposition(uri string) stri
 	return "UNAVAILABLE"
 }
 func (o PrivateDiscoveryOwnedMethods) Available() bool {
-	return o.state != nil && time.Now().Before(o.state.deadline) && len(o.state.pairs) > 0
+	return o.state != nil && (o.state.deadline.IsZero() || time.Now().Before(o.state.deadline)) && len(o.state.pairs) > 0
 }
 
 func (w *privateDiscoveryWindow) prepayOwnedMethods(enabled bool, directions PrivateCallDirections) bool {
@@ -131,8 +131,7 @@ func (w *privateDiscoveryWindow) prepayOwnedMethods(enabled bool, directions Pri
 	if directions != 0 && !w.reserveLocked(PrivateDiscoveryAccounting, privateDiscoveryCharge{&w.remaining.RetainedBytes, 64 << 10}, privateDiscoveryCharge{&w.remaining.Work, 64 << 10}) {
 		return false
 	}
-	deadline, _ := w.ctx.Deadline()
-	w.ownedMethods = &privateDiscoveryOwnedMethods{directions: directions, deadline: deadline, sources: make(map[string]*DocumentSupply, 16), pairs: make([]OwnedMethodPair, 0, 128)}
+	w.ownedMethods = &privateDiscoveryOwnedMethods{directions: directions, sources: make(map[string]*DocumentSupply, 16), pairs: make([]OwnedMethodPair, 0, 128)}
 	return true
 }
 

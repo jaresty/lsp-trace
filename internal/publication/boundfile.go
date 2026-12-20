@@ -22,6 +22,9 @@ var (
 var testHookBoundFileAfterVerify func()
 var testHookBoundFileBeforePublish func()
 var testHookBoundFileAfterPublish func()
+
+// Tests may observe or bound only the installed verification reader.
+var testHookBoundFileVerificationReader func(io.Reader) io.Reader
 var testHookBoundFileDirectorySync func() error
 var testHookBoundFileSourceClose func() error
 var testHookBoundFileFinalClose func() error
@@ -201,7 +204,7 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 	if testHookBoundFileAfterPublish != nil {
 		testHookBoundFileAfterPublish()
 	}
-	verifyErr, verifyCloseFailed := verifyPublishedExact(root, selector, raw, verify)
+	verifyErr, verifyCloseFailed := verifyPublishedExactContext(ctx, root, selector, raw, verify)
 	if verifyErr != nil {
 		status = "COMMITTED_VERIFICATION_FAILED"
 		emitBoundFileTrace(trace, "TARGET_EQUAL", "NOT_EQUAL", false)
@@ -259,6 +262,18 @@ func PublishBoundFileWithTraceSink(root *Root, selector string, raw []byte, veri
 }
 
 func verifyPublishedExact(root *Root, selector string, raw []byte, verify func([]byte) error) (verifyErr error, closeFailed bool) {
+	return verifyPublishedExactContext(context.Background(), root, selector, raw, verify)
+}
+
+func verifyPublishedExactContext(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error) (verifyErr error, closeFailed bool) {
+	// Legacy publication callers have no context. Cancellation after install
+	// remains a committed verification failure, never a rollback.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err, false
+	}
 	t, err := existingTarget(root, selector, false)
 	if err != nil {
 		return err, false
@@ -279,6 +294,9 @@ func verifyPublishedExact(root *Root, selector string, raw []byte, verify func([
 	if err != nil || !before.Mode().IsRegular() || before.Mode().Perm() != 0o600 || before.Size() != int64(len(raw)) || !validPublishedMetadata(root.info, before) {
 		return errors.New("published bundle metadata mismatch"), false
 	}
+	if err := ctx.Err(); err != nil {
+		return err, false
+	}
 	f, err := t.parent.Open(t.name)
 	if err != nil {
 		return err, false
@@ -295,12 +313,19 @@ func verifyPublishedExact(root *Root, selector string, raw []byte, verify func([
 	if err != nil || !os.SameFile(before, after) {
 		return errors.New("published bundle identity changed"), false
 	}
-	got, readErr := io.ReadAll(io.LimitReader(f, int64(len(raw))+1))
+	var reader io.Reader = f
+	if testHookBoundFileVerificationReader != nil {
+		reader = testHookBoundFileVerificationReader(reader)
+	}
+	got, readErr := io.ReadAll(io.LimitReader(contextBoundReader{ctx: ctx, r: reader}, int64(len(raw))+1))
 	if readErr != nil {
 		return readErr, false
 	}
 	if len(got) != len(raw) || !equalBytes(got, raw) {
 		return errors.New("published exact bytes mismatch"), false
+	}
+	if err := ctx.Err(); err != nil {
+		return err, false
 	}
 	return verify(got), false
 }

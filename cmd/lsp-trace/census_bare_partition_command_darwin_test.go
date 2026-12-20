@@ -493,7 +493,7 @@ func TestPartitionCommandPeer(t *testing.T) {
 	}
 	os.Exit(0)
 }
-func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]string, mode string) {
+func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]string, mode string, observeCurrent ...func([]byte, error)) {
 	t.Helper()
 	freshTerminal := os.Getenv(freshTerminalFixture) == "1"
 	if !freshTerminal && os.Getenv("CENSUS_513") != "" && os.Getenv("LSP_TRACE_513_FAULT") == "" && os.Getenv("LSP_TRACE_513_DRIFT") == "" && os.Getenv("CENSUS_TEST_DIRECT_TWO") == "" && os.Getenv("LSP_TRACE_513_PREVIOUS_CREATOR") == "" && os.Getenv("LSP_TRACE_513_PREPOLICY_CREATOR") == "" {
@@ -518,7 +518,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	if e = os.WriteFile(peer, []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if ordinaryReceiptDriver(t) {
+	if ordinaryReceiptDriver(t) || freshTerminal {
 		// The untagged CLI requires an explicit trusted provider. Keep the
 		// existing peer, receipt expectations and fault injection unchanged.
 		cfg := t.TempDir()
@@ -527,7 +527,10 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 		if err := os.Mkdir(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		names := []string{"PATH", "HOME", "TMPDIR", "PARTITION_COMMAND_PEER_LOG", "PARTITION_PEER_START_LOG", "PARTITION_PEER_DATA", "CENSUS_FIRST_DESCRIBE_CHILD"}
+		names := []string{"PATH", "HOME", "TMPDIR", "PARTITION_COMMAND_PEER_LOG", "PARTITION_PEER_START_LOG", "PARTITION_PEER_DATA", "CENSUS_FIRST_DESCRIBE_CHILD", "CENSUS_TEST_SUPPLY_HASH_DIR"}
+		if _, present := os.LookupEnv("GORACE"); present {
+			names = append(names, "GORACE")
+		}
 		for _, entry := range os.Environ() {
 			key, _, _ := strings.Cut(entry, "=")
 			if strings.HasPrefix(key, "CENSUS_TEST_") || strings.HasPrefix(key, "PARTITION_GROUP_") {
@@ -817,6 +820,12 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 	}
 	startedTrial := time.Now()
 	raw, e := invoke(cmd)
+	// Current-route witnesses can inspect the real command result without inheriting
+	// historical fixture expectations about intermediate continuation replies.
+	if len(observeCurrent) == 1 {
+		observeCurrent[0](raw, e)
+		return
+	}
 	trialElapsed := time.Since(startedTrial)
 	if ordinaryReceiptDriver(t) && e != nil && os.Getenv("PARTITION_GROUP_STALL_PREPARE") != "1" {
 		if os.Getenv("CENSUS_TEST_RESPONSIVE_SLOW") == "1" {
@@ -1312,7 +1321,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 			c := exec.CommandContext(caller, exe, append([]string{"-test.run=^TestFirstDescribeProcess$", "--"}, a[1:]...)...)
 			c.Env = cmd.Env
 			if freshTerminal {
-				c.Env = append(append([]string(nil), c.Env...), freshTerminalFault+"="+os.Getenv(freshTerminalFault))
+				c.Env = append(append([]string(nil), c.Env...), freshTerminalFault+"="+os.Getenv(freshTerminalFault), "LSP_TRACE_FIXTURE_LOCK_CONTROL="+os.Getenv("LSP_TRACE_FIXTURE_LOCK_CONTROL"))
 				c.WaitDelay = 2 * time.Second
 			}
 			return runFixtureChild(caller, c, t.Logf)
@@ -1338,7 +1347,7 @@ func verifyBareCommand(t *testing.T, ws, home, bin string, files map[string]stri
 				t.Fatal("missing creation head", err)
 			}
 			initial := issued.Content.NativePrep.InitialClaimDeadline
-			if initial <= 0 || issued.Content.NativePrep.OperationOnly != (d == 0) || d != 0 && initial >= d {
+			if initial < 0 || freshTerminal && initial != 0 || issued.Content.NativePrep.OperationOnly != (d == 0) || d != 0 && initial >= d {
 				t.Fatal("missing distinct request and job deadlines", initial, d)
 			}
 			if !freshTerminal {

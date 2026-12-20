@@ -19,7 +19,7 @@ func TestV2RepairSelectorPointers(t *testing.T) {
 			r, root := coordinatorV2Fixture(t, func(r *acquisition.Request) {
 				switch state {
 				case "zero_requests":
-					r.Limits.MaxRequests = 0
+					r.Limits.MaxRequests = new(0)
 				case "unadmitted":
 					r.Limits.MaxNodes = 0
 				case "missing":

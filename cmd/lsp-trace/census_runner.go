@@ -272,17 +272,13 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		providerProbe.byteTimeNotifications = options.PrivateProviderProbeByteTimeNotifications
 		defer func() { _ = providerProbe.finalize() }()
 	}
-	maxRequests, err := censusacquisition.AcquisitionMaxRequests(options.PrivateEnumerationProjection, options.MaxNodes, options.MaxBatchTargets)
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, errors.New("invalid census configuration"))
-	}
 	maxEvidenceBytes, maxPathWork := 4<<20, 100000
 	maxResponseBytes, maxMessages := 4<<20, 64
 	timeoutMS, requestTimeoutMS := int(options.Timeout.Milliseconds()), int(options.RequestTimeout.Milliseconds())
 	if timeoutMS > 60000 {
 		timeoutMS = 60000
 	}
-	limits := acquisitionops.Limits{MaxNodes: &options.MaxNodes, MaxRequests: &maxRequests, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}
+	limits := acquisitionops.Limits{MaxNodes: &options.MaxNodes, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}
 	var controlFlowObserver *censusControlFlowObserver
 	if controlFlow != nil {
 		controlFlowObserver = newCensusControlFlowObserver()

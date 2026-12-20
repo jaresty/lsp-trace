@@ -80,6 +80,9 @@ func (x nativePrepHead) validDeadlines() bool {
 		return false
 	}
 	if x.OperationOnly {
+		if x.Deadline == 0 && x.InitialClaimDeadline == 0 && x.OperationWindow == 0 {
+			return true // Fresh caller-bound preparation; no clock is authority.
+		}
 		return x.Deadline == 0 && x.InitialClaimDeadline > 0 && x.OperationWindow > 0 && x.OperationWindow <= 15*time.Second
 	}
 	if x.Deadline <= 0 {
@@ -335,7 +338,7 @@ func (s DurableStore) accepted(h durableInventoryHead) error {
 }
 
 func verifyInventoryAcceptance(root *publication.Root, name string, raw []byte, h durableInventoryHead) error {
-	if h.AcceptanceDeadline == 0 && h.PreparedPartitionOwner != "" && h.Sequence == 1 && h.Schema == discoveryInventoryHeadVersion {
+	if h.AcceptanceDeadline == 0 {
 		return publication.VerifyUntimedCompletion(root, name, raw)
 	}
 	return publication.VerifyTimedCompletion(root, name, raw, time.Unix(0, h.AcceptanceDeadline))
@@ -687,7 +690,7 @@ func (s DurableStore) StartFromDiscovery(ctx context.Context, q Request, policy 
 }
 func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.DurableDescribePolicyV1, runDeadline time.Time, completion string, proof is.DiscoveryCompletion, mixed ...sessionruntime.PrivateDiscoveryOwnedMethods) (result DurableTask, err error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, e }
-	untimedPrep := runDeadline.IsZero() && proof.PreparedOwner() != "" && q.IncrementalFolder
+	untimedPrep := runDeadline.IsZero() && completion != "" && q.IncrementalFolder
 	if ctx == nil || q.Preparer == nil || !q.ReviewMode.Valid() || q.Interpreter == "" || q.ReviewerIdentity == "" || policy.ReviewMode != q.ReviewMode || policy.Reviewer != q.ReviewerIdentity || (!q.ReviewMode.AllowsSameActor() && q.Interpreter == q.ReviewerIdentity) || !filepath.IsAbs(s.Directory) || !untimedPrep && (time.Until(runDeadline) <= 0 || time.Until(runDeadline) > 180*time.Second) {
 		return bad(ErrDurableInventory)
 	}
@@ -773,7 +776,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			Ranges                 any
 			ByteLimit, PacketLimit string
 			Expiry                 int64
-		}{completion, out.PartitionAccounting, ranges, fmt.Sprint(q.BudgetBytes), fmt.Sprint(q.CompletionPacketLimit), proof.CaptureLifetime(runDeadline.UnixNano())})
+		}{completion, out.PartitionAccounting, ranges, fmt.Sprint(q.BudgetBytes), fmt.Sprint(q.CompletionPacketLimit), proof.CaptureLifetime(rangeTimeMetadata(runDeadline))})
 		if e != nil {
 			return bad(e)
 		}
@@ -801,7 +804,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 			return bad(e)
 		}
 	}
-	slots, _, e := s.sealRangeManifest(sealCtx, &q, out.PartitionAccounting, ranges, proof.CaptureLifetime(runDeadline.UnixNano()), sealBudget)
+	slots, _, e := s.sealRangeManifest(sealCtx, &q, out.PartitionAccounting, ranges, proof.CaptureLifetime(rangeTimeMetadata(runDeadline)), sealBudget)
 	if e != nil {
 		return bad(e)
 	}
@@ -965,10 +968,11 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	}
 	window = min(window, 30*time.Second, 120*time.Second/time.Duration(len(v.Prepared)+2))
 	issuedAt := time.Now().UTC()
-	if untimedPrep {
+	if untimedPrep && prep == nil {
+		// Semantic task expiry is separate from source preparation lifetime.
 		runDeadline = issuedAt.Add(180 * time.Second)
 	}
-	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: issuedAt.UnixNano(), RunDeadline: runDeadline.UnixNano(), Window: int64(window), Phase: "Describe"}
+	h := durableInventoryHead{Schema: durableHeadVersion, RunID: run, Issued: issuedAt.UnixNano(), RunDeadline: rangeTimeMetadata(runDeadline), Window: int64(window), Phase: "Describe"}
 	h.Packets = uint64(len(ranges))
 	if prep != nil {
 		prep.RangePackets = h.Packets
@@ -1037,29 +1041,22 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	if untimedPrep {
 		h.AcceptanceDeadline = 0
 	}
-	var childHeadLockWait time.Duration
-	if h.PreparedPartitionOwner != "" && h.Phase == "Describe" {
-		childHeadLockWait = 250 * time.Millisecond
+	if h.PreparedPartitionOwner != "" {
+		ctx = publication.WithPreparationQuotaLockWait(ctx, 0)
 		defer preparedTaskFixtureLock(s.Directory, "task-head-lock-busy")()
 	}
-	if _, e = s.changeWithLockWait(ctx, nil, h, childHeadLockWait); e != nil {
-		if childHeadLockWait > 0 && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
-			return bad(ErrPreparedDescribeTaskBusy)
-		}
+	if _, e = s.change(ctx, nil, h); e != nil {
 		return bad(e)
 	}
-	if childHeadLockWait > 0 {
+	if h.PreparedPartitionOwner != "" {
 		defer preparedTaskFixtureLock(s.Directory, "acceptance-lock-busy")()
 	}
 	if untimedPrep {
-		e = publication.PublishUntimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), childHeadLockWait)
+		e = publication.PublishUntimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), 0)
 	} else {
-		e = publication.PublishTimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline), childHeadLockWait)
+		e = publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline))
 	}
 	if e != nil {
-		if childHeadLockWait > 0 && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
-			return bad(ErrPreparedDescribeAcceptanceBusy)
-		}
 		return bad(e)
 	}
 	if h.PreparedPartitionOwner != "" {

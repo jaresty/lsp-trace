@@ -100,7 +100,7 @@ func creationFunded(c OwnedInventoryConfig, quote uint64) bool {
 	return quote <= limit && ownedCreationReserve(c) <= limit-quote
 }
 func ownedCreationValid(h durableInventoryHead) bool {
-	if (h.Schema != is.InventoryLinuxHeadVersionV1 && h.Schema != retainedAcquisitionHeadVersion && h.Schema != ownedHeadVersion && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || (h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.NativeProfile != nil) || (h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.SelectedProfile != nil) || h.Phase != "Creating" || h.Status != "CLAIMED" || h.Creation == nil || h.Creation.Model != ownedCreateModel || !validDurableID(h.RunID) || !ownedConfigValid(h.Creation.Config) || h.Issued <= 0 || h.Deadline <= h.Issued || h.Deadline-h.Issued > int64(h.Creation.Config.OperationWindow) {
+	if (h.Schema != is.InventoryLinuxHeadVersionV1 && h.Schema != retainedAcquisitionHeadVersion && h.Schema != ownedHeadVersion && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) || (h.Schema == is.InventoryNativeHeadVersionV1 || h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.NativeProfile != nil) || (h.Schema == is.InventorySelectedHeadVersionV1 || is.InventoryResumableHeadV1(h.Schema)) != (h.Creation != nil && h.Creation.Config.SelectedProfile != nil) || h.Phase != "Creating" || h.Status != "CLAIMED" || h.Creation == nil || h.Creation.Model != ownedCreateModel || !validDurableID(h.RunID) || !ownedConfigValid(h.Creation.Config) || h.Issued <= 0 || !creationDeadlineValid(h) {
 		return false
 	}
 	raw, e := json.Marshal(h.Creation.Config)
@@ -132,12 +132,20 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	if ctx == nil || ctx.Err() != nil || s.Root == nil || !filepath.IsAbs(s.Directory) || len(s.Directory) > 4096 || filepath.Clean(s.Directory) != s.Directory || s.Root.Path() != s.Directory || !ownedConfigValid(c) {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
+	// Historical settings remain readable, but are not execution choices for
+	// fresh metadata enumeration.
+	if c.Enumeration != nil && (c.OperationWindow != 0 || c.Enumeration.Budget.OperationTimeout != 0 || c.Enumeration.JobDeadline != nil) {
+		return InventoryJobStatus{}, ErrDurableInventory
+	}
 	canonical, e := filepath.EvalSymlinks(s.Directory)
 	if e != nil || canonical != s.Directory || s.Root.ValidatePrivate() != nil {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.OperationWindow)
-	defer cancel()
+	if c.Enumeration == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.OperationWindow)
+		defer cancel()
+	}
 	raw, e := json.Marshal(c)
 	if e != nil {
 		return InventoryJobStatus{}, e
@@ -162,7 +170,11 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	if !validDurableID(run) {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
-	deadline, _ := ctx.Deadline()
+	var deadlineNS int64
+	if c.Enumeration == nil {
+		deadline, _ := ctx.Deadline()
+		deadlineNS = deadline.UnixNano()
+	} // enumeration never copies caller timer metadata
 	schema := ownedHeadVersion
 	if c.NativeProfile != nil {
 		schema = is.InventoryNativeHeadVersionV1
@@ -188,11 +200,21 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	if c.Schema == is.InventoryLinuxConfigVersionV1 {
 		schema = is.InventoryLinuxHeadVersionV1
 	}
-	h := durableInventoryHead{Schema: schema, RunID: run, TaskID: run, Phase: "Creating", Status: "CLAIMED", State: ownedConfigReference(raw), Issued: time.Now().UnixNano(), Deadline: deadline.UnixNano(), Used: quote, Work: quote * 32, Packets: 1, Limit: c.BudgetBytes, Creation: &ownedCreationIntent{Model: ownedCreateModel, Config: c}}
+	h := durableInventoryHead{Schema: schema, RunID: run, TaskID: run, Phase: "Creating", Status: "CLAIMED", State: ownedConfigReference(raw), Issued: time.Now().UnixNano(), Deadline: deadlineNS, Used: quote, Work: quote * 32, Packets: 1, Limit: c.BudgetBytes, Creation: &ownedCreationIntent{Model: ownedCreateModel, Config: c}}
 	fail := func(err error) (InventoryJobStatus, error) {
 		// Bounded administrative readback, not execution or a renewed lease. A failed
 		// initial CAS may have committed; never discard its discoverable RunID.
-		status, readErr := s.JobStatus(context.Background(), run)
+		var status InventoryJobStatus
+		var readErr error
+		readCtx := ctx
+		if c.Enumeration == nil {
+			readCtx = context.Background()
+		} // unchanged non-enumeration lifecycle
+		if readCtx.Err() != nil {
+			readErr = readCtx.Err()
+		} else {
+			status, readErr = s.JobStatus(readCtx, run)
+		}
 		if readErr == nil {
 			return status, err
 		}
@@ -220,7 +242,12 @@ func (s DurableStore) createOwned(ctx context.Context, c OwnedInventoryConfig, r
 	if e = check("before-config"); e != nil {
 		return fail(e)
 	}
-	ref, e := publication.StoreObject(s.Root, "inventory-owned-config-", raw)
+	var ref publication.StoredObject
+	if c.Enumeration != nil {
+		ref, e = publication.StoreObjectContext(ctx, s.Root, "inventory-owned-config-", raw)
+	} else {
+		ref, e = publication.StoreObject(s.Root, "inventory-owned-config-", raw)
+	}
 	if e != nil {
 		return fail(e)
 	}

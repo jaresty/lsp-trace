@@ -306,6 +306,7 @@ func TestScopeJobBlockersVersionMatrix(t *testing.T) {
 	for _, model := range []string{"", "policy-v2"} {
 		t.Run("legacy-"+model, func(t *testing.T) {
 			c, root, store := fixture(t)
+			c.Budget.OperationTimeout = 30 * time.Second // historical positive contract
 			c.Budget.Packets = 4
 			c, _ = Canonical(c)
 			now := time.Now().UTC()
@@ -340,6 +341,7 @@ func TestScopeJobBlockersVersionMatrix(t *testing.T) {
 				t.Fatal(e)
 			}
 			c.JobDeadline = nil
+			c.Budget.OperationTimeout = 0 // unrelated fresh jobs use caller-context lifetime
 			for i := 0; i < 4; i++ {
 				if _, e = Start(context.Background(), root, c, Hooks{}); e != nil {
 					t.Fatal(e)

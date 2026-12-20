@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"runtime/trace"
+	"time"
 
 	"io"
-	"time"
 
 	ai "lsp-trace/internal/applicationinventory"
 	is "lsp-trace/internal/inventorysuccessor"
@@ -28,16 +28,11 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 	if e != nil {
 		return e
 	}
-	if !o.TimeoutExplicit {
-		o.Timeout = 180 * time.Second
-	}
-	if o.durableDeadline.IsZero() {
-		o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
-	}
 	// The partition callback transfers custody into one durable head; it does not
 	// execute the fixed-plan application protocol or reserve semantic calls.
 	// Each subsequent task is admitted and permanently claimed by that head.
 	b := applicationCoordinatorQuote(1, 0)
+	b.ActiveNS = 0 // Preparation custody is caller-bound, not elapsed-time credit.
 	bounds := [14]uint64{b.LogicalBytes, b.ReadHashBytes, b.WriteBytes, b.Records, b.ParserBytes, b.ProviderRequests, b.ProviderMessages, b.Work, b.ActiveNS, b.Calls, b.RequestBytes, b.ResponseBytes, b.WireBytes, b.OutputBytes}
 	path, e := censusOwnedDirectory(o.PublicationRoot, "folder-controller", true)
 	if e != nil {
@@ -49,13 +44,15 @@ func partitionController(ctx context.Context, o censusCLIOptions, s ai.DurableSt
 	}
 	var response bytes.Buffer
 	var issued ai.DurableTask
-	e = p.WithController(ctx, root, done, bounds, func(producer is.DiscoveryProducer, proof is.DiscoveryCompletion, coverage []string) error {
-		return startFolderInventoryWithCoverage(ctx, o, nil, nil, nil, &response, producer, proof, &issued, coverage)
-	})
-	if e = errors.Join(e, root.Close()); e != nil {
-		return e
+	head, e := s.CommitFolderDescribeHandoff(ctx, run, p, done, root, bounds)
+	if e == nil {
+		e = s.ConsumeDescribeHandoff(ctx, run, head, func(ctx context.Context, _ []byte, expiry time.Time, producer is.DiscoveryProducer, proof is.DiscoveryCompletion, coverage []string) (ai.DurableTask, error) {
+			o.durableDeadline = expiry
+			err := startFolderInventoryWithCoverage(ctx, o, nil, nil, nil, &response, producer, proof, &issued, coverage)
+			return issued, err
+		})
 	}
-	if e = s.LinkPartitionTask(ctx, run, issued); e != nil {
+	if e = errors.Join(e, root.Close()); e != nil {
 		return e
 	}
 	if issued.Phase == "PrepareInputs" && len(linkedPrep) == 1 && linkedPrep[0] != nil {

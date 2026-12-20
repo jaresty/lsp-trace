@@ -345,7 +345,7 @@ func TestReviewCanonicalGraphAndOpaqueNumbers(t *testing.T) {
 	t.Log("canonical graph strict, unknown envelope rejected, uint64-max/huge opaque exponent/depth100 preserved")
 }
 func TestReviewPositionSelectorCensus(t *testing.T) {
-	r, _ := coordinatorV2Fixture(t, func(r *acquisition.Request) { r.Limits.MaxRequests = 0 })
+	r, _ := coordinatorV2Fixture(t, func(r *acquisition.Request) { r.Limits.MaxRequests = new(0) })
 	bs, err := CensusV2(r)
 	if err != nil {
 		t.Fatal(err)

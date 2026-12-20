@@ -8,6 +8,7 @@ import (
 	"lsp-trace/internal/lsp"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/scopejob"
 	"lsp-trace/sessionruntime"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 type PreparedOrdinal struct {
 	committedTerminal bool
+	config            OwnedInventoryConfig
 	caller            context.Context
 	end               time.Time
 	witness           *is.PreparedWitness
@@ -32,7 +34,8 @@ func (s DurableStore) ClaimTerminalPrepared(ctx context.Context, run, head strin
 	return s.claimPrepared(ctx, run, head, true)
 }
 func (s DurableStore) claimPrepared(ctx context.Context, run, head string, terminal bool) (*PreparedOrdinal, error) {
-	h, b, e := s.headContext(ctx, run)
+	var config OwnedInventoryConfig
+	h, b, e := s.headWithFolderConfig(ctx, run, &config)
 	charge, eligible := h.preparedOrdinalQuote()
 	if terminal && e == nil && h.preparedTerminalAction() == "terminal-prepared" {
 		v, ok := h.NativePrep.Cursor.LookupQuote(h.PreparedPeer.Next)
@@ -47,7 +50,7 @@ func (s DurableStore) claimPrepared(ctx context.Context, run, head string, termi
 	x := h.NativePrep
 	caller := ctx
 	end := x.operationEnd(ctx, time.Now())
-	ctx, cancel := context.WithDeadline(ctx, end)
+	ctx, cancel := x.operationContext(ctx)
 	defer cancel()
 	var aggregate uint64
 	if terminal {
@@ -119,8 +122,18 @@ func (s DurableStore) claimPrepared(ctx context.Context, run, head string, termi
 		}
 		a = after
 	}
-	return &PreparedOrdinal{caller: caller, end: end, witness: witness, taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
+	return &PreparedOrdinal{config: config, caller: caller, end: end, witness: witness, taken: new(atomic.Bool), store: s, h: h, after: a, proof: proof}, nil
 }
+
+// FrozenProvider returns the route validated with this exact paid head. It
+// supplies construction data only; Execute still consumes the one-shot proof.
+func (o *PreparedOrdinal) FrozenProvider() (*OrdinaryProviderRoute, *scopejob.SelectionPolicy) {
+	if o == nil || o.config.AcquisitionLimits == nil || o.config.Enumeration == nil {
+		return nil, nil
+	}
+	return o.config.AcquisitionLimits.Provider, o.config.Enumeration.Selection
+}
+
 func (o *PreparedOrdinal) Options() ([]byte, time.Time) {
 	return append([]byte(nil), o.h.NativePrep.Options...), o.end
 }
@@ -130,7 +143,7 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	}
 	h, s := o.h, o.store
 	x, q := h.NativePrep, h.PreparedPeer
-	ctx, cancel := context.WithDeadline(o.caller, o.end)
+	ctx, cancel := x.operationContext(o.caller)
 	defer cancel()
 	if ctx.Err() != nil {
 		return "", false, ctx.Err()
@@ -147,10 +160,10 @@ func (o *PreparedOrdinal) Execute(makeRange func(int, []sessionruntime.PrivateDi
 	manifest := FrozenRangeManifest{Deadline: x.Deadline, ByteLimit: lim.CompletionByteLimit, PacketLimit: lim.CompletionPacketLimit}
 	manifest.Snapshot.Run = h.RunID
 	manifest.Snapshot.Plan.Identity = x.Plan.Identity
-	c := &FolderRangeCapture{Root: root, Deadline: time.Unix(0, x.Deadline), ByteLimit: manifest.ByteLimit, PacketLimit: manifest.PacketLimit}
+	c := &FolderRangeCapture{Root: root, Deadline: time.Time{}, ByteLimit: manifest.ByteLimit, PacketLimit: manifest.PacketLimit}
 	var prior is.CapturedRangePrefix
 	if q.Next != 0 {
-		raw, e := publication.ReadObject(s.Root, "folder-prefix-", q.Prefix)
+		raw, e := publication.ReadObjectContext(ctx, s.Root, "folder-prefix-", q.Prefix)
 		if e != nil || json.Unmarshal(raw, &prior) != nil || prior.Ordinal+1 != int(q.Next) || !q.PriorReceiptMatches(prior.Captured.Ref) {
 			return "", false, ErrDurableInventory
 		}
@@ -223,7 +236,7 @@ func (s DurableStore) storePreparedRangePrefix(ctx context.Context, next is.Capt
 	if e != nil || len(b) > is.FolderRangePrefixMax || ctx.Err() != nil {
 		return publication.StoredObject{}, ErrDurableInventory
 	}
-	return publication.StoreObject(s.Root, "folder-prefix-", b)
+	return publication.StoreObjectContext(ctx, s.Root, "folder-prefix-", b)
 }
 
 // finalizeNonterminal consumes the already verified capture under the spent
@@ -260,7 +273,7 @@ func (o *PreparedOrdinal) completeTerminal(fn func(context.Context, is.FolderPar
 		return ErrDurableInventory
 	}
 	o.committedTerminal = false
-	ctx, stop := context.WithDeadline(o.caller, o.end)
+	ctx, stop := o.h.NativePrep.operationContext(o.caller)
 	defer stop()
 	if ctx.Err() != nil {
 		return ctx.Err()

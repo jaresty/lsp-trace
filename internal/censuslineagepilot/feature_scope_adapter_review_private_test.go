@@ -38,7 +38,7 @@ func reviewSymbol(extra string) string {
 }
 func reviewNativeRequest(a *scopeRuntimeAdapter) acquisition.Request {
 	zero := uint32(0)
-	return acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "review", SessionID: a.identity.SessionID, Generation: a.identity.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: a.files[0].URI, LanguageID: "go", Line: &zero, Character: &zero}, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 8, MaxRequests: 8, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: scopeAdapterResponse, MaxMessages: 64}}
+	return acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "review", SessionID: a.identity.SessionID, Generation: a.identity.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: a.files[0].URI, LanguageID: "go", Line: &zero, Character: &zero}, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 8, MaxRequests: new(8), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: scopeAdapterResponse, MaxMessages: 64}}
 }
 func TestScopeAdapterReviewExternalFlat(t *testing.T) {
 	a, child := reviewAdapter(t, func(msg lspwire.Message) json.RawMessage {

@@ -24,7 +24,7 @@ func TestGroupedSymbolReusesScheduledSupply(t *testing.T) {
 	q := request(items[0], items[1:]...)
 	q.RequiredTargets[98].DownDepth = 0
 	q.RequiredTargets[98].UpDepth = 0
-	q.Limits.MaxRequests = 1000
+	q.Limits.MaxRequests = new(1000)
 	q.Limits.Timeout = 10 * time.Second
 	q, err := q.WithFolderGroupsPrivate(16)
 	if err != nil {

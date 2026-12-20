@@ -15,37 +15,6 @@ import (
 	"slices"
 )
 
-// The receipt is derived from each committed observation and matched against
-// both the verified full plan and its live operation. A prefix cannot issue it.
-func (p FolderPartitionsV2) WithController(ctx context.Context, root *publication.Root, done []PartitionExecutionV2, bounds [14]uint64, fn func(DiscoveryProducer, DiscoveryCompletion, []string) error) error {
-	if len(done) == 0 {
-		return ErrDiscoveryProvenance
-	}
-	final := done[len(done)-1].operation
-	var workspace string
-	if final.state != nil {
-		workspace = final.state.binding.Workspace
-	}
-	return p.projectController(ctx, done, workspace, func(record *completionRecord, coverage []string) error {
-		if fn == nil {
-			return ErrDiscoveryProvenance
-		}
-		err := withBoundFolderController(ctx, root, final, bounds, true, func(_ [14]uint64, _ string, producer DiscoveryProducer) error {
-			if _, e := producer.TakeCompletion(final.CompletionEvidence()); e != nil {
-				return e
-			}
-			return issueProjectedFolder(record, coverage, fn)
-		})
-		if err == nil {
-			state := final.state
-			state.mu.Lock()
-			record.controllerHead, record.charge = state.controllerCompletion, state.controllerCharge
-			state.mu.Unlock()
-		}
-		return err
-	})
-}
-
 func issueProjectedFolder(record *completionRecord, coverage []string, fn func(DiscoveryProducer, DiscoveryCompletion, []string) error) error {
 	slot := &producerSlot{expected: record}
 	defer slot.spent.Store(true)

@@ -49,7 +49,7 @@ func TestOwnedCallsFromActualAcquisitionSharedEdgeAndCache(t *testing.T) {
 		line, ch := i.SelectionRange.Start.Line, i.SelectionRange.Start.Character
 		return acquisition.Target{ID: id, Locator: acquisition.Locator{URI: i.URI, Line: &line, Character: &ch}, DownDepth: down, UpDepth: up}
 	}
-	req := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "owned-overlap", SessionID: "typed-fixture", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", f.caller, 1, 0), RequiredTargets: []acquisition.Target{target("B", f.callee, 0, 1), target("C", f.caller, 1, 0)}, Limits: acquisition.Limits{MaxNodes: 16, MaxRequests: 32, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	req := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "owned-overlap", SessionID: "typed-fixture", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", f.caller, 1, 0), RequiredTargets: []acquisition.Target{target("B", f.callee, 0, 1), target("C", f.caller, 1, 0)}, Limits: acquisition.Limits{MaxNodes: 16, MaxRequests: new(32), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	a, err := acquisition.Acquire(context.Background(), f, req)
 	if err != nil {
 		t.Fatal(err)

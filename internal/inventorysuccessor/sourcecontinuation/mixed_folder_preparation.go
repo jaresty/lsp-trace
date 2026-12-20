@@ -42,7 +42,7 @@ func StageMixedFolderInput(ctx context.Context, root *publication.Root, run, lea
 	if e != nil || len(raw) > upper || len(raw) > 1<<20 || b.Reserve(ctx, uint64(len(raw))*8+4096) != nil {
 		return zero, ErrSelectedConsumerV3
 	}
-	return publication.StoreObject(root, "inventory-preparation-source-", raw)
+	return publication.StoreObjectContext(ctx, root, "inventory-preparation-source-", raw)
 }
 
 // shareArcs finishes the stored trace encoding before take assigns its identity.
@@ -92,7 +92,7 @@ func PrepareStagedFolderInput(ctx context.Context, root *publication.Root, ref p
 	if !ref.Valid() || ref.Bytes > 1<<20 || b.Reserve(ctx, uint64(ref.Bytes)*24+32768) != nil {
 		return bad(ErrSelectedConsumerV3)
 	}
-	raw, e := publication.ReadObject(root, "inventory-preparation-source-", ref)
+	raw, e := publication.ReadObjectContext(ctx, root, "inventory-preparation-source-", ref)
 	if e != nil {
 		return bad(e)
 	}

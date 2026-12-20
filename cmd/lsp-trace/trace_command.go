@@ -242,8 +242,8 @@ func writeTraceTree(acquired []byte, stdout, stderr io.Writer) int {
 }
 
 func traceLimits(c traceConfig) acquisitionops.Limits {
-	maxRequests, maxEvidenceBytes, maxPathWork := 1000, 4<<20, 100000
+	maxEvidenceBytes, maxPathWork := 4<<20, 100000
 	timeoutMS, requestTimeoutMS := int(c.timeout.Milliseconds()), int(c.requestTimeout.Milliseconds())
 	maxResponseBytes, maxMessages := 4<<20, 64
-	return acquisitionops.Limits{MaxNodes: &c.maxNodes, MaxRequests: &maxRequests, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}
+	return acquisitionops.Limits{MaxNodes: &c.maxNodes, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}
 }

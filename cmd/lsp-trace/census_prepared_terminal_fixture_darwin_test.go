@@ -39,8 +39,11 @@ func TestFreshPreparedTerminal(t *testing.T) {
 		{"handoff-and-stale", ""},
 		{"staged-reset", "staged-reset"},
 		{"claim-lock-busy", "claim-lock-busy"},
+		{"claim-lock-cancel", "claim-lock-busy"},
 		{"retire-quota-busy", "claim-retirement-quota-busy"},
+		{"retire-quota-cancel", "claim-retirement-quota-busy"},
 		{"claim-staging-quota-busy", "claim-staging-quota-busy"},
+		{"claim-staging-quota-cancel", "claim-staging-quota-busy"},
 		{"competing-claims", "competing-claims"},
 		{"loss-before-handoff", "before-handoff"},
 		{"loss-after-handoff", "after-handoff"},
@@ -49,14 +52,22 @@ func TestFreshPreparedTerminal(t *testing.T) {
 		{"kill-after-spent", "after-spent"},
 		{"kill-after-accepted", "after-accepted"},
 		{"observed-lock-busy", "observed-lock-busy"},
+		{"observed-lock-cancel", "observed-lock-busy"},
 		{"task-head-lock-busy", "task-head-lock-busy"},
+		{"task-head-lock-cancel", "task-head-lock-busy"},
 		{"acceptance-lock-busy", "acceptance-lock-busy"},
+		{"acceptance-lock-cancel", "acceptance-lock-busy"},
 		{"owner-link-lock-busy", "owner-link-lock-busy"},
+		{"owner-link-lock-cancel", "owner-link-lock-busy"},
 		{"owner-link-quota-busy", "owner-link-quota-busy"},
+		{"owner-link-quota-cancel", "owner-link-quota-busy"},
 		{"expired-issuance", "expired-issuance"},
 		{"explicit-expiry", "explicit-expiry"},
 		{"late-fresh", "late-fresh"},
 		{"cancel-fresh", "cancel-fresh"},
+		{"caller-deadline-fresh", "caller-deadline-fresh"},
+		{"corrupt-handoff", "corrupt-handoff"},
+		{"handoff-permissions", "handoff-permissions"},
 		{"issued-submit-live", "issued-submit-live"},
 		{"issued-submit-expired", "issued-submit-expired"},
 		{"prepare-after-run-cutoff", "prepare-after-run-cutoff"},
@@ -66,6 +77,10 @@ func TestFreshPreparedTerminal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(freshTerminalFault, tc.fault)
+			t.Setenv("LSP_TRACE_FIXTURE_LOCK_CANCEL", "")
+			if strings.HasSuffix(tc.name, "-cancel") {
+				t.Setenv("LSP_TRACE_FIXTURE_LOCK_CANCEL", "1")
+			}
 			runMixedRelationshipFixture(t, "process-sparse48")
 		})
 	}
@@ -314,7 +329,7 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 					TaskExpiry int64 `json:"prepared_describe_task_expiry_unix_nano"`
 				}
 			}
-			OperationEnd, TaskExpiry int64
+			OperationEnd, CaptureExpiry, TaskExpiry int64
 		}
 		if json.Unmarshal(frozen, &carrier) != nil {
 			t.Fatal("invalid frozen grant")
@@ -324,7 +339,7 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			oldCutoff = min(oldCutoff, carrier.TaskExpiry)
 		}
 		fresh := fault != "expired-issuance" && fault != "explicit-expiry" && fault != "linked-task-outlives-issuance"
-		if fresh && (carrier.Grant.Job.TaskExpiry != 0 || h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd || carrier.TaskExpiry != 0) ||
+		if fresh && (carrier.Grant.Job.TaskExpiry != 0 || h.TerminalHandoffEnd != 0 || carrier.OperationEnd != 0 || carrier.CaptureExpiry != 0 || carrier.Grant.Expires != 0 || carrier.Grant.Charge["active_ns"] != 0 || carrier.TaskExpiry != 0) ||
 			!fresh && (carrier.Grant.Job.TaskExpiry != 0 || h.TerminalHandoffEnd != oldCutoff) {
 			t.Fatalf("wrong persisted cutoff: fresh=%t selected=%d frozen=%+v", fresh, h.TerminalHandoffEnd, carrier)
 		}
@@ -363,23 +378,54 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			}
 			checkHead(prepare, "prepare-describe", late.Head)
 		}
-		if fault == "cancel-fresh" {
+		if fault == "corrupt-handoff" || fault == "handoff-permissions" {
+			path := filepath.Join(store, "folder-describe-handoff-"+h.TerminalHandoff.ID+".json")
+			if fault == "corrupt-handoff" {
+				changed := bytes.Replace(frozen, []byte(`"OperationEnd":0`), []byte(`"OperationEnd":1`), 1)
+				if bytes.Equal(changed, frozen) {
+					t.Fatal("missing zero operation end")
+				}
+				if err := os.WriteFile(path, changed, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Chmod(path, 0644); err != nil {
+				t.Fatal(err)
+			}
+			checkRefusal(run(prepare))
+			_, spent := readOwner()
+			if spent.TerminalHandoffSpent != (fault == "corrupt-handoff") || spent.FirstFolderLink != nil || spent.Used != h.Used || spent.Work != h.Work {
+				t.Fatal("invalid handoff changed custody", spent)
+			}
+			checkStale(prepare, 4)
+			return
+		}
+		if fault == "cancel-fresh" || fault == "caller-deadline-fresh" {
 			root, err := publication.OpenRoot(store)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer root.Close()
 			ctx, cancel := context.WithCancel(context.Background())
+			wantErr := error(context.Canceled)
+			if fault == "caller-deadline-fresh" {
+				cancel()
+				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+				wantErr = context.DeadlineExceeded
+			}
 			defer cancel()
 			called := 0
 			err = (ai.DurableStore{Root: root, Directory: store}).ConsumeDescribeHandoff(ctx, ownerRun, current.Head, func(ctx context.Context, _ []byte, _ time.Time, _ is.DiscoveryProducer, _ is.DiscoveryCompletion, _ []string) (ai.DurableTask, error) {
 				called++
-				cancel()
+				if fault == "caller-deadline-fresh" {
+					<-ctx.Done()
+				} else {
+					cancel()
+				}
 				return ai.DurableTask{}, ctx.Err()
 			})
 			_, spent := readOwner()
 			matches, globErr := filepath.Glob(filepath.Join(durable, "inventory-accepted-*"))
-			if called != 1 || !errors.Is(err, context.Canceled) || !spent.TerminalHandoffSpent || spent.FirstFolderLink != nil || spent.Used != h.Used || spent.Work != h.Work || globErr != nil || len(matches) != 0 {
+			if called != 1 || !errors.Is(err, wantErr) || !spent.TerminalHandoffSpent || spent.FirstFolderLink != nil || spent.Used != h.Used || spent.Work != h.Work || globErr != nil || len(matches) != 0 {
 				t.Fatalf("cancellation did not preserve spent custody: %d %v %+v %v", called, err, spent, matches)
 			}
 			checkStale(prepare, 4)
@@ -410,113 +456,27 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			t.Log("missing terminal prefix receipt refused")
 			return
 		}
-		if fault == "task-head-lock-busy" || fault == "acceptance-lock-busy" || fault == "owner-link-lock-busy" || fault == "owner-link-quota-busy" {
-			wantStatus, wantHeads, wantAccepted, wantDisposition := "HANDOFF_SPENT_TASK_BUSY", 0, 0, "FAILED"
-			if fault == "owner-link-lock-busy" || fault == "owner-link-quota-busy" {
-				wantStatus, wantHeads, wantAccepted, wantDisposition = "HANDOFF_SPENT_LINK_BUSY", 1, 2, "OBSERVED"
-			}
-			if fault == "acceptance-lock-busy" {
-				wantStatus, wantHeads = "HANDOFF_SPENT_ACCEPTANCE_BUSY", 1
-			}
-			controller, e := filepath.Glob(filepath.Join(store, "first-folder-"+ownerRun, "folder-controller", "inventory-successor/heads/private/v2/current/*.json"))
-			if e != nil || len(controller) != 1 {
-				t.Fatalf("expected one selected controller head: %v %v", controller, e)
-			}
-			type ledger struct {
-				Charged     map[string]uint64 `json:"cumulative_charged"`
-				Windows     uint64            `json:"consumed_windows"`
-				Disposition string            `json:"disposition"`
-				Reservation string            `json:"reservation_prefix_selector"`
-			}
-			var prepaid, after ledger
-			if json.Unmarshal(read(controller[0]), &prepaid) != nil || prepaid.Disposition != "PENDING" || len(prepaid.Charged) == 0 {
-				t.Fatal("missing prepaid reservation")
-			}
-			func() {
-				start := time.Now()
-				out, e := run(prepare)
-				t.Logf("prepare start=%s refusal returned after=%s persisted handoff end marker=%d\n%s", start.Format(time.RFC3339Nano), time.Since(start), h.TerminalHandoffEnd, out)
-				if fault == "owner-link-quota-busy" && !bytes.Contains(out, []byte("selected_unchanged=true")) {
-					t.Errorf("missing selected-byte equality at held quota seam: %s", out)
+		var contentionBody []byte
+		contentionComplete := preparedContentionFault(fault)
+		if contentionComplete {
+			var canceled bool
+			contentionBody, canceled = verifyPreparedLockContention(t, fault, store, ownerRun, current.Head, run)
+			if canceled {
+				unspent := strings.HasPrefix(fault, "claim-")
+				if !unspent {
+					checkStale(prepare, 4)
 				}
-				var exit *exec.ExitError
-				if !errors.As(e, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte(`"Status":"`+wantStatus+`"`)) || time.Since(start) >= 3*time.Second || (!fresh && time.Now().UnixNano() >= h.TerminalHandoffEnd) {
-					t.Fatalf("expected bounded spent child-head lock refusal: %v %s", e, out)
+				out, e := run(v.Operations["status"])
+				var status advertised
+				if e != nil || json.Unmarshal(out, &status) != nil || (len(status.Operations["prepare-describe"]) != 0) != unspent {
+					t.Fatalf("contention status violated spend boundary: %v %s", e, out)
 				}
-			}()
-			_, spent := readOwner()
-			if !spent.TerminalHandoffSpent || spent.FirstFolderLink != nil || spent.Used != h.Used || spent.Work != h.Work || spent.Limit != h.Limit || spent.TerminalHandoffEnd != h.TerminalHandoffEnd {
-				t.Fatal("owner lost spend, accounting or deadline")
+				return
 			}
-			if json.Unmarshal(read(controller[0]), &after) != nil || after.Disposition != wantDisposition || !reflect.DeepEqual(prepaid.Charged, after.Charged) || prepaid.Windows != after.Windows || prepaid.Reservation != after.Reservation {
-				t.Fatalf("changed exact prepaid debit: %+v -> %+v", prepaid, after)
-			}
-			heads, e := filepath.Glob(filepath.Join(durable, "inventory-run-*.json"))
-			accepted, ae := filepath.Glob(filepath.Join(durable, "inventory-accepted-*"))
-			if e != nil || ae != nil || len(heads) != wantHeads || len(accepted) != wantAccepted {
-				t.Fatalf("unexpected custody: heads=%v accepted=%v errors=%v %v", heads, accepted, e, ae)
-			}
-			if wantHeads == 1 {
-				var env struct {
-					Content struct{ RunID, TaskID string }
-				}
-				before := read(heads[0])
-				if json.Unmarshal(before, &env) != nil || env.Content.RunID == "" || env.Content.TaskID == "" {
-					t.Fatal("missing private child identity")
-				}
-				for _, op := range [][]string{{"task", env.Content.RunID, env.Content.TaskID}, {"read", env.Content.RunID, env.Content.TaskID, "input", "0", "256"}, {"submit", env.Content.RunID, env.Content.TaskID, "interpreter"}} {
-					argv := append(append([]string{"lsp-trace", "census", "durable"}, op...), "--publication-root", store)
-					out, err := run(argv)
-					var exit *exec.ExitError
-					if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte(`"reason":"RUN_UNAVAILABLE"`)) {
-						t.Fatalf("unlinked child admitted %s: %v %s", op[0], err, out)
-					}
-				}
-				if !bytes.Equal(before, read(heads[0])) {
-					t.Fatal("unlinked child changed")
-				}
-			}
-			checkStale(prepare, 4)
-			out, e := run(v.Operations["status"])
-			var status advertised
-			if e != nil || json.Unmarshal(out, &status) != nil || len(status.Operations["prepare-describe"]) != 0 {
-				t.Fatalf("spent child-head refusal re-advertised: %v %s", e, out)
-			}
-			t.Logf("%s: checks complete at %s; controller %s with exact debit %v across %d window(s); no usable child or replay", wantStatus, time.Now().Format(time.RFC3339Nano), wantDisposition, after.Charged, after.Windows)
-			return
 		}
-		if fault == "after-spent" || fault == "after-accepted" || fault == "observed-lock-busy" {
+		if fault == "after-spent" || fault == "after-accepted" {
 			var exit *exec.ExitError
-			if fault == "observed-lock-busy" {
-				func() {
-					parent := filepath.Join(store, "first-folder-"+ownerRun, "folder-controller", "inventory-successor/heads/private/v2/current")
-					selected, e := filepath.Glob(filepath.Join(parent, "*.json"))
-					if e != nil || len(selected) != 1 {
-						t.Fatalf("expected one controller selector: %v %v", selected, e)
-					}
-					debit := read(selected[0])
-					before := h
-					lock, e := os.OpenFile(filepath.Join(parent, ".lsp-trace-candidate-publication.lock"), os.O_RDWR, 0)
-					if e != nil {
-						t.Fatal(e)
-					}
-					defer lock.Close()
-					if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-						t.Fatal(e)
-					}
-					defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-					start := time.Now()
-					body, err = run(prepare)
-					if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(body, []byte(`"Status":"HANDOFF_SPENT_CONTROLLER_BUSY"`)) || (!fresh && time.Now().UnixNano() >= before.TerminalHandoffEnd) || time.Since(start) >= 3*time.Second {
-						t.Fatalf("expected spent controller lock busy within fixture bound and before aggregate deadline: %v %s", err, body)
-					}
-					_, h = readOwner()
-					if !h.TerminalHandoffSpent || h.FirstFolderLink != nil || h.Status != before.Status || h.Used != before.Used || h.Work != before.Work || h.Limit != before.Limit || h.TerminalHandoffEnd != before.TerminalHandoffEnd || !bytes.Equal(debit, read(selected[0])) {
-						t.Fatal("controller contention changed owner accounting, deadline, link or selected debit")
-					}
-					t.Logf("spent controller contention returned in %s with unchanged selected debit", time.Since(start))
-				}()
-			} else if body, err = run(prepare); !errors.As(err, &exit) || !exit.Sys().(syscall.WaitStatus).Signaled() || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(body) != 0 {
+			if body, err = run(prepare); !errors.As(err, &exit) || !exit.Sys().(syscall.WaitStatus).Signaled() || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(body) != 0 {
 				t.Fatalf("not killed at %s: %v %s", fault, err, body)
 			}
 			_, h = readOwner()
@@ -533,7 +493,7 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 					accepted = append(accepted, path)
 				}
 			}
-			if fault == "after-spent" && len(accepted) != 0 || (fault == "after-accepted" || fault == "observed-lock-busy") && len(accepted) != 1 {
+			if fault == "after-spent" && len(accepted) != 0 || fault == "after-accepted" && len(accepted) != 1 {
 				t.Fatalf("wrong accepted count at %s: %v", fault, accepted)
 			}
 			if len(accepted) == 1 {
@@ -579,85 +539,11 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			checkStale(prepare, 4)
 			return
 		}
-		if fault == "claim-lock-busy" || fault == "claim-retirement-quota-busy" || fault == "claim-staging-quota-busy" {
-			ownerBefore, _ := readOwner()
-			ledger, e := filepath.Glob(filepath.Join(store, "first-folder-"+ownerRun, "folder-controller", "inventory-successor/heads/private/v2/current/*.json"))
-			if e != nil || len(ledger) != 1 {
-				t.Fatalf("expected one frozen controller debit: %v %v", ledger, e)
-			}
-			debitBefore := read(ledger[0])
-			func() {
-				if fault == "claim-staging-quota-busy" {
-					out, e := run(prepare)
-					t.Logf("staging refusal: %v %s", e, out)
-					var exit *exec.ExitError
-					if !errors.As(e, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte(`"Status":"HANDOFF_CLAIM_BUSY"`)) || !bytes.Contains(out, []byte("quota seam claim-staging-quota-busy held=")) || !bytes.Contains(out, []byte("selected_unchanged=true")) || (!fresh && time.Now().UnixNano() >= h.TerminalHandoffEnd) {
-						t.Fatal("staging did not refuse under held quota before aggregate cutoff")
-					}
-					t.Setenv(freshTerminalFault, "")
-					return
-				}
-				lockName := ".lsp-trace-candidate-publication.lock"
-				if fault == "claim-retirement-quota-busy" {
-					lockName = ".storage-quota-v1"
-				}
-				lock, e := os.OpenFile(filepath.Join(store, lockName), os.O_RDWR, 0)
-				if e != nil {
-					t.Fatal(e)
-				}
-				defer lock.Close()
-				if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-					t.Fatal(e)
-				}
-				defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-				root, e := publication.OpenRoot(store)
-				if e != nil {
-					t.Fatal(e)
-				}
-				defer root.Close()
-				s := ai.DurableStore{Root: root, Directory: store}
-				issue := func(context.Context, []byte, time.Time, is.DiscoveryProducer, is.DiscoveryCompletion, []string) (ai.DurableTask, error) {
-					t.Fatal("contended claim issued a task")
-					return ai.DurableTask{}, nil
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				start := time.Now()
-				if e = s.ConsumeDescribeHandoff(ctx, ownerRun, current.Head, issue); !errors.Is(e, publication.ErrBoundFileBusy) || ctx.Err() != nil {
-					t.Fatalf("expected claim lock busy before parent deadline: %v", e)
-				}
-				elapsed := time.Since(start)
-				if fault == "claim-retirement-quota-busy" && (!errors.Is(e, publication.ErrBoundFileQuotaBusy) || elapsed < 225*time.Millisecond || elapsed >= 750*time.Millisecond) {
-					t.Fatalf("retirement acquisition did not honor local policy: %s %v", elapsed, e)
-				}
-				t.Logf("%s returned busy in %s while held: %v", lockName, elapsed, e)
-				short, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
-				defer stop()
-				if e = s.ConsumeDescribeHandoff(short, ownerRun, current.Head, issue); !errors.Is(e, context.DeadlineExceeded) || errors.Is(e, publication.ErrBoundFileBusy) {
-					t.Fatalf("earlier deadline lost: %v", e)
-				}
-				canceled, stop := context.WithCancel(context.Background())
-				stop()
-				if e = s.ConsumeDescribeHandoff(canceled, ownerRun, current.Head, issue); !errors.Is(e, context.Canceled) || errors.Is(e, publication.ErrBoundFileBusy) {
-					t.Fatalf("canceled claim not refused: %v", e)
-				}
-			}()
-			ownerAfter, _ := readOwner()
-			matches, e := filepath.Glob(filepath.Join(durable, "inventory-accepted-*"))
-			if !bytes.Equal(ownerBefore, ownerAfter) || !bytes.Equal(debitBefore, read(ledger[0])) || e != nil || len(matches) != 0 {
-				t.Fatalf("busy changed head, debit or accepted tasks: %v %v", matches, e)
-			}
-			out, e := run(v.Operations["status"])
-			var retry advertised
-			if e != nil || json.Unmarshal(out, &retry) != nil || retry.Head != current.Head {
-				t.Fatalf("status lost the retryable exact head: %v %s", e, out)
-			}
-			prepare = retry.Operations["prepare-describe"]
-			checkHead(prepare, "prepare-describe", current.Head)
-		}
 		before := h
 		beginPrepare := time.Now()
-		if fault == "competing-claims" {
+		if contentionComplete {
+			body, err = contentionBody, nil
+		} else if fault == "competing-claims" {
 			type result struct {
 				body []byte
 				err  error
@@ -689,7 +575,20 @@ func verifyFreshTerminal(t *testing.T, ops map[string][]string, run func([]strin
 			Phase, Status, RunID, TaskID          string
 			DeadlineUnixNano, RunDeadlineUnixNano int64
 		}
-		if fault == "staged-reset" {
+		if fault == "competing-claims" {
+			matches, e := filepath.Glob(filepath.Join(durable, "inventory-accepted-*"))
+			accepted := 0
+			for _, path := range matches {
+				if !strings.HasSuffix(path, ".receipt") {
+					accepted++
+				}
+			}
+			if e != nil || accepted != 1 || !h.TerminalHandoffSpent || h.Used != before.Used || h.Work != before.Work || h.Limit != before.Limit || h.TerminalHandoffEnd != before.TerminalHandoffEnd || h.TerminalHandoff == nil || *h.TerminalHandoff != *before.TerminalHandoff {
+				t.Fatalf("competing claims changed funding or admitted more than one task: accepted=%d err=%v", accepted, e)
+			}
+		}
+		if fault == "staged-reset" || fault == "" || fault == "late-fresh" || fault == "competing-claims" || contentionComplete {
+			checkStale(prepare, 4)
 			var current ai.DurableTask
 			if err != nil || json.Unmarshal(body, &current) != nil || h.FirstFolderLink == nil || h.Status != "LINKED" || h.FirstFolderLink.TaskID != current.TaskID || current.Phase != "PrepareInputs" || current.Sequence != 1 || current.PreviousTaskID != "" {
 				t.Fatalf("initial controller not linked: %v %s", err, body)

@@ -195,7 +195,7 @@ func TestIndependentTightCacheMemberships(t *testing.T) {
 			}
 			r.RequiredTargets[1].ID = "alias"
 			r.Mode = mode
-			r.Limits.MaxRequests = 4
+			r.Limits.MaxRequests = new(4)
 			r.Limits.MaxNodes = nodes
 			got := run(t, f, r)
 			if len(f.calls) != 4 || got.Usage.Requests != 4 {
@@ -231,7 +231,7 @@ func TestIndependentBudgetBoundarySweep(t *testing.T) {
 			for _, bytes := range []int{0, 1, 80, 120, 512, 2048, 8192} {
 				r := request(a, b, a)
 				r.RequiredTargets[1].ID = "alias"
-				r.Limits.MaxRequests = requests
+				r.Limits.MaxRequests = new(requests)
 				r.Limits.MaxNodes = nodes
 				r.Limits.MaxEvidenceBytes = bytes
 				r.Limits.MaxPathWork = 1

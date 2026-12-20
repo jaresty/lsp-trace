@@ -71,7 +71,13 @@ func consumePreparedTerminal(ctx context.Context, s ai.DurableStore, run, head, 
 		return fail(ai.ErrDurableInventory)
 	}
 	o.durableDeadline = end
+	if provider, selection := owner.FrozenProvider(); provider != nil {
+		construct = bindFolderProvider(construct, provider, selection)
+	}
 	mk, svc := folderRangeCallbacks(o, run, construct, end)
+	if o.RangeDirectCleanup {
+		mk = indexedCheckpointRange(mk)
+	}
 	receiptHead, _, e := owner.Execute(mk, svc)
 	if e != nil {
 		return fail(e)
@@ -90,13 +96,9 @@ func consumePreparedTerminal(ctx context.Context, s ai.DurableStore, run, head, 
 	}
 	defer controller.Close()
 	b := applicationCoordinatorQuote(1, 0)
+	b.ActiveNS = 0
 	bounds := [14]uint64{b.LogicalBytes, b.ReadHashBytes, b.WriteBytes, b.Records, b.ParserBytes, b.ProviderRequests, b.ProviderMessages, b.Work, b.ActiveNS, b.Calls, b.RequestBytes, b.ResponseBytes, b.WireBytes, b.OutputBytes}
-	ready, e := owner.CommitDescribeHandoff(controller, receiptHead, bounds, o.FolderInvocation && !o.TimeoutExplicit, func() time.Time {
-		if !o.TimeoutExplicit {
-			o.Timeout = 180 * time.Second
-		}
-		return time.Now().Add(min(180*time.Second, o.Timeout))
-	})
+	ready, e := owner.CommitDescribeHandoff(controller, receiptHead, bounds, true, nil)
 	if e != nil {
 		return fail(e)
 	}

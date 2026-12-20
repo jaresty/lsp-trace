@@ -2,51 +2,46 @@ package applicationinventory
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 )
 
-func TestOperationOnlyPreparedHeadRequiresPositiveEvidence(t *testing.T) {
+func TestPreparedUntimedOperationContext(t *testing.T) {
 	base := time.Unix(2000000000, 0)
-	after := base.Add(time.Hour)
-	h := nativePrepHead{OperationOnly: true, InitialClaimDeadline: base.UnixNano(), OperationWindow: 15 * time.Second}
-	if !h.liveAt(after) || !h.operationEnd(context.Background(), after).Equal(after.Add(15*time.Second)) {
-		t.Fatal("old job age became an operation cutoff")
-	}
-	caller, cancel := context.WithDeadline(context.Background(), after.Add(time.Second))
-	defer cancel()
-	if !h.operationEnd(caller, after).Equal(after.Add(time.Second)) {
-		t.Fatal("overrode caller")
-	}
-	for _, bad := range []nativePrepHead{{}, {OperationOnly: true}, {InitialClaimDeadline: h.InitialClaimDeadline, OperationWindow: h.OperationWindow}, {OperationOnly: true, InitialClaimDeadline: h.InitialClaimDeadline, OperationWindow: h.OperationWindow, Deadline: base.UnixNano()}} {
-		if bad.liveAt(after) || !bad.operationEnd(caller, after).Equal(after) {
-			t.Fatal("ambiguous deadline accepted", bad)
+	x := nativePrepHead{OperationOnly: true}
+	for _, now := range []time.Time{base, base.Add(181 * time.Second), base.Add(time.Hour)} {
+		if !x.liveAt(now) || !x.operationEnd(context.Background(), now).IsZero() {
+			t.Fatal("elapsed time became authority")
 		}
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	child, closeChild := x.operationContext(parent)
+	defer closeChild()
+	if _, ok := child.Deadline(); ok {
+		t.Fatal("manufactured timeout")
+	}
+	cancel()
+	if child.Err() != context.Canceled {
+		t.Fatal("caller cancellation lost")
 	}
 }
 
-func TestFreshPreparedOperationDeadline(t *testing.T) {
+func TestPreparedHistoricalDeadlineObservationDoesNotRenew(t *testing.T) {
 	base := time.Unix(2000000000, 0)
-	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
-	for _, tc := range []struct {
-		name                                    string
-		initial, job, window, now, caller, want int
-	}{
-		{"first_request_expired", 15, 180, 15, 16, 1000, 31}, {"earlier_caller", 15, 180, 15, 16, 18, 18}, {"short_explicit_job", 3, 3, 15, 2, 1000, 3}, {"job_expired", 15, 180, 15, 181, 1000, 180}, {"legacy_never_renews", 0, 15, 0, 16, 1000, 15}, {"invalid_partial_record", 0, 180, 15, 16, 1000, 16},
+	for _, x := range []nativePrepHead{
+		{Deadline: base.UnixNano()},
+		{OperationOnly: true, InitialClaimDeadline: base.UnixNano(), OperationWindow: 15 * time.Second},
+		{Deadline: base.Add(180 * time.Second).UnixNano(), InitialClaimDeadline: base.UnixNano(), OperationWindow: 15 * time.Second},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			x := nativePrepHead{Deadline: at(tc.job).UnixNano(), OperationWindow: time.Duration(tc.window) * time.Second}
-			if tc.initial != 0 {
-				x.InitialClaimDeadline = at(tc.initial).UnixNano()
-			}
-			caller, cancel := context.WithDeadline(context.Background(), at(tc.caller))
-			defer cancel()
-			if got := x.operationEnd(caller, at(tc.now)); !got.Equal(at(tc.want)) {
-				t.Fatal(got, at(tc.want))
-			}
-			if x.Deadline != at(tc.job).UnixNano() {
-				t.Fatal("job extended")
-			}
-		})
+		before := x
+		if !x.validDeadlines() {
+			t.Fatal("historical encoding unreadable")
+		}
+		child, cancel := x.operationContext(context.Background())
+		cancel()
+		if child.Err() == nil || !reflect.DeepEqual(x, before) {
+			t.Fatal("historical claim renewed or mutated")
+		}
 	}
 }

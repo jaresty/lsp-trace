@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -30,8 +31,32 @@ func preparedTaskFixtureLock(dir, fault string) func() {
 	}
 	start := time.Now()
 	fmt.Fprintf(os.Stderr, "fixture lock acquired %s at %s\n", fault, start.Format(time.RFC3339Nano))
-	return func() {
-		f.Close()
-		fmt.Fprintf(os.Stderr, "fixture lock released %s after %s\n", fault, time.Since(start))
+	var once sync.Once
+	stop := make(chan struct{})
+	release := func() {
+		once.Do(func() {
+			f.Close()
+			close(stop)
+			fmt.Fprintf(os.Stderr, "fixture lock released %s after %s\n", fault, time.Since(start))
+		})
 	}
+	if control := os.Getenv("LSP_TRACE_FIXTURE_LOCK_CONTROL"); control != "" {
+		if err := os.WriteFile(filepath.Join(control, "acquired"), []byte(fault), 0600); err != nil {
+			panic(err)
+		}
+		go func() {
+			for {
+				if _, err := os.Stat(filepath.Join(control, "release")); err == nil {
+					release()
+					return
+				}
+				select {
+				case <-stop:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}()
+	}
+	return release
 }

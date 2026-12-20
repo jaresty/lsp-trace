@@ -274,14 +274,10 @@ func effectiveCensusDeadline(parent context.Context, configured time.Time) time.
 
 func censusRuntimeAcquisitionLimits(options censusRuntimeConfig, private bool) (acquisitionops.Limits, error) {
 	maxNodes := int(options.maxNodes)
-	maxRequests, err := censusacquisition.AcquisitionMaxRequests(private, maxNodes, int(options.maxBatchTargets))
-	if err != nil {
-		return acquisitionops.Limits{}, err
-	}
 	maxEvidenceBytes, maxPathWork := 4<<20, 100000
 	timeoutMS, requestTimeoutMS := int(options.timeoutMS), int(options.requestTimeoutMS)
 	maxResponseBytes, maxMessages := 4<<20, 64
-	return acquisitionops.Limits{MaxNodes: &maxNodes, MaxRequests: &maxRequests, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}, nil
+	return acquisitionops.Limits{MaxNodes: &maxNodes, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}, nil
 }
 
 func (r *censusRuntime) acquire(parent context.Context, result censusRuntimeResult) (censusacquisition.Projection, *censusRuntimeFailure, censusFailureReason) {

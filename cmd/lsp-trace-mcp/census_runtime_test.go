@@ -824,23 +824,23 @@ func TestPlannedBatchUsesAdmittedHostManagerWithoutLifecycleDelta(t *testing.T) 
 	}
 }
 
-func TestCensusRuntimeAcquisitionLimitsAreFixed(t *testing.T) {
+func TestCensusRuntimeRequestBudgetIsAbsent(t *testing.T) {
 	limits, err := censusRuntimeAcquisitionLimits(censusRuntimeConfig{maxNodes: 321, timeoutMS: 987, requestTimeoutMS: 654}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if limits.MaxNodes == nil || *limits.MaxNodes != 321 || limits.MaxRequests == nil || *limits.MaxRequests != 1000 || limits.MaxEvidenceBytes == nil || *limits.MaxEvidenceBytes != 4<<20 || limits.MaxPathWork == nil || *limits.MaxPathWork != 100000 || limits.TimeoutMS == nil || *limits.TimeoutMS != 987 || limits.RequestTimeoutMS == nil || *limits.RequestTimeoutMS != 654 || limits.MaxResponseBytes == nil || *limits.MaxResponseBytes != 4<<20 || limits.MaxMessages == nil || *limits.MaxMessages != 64 {
+	if limits.MaxNodes == nil || *limits.MaxNodes != 321 || limits.MaxRequests != nil || limits.MaxEvidenceBytes == nil || *limits.MaxEvidenceBytes != 4<<20 || limits.MaxPathWork == nil || *limits.MaxPathWork != 100000 || limits.TimeoutMS == nil || *limits.TimeoutMS != 987 || limits.RequestTimeoutMS == nil || *limits.RequestTimeoutMS != 654 || limits.MaxResponseBytes == nil || *limits.MaxResponseBytes != 4<<20 || limits.MaxMessages == nil || *limits.MaxMessages != 64 {
 		t.Fatalf("ASSERT_MCP_CENSUS_FIXED_ACQUISITION_LIMITS: %+v", limits)
 	}
 }
 
-func TestPrivateCensusAcquisitionRequestBudgetExceedsLegacy1000(t *testing.T) {
+func TestPrivateCensusRequestBudgetIsAlsoAbsent(t *testing.T) {
 	limits, err := censusRuntimeAcquisitionLimits(censusRuntimeConfig{maxNodes: 10000, maxBatchTargets: 63, timeoutMS: 987, requestTimeoutMS: 654}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if limits.MaxRequests == nil || *limits.MaxRequests != 20191 {
-		t.Fatalf("ASSERT_PRIVATE_CENSUS_ACQUISITION_REQUEST_BUDGET: max_requests=%v want=20191", limits.MaxRequests)
+	if limits.MaxRequests != nil {
+		t.Fatalf("invented request budget: %v", limits.MaxRequests)
 	}
 }
 

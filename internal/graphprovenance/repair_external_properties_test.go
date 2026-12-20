@@ -82,7 +82,7 @@ func TestRepairExternalSelectorContexts(t *testing.T) {
 				r, root := coordinatorV2Fixture(t, func(r *acquisition.Request) {
 					r.Context.PositionEncoding = enc
 					r.Context.Generation = gen
-					r.Limits.MaxRequests = 0
+					r.Limits.MaxRequests = new(0)
 					x := ^uint32(0)
 					r.Root.Locator.Line = &x
 					r.Root.Locator.Character = &x

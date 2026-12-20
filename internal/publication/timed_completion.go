@@ -121,7 +121,16 @@ func VerifyUntimedCompletion(root *Root, name string, binding []byte) error {
 }
 
 func verifyCompletion(root *Root, name string, binding []byte, maxDeadline time.Time) error {
-	raw, e := ReadVerifiedBoundFileChecked(root, name+".receipt", 4096)
+	return VerifyCompletionContext(context.Background(), root, name, binding, maxDeadline)
+}
+
+// VerifyCompletionContext observes the exact stored timed or untimed receipt;
+// caller cancellation limits reading, never changes its recorded authority.
+func VerifyCompletionContext(ctx context.Context, root *Root, name string, binding []byte, maxDeadline time.Time) error {
+	if ctx == nil || ctx.Err() != nil {
+		return ErrTimedCompletion
+	}
+	raw, e := ReadVerifiedBoundFileCheckedContext(ctx, root, name+".receipt", 4096)
 	if e != nil {
 		return ErrTimedCompletion
 	}
@@ -140,7 +149,7 @@ func verifyCompletion(root *Root, name string, binding []byte, maxDeadline time.
 	} else if p.Version != "lsp-trace.timed-completion.v1" || p.VerifiedAt >= p.Deadline || p.Deadline > maxDeadline.UnixNano() {
 		return ErrTimedCompletion
 	}
-	got, e := ReadVerifiedBoundFileChecked(root, name, int64(len(binding)))
+	got, e := ReadVerifiedBoundFileCheckedContext(ctx, root, name, int64(len(binding)))
 	if e != nil || !bytes.Equal(got, binding) {
 		return ErrTimedCompletion
 	}

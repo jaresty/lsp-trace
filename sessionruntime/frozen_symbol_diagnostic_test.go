@@ -59,7 +59,7 @@ func TestFrozenSymbolBoundary(t *testing.T) {
 							return fmt.Errorf("initial symbol: %w", e)
 						}
 					}
-					q := acquisition.Request{Mode: acquisition.Slice, Context: s.FolderAcquisitionContext(), Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Symbol: "M"}}, Limits: acquisition.Limits{MaxRequests: 16, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+					q := acquisition.Request{Mode: acquisition.Slice, Context: s.FolderAcquisitionContext(), Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Symbol: "M"}}, Limits: acquisition.Limits{MaxRequests: new(16), MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 					g, e := acquisition.Acquire(ctx, s.FolderSliceClient(), q)
 					if e != nil {
 						return e

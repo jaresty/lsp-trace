@@ -55,9 +55,10 @@ func PendingIndexedFolder(r *publication.Root, run string, b []byte, x *FolderMe
 	return p
 }
 
-// RestrictVerificationDeadline can only shorten the live paged claim.
+// RestrictVerificationDeadline retains older in-memory restriction metadata.
+// Fresh execution does not consume it as lifetime or ownership permission.
 func (p *FolderPartitionsV2) RestrictVerificationDeadline(end time.Time) {
-	if !p.claimDeadline.IsZero() && !end.IsZero() && end.Before(p.claimDeadline) {
+	if p.index != nil && p.index.stream && !end.IsZero() && (p.claimDeadline.IsZero() || end.Before(p.claimDeadline)) {
 		p.claimDeadline = end
 	}
 }
@@ -192,11 +193,6 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 	if transfer == nil {
 		return nil, ErrDiscoveryProvenance
 	}
-	if !p.claimDeadline.IsZero() && ctx != nil {
-		var stop context.CancelFunc
-		ctx, stop = context.WithDeadline(ctx, p.claimDeadline)
-		defer stop()
-	}
 	r, key, b, a, e := proof.Take(ctx)
 	if e != nil || (!p.pending && p.Count() < 2) || r != p.root || !bytes.Equal(b, p.before) || key != "inventory-run-"+p.run+".json" || construct == nil || discover == nil {
 		return nil, ErrPrivateDiscoveryOperationV2
@@ -244,7 +240,7 @@ func (p *FolderPartitionsV2) execute(ctx context.Context, proof publication.Boun
 			if freeze != nil && d.NativePlan != nil && d.NativePlan.Ranges > PreparedRouteThreshold() && ctx.Err() == nil {
 				d.prepPlan = *d.NativePlan
 				d.prepHead = cat.NativeDigestV3(a)
-				d.prepDeadline = p.claimDeadline.UnixNano()
+				d.prepDeadline = 0
 			}
 			if freeze == nil || d.NativePlan == nil || d.NativePlan.Ranges < 3 || d.NativePlan.Ranges > PreparedRouteThreshold() {
 				return nil, d
@@ -378,7 +374,7 @@ func (p *FolderPartitionsV2) service(ctx context.Context, c *folderCursorV2, s f
 			if s.TraversalMode == partitionTraversalMode {
 				bound = context.WithValue(bound, traversalUsageKey{}, s.LastTraversal)
 			}
-			sourceCtx, cancel := context.WithDeadline(bound, op.state.binding.Deadline)
+			sourceCtx, cancel := context.WithCancel(bound)
 			xfer := trace.StartRegion(sourceCtx, "folder.range.transfer")
 			receipt, err := transfer(sourceCtx, part.Ordinal, p.run, p.plan.Identity, d.observation, op.OwnedMethods())
 			xfer.End()

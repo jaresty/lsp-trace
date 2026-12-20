@@ -42,7 +42,7 @@ func (f *fakeRuntime) PrepareDocument(_ context.Context, r sessionruntime.Docume
 }
 func req() acquisition.Request {
 	zero := uint32(0)
-	return acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "session", Generation: 7, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: "file:///a.go", Line: &zero, Character: &zero, LanguageID: "go"}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 10, MaxRequests: 10, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 7}}
+	return acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "session", Generation: 7, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: "file:///a.go", Line: &zero, Character: &zero, LanguageID: "go"}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 10, MaxRequests: new(10), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 7}}
 }
 func TestManagedAdapterGenerationLimitsSupply(t *testing.T) {
 	f := &fakeRuntime{}

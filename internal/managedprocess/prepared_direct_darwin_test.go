@@ -22,10 +22,21 @@ func TestPreparedDirectDarwinDoesNotSpendCensus(t *testing.T) {
 		}
 		before := p.privateWindow.censusInvocations
 		if !force {
-			_ = p.Stdin().Close()
-			p.Wait()
+			// Keep the real owned child alive past the former cleanup cutoff.
+			go func() {
+				time.Sleep(200 * time.Millisecond)
+				_ = p.Stdin().Close()
+			}()
+		} else {
+			cancel()
 		}
 		out := p.TeardownPreparedDirect(ctx)
+		if force && (out.PreparedDirectTrigger != "context_done" || !out.PrivateStderrCloseInitiated || out.Death.Kind != DeathSignaled) {
+			t.Fatalf("canceled owned child not truthfully killed/reaped: %+v", out)
+		}
+		if !force && (out.PreparedDirectTrigger != "" || out.PrivateStderrCloseInitiated || out.Death.Kind != DeathExited) {
+			t.Fatalf("normal delayed child was forced: %+v", out)
+		}
 		if out.Census != (GroupCensusObservation{NotChecked: true}) || before != 2 || p.privateWindow.censusInvocations != before {
 			t.Fatalf("group observation or /bin/ps launch allowance changed: %+v before=%d after=%d", out.Census, before, p.privateWindow.censusInvocations)
 		}

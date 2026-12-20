@@ -25,7 +25,7 @@ func VerifyPreparedReviewHistory(ctx context.Context, r *publication.Root, run, 
 	if count <= PreparedRouteThreshold() || count > 1<<30 || !ref.Valid() || ref.Bytes > 4096 || !hashV2(fold) {
 		return false
 	}
-	raw, e := publication.ReadObject(r, "folder-prefix-", ref)
+	raw, e := publication.ReadObjectContext(ctx, r, "folder-prefix-", ref)
 	var t struct {
 		Ordinal     int
 		Observation string

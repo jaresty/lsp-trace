@@ -180,32 +180,16 @@ func TestScopeJobStatusBoundedLegacyProbes(t *testing.T) {
 	}
 }
 
-func TestScopeJobStatusDeadlineCap(t *testing.T) {
-	start := time.Now()
-	for _, timeout := range []time.Duration{time.Second, time.Hour, 24 * time.Hour} {
-		ctx, cancel := inspectionContext(context.Background(), start, timeout)
-		got, ok := ctx.Deadline()
-		cancel()
-		want := start.Add(min(timeout, DefaultBudget().OperationTimeout))
-		if !ok || !got.Equal(want) {
-			t.Fatalf("deadline=%v want=%v", got, want)
-		}
+func TestScopeJobStatusCallerDeadline(t *testing.T) {
+	c, root, _ := fixture(t)
+	r, err := Start(context.Background(), root, c, Hooks{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	parent, stop := context.WithDeadline(context.Background(), start.Add(time.Second))
-	defer stop()
-	ctx, cancel := inspectionContext(parent, start, time.Hour)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
 	defer cancel()
-	got, _ := ctx.Deadline()
-	if !got.Equal(start.Add(time.Second)) {
-		t.Fatal("caller deadline extended")
-	}
-	ctx2, cancel2 := inspectionContext(context.Background(), start.Add(-time.Hour), time.Second)
-	defer cancel2()
-	if !errors.Is(ctx2.Err(), context.DeadlineExceeded) {
-		t.Fatal("timer renewed")
-	}
-	if (Config{}).JobDeadline != nil {
-		t.Fatal("default overall expiry")
+	if _, err := InspectContext(ctx, root, r.JobID, time.Now()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
 	}
 }
 
@@ -219,6 +203,7 @@ func TestScopeJobStatusReadOnlyVersions(t *testing.T) {
 			now := time.Now().UTC()
 			var id string
 			if model == "v2" {
+				c.Budget.OperationTimeout = 0
 				r, e := Start(context.Background(), root, c, Hooks{AfterClaim: func(uint64) error { return errors.New("stop") }})
 				if e == nil {
 					t.Fatal("fixture")
@@ -269,11 +254,10 @@ func TestScopeJobStatusReadOnlyVersions(t *testing.T) {
 					t.Fatalf("authoritative interrupted report: %+v %v", got, e)
 				}
 			}
-			// The 30s entry cap is still live; the frozen 10s limit has elapsed
-			// since entry. Reading the header must not restart that allowance.
-			elapsed, elapsedErr := inspectContext(context.Background(), root, id, now, time.Now().Add(-15*time.Second))
-			if !errors.Is(elapsedErr, context.DeadlineExceeded) || !reflect.DeepEqual(elapsed, Report{}) {
-				t.Fatalf("frozen inspection deadline renewed: %+v %v", elapsed, elapsedErr)
+			// Historical deadlines are observations, not renewed readback timers.
+			elapsed, elapsedErr := InspectContext(context.Background(), root, id, now)
+			if elapsedErr != nil || !reflect.DeepEqual(elapsed, before) {
+				t.Fatalf("historical inspection changed: %+v %v", elapsed, elapsedErr)
 			}
 			after, e := InspectContext(context.Background(), root, id, now)
 			if e != nil || !reflect.DeepEqual(before, after) || !after.PendingClaim || after.Spent.Steps != 128 {

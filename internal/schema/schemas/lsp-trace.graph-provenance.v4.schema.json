@@ -862,7 +862,6 @@
           "additionalProperties":false,
           "required":[
             "max_nodes",
-            "max_requests",
             "max_evidence_bytes",
             "max_path_work",
             "timeout",
@@ -878,8 +877,7 @@
             },
             "max_requests":{
               "type":"integer",
-              "minimum":0,
-              "maximum":100000
+              "minimum":0
             },
             "max_evidence_bytes":{
               "type":"integer",

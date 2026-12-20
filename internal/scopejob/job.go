@@ -181,8 +181,11 @@ func within(h Head, s Spent) bool {
 // before metadata effects. No failed claim is refunded or retried.
 func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (Report, error) {
 	c, e := Canonical(c)
-	if e != nil || c.Selection != nil || ctx == nil || root == nil || c.Budget.Work < NamespaceWork {
+	if e != nil || c.Selection != nil || ctx == nil || root == nil || c.Budget.Work < NamespaceWork || c.Budget.OperationTimeout != 0 || c.JobDeadline != nil {
 		return Report{}, ErrInvalid
+	}
+	if e = ctx.Err(); e != nil {
+		return Report{}, e
 	}
 	if e = root.ValidatePrivate(); e != nil {
 		return Report{}, e
@@ -197,6 +200,7 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 	if e != nil || !info.IsDir() {
 		return Report{}, ErrInvalid
 	}
+	now := hooks.now()
 	var nonce [16]byte
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return Report{}, e
@@ -204,6 +208,9 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 	id := "v2-" + hex.EncodeToString(nonce[:])
 	// The fixed header/stop reservation includes namespace admission and receipt
 	// output. It is admitted before mkdir; no traversal debit is renewed.
+	if e = ctx.Err(); e != nil {
+		return Report{}, e
+	}
 	child, e := root.OpenPrivateChild("scope-"+id, true)
 	if e != nil {
 		return Report{}, e
@@ -211,7 +218,6 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 	if e = child.Close(); e != nil {
 		return Report{}, errors.Join(e, root.RemoveEmptyPrivateChild("scope-"+id))
 	}
-	now := hooks.now()
 	configRaw, _ := json.Marshal(c)
 	h := Head{Schema: Schema, ID: id, Config: c, ConfigDigest: digest(configRaw), Started: now, Expires: c.JobDeadline, WorkModel: "policy-v2"}
 	raw, e := put(root, prefix(id)+"head.json", h, HeadBytes-NamespaceBytes)
@@ -238,11 +244,14 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 				reason = "CLOSE_FAILED"
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return Report{JobID: id}, err
+		}
 		_, e := put(root, prefix(id)+"stop.json", stop{previous, state, reason, counts, frontier}, StopBytes)
 		if e != nil {
 			return Report{JobID: id}, e
 		}
-		report, err := Inspect(root, id, hooks.now())
+		report, err := InspectContext(ctx, root, id, hooks.now())
 		if err != nil {
 			report.JobID = id
 		}
@@ -254,11 +263,8 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 		}
 	}
 	for seq := uint64(0); ; seq++ {
-		if expired(h, hooks.now()) {
-			return finish("PARTIAL", "EXPIRED")
-		}
-		if ctx.Err() != nil {
-			return finish("PARTIAL", "INTERRUPTED")
+		if err := ctx.Err(); err != nil {
+			return Report{JobID: id}, err
 		}
 		remaining := c.Budget.Steps - spent.Steps
 		n := min(BatchSteps, remaining)
@@ -273,7 +279,10 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 			return finish("PARTIAL", "RETAINED_STORAGE_LIMIT")
 		}
 		operationStart := hooks.now()
-		q := claim{seq, previous, next, n, SegmentBytes, append([]string(nil), frontier...), operationStart, operationStart.Add(c.Budget.OperationTimeout)}
+		q := claim{seq, previous, next, n, SegmentBytes, append([]string(nil), frontier...), operationStart, time.Time{}}
+		if err := ctx.Err(); err != nil {
+			return Report{JobID: id}, err
+		}
 		claimRaw, e := put(root, filename(id, "claim", seq), q, ClaimBytes)
 		if e != nil {
 			return Report{JobID: id}, e
@@ -287,21 +296,13 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 				return Report{JobID: id}, e
 			}
 		}
-		operationDeadline := q.OperationDeadline
-		leaseReason := func() string {
+		interruption := func() string {
 			if ctx.Err() != nil {
 				return "INTERRUPTED"
 			}
-			now := hooks.now()
-			if expired(h, now) {
-				return "EXPIRED"
-			}
-			if !now.Before(operationDeadline) {
-				return "OPERATION_TIMEOUT"
-			}
 			return ""
 		}
-		result := segment{Claim: digest(claimRaw), Frontier: append([]string(nil), frontier...), Reason: leaseReason()}
+		result := segment{Claim: digest(claimRaw), Frontier: append([]string(nil), frontier...), Reason: interruption()}
 		if result.Reason == "" && cur == nil {
 			cur, e = newCursor(c)
 			if e != nil {
@@ -309,7 +310,7 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 			}
 		}
 		for i := uint64(0); result.Reason == "" && i < n; i++ {
-			result.Reason = leaseReason()
+			result.Reason = interruption()
 			if result.Reason != "" {
 				break
 			}
@@ -330,7 +331,7 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 				break
 			}
 			result.Frontier = cur.frontier()
-			result.Reason = leaseReason()
+			result.Reason = interruption()
 			if result.Reason != "" {
 				break
 			}
@@ -338,6 +339,9 @@ func Start(ctx context.Context, root *publication.Root, c Config, hooks Hooks) (
 			if result.Done {
 				break
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return Report{JobID: id}, err
 		}
 		// On failure, the last successful frontier conservatively includes the
 		// enclosing directory/root of any consumed but unrecorded metadata.
@@ -364,28 +368,15 @@ func Inspect(root *publication.Root, id string, now time.Time) (Report, error) {
 	return InspectContext(context.Background(), root, id, now)
 }
 
-// InspectContext bounds one administrative readback, not the job lifetime. The
-// caller can shorten but cannot extend the default operation timeout. A shorter
-// frozen timeout also applies, measured from entry (not renewed after the head).
+// InspectContext uses only the caller context for administrative readback.
+// Stored deadlines are observations, not renewed inspection allowances.
 // Cancellation is cooperative, not OS syscall preemption. No partial report is
 // authoritative on error; saved claims and budgets are never changed.
-func InspectContext(ctx context.Context, root *publication.Root, id string, now time.Time) (Report, error) {
-	return inspectContext(ctx, root, id, now, time.Now())
-}
-
-// started is operation-local; a private seam lets tests advance elapsed time
-// without sleeps, changing the job's reporting clock, or renewing its deadline.
-func inspectContext(ctx context.Context, root *publication.Root, id string, now, started time.Time) (report Report, err error) {
+func InspectContext(ctx context.Context, root *publication.Root, id string, now time.Time) (report Report, err error) {
 	if ctx == nil || root == nil {
 		return Report{}, ErrInvalid
 	}
-	ctx, cancel := inspectionContext(ctx, started, DefaultBudget().OperationTimeout)
-	defer cancel()
-	var frozenCancel context.CancelFunc
 	defer func() {
-		if frozenCancel != nil {
-			defer frozenCancel()
-		}
 		if e := ctx.Err(); e != nil {
 			err = errors.Join(err, e)
 		}
@@ -443,7 +434,6 @@ func inspectContext(ctx context.Context, root *publication.Root, id string, now,
 	if e != nil || h.Config.Selection != nil || !bytes.Equal(configRaw, original) || h.ID != id || digest(configRaw) != h.ConfigDigest || h.Started.IsZero() || !sameDeadline(h.Expires, h.Config.JobDeadline) {
 		return Report{}, ErrIntegrity
 	}
-	ctx, frozenCancel = inspectionContext(ctx, started, h.Config.Budget.OperationTimeout)
 	if e := ctx.Err(); e != nil {
 		return Report{}, e
 	}
@@ -477,7 +467,8 @@ func inspectContext(ctx context.Context, root *publication.Root, id string, now,
 			expected.Packets += 2
 			ok = within(h, expected)
 		}
-		if !ok || lastDone || lastReason != "" || q.Sequence != seq || q.Previous != previous || q.Spent != expected || q.DiskEscrow != SegmentBytes || !q.OperationDeadline.Equal(q.Started.Add(h.Config.Budget.OperationTimeout)) || q.Started.Before(h.Started) || !equalStrings(q.Frontier, out.Frontier) {
+		deadline, deadlineErr := historicalOperationDeadline(q.Started, h.Config.Budget.OperationTimeout)
+		if deadlineErr != nil || !ok || lastDone || lastReason != "" || q.Sequence != seq || q.Previous != previous || q.Spent != expected || q.DiskEscrow != SegmentBytes || !q.OperationDeadline.Equal(deadline) || q.Started.Before(h.Started) || !equalStrings(q.Frontier, out.Frontier) {
 			return Report{}, ErrIntegrity
 		}
 		claims++
@@ -485,8 +476,10 @@ func inspectContext(ctx context.Context, root *publication.Root, id string, now,
 		out.RetainedBytes += uint64(len(qr))
 		out.PendingClaim = true
 		out.PendingDiskEscrow = SegmentBytes
-		out.PendingOperationDeadline = &q.OperationDeadline
-		out.PendingOperationExpired = !now.Before(q.OperationDeadline)
+		if !q.OperationDeadline.IsZero() {
+			out.PendingOperationDeadline = &q.OperationDeadline
+			out.PendingOperationExpired = !now.Before(q.OperationDeadline)
+		}
 		var s segment
 		sr, e := getContext(ctx, root, filename(id, "segment", seq), &s, SegmentBytes)
 		if errors.Is(e, os.ErrNotExist) {
@@ -549,9 +542,6 @@ func inspectContext(ctx context.Context, root *publication.Root, id string, now,
 		out.UnknownRemainder = true
 	}
 	return out, nil
-}
-func inspectionContext(parent context.Context, started time.Time, timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithDeadline(parent, started.Add(min(timeout, DefaultBudget().OperationTimeout)))
 }
 
 func inspectNames(ctx context.Context, root *publication.Root, id string, limit, claims, segments uint64, stopped bool) error {

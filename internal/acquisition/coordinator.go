@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	syntax "lsp-trace/internal/adr0011methodsyntax"
 	"lsp-trace/internal/graph"
@@ -25,7 +26,7 @@ const MaxPrepareProbes = 65
 var errCapture = errors.New("EVIDENCE_BYTES")
 
 // ValidateRequest rejects malformed selectors before making any client calls.
-// Zero global count limits are meaningful: all affected work is accounted blocked.
+// An absent request budget is observational only; an explicit zero blocks attempts.
 func ValidateRequest(r Request) error {
 	return validateRequest(r, false)
 }
@@ -139,7 +140,7 @@ func validateRequest(r Request, grouped bool) error {
 		return errors.New("unsupported position encoding")
 	}
 	l := r.Limits
-	if l.MaxNodes < 0 || l.MaxNodes > 10000 || l.MaxRequests < 0 || l.MaxRequests > 100000 || l.MaxEvidenceBytes < 0 || l.MaxEvidenceBytes > 64<<20 || l.MaxPathWork < 0 || l.MaxPathWork > 100000000 || l.Timeout <= 0 || l.RequestTimeout <= 0 || l.MaxResponseBytes < 1 || l.MaxResponseBytes > 16<<20 || l.MaxMessages < 1 || l.MaxMessages > 4096 {
+	if l.MaxNodes < 0 || l.MaxNodes > 10000 || (l.MaxRequests != nil && *l.MaxRequests < 0) || l.MaxEvidenceBytes < 0 || l.MaxEvidenceBytes > 64<<20 || l.MaxPathWork < 0 || l.MaxPathWork > 100000000 || l.Timeout < 0 || l.RequestTimeout < 0 || l.MaxResponseBytes < 1 || l.MaxResponseBytes > 16<<20 || l.MaxMessages < 1 || l.MaxMessages > 4096 {
 		return errors.New("invalid acquisition limits")
 	}
 	if r.Root.ID != "root" {
@@ -320,6 +321,15 @@ func (r Result) globalPrepareLimitReached() bool {
 const MixedRelationPolicy = "SLICE_MIXED_RELATION_LAYERS_V1"
 const definitionProbePolicy = MixedRelationPolicy
 
+// Zero is absent timing metadata for caller-owned operations. Existing explicit
+// query timeouts are not converted into inventory ownership permission.
+func acquisitionOperationContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout == 0 {
+		return context.WithCancel(parent)
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
 func acquire(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
 	if request.SelfResolutionPolicy != "" && probe == nil {
 		return Result{}, errors.New("self-resolution policy requires mixed acquisition")
@@ -330,7 +340,7 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 	if err := validateRequest(request, probe != nil && request.folderGroupWidth != 0); err != nil {
 		return Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(parent, request.Limits.Timeout)
+	ctx, cancel := acquisitionOperationContext(parent, request.Limits.Timeout)
 	defer cancel()
 	c := newRunner(ctx, client, request)
 	if probe != nil {
@@ -493,8 +503,8 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 	blocked := ""
 	if err := c.ctx.Err(); err != nil {
 		blocked = err.Error()
-	} else if c.result.Usage.Requests >= l.MaxRequests {
-		blocked = "MAX_REQUESTS"
+	} else if reason := requestCountStop(c.result.Usage.Requests, l.MaxRequests); reason != "" {
+		blocked = reason
 	} else if c.result.Usage.EvidenceBytes >= l.MaxEvidenceBytes {
 		blocked = "EVIDENCE_BYTES"
 	} else if method == "textDocument/prepareCallHierarchy" && c.result.globalPrepareLimitReached() {
@@ -523,7 +533,7 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 		if method == "textDocument/prepareCallHierarchy" {
 			c.result.Usage.PrepareProbes++
 		}
-		ctx, cancel := context.WithTimeout(c.ctx, l.RequestTimeout)
+		ctx, cancel := acquisitionOperationContext(c.ctx, l.RequestTimeout)
 		wireLimits := l
 		var offer *SymbolOffer
 		if method == "textDocument/documentSymbol" && c.result.Request.frozenFolderOwner && ctx.Value(symbolOwnerKey{}) != nil {

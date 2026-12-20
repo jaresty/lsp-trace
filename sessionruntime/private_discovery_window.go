@@ -200,8 +200,8 @@ func ordinaryLinuxBackendPoolsV1(base PrivateDiscoveryLimits, q managedprocess.O
 func (w *privateDiscoveryWindow) bindManaged(ctx context.Context, m *managedprocess.Manager, spec managedprocess.Spec) (context.Context, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	d, ok := w.ctx.Deadline()
-	if !ok || ctx.Err() != nil || w.ctx.Err() != nil || w.failed || !w.backendPaid || !reflect.DeepEqual(spec, w.expectedSpec) {
+	d := time.Time{}
+	if ctx.Err() != nil || w.ctx.Err() != nil || w.failed || !w.backendPaid || !reflect.DeepEqual(spec, w.expectedSpec) {
 		w.failLocked(PrivateDiscoveryRefusal{Stage: PrivateDiscoveryUnknownStage})
 		return nil, ErrPrivateDiscovery
 	}
@@ -675,17 +675,13 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 		}
 	}
 	now := time.Now()
-	window := 15 * time.Second
-	if c.FrozenCensusTraffic && c.PartitionOnlyRecovery {
-		window = FrozenPartitionWindow
-	}
-	if !c.Fingerprints.Valid() || !c.DiagnosticAnchor.IsZero() && (c.DiagnosticAnchor == c.DiagnosticAnchor.Round(0) || c.DiagnosticAnchor.After(now) || !c.Deadline.After(c.DiagnosticAnchor) || c.Deadline.Sub(c.DiagnosticAnchor) > window) {
+	if !c.Fingerprints.Valid() || !c.DiagnosticAnchor.IsZero() && (c.DiagnosticAnchor == c.DiagnosticAnchor.Round(0) || c.DiagnosticAnchor.After(now)) {
 		return observation, ErrPrivateDiscovery
 	}
 	if c.CaptureCallDirections & ^(PrivateCallsIncoming|PrivateCallsOutgoing) != 0 || c.CaptureCallDirections != 0 && !c.CaptureOwnedMethods {
 		return observation, ErrPrivateDiscovery
 	}
-	if parent == nil || consume == nil || c.NewStarter == nil || !c.Limits.Valid() || len(c.Members) == 0 || len(c.Members) > 16 || c.Deadline.IsZero() || !now.Before(c.Deadline) || c.Deadline.Sub(now) > window || c.Start.SeedBinding != nil || len(c.Start.Profile.Workspace().String()) > 4096 {
+	if parent == nil || parent.Err() != nil || consume == nil || c.NewStarter == nil || !c.Limits.Valid() || len(c.Members) == 0 || len(c.Members) > 16 || c.Start.SeedBinding != nil || len(c.Start.Profile.Workspace().String()) > 4096 {
 		return observation, ErrPrivateDiscovery
 	}
 	for _, f := range c.Members {
@@ -693,8 +689,11 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			return observation, ErrPrivateDiscovery
 		}
 	}
-	ctx, cancel := context.WithDeadline(parent, c.Deadline)
+	// Fresh discovery has no elapsed-time permission. The caller owns lifetime;
+	// deadlines in older construction values are not renewed or copied.
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	c.Start.Deadline = time.Time{}
 	remaining := c.Limits
 	if c.OrdinaryLinuxPolicy != (managedprocess.OrdinaryLinuxQuoteV1{}) {
 		var ok bool
@@ -753,7 +752,7 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 			err = w.refusalErrorFrom(err, PrivateDiscoveryUnknownStage, false)
 		}
 	}()
-	effectiveDeadline, _ := ctx.Deadline()
+	effectiveDeadline := time.Time{}
 	w.diagnosticAnchor, w.diagnosticDeadline = c.DiagnosticAnchor, effectiveDeadline
 	// Fixed Manager/supervisor bookkeeping is reserved before either constructor.
 	if !w.work(4<<20) || !w.spend(&w.remaining.RetainedBytes, 4<<20) || !w.prepayBackend() || !w.prepayResponseFacts() || !w.prepaySuppliedDocuments() || !w.prepayOwnedMethods(c.CaptureOwnedMethods, c.CaptureCallDirections) {
@@ -860,11 +859,6 @@ func RunPrivateDiscovery(parent context.Context, c PrivateDiscoveryConstruction,
 	surface.client.members = surface.members
 	service := trace.StartRegion(ctx, "folder.peer.service")
 	acquisitionCtx := ctx
-	if c.FrozenCensusTraffic {
-		var endAcquisition context.CancelFunc
-		acquisitionCtx, endAcquisition = context.WithDeadline(ctx, effectiveDeadline.Add(-indexedResponseBudget))
-		defer endAcquisition()
-	}
 	err = consume(acquisitionCtx, surface)
 	acquisitionReturned = time.Now()
 	if c.FrozenCensusTraffic && err == nil {
@@ -933,10 +927,10 @@ func (s *PrivateDiscoverySession) SupportsCallHierarchy() bool {
 	return !s.isClosed() && s.client.SupportsCallHierarchy()
 }
 func (s *PrivateDiscoverySession) Supply(ctx context.Context, uri, language string) error {
-	if !s.admitURI(uri, language, false) {
+	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != s.client.w || !s.admitURI(uri, language, false) {
 		return ErrPrivateDiscovery
 	}
-	r := s.client.m.PrepareDocument(s.client.w.ctx, DocumentRequest{SessionID: s.client.id, Generation: s.client.generation, URI: uri, LanguageID: language, CaptureSupply: true, PreparedNoFollow: true, PrivateSourceByteLimit: MaxDocumentSupplyBytes})
+	r := s.client.m.PrepareDocument(ctx, DocumentRequest{SessionID: s.client.id, Generation: s.client.generation, URI: uri, LanguageID: language, CaptureSupply: true, PreparedNoFollow: true, PrivateSourceByteLimit: MaxDocumentSupplyBytes})
 	if r.Failure != "" || r.Supply == nil {
 		return ErrPrivateDiscovery
 	}

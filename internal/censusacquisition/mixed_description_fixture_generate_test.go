@@ -228,7 +228,7 @@ func TestGenerateDescriptionReviewFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range p.c.Batches {
-		q := ac.Request{Mode: ac.Slice, Context: ac.AcquisitionContext{ID: b.BatchID, SessionID: n.SessionID, Generation: n.Generation, PositionEncoding: n.PositionEncoding}, Limits: ac.Limits{MaxNodes: 100, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+		q := ac.Request{Mode: ac.Slice, Context: ac.AcquisitionContext{ID: b.BatchID, SessionID: n.SessionID, Generation: n.Generation, PositionEncoding: n.PositionEncoding}, Limits: ac.Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 		for i, target := range b.Targets {
 			line, ch := target.Position().Line, target.Position().Character
 			a := ac.Target{ID: batchTargetID(i, target), Locator: ac.Locator{URI: target.URI, LanguageID: target.LanguageID, Line: &line, Character: &ch}, DownDepth: b.DownDepth, UpDepth: b.UpDepth}

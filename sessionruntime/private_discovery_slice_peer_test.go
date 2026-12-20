@@ -440,7 +440,7 @@ func TestPrivateDiscoverySlicePeer(t *testing.T) {
 				}
 				a = &sliceWindowClient{typed: s.FolderSliceClient(), PrivateDiscoverySession: s, p: p, t: t, short: short}
 				z := uint32(0)
-				q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "fixture", SessionID: s.SessionID(), Generation: s.Generation(), PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Line: &z, Character: &z}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxRequests: 16, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second * 3, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+				q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "fixture", SessionID: s.SessionID(), Generation: s.Generation(), PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, Line: &z, Character: &z}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxRequests: new(16), MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second * 3, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 				_, err := acquisition.Acquire(ctx, a, q)
 				if !short && err == nil {
 					w.mu.Lock()

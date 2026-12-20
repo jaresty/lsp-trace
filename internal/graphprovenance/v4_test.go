@@ -66,12 +66,12 @@ func omissionResultsWithPaddingV4(t *testing.T, reason acquisition.OmissionReaso
 	}
 	line, character := uint32(0), uint32(0)
 	target := acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &character}, DownDepth: 1, UpDepth: 1}
-	request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: 100000, MaxEvidenceBytes: 64 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 16 << 20, MaxMessages: 64}, TopmostSiblings: true}
+	request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: new(100000), MaxEvidenceBytes: 64 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 16 << 20, MaxMessages: 64}, TopmostSiblings: true}
 	if reason == acquisition.OmissionNodeAdmissionBlocked {
 		request.Limits.MaxNodes = 1
 	}
 	if reason == acquisition.OmissionRequestBudgetBlocked {
-		request.Limits.MaxRequests = 2
+		request.Limits.MaxRequests = new(2)
 	}
 	seed := lsp.CallHierarchyItem{Name: "A", Kind: 12, URI: uri, Range: lsp.Range{End: lsp.Position{Character: 10}}, SelectionRange: lsp.Range{End: lsp.Position{Character: 1}}}
 	peer := lsp.CallHierarchyItem{Name: "Peer", Kind: 12, URI: uri, Range: lsp.Range{Start: lsp.Position{Character: 2}, End: lsp.Position{Character: 9}}, SelectionRange: lsp.Range{Start: lsp.Position{Character: 2}, End: lsp.Position{Character: 3}}}

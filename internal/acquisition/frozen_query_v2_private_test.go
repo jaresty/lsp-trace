@@ -130,7 +130,7 @@ func TestFrozenQueryPrivateV2InsideContextAndBudgets(t *testing.T) {
 			f.edge(a, b)
 			r := request(a)
 			r.Root.DownDepth, r.Root.UpDepth = 1, 1
-			r.Limits.MaxRequests = n
+			r.Limits.MaxRequests = new(n)
 			r = bindPrivateV2(t, r, []string{a.URI})
 			got := run(t, f, r)
 			if got.Usage.Requests > n || len(f.calls) > n || got.AcquisitionComplete {

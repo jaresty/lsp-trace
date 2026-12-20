@@ -62,8 +62,9 @@ func CompareAndReplaceBoundFileWithLockWait(ctx context.Context, root *Root, sel
 // CompareAndReplaceBoundFileWithNamespaceLockWait bounds CAS admission and,
 // independently, the quota lock for the final namespace replacement. Neither
 // bound covers storage scans, other quota acquisitions, or synchronous I/O.
+// A zero wait uses caller cancellation only for both lock acquisitions.
 func CompareAndReplaceBoundFileWithNamespaceLockWait(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, wait time.Duration) (*CompareAndReplaceReceipt, error) {
-	if wait <= 0 {
+	if wait < 0 {
 		return nil, errors.New("invalid bound file namespace lock wait")
 	}
 	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait, wait)
@@ -85,7 +86,8 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 		return nil, err
 	}
 	var namespaceWait time.Duration
-	if len(lockWait) == 2 {
+	namespaceLockSelected := len(lockWait) == 2
+	if namespaceLockSelected {
 		namespaceWait = lockWait[1]
 		lockWait = lockWait[:1]
 	}
@@ -123,7 +125,7 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 		return nil, err
 	}
 	temp := selector + fmt.Sprintf(".%d.tmp", time.Now().UnixNano())
-	if preparationQuotaLockWait(ctx) > 0 {
+	if ctx.Value(preparationQuotaLockWaitKey{}) != nil {
 		defer boundFileQuotaFixture(root, selector, "claim-staging-quota-busy")()
 	}
 	receipt, err := publishBoundFileWithContext(ctx, root, temp, raw, verify, nil)
@@ -135,7 +137,7 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	}
 	// Serialize namespace reduction with quota scans too: a scanner must not
 	// mistake a concurrently renamed owned temporary for an unknown IO failure.
-	if namespaceWait > 0 {
+	if namespaceLockSelected {
 		defer boundFileQuotaFixture(root, selector, "owner-link-quota-busy")()
 	}
 	if wait := preparationQuotaLockWait(ctx); wait > 0 {

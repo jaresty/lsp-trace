@@ -164,7 +164,7 @@ func TestOrdinaryFolderStreamScale(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			claimCtx, cancel := context.WithTimeout(ctx, c.OperationWindow)
+			claimCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			attempt := func() error {
 				_, err := p.Execute(claimCtx, proof, func(int, []sessionruntime.PrivateDiscoveryMember) (sessionruntime.PrivateDiscoveryConstruction, error) {

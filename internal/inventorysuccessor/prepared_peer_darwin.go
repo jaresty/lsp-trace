@@ -10,19 +10,16 @@ import (
 	"lsp-trace/internal/publication"
 	"lsp-trace/sessionruntime"
 	"reflect"
-	"time"
 )
 
-// A fresh CAS is necessary but never sufficient without a live bounded caller.
+// A fresh exact-head claim and live caller are required; retained timed heads
+// cannot be renewed into the new untimed execution representation.
 func (x PreparedIndex) executionContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if x.OperationOnly {
-		d, ok := ctx.Deadline()
-		if x.Deadline == 0 && x.OperationWindow > 0 && x.OperationWindow <= 15*time.Second && ok && time.Until(d) <= x.OperationWindow {
-			return context.WithCancel(ctx)
-		}
-		return context.WithDeadline(ctx, time.Unix(0, 0))
+	child, cancel := context.WithCancel(ctx)
+	if !x.OperationOnly || x.Deadline != 0 || x.InitialClaimDeadline != 0 || x.OperationWindow != 0 {
+		cancel()
 	}
-	return context.WithDeadline(ctx, time.Unix(0, x.Deadline))
+	return child, cancel
 }
 
 // No caller-supplied member, cursor, digest or ordinal is accepted. Take the
@@ -102,7 +99,7 @@ func servicePrepared(ctx context.Context, caller context.Context, proof publicat
 		m = witness.members
 	} else {
 		m, _, e = LookupPreparedOrdinal(ctx, func(ref publication.StoredObject) ([]byte, error) {
-			return publication.ReadObject(r, "folder-prepared-page-", ref)
+			return publication.ReadObjectContext(ctx, r, "folder-prepared-page-", ref)
 		}, h.RunID, &x, q.Next, PreparedLookupAllowance)
 		if e != nil {
 			return zero, e
@@ -131,7 +128,7 @@ func servicePrepared(ctx context.Context, caller context.Context, proof publicat
 		c, state, e = p.startFrozenWindow(ctx, total, cap, w)
 	} else {
 		var prefix CapturedRangePrefix
-		b, e := publication.ReadObject(r, "folder-prefix-", q.Prefix)
+		b, e := publication.ReadObjectContext(ctx, r, "folder-prefix-", q.Prefix)
 		if e != nil || json.Unmarshal(b, &prefix) != nil || prefix.Ordinal != n-1 {
 			return zero, bad
 		}
@@ -269,7 +266,7 @@ func ReadPaidPreparedWitness(ctx context.Context, proof publication.BoundFileCom
 	ctx, cancel := x.executionContext(ctx)
 	defer cancel()
 	m, _, e := LookupPreparedOrdinal(ctx, func(ref publication.StoredObject) ([]byte, error) {
-		return publication.ReadObject(r, "folder-prepared-page-", ref)
+		return publication.ReadObjectContext(ctx, r, "folder-prepared-page-", ref)
 	}, h.RunID, &x, q.Next, cost-LookupHeadControl)
 	if e != nil {
 		return nil, e

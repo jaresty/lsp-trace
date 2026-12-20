@@ -96,7 +96,7 @@ func verifyPartitionGrant(raw []byte) bool {
 	if b.Traversal != nil {
 		schemaOK = g.Schema == "lsp-trace.partition-traversal-grant.v1" && g.RuntimeShares == nil && q.ProviderRequests == 0 && q.ProviderMessages == 0
 	}
-	return schemaOK && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == b.Deadline.UnixNano() && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
+	return schemaOK && hashV2(g.Attempt) && g.At > 0 && b.Ordinal == 0 && b.Limits == NewInventoryNativeProfileV1().Limits && j.StableID == hashLabelV2(domain+g.Attempt) && j.Scope == PrivateDiscoveryScopeDigestV2() && j.SourceAuthorization == b.DenominatorDigest && j.ResourceRules == PrivateDiscoveryResourceRulesV2(b) && b.PolicyDigest == digest(g.Job) && approvedV2(j, a, decisionV2{j.Identity, a.Identity, decision}) && a.Job == j.Identity && a.Revision == 1 && a.Previous == noneV2 && a.BoundHead == noneV2 && a.Charged == (countersV2{}) && a.MaxWindows == 1 && a.MaxWindowNS == q.ActiveNS && a.Expires == discoveryDeadlineMetadata(b.Deadline) && g.Tranche == q && a.Ceiling == q && a.MaxTranche == q && validTrancheV2(a, q, g.At, a.Expires) == nil
 }
 func firstPendingPartition(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, j jobV2, job, auth []byte, now time.Time, charge countersV2, hook func(string) error, split bool) (op PrivateDiscoveryOperationV2, err error) {
 	bad := ErrPrivateDiscoveryOperationV2
@@ -130,7 +130,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	if e = p.step(ctx, "before-marker"); e != nil {
 		return op, e
 	}
-	if !time.Now().Before(b.Deadline) {
+	if ctx.Err() != nil || !b.Deadline.IsZero() && !time.Now().Before(b.Deadline) {
 		return op, bad
 	}
 	receipt, e := publication.PublishBoundFile(root, localGrantName, grant, func(raw []byte) error {
@@ -145,7 +145,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	if e = p.step(ctx, "marker"); e != nil {
 		return op, e
 	}
-	if !time.Now().Before(b.Deadline) {
+	if ctx.Err() != nil || !b.Deadline.IsZero() && !time.Now().Before(b.Deadline) {
 		return op, bad
 	}
 	// No predecessor can be replaced: this is the first selection in a fresh
@@ -169,7 +169,7 @@ func firstPendingPartition(ctx context.Context, root *publication.Root, b Privat
 	if e = p.step(ctx, "readback"); e != nil {
 		return op, e
 	}
-	if !time.Now().Before(b.Deadline) || ctx.Err() != nil {
+	if !b.Deadline.IsZero() && !time.Now().Before(b.Deadline) || ctx.Err() != nil {
 		return op, bad
 	}
 	id := digest(pending)
@@ -184,7 +184,7 @@ func (p *localPendingJournal) complete(ctx context.Context, status string, usage
 	if now.UnixNano() < p.issued.UnixNano() {
 		return "", ErrPrivateDiscoveryOperationV2
 	}
-	if status != "FAILED" && status != "INDETERMINATE" && (status != "OBSERVED" || !now.Before(p.deadline)) {
+	if status != "FAILED" && status != "INDETERMINATE" && (status != "OBSERVED" || !p.deadline.IsZero() && !now.Before(p.deadline)) {
 		return "", ErrPrivateDiscoveryOperationV2
 	}
 	sel := partitionSelected{"lsp-trace.partition-selected.v1", digest(p.grant), digest(p.pending), status, now.UnixNano()}

@@ -13,6 +13,7 @@ type PreparedIndex struct {
 	Cursor                NativePrepCursor
 	Stage                 string
 	Deadline              int64
+	InitialClaimDeadline  int64
 	PreparedDirectCleanup bool
 	OperationOnly         bool
 	OperationWindow       time.Duration

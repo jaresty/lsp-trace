@@ -84,7 +84,7 @@ func TestScheduledSymbolExchangeSource(t *testing.T) {
 						return n, w.retainedSpend.Slice.MixedSymbols.Hits
 					}
 					n, h := observe()
-					q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, LanguageID: f.LanguageID, Symbol: "X"}}, Limits: acquisition.Limits{MaxRequests: 64, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+					q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: f.URI, LanguageID: f.LanguageID, Symbol: "X"}}, Limits: acquisition.Limits{MaxRequests: new(64), MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 					q, e := q.WithFolderGroupsPrivate(16)
 					if e != nil {
 						return e

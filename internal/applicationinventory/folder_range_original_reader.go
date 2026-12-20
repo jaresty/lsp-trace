@@ -34,7 +34,7 @@ func (c *FolderRangeCapture) openRangeOriginals(ctx context.Context, ref publica
 			return e
 		}
 		c.used += n
-		raw, e := publication.ReadObject(c.Root, prefix, v)
+		raw, e := publication.ReadObjectContext(ctx, c.Root, prefix, v)
 		if e != nil {
 			return e
 		}
@@ -46,7 +46,7 @@ func (c *FolderRangeCapture) openRangeOriginals(ctx context.Context, ref publica
 	if e := read("folder-original-seal-", ref, &s); e != nil {
 		return rangeOriginalSeal{}, acquisition.Result{}, e
 	}
-	if s.Schema != "lsp-trace.range-originals.v1" || s.Run != run || s.Plan != plan || s.Observation != obs || s.Membership != members || s.Ordinal != ordinal || s.OwnerDeadline != ownerDeadline.UnixNano() || s.Deadline != c.Deadline.UnixNano() || s.Session.SessionID == "" || s.Session.Generation == 0 || s.Session.Workspace == "" {
+	if s.Schema != "lsp-trace.range-originals.v1" || s.Run != run || s.Plan != plan || s.Observation != obs || s.Membership != members || s.Ordinal != ordinal || s.OwnerDeadline != rangeTimeMetadata(ownerDeadline) || s.Deadline != rangeTimeMetadata(c.Deadline) || s.Session.SessionID == "" || s.Session.Generation == 0 || s.Session.Workspace == "" {
 		return rangeOriginalSeal{}, acquisition.Result{}, ErrDurableInventory
 	}
 	if e := read("folder-result-", s.Result, &r); e != nil {

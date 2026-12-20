@@ -76,7 +76,7 @@ func BuildDirectionalViewsPrivateV2(v PrivateDirectionalParentV2) ([2]PrivateDir
 		if direction == 1 {
 			mode, down, up = Slice, 1, 0
 		}
-		req := Request{Mode: mode, Context: AcquisitionContext{ID: v.OperationID, SessionID: q.SessionID, Generation: q.Generation, PositionEncoding: v.PositionEncoding}, Root: Target{ID: "root", Locator: Locator{URI: q.URI, LanguageID: q.LanguageID, Line: q.Line, Character: q.Character}, DownDepth: down, UpDepth: up}, Limits: Limits{MaxNodes: 128, MaxRequests: 3, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1024, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: q.MaxMessages}}
+		req := Request{Mode: mode, Context: AcquisitionContext{ID: v.OperationID, SessionID: q.SessionID, Generation: q.Generation, PositionEncoding: v.PositionEncoding}, Root: Target{ID: "root", Locator: Locator{URI: q.URI, LanguageID: q.LanguageID, Line: q.Line, Character: q.Character}, DownDepth: down, UpDepth: up}, Limits: Limits{MaxNodes: 128, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1024, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: q.MaxMessages}}
 		if err := ValidateRequest(req); err != nil {
 			return out, err
 		}

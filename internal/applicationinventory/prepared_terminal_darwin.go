@@ -36,7 +36,7 @@ func debitPreparedPages(ctx context.Context, h *durableInventoryHead, working *i
 
 // Selection only. The command must still CAS this exact predecessor before IO.
 func (h durableInventoryHead) preparedTerminalAction() string {
-	if h.Status == "CLAIMED" && h.TerminalHandoff != nil && !h.TerminalHandoffSpent && (h.TerminalHandoffEnd == is.PreparedDescribeUntimedEnd || time.Now().UnixNano() < h.TerminalHandoffEnd) {
+	if h.Status == "CLAIMED" && h.TerminalHandoff != nil && !h.TerminalHandoffSpent && (h.TerminalHandoffEnd == 0 || h.TerminalHandoffEnd == is.PreparedDescribeUntimedEnd || time.Now().UnixNano() < h.TerminalHandoffEnd) {
 		return "prepare-describe"
 	}
 	x, q := h.NativePrep, h.PreparedPeer
@@ -82,7 +82,7 @@ func (s DurableStore) VerifyPreparedWindow(ctx context.Context, run, head string
 		return "", "", bad
 	}
 	x, q := h.NativePrep, h.PreparedPeer
-	ctx, cancel := context.WithDeadline(ctx, x.operationEnd(ctx, time.Now()))
+	ctx, cancel := x.operationContext(ctx)
 	defer cancel()
 	a := h.PreparedAudit
 	if a == nil {

@@ -119,6 +119,8 @@ type preparationQuotaLockWaitKey struct{}
 
 // WithPreparationQuotaLockWait scopes a fresh lock wait to each quota
 // acquisition. It does not set an operation, scan, or filesystem deadline.
+// A zero wait selects caller-context-only waiting, overriding any inherited
+// positive wait without changing lock identity checks or quota accounting.
 func WithPreparationQuotaLockWait(ctx context.Context, wait time.Duration) context.Context {
 	return context.WithValue(ctx, preparationQuotaLockWaitKey{}, wait)
 }

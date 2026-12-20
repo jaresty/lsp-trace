@@ -28,6 +28,13 @@ func provisionLocalFolder(ctx context.Context, root *publication.Root, b Private
 	}
 	return provisionLocalFolderRange(ctx, root, b, attempt, first, boundary, false)
 }
+func discoveryDeadlineMetadata(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
+}
+
 func provisionLocalFolderRange(ctx context.Context, root *publication.Root, b PrivateDiscoveryBindingV2, attempt string, first bool, boundary func(string) error, split bool) (PrivateDiscoveryOperationV2, error) {
 	// This is the existing CLI partition enclosure, not a new larger grant.
 	ceiling := sessionruntime.PrivateDiscoveryLimits{SourceBytes: 16 * (1<<20 + 1), RequestBytes: 32 << 20, ResponseBytes: 16 << 20, WireBytes: 48 << 20, RetainedBytes: 512 << 20, Work: 1 << 32, Messages: 256, Requests: 128, FrameBytes: 1 << 20, HeaderBytes: 8192}
@@ -51,7 +58,7 @@ func provisionLocalFolderRange(ctx context.Context, root *publication.Root, b Pr
 		return PrivateDiscoveryOperationV2{}, err
 	}
 	decision := hashLabelV2(domain + "invocation-consent/" + attempt)
-	a := authorizationV2{Schema: authorizationSchemaV2, Job: j.Identity, Revision: 1, Previous: noneV2, BoundHead: noneV2, Ceiling: charge, MaxTranche: charge, MaxWindows: 1, MaxWindowNS: charge.ActiveNS, Expires: b.Deadline.UnixNano(), Decision: decision, Assurance: assuranceV2}
+	a := authorizationV2{Schema: authorizationSchemaV2, Job: j.Identity, Revision: 1, Previous: noneV2, BoundHead: noneV2, Ceiling: charge, MaxTranche: charge, MaxWindows: 1, MaxWindowNS: charge.ActiveNS, Expires: discoveryDeadlineMetadata(b.Deadline), Decision: decision, Assurance: assuranceV2}
 	auth, err := sealV2(&a)
 	if err != nil {
 		return PrivateDiscoveryOperationV2{}, err

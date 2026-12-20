@@ -17,16 +17,16 @@ import (
 	"lsp-trace/sessionruntime"
 )
 
-func TestRunCensusAcquisitionBudgetAuthorizationUsesPrivateEnumerationOnly(t *testing.T) {
+func TestRunCensusDoesNotInventRequestBudget(t *testing.T) {
 	tests := []struct {
 		name                      string
 		privateEnumeration, probe bool
 		maxNodes, want            int
 	}{
-		{name: "ordinary-default", maxNodes: 405, want: 1000},
-		{name: "probe-only-does-not-authorize", probe: true, maxNodes: 405, want: 1000},
-		{name: "private-crosses-legacy-1000", privateEnumeration: true, maxNodes: 405, want: 1001},
-		{name: "private-maximum", privateEnumeration: true, maxNodes: 10000, want: 20191},
+		{name: "ordinary-default", maxNodes: 405, want: -1},
+		{name: "probe", probe: true, maxNodes: 405, want: -1},
+		{name: "private", privateEnumeration: true, maxNodes: 405, want: -1},
+		{name: "private-large", privateEnumeration: true, maxNodes: 10000, want: -1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

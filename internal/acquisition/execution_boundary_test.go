@@ -285,7 +285,7 @@ func TestExecutionBoundaryInputsAndBounds(t *testing.T) {
 	sawItem := false
 	for _, event := range got.Operations {
 		op := event.Scheduled
-		if op.Context != req.Context || op.Limits != req.Limits || len(op.Params) == 0 {
+		if op.Context != req.Context || !reflect.DeepEqual(op.Limits, req.Limits) || len(op.Params) == 0 {
 			t.Fatal("scheduled context/limits/params elided")
 		}
 		if op.Method != "source/prepareDocument" {

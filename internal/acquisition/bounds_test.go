@@ -113,9 +113,9 @@ func TestBudgetAccounting(t *testing.T) {
 			r := request(a, b)
 			switch name {
 			case "requests-zero":
-				r.Limits.MaxRequests = 0
+				r.Limits.MaxRequests = new(0)
 			case "requests-resolution-only":
-				r.Limits.MaxRequests = 2
+				r.Limits.MaxRequests = new(2)
 			case "bytes-zero":
 				r.Limits.MaxEvidenceBytes = 0
 			case "bytes-partial-response":
@@ -127,12 +127,12 @@ func TestBudgetAccounting(t *testing.T) {
 			case "nodes-one":
 				r.Limits.MaxNodes = 1
 			case "shared-directions":
-				r.Limits.MaxRequests = 4
+				r.Limits.MaxRequests = new(4)
 			}
 			got := run(t, f, r)
 			u := got.Usage
 			l := r.Limits
-			if u.Requests > l.MaxRequests || u.Nodes > l.MaxNodes || u.EvidenceBytes > l.MaxEvidenceBytes || u.PathWork > l.MaxPathWork || len(got.Targets) != 2 {
+			if l.MaxRequests != nil && u.Requests > *l.MaxRequests || u.Nodes > l.MaxNodes || u.EvidenceBytes > l.MaxEvidenceBytes || u.PathWork > l.MaxPathWork || len(got.Targets) != 2 {
 				t.Fatal("shared hard limits and denominator")
 			}
 			attempts := 0
@@ -210,7 +210,7 @@ func TestTargetRoundRobinAndRootAdmission(t *testing.T) {
 	f.edge(a, b)
 	f.edge(c, d)
 	r := request(a, c)
-	r.Limits.MaxRequests = 4
+	r.Limits.MaxRequests = new(4)
 	got := run(t, f, r)
 	if len(f.calls) != 4 || f.calls[2] != "out:a" || f.calls[3] != "out:c" {
 		t.Fatalf("round robin starts before descendants: %v", f.calls)

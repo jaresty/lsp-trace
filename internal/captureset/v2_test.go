@@ -56,7 +56,7 @@ func v2Fixture(t *testing.T, count, batchSize int, mode string) (ManifestV2, [][
 			t.Fatal(err)
 		}
 		batch.CanonicalSeedsV2, batch.CanonicalSeedsV2SHA256 = string(seeds), rawDigest(seeds)
-		q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+		q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 		for i, target := range plan.Targets[start:end] {
 			p, err := targetSeedV2(target, workspace)
 			if err != nil {

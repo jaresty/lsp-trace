@@ -41,7 +41,7 @@ var ErrIntegrity = errors.New("scope job integrity failure")
 var ErrUnsupportedVersion = errors.New("unsupported scope job stored version or layout")
 
 type Budget struct {
-	OperationTimeout time.Duration `json:"operation_timeout_ns"`
+	OperationTimeout time.Duration `json:"operation_timeout_ns"` // historical only; fresh enumeration requires zero
 	RetainedBytes    uint64        `json:"retained_bytes"`
 	LogicalBytes     uint64        `json:"logical_bytes"`
 	Work             uint64        `json:"work"`
@@ -53,12 +53,13 @@ type Budget struct {
 	Depth            int           `json:"depth"`
 }
 
-// Defaults are provisional bounded-operation allowances, not measured fit.
+// Non-time defaults remain provisional allowances, not measured fit.
+// Fresh enumeration lifetime is controlled only by its caller context.
 func DefaultBudget() Budget {
 	entries := uint64(1 << 19)
 	steps := 2*entries + 128 // each entry plus directory EOF/close, plus roots
 	batches := (steps + BatchSteps - 1) / BatchSteps
-	return Budget{30 * time.Second, 2 << 30, batches*BatchBytes + 4*(HeadBytes+StopBytes), steps * (8 + 2*128 + 128 + 128 + 2*256), steps, 2*batches + 2, entries, entries, 1024, 128}
+	return Budget{0, 2 << 30, batches*BatchBytes + 4*(HeadBytes+StopBytes), steps * (8 + 2*128 + 128 + 128 + 2*256), steps, 2*batches + 2, entries, entries, 1024, 128}
 }
 
 type Config struct {
@@ -70,7 +71,7 @@ type Config struct {
 	Profile   string   `json:"profile"`
 	Language  string   `json:"language"`
 	Budget    Budget   `json:"budget"`
-	// Null is the canonical disabled overall deadline. Operation timeout is separate.
+	// Historical job expiry only. Fresh enumeration rejects a non-nil value.
 	JobDeadline *time.Time       `json:"job_deadline"`
 	Selection   *SelectionPolicy `json:"selection_policy,omitempty"`
 }
@@ -102,7 +103,7 @@ func Canonical(c Config) (Config, error) {
 		return c, ErrInvalid
 	}
 	// Closed implementation ceilings bound malicious stored configuration and all arithmetic.
-	if !filepath.IsAbs(c.Workspace) || filepath.Clean(c.Workspace) != c.Workspace || !utf8.ValidString(c.Workspace) || strings.ContainsRune(c.Workspace, 0) || len(c.Workspace) > 4096 || b.OperationTimeout <= 0 || b.OperationTimeout > time.Hour || b.RetainedBytes < HeadBytes+StopBytes || b.RetainedBytes > 1<<40 || b.LogicalBytes < 4*(HeadBytes+StopBytes) || b.LogicalBytes > 1<<50 || b.Work == 0 || b.Work > 1<<40 || b.Steps == 0 || b.Steps > 1<<30 || b.Packets < 2 || b.Packets > 1<<25 || b.Entries == 0 || b.Entries > 1<<28 || b.Directories == 0 || b.Directories > b.Entries || b.PathBytes < 1 || b.PathBytes > 1024 || b.Depth < 1 || b.Depth > 128 {
+	if !filepath.IsAbs(c.Workspace) || filepath.Clean(c.Workspace) != c.Workspace || !utf8.ValidString(c.Workspace) || strings.ContainsRune(c.Workspace, 0) || len(c.Workspace) > 4096 || b.OperationTimeout < 0 || b.OperationTimeout > time.Hour || b.RetainedBytes < HeadBytes+StopBytes || b.RetainedBytes > 1<<40 || b.LogicalBytes < 4*(HeadBytes+StopBytes) || b.LogicalBytes > 1<<50 || b.Work == 0 || b.Work > 1<<40 || b.Steps == 0 || b.Steps > 1<<30 || b.Packets < 2 || b.Packets > 1<<25 || b.Entries == 0 || b.Entries > 1<<28 || b.Directories == 0 || b.Directories > b.Entries || b.PathBytes < 1 || b.PathBytes > 1024 || b.Depth < 1 || b.Depth > 128 {
 		return c, ErrInvalid
 	}
 	if len(c.Roots) == 0 || len(c.Roots) > 128 || len(c.Includes) > 128 || len(c.Excludes) > 128 || len(c.Prunes) > 128 {

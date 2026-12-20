@@ -9,7 +9,7 @@ import (
 
 func TestReferencesObservationFirstRejected(t *testing.T) {
 	c := runner{ctx: context.Background()}
-	c.result.Request.Limits = Limits{MaxRequests: 3, MaxEvidenceBytes: 65536, MaxResponseBytes: 8192, RequestTimeout: time.Second}
+	c.result.Request.Limits = Limits{MaxRequests: new(3), MaxEvidenceBytes: 65536, MaxResponseBytes: 8192, RequestTimeout: time.Second}
 	c.result.Request.folderGroupWidth = 16
 	c.result.Request.RequiredTargets = make([]Target, 16)
 	invoke := func(v ReferencesObservation, e error) *RequestRecord {

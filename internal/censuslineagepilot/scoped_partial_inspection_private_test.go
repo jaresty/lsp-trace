@@ -40,7 +40,10 @@ func TestScopedPartialInspectionPreflightPrivate(t *testing.T) {
 			case "session":
 				request.Context.SessionID = "foreign"
 			case "budget":
-				request.Limits.MaxRequests++
+				if request.Limits.MaxRequests != nil {
+					t.Fatal("fixture request budget must be absent")
+				}
+				request.Limits.MaxRequests = new(1)
 			case "context-nomination":
 				request.Root.Locator.URI = f.ContextURI
 			case "copied-guard":

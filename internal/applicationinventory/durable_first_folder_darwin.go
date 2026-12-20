@@ -27,12 +27,11 @@ func (s DurableStore) IndexedFolderOwner(ctx context.Context, st InventoryJobSta
 	return s.partitionOwner(ctx, st.RunID, st.Head, st.folderIndex)
 }
 func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, index *is.FolderMembershipIndex) (p is.FolderPartitionsV2, proof publication.BoundFileCommit, err error) {
-	began := time.Now()
 	h, b, e := s.headContext(ctx, run)
 	if e != nil || cat.NativeDigestV3(b) != expected {
 		return p, proof, ErrDurableInventory
 	}
-	cfg, e := s.ownedConfig(h)
+	cfg, e := s.ownedConfigContext(ctx, h)
 	if e != nil {
 		return p, proof, e
 	}
@@ -63,11 +62,9 @@ func (s DurableStore) partitionOwner(ctx context.Context, run, expected string, 
 		return p, proof, ErrDurableInventory
 	}
 	if index != nil {
-		end := began.Add(cfg.OperationWindow)
-		if d, ok := ctx.Deadline(); ok && d.Before(end) {
-			end = d
-		}
-		p = is.PendingIndexedFolder(s.Root, run, b, index, end)
+		// Metadata handoff has no product timer. The caller context governs
+		// the reads and one-shot claim; later native leases are separate.
+		p = is.PendingIndexedFolder(s.Root, run, b, index, time.Time{})
 	} else if debit > is.InventoryNativeControlBytesV1 {
 		p = is.PendingPartitionReplay(s.Root, run, b)
 	} else {
@@ -122,7 +119,7 @@ func (s DurableStore) ReserveFirstFolder(ctx context.Context, run, expected stri
 	if e != nil || claim.RunID != run || claim.ParentHead != expected {
 		return bad()
 	}
-	cfg, e := s.ownedConfig(h)
+	cfg, e := s.ownedConfigContext(ctx, h)
 	if e != nil || cfg.AcquisitionLimits == nil || cfg.AcquisitionLimits.DefaultUnit != is.InventoryFirstUnitV1 || cfg.AcquisitionBytesExplicit {
 		return bad()
 	}

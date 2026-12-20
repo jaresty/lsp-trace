@@ -63,7 +63,7 @@ func workspaceDiscoveryFixture(t *testing.T, n int) Discovery {
 // observations. No provider, managed session, publication, or live store.
 func workspaceCarrier(t *testing.T, b BatchRequest, workspace, mode string) []byte {
 	t.Helper()
-	q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "controlled", SessionID: b.Session.SessionID, Generation: b.Session.Generation, PositionEncoding: "utf-16"}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "controlled", SessionID: b.Session.SessionID, Generation: b.Session.Generation, PositionEncoding: "utf-16"}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	for i, target := range b.Targets {
 		line, ch := target.Position().Line, target.Position().Character
 		a := acquisition.Target{ID: batchTargetID(i, target), Locator: acquisition.Locator{URI: target.URI, LanguageID: target.LanguageID, Line: &line, Character: &ch}, DownDepth: b.DownDepth, UpDepth: b.UpDepth}

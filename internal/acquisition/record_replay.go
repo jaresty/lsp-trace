@@ -204,8 +204,8 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 	blocked := ""
 	if err := c.ctx.Err(); err != nil {
 		blocked = err.Error()
-	} else if c.result.Usage.Requests >= l.MaxRequests {
-		blocked = "MAX_REQUESTS"
+	} else if reason := requestCountStop(c.result.Usage.Requests, l.MaxRequests); reason != "" {
+		blocked = reason
 	} else if c.result.Usage.EvidenceBytes >= l.MaxEvidenceBytes {
 		blocked = "EVIDENCE_BYTES"
 	} else if method == "textDocument/prepareCallHierarchy" && c.result.globalPrepareLimitReached() {

@@ -9,7 +9,6 @@ import (
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	"runtime/trace"
-	"time"
 )
 
 // A bounded verification operation. No construction factory, provider,
@@ -32,16 +31,10 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 	}
 	x := h.TwoRange
 	v := x.Audit
-	end := time.Now().Add(15 * time.Second)
-	if original := time.Unix(0, x.Deadline); original.Before(end) {
-		end = original
-	}
-	if outer, ok := ctx.Deadline(); ok && outer.Before(end) {
-		end = outer
+	if x.Deadline != 0 || ctx.Err() != nil {
+		return nil, bad
 	}
 	parent := ctx
-	ctx, cancel := context.WithDeadline(parent, end)
-	defer cancel()
 	n := min(v.Remaining, is.FinalAuditWindow)
 	q := is.FinalAuditCharge(n)
 	if ctx.Err() != nil || q == 0 || q > h.acquisitionRemaining() {
@@ -64,7 +57,7 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 		return nil, e
 	}
 	return func() (head string, more bool, err error) {
-		ctx, cancel := context.WithDeadline(parent, end)
+		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
 		r, key, _, pre, e := proof.Take(ctx)
 		if e != nil || r != s.Root || key != inventoryHeadName(run) || !bytes.Equal(pre, after) {
@@ -80,7 +73,7 @@ func (s DurableStore) ClaimFolderFinalWindow(ctx context.Context, run, expected 
 				err = errors.Join(err, d.Close())
 			}
 		}()
-		raw, e := publication.ReadObject(s.Root, "folder-frozen-", x.Snapshot)
+		raw, e := publication.ReadObjectContext(ctx, s.Root, "folder-frozen-", x.Snapshot)
 		var m FrozenRangeManifest
 		if e != nil || json.Unmarshal(raw, &m) != nil || !m.Snapshot.AuditV1 || m.Snapshot.Run != run || m.Deadline != x.Deadline || x.Next+1 != len(m.Snapshot.Pages) {
 			return "", false, bad

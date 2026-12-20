@@ -24,7 +24,7 @@ type twoRangeHead struct {
 }
 
 func (x twoRangeHead) valid() bool {
-	if x.Debit < 4<<20 || x.Debit > 64<<20 || x.Deadline <= 0 {
+	if x.Debit < 4<<20 || x.Debit > 64<<20 || x.Deadline < 0 {
 		return false
 	}
 	if x.Next < 0 || x.Next >= 512 {
@@ -56,7 +56,7 @@ func (s DurableStore) FolderRangeReady(ctx context.Context, run, expected string
 	if c := h.Candidate; c != nil {
 		return e == nil && h.Status == "CLAIMED" && !c.Spent && time.Now().UnixNano() < c.Deadline && cat.NativeDigestV3(b) == expected
 	}
-	ready := e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+	ready := e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && (h.TwoRange.Stage == "NEXT_1" || h.TwoRange.Stage == "NEXT") && h.TwoRange.Deadline == 0 && ctx.Err() == nil && cat.NativeDigestV3(b) == expected
 	if ready && h.TwoRange.DocumentReadWork != 0 {
 		return verifyDocumentRangeStatus != nil && verifyDocumentRangeStatus(ctx, s, run, *h.TwoRange) == nil
 	}
@@ -70,7 +70,7 @@ func (s DurableStore) NativePrepReady(ctx context.Context, run, expected string)
 
 func (s DurableStore) FolderVerifyReady(ctx context.Context, run, expected string) bool {
 	h, b, e := s.headContext(ctx, run)
-	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && h.TwoRange.Stage == "VERIFY_READY" && time.Now().UnixNano() < h.TwoRange.Deadline && cat.NativeDigestV3(b) == expected
+	return e == nil && h.Status == "CLAIMED" && h.TwoRange != nil && h.TwoRange.Stage == "VERIFY_READY" && h.TwoRange.Deadline == 0 && ctx.Err() == nil && cat.NativeDigestV3(b) == expected
 }
 
 // Terminal verification is a separate protocol: never claim the final ordinal

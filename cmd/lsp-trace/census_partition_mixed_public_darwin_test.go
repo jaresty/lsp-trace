@@ -587,7 +587,7 @@ func TestPinnedRangeCapture35(t *testing.T) {
 	runMixedRelationshipFixture(t, "process-prep35")
 }
 
-func runMixedRelationshipFixture(t *testing.T, variant string) {
+func runMixedRelationshipFixture(t *testing.T, variant string, observeCurrent ...func([]byte, error)) {
 	home := censusF11ProtectedHome(t)
 	if variant == "process-prep35" {
 		home = filepath.Join(os.Getenv("HOME"), "fixed-preparation-contract-home")
@@ -719,7 +719,7 @@ func runMixedRelationshipFixture(t *testing.T, variant string) {
 	trackEnumerationBoundaryFiles(t, ws, files)
 
 	if strings.HasPrefix(variant, "process") {
-		verifyBareCommand(t, ws, home, bin, files, variant)
+		verifyBareCommand(t, ws, home, bin, files, variant, observeCurrent...)
 		return
 	}
 	var wires []*folderInventoryWire

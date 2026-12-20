@@ -17,7 +17,7 @@ const PrivateSourceOnly = "PRIVATE_SOURCE_ONLY_NO_CONSUMER_CLAIM"
 // Record is not producer completion, source admission or stage eligibility.
 // The upper sourcecontinuation bridge calls it only after opaque producer admission.
 func FormatPrivateSourceRequestCandidate(u targetpacket.PrivateSourceUnit, deadlineMS, maxBytes int) (Record, error) {
-	if !privateSourceFits(u, deadlineMS, maxBytes) {
+	if deadlineMS <= 0 || !privateSourceFits(u, deadlineMS, maxBytes) {
 		return Record{}, fmt.Errorf("private source request candidate bound")
 	}
 	if u.Version != targetpacket.PrivateSourceVersion || u.ClaimCeiling != targetpacket.PrivateSourceCeiling || u.Body == "" || u.ID == "" || u.SourceDigest == "" {
@@ -29,7 +29,7 @@ func FormatPrivateSourceRequestCandidate(u targetpacket.PrivateSourceUnit, deadl
 
 func privateSourceFits(u targetpacket.PrivateSourceUnit, deadlineMS, maxBytes int) bool {
 	bound := len(u.Body)*6 + 6*(len(u.URI)+len(u.Revision)+len(u.Privacy)+len(u.Workspace)+len(u.SessionID)+len(u.DocumentVersion)+len(u.PositionEncoding)+len(u.SymbolID)) + 16384
-	return deadlineMS > 0 && deadlineMS <= maxDeadlineMS && maxBytes > 0 && maxBytes <= 8<<20 && bound <= maxBytes
+	return deadlineMS >= 0 && deadlineMS <= maxDeadlineMS && maxBytes > 0 && maxBytes <= 8<<20 && bound <= maxBytes
 }
 
 // FormatMixedFolderRequest formats a root-local packet, not source-only admission.

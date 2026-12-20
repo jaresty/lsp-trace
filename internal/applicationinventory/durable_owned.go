@@ -150,7 +150,7 @@ func (h durableInventoryHead) durableDescribeWait() bool {
 
 func validInventoryDeadlines(h durableInventoryHead) bool {
 	if h.Completion.DurableWait {
-		return h.durableDescribeWait() && h.Deadline == 0 && h.RunDeadline == 0 && h.AcceptanceDeadline > 0
+		return h.durableDescribeWait() && h.Deadline == 0 && h.RunDeadline == 0 && h.AcceptanceDeadline >= 0
 	}
 	if h.independentTaskLeases() {
 		return h.RunDeadline == 0 && h.Deadline > 0 && h.AcceptanceDeadline > 0
@@ -301,13 +301,19 @@ func ownedHeadValid(h durableInventoryHead) bool {
 	if (h.Status == "READY" || h.Status == "PARTIAL") && (h.TaskID != "" || h.Deadline != 0 || h.Prompt != "") {
 		return false
 	}
-	return ownedPhase(h) && validDurableID(h.RunID) && h.State.Valid() && h.State.Bytes <= 32768 && h.RunDeadline == 0 && h.Sequence >= 0 && h.Sequence <= 16 && h.Used >= ownedCreateMinimum && h.Used <= h.Limit && h.Limit <= durableRunLimit && h.Work == h.Used*32 && h.Packets >= 1 && h.Packets <= 64 && (h.Status == "READY" && (h.Phase == "Collecting" || h.Phase == "Enumerating" || h.Phase == "ReadyForAcquisition") || h.Status == "PARTIAL" && h.Phase == "EnumerationPartial" || h.Status == "CLAIMED") && (h.Sequence == 0 && h.Input == (publication.StoredObject{}) || h.Sequence > 0 && h.Input.Valid()) && (h.Status != "CLAIMED" || validDurableID(h.TaskID) && h.Deadline > 0) && len(h.Prompt) <= 16384
+	return ownedPhase(h) && validDurableID(h.RunID) && h.State.Valid() && h.State.Bytes <= 32768 && h.RunDeadline == 0 && h.Sequence >= 0 && h.Sequence <= 16 && h.Used >= ownedCreateMinimum && h.Used <= h.Limit && h.Limit <= durableRunLimit && h.Work == h.Used*32 && h.Packets >= 1 && h.Packets <= 64 && (h.Status == "READY" && (h.Phase == "Collecting" || h.Phase == "Enumerating" || h.Phase == "ReadyForAcquisition") || h.Status == "PARTIAL" && h.Phase == "EnumerationPartial" || h.Status == "CLAIMED") && (h.Sequence == 0 && h.Input == (publication.StoredObject{}) || h.Sequence > 0 && h.Input.Valid()) && (h.Status != "CLAIMED" || validDurableID(h.TaskID) && (h.Deadline > 0 || h.Deadline == 0 && h.Phase == "Enumerating" && h.Enumeration != nil)) && len(h.Prompt) <= 16384
 }
 func (s DurableStore) ownedConfig(h durableInventoryHead) (OwnedInventoryConfig, error) {
+	return s.ownedConfigContext(context.Background(), h)
+}
+func (s DurableStore) ownedConfigContext(ctx context.Context, h durableInventoryHead) (OwnedInventoryConfig, error) {
 	var c OwnedInventoryConfig
-	raw, e := publication.ReadObject(s.Root, "inventory-owned-config-", h.State)
+	raw, e := publication.ReadObjectContext(ctx, s.Root, "inventory-owned-config-", h.State)
 	if e != nil || strictInventory(raw, &c) != nil || !ownedConfigValid(c) || c.BudgetBytes != h.Limit || h.Enumeration != nil && !reflect.DeepEqual(c.AcquisitionLifetime, h.Enumeration.AcquisitionLifetime) {
-		return c, ErrDurableInventory
+		return c, errors.Join(ErrDurableInventory, e)
+	}
+	if e := ctx.Err(); e != nil {
+		return c, errors.Join(ErrDurableInventory, e)
 	}
 	return c, nil
 }
@@ -330,8 +336,15 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 		return result, ErrDurableInventory
 	}
 	started := time.Now()
-	ctx, cancel := context.WithDeadline(ctx, started.Add(30*time.Second))
-	defer cancel()
+	// Read the discriminator under the caller context before selecting the
+	// lifecycle-specific inspection window.
+	parent := ctx
+	var cancel context.CancelFunc
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
 	defer func() {
 		if e := ctx.Err(); e != nil {
 			result = InventoryJobStatus{}
@@ -341,6 +354,11 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 	h, raw, e := s.headContext(ctx, run)
 	if e != nil {
 		return InventoryJobStatus{}, e
+	}
+	if h.Enumeration != nil && (h.Phase == "Enumerating" || h.Phase == "EnumerationPartial" || h.Phase == "ReadyForAcquisition") || h.Phase == "Creating" && h.Creation != nil && h.Creation.Config.Enumeration != nil {
+		ctx = parent // metadata inspection needs no derived lifetime
+	} else {
+		ctx, cancel = context.WithDeadline(parent, started.Add(30*time.Second))
 	}
 	if ctx == nil || ctx.Err() != nil || (!h.independentTaskLeases() && h.Schema != is.InventoryNativeHeadVersionV1 && h.Schema != is.InventorySelectedHeadVersionV1 && !is.InventoryResumableHeadV1(h.Schema)) {
 		return InventoryJobStatus{}, ErrDurableInventory
@@ -416,7 +434,7 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 			result.AcquisitionFunding = f
 		}
 		var enumeration InventoryEnumerationStatus
-		enumeration, err = s.inspectEnumerationForStatus(ctx, h, started, index)
+		enumeration, err = s.inspectEnumerationForStatus(ctx, h, index)
 		if err != nil {
 			return InventoryJobStatus{}, err
 		}
@@ -450,7 +468,7 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 		}
 		// Informational budgets never recreate preparation/native authority.
 		if h.Phase == "ReadyForAcquisition" && h.Linux == nil || h.Linux != nil && h.Linux.Preparation.Stage == "PREPARED" || h.Phase == "RetainedAcquisition" && h.Status == "PARTIAL" && h.Acquisition != nil && !h.Acquisition.Done {
-			c, e := s.ownedConfig(h)
+			c, e := s.ownedConfigContext(ctx, h)
 			if e != nil || c.LinuxPolicy == nil {
 				return InventoryJobStatus{}, ErrDurableInventory
 			}
@@ -480,7 +498,7 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 			result.RetainedInput = h.RetainedInput
 		}
 		if h.MixedAdmission == nil && (h.Status == "PARTIAL" || h.Status == "INPUT_ADMITTED" && h.OrdinaryReader != nil && h.RetainedInput != nil) && h.Acquisition != nil && h.Acquisition.Retained > 0 && h.Acquisition.Slot == nil && h.Acquisition.Inspection == nil {
-			c, e := s.ownedConfig(h)
+			c, e := s.ownedConfigContext(ctx, h)
 			if e != nil {
 				return InventoryJobStatus{}, e
 			}
@@ -494,7 +512,7 @@ func (s DurableStore) jobStatus(ctx context.Context, run string, index *is.Folde
 			result.InspectionBudget = &q
 		}
 		if h.Schema != is.InventoryLinuxHeadVersionV1 && h.Status != "CLAIMED" && h.Status != "INSPECTING" && (h.Phase == "ReadyForAcquisition" || h.Phase == "RetainedAcquisition") && (h.Acquisition == nil || !h.Acquisition.Done) {
-			c, e := s.ownedConfig(h)
+			c, e := s.ownedConfigContext(ctx, h)
 			if e != nil {
 				return InventoryJobStatus{}, e
 			}

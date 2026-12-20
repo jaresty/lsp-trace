@@ -4,7 +4,6 @@ package applicationinventory
 
 import (
 	"math"
-	"time"
 
 	"lsp-trace/internal/scopejob"
 )
@@ -112,7 +111,6 @@ func BindFolderEnumerationFunding(c OwnedInventoryConfig, traversal scopejob.Bud
 	prior := traversal
 	prior.LogicalBytes = min(prior.LogicalBytes, durableRunLimit)
 	prior.Packets = min(prior.Packets, 64)
-	prior.OperationTimeout = min(prior.OperationTimeout, 30*time.Second)
 	if prior != c.Enumeration.Budget {
 		return OwnedInventoryConfig{}, ErrDurableInventory
 	}

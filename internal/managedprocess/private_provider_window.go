@@ -90,7 +90,7 @@ type privateProviderWindow struct {
 // PrivateProviderWindowContext binds the actual backend before command creation.
 // Cleanup never renews this allowance. Unsupported platforms refuse pre-effect.
 func (m *Manager) PrivateProviderWindowContext(ctx context.Context, p PrivateProviderWindowProfile, deadline time.Time) (context.Context, error) {
-	if ctx == nil || ctx.Err() != nil || p != m.PrivateProviderWindowProfile() || !p.Available || !p.LocalDarwin || !time.Now().Before(deadline) {
+	if ctx == nil || ctx.Err() != nil || p != m.PrivateProviderWindowProfile() || !p.Available || !p.LocalDarwin || !deadline.IsZero() && !time.Now().Before(deadline) {
 		return nil, ErrPrivateProviderWindow
 	}
 	if b := privateProviderWindowFrom(ctx); b != nil {
@@ -109,7 +109,7 @@ func privateProviderWindowFrom(ctx context.Context) *privateProviderWindow {
 	return b
 }
 func (b *privateProviderWindow) valid(m *Manager) bool {
-	return b != nil && b.manager == m && b.profile == m.PrivateProviderWindowProfile() && time.Now().Before(b.deadline)
+	return b != nil && b.manager == m && b.profile == m.PrivateProviderWindowProfile() && b.ctx.Err() == nil && (b.deadline.IsZero() || time.Now().Before(b.deadline))
 }
 
 // PrivateProviderWindowReadStderr exposes the same pre-read admission used by
@@ -120,8 +120,7 @@ func (m *Manager) PrivateProviderWindowReadStderr(ctx context.Context, p Private
 		return 0, ErrPrivateProviderWindow
 	}
 	b := privateProviderWindowFrom(ctx)
-	d, ok := ctx.Deadline()
-	if !ok || !d.Equal(deadline) || !b.valid(m) || b.profile != p || !b.deadline.Equal(deadline) {
+	if !b.valid(m) || b.profile != p || !b.deadline.Equal(deadline) {
 		return 0, ErrPrivateProviderWindow
 	}
 	return b.readStderr(src, dst)
@@ -140,7 +139,7 @@ func (b *privateProviderWindow) readStderrObserved(src io.Reader, dst []byte, ca
 	if n > b.stderr {
 		n = b.stderr
 	}
-	if !time.Now().Before(b.deadline) || b.ctx.Err() != nil {
+	if !b.deadline.IsZero() && !time.Now().Before(b.deadline) || b.ctx.Err() != nil {
 		n = 0
 		*cause = "unknown"
 	} else if n == 0 && len(dst) > 0 {

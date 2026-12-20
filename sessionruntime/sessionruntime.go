@@ -971,8 +971,7 @@ func (r RoundTripResult) privateCallHierarchyObservationLease() (callHierarchyOb
 // and lifecycle operations are rejected rather than queued.
 func (m *Manager) RoundTrip(parent context.Context, req RoundTripRequest) RoundTripResult {
 	if d := privateDiscoveryFrom(parent); d != nil {
-		deadline, _ := d.ctx.Deadline()
-		if d.manager != m || !d.quoteRequest(len(req.Params)) || !req.Deadline.Equal(deadline) {
+		if d.manager != m || parent.Err() != nil || !d.quoteRequest(len(req.Params)) || !req.Deadline.IsZero() {
 			return RoundTripResult{Failure: session.ResourceExhausted}
 		}
 		d.mu.Lock()
@@ -4012,8 +4011,8 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	rawIO := &shutdownRawIOPrivateV2{}
 	observed = shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
 	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
-		observed.facts.ResponseBudgetSource = "INDEXED_RESIDUAL_HALF"
-		observed.facts.DeclaredResponseBudget = 0 // Set after the shutdown write.
+		observed.facts.ResponseBudgetSource = "CALLER_CONTEXT"
+		observed.facts.DeclaredResponseBudget = 0
 	}
 	if budget != nil {
 		observed.facts.ResponseBudgetSource = "PRIVATE_V2"
@@ -4028,7 +4027,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	observed.facts.ShutdownWrite = CleanupSucceededPrivateV2
 	const ordinaryAckWait = 250 * time.Millisecond
 	remaining := ordinaryAckWait
-	var indexedAckDeadline time.Time
+	var callerBoundAck bool
 	var indexedDirect *managedprocess.Process
 	var cancelled <-chan struct{}
 	if budget != nil {
@@ -4038,20 +4037,15 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		}
 		cancelled = budget.ctx.Done()
 	}
-	if dc, ok := privateDiscoveryBase(child); ok {
-		deadline, _ := dc.window.ctx.Deadline()
-		remaining = max(time.Duration(0), time.Until(deadline))
+	if dc, ok := privateDiscoveryBase(child); ok && budget == nil {
+		// The original caller owns cancellation, including any external timer.
+		// Absence is not an immediate timeout or a newly manufactured lease.
+		callerBoundAck = true
+		remaining = 0
 		cancelled = dc.window.ctx.Done()
-		if dc.window.indexedOrdinaryAckWait && budget == nil {
-			// Measure once against the existing deadline and reserve half for teardown.
-			now := time.Now()
-			remaining = max(time.Duration(0), deadline.Sub(now)) / 2
-			if dc.preparedDirect != nil {
-				observed.facts.DeclaredResponseBudget = remaining
-			} else {
-				remaining = min(observed.facts.DeclaredResponseBudget, remaining)
-			}
-			indexedAckDeadline = now.Add(remaining)
+		observed.facts.ResponseBudgetSource = "CALLER_CONTEXT"
+		observed.facts.DeclaredResponseBudget = 0
+		if dc.window.indexedOrdinaryAckWait {
 			indexedDirect = dc.preparedDirect
 		}
 	}
@@ -4124,14 +4118,15 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	}()
 	// Reader setup/scheduling must not restart the accepted absolute allowance.
 	timerDuration := remaining
-	if !indexedAckDeadline.IsZero() {
-		timerDuration = time.Until(indexedAckDeadline)
-	}
 	if budget != nil {
 		timerDuration = time.Until(budget.deadline)
 	}
-	timer := time.NewTimer(timerDuration)
-	defer timer.Stop()
+	var timeout <-chan time.Time
+	if !callerBoundAck {
+		timer := time.NewTimer(timerDuration)
+		defer timer.Stop()
+		timeout = timer.C
+	}
 	select {
 	case facts := <-response:
 		<-response // Join even the non-timeout reader before exit or teardown.
@@ -4150,12 +4145,14 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		rawIO.snapshot(&observed.facts, false)
 		if budget != nil {
 			observed.facts.ShutdownRead = budget.ended()
+		} else if dc, ok := privateDiscoveryBase(child); ok && dc.window.ctx.Err() == context.Canceled {
+			observed.facts.ShutdownRead = ShutdownCancelledPrivateV2
 		} else {
 			observed.facts.ShutdownRead = ShutdownTimeoutPrivateV2
 		}
 		observed.readJoin = response
 		return observed
-	case <-timer.C:
+	case <-timeout:
 		rawIO.snapshot(&observed.facts, false)
 		deadlineSnapshot = true
 		observed.facts.ShutdownRead = ShutdownTimeoutPrivateV2

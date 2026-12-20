@@ -12,7 +12,6 @@ import (
 	"lsp-trace/sessionruntime"
 	"reflect"
 	"runtime/trace"
-	"time"
 )
 
 type FrozenRangeSnapshot struct {
@@ -56,7 +55,7 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 		Debit    uint64
 		Deadline int64
 	}
-	if e != nil || e0 != nil || e1 != nil || root != p.root || key != "inventory-run-"+p.run+".json" || pf["TwoRange"] != nil || parent.Phase != "FirstFolderPartitionsV2" || parent.Status != "CLAIMED" || "sha256:"+parent.TaskID != digest(p.before) || h.RunID != p.run || json.Unmarshal(fields["TwoRange"], &paid) != nil || paid.Stage != "FREEZING" || paid.Debit != p.FreezeDebit() || paid.Debit > parent.acquisitionRemaining() || h.Used != parent.Used+paid.Debit || h.Work != h.Used*32 || time.Now().UnixNano() >= paid.Deadline {
+	if e != nil || e0 != nil || e1 != nil || root != p.root || key != "inventory-run-"+p.run+".json" || pf["TwoRange"] != nil || parent.Phase != "FirstFolderPartitionsV2" || parent.Status != "CLAIMED" || "sha256:"+parent.TaskID != digest(p.before) || h.RunID != p.run || json.Unmarshal(fields["TwoRange"], &paid) != nil || paid.Stage != "FREEZING" || paid.Debit != p.FreezeDebit() || paid.Debit > parent.acquisitionRemaining() || h.Used != parent.Used+paid.Debit || h.Work != h.Used*32 || paid.Deadline != 0 || ctx.Err() != nil {
 		return FrozenRangeSnapshot{}, ErrDiscoveryProvenance
 	}
 	for _, k := range []string{"TwoRange", "Used", "Work"} {
@@ -66,7 +65,7 @@ func (p *FolderPartitionsV2) FreezeRangeSources(ctx context.Context, workspace s
 	if !retainedFieldsEqualV1(pf, fields) || p.FreezeDebit() == 0 {
 		return FrozenRangeSnapshot{}, ErrDiscoveryProvenance
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, paid.Deadline))
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if p.native != nil {
 		return p.freezeOrdered(ctx, workspace)
@@ -122,7 +121,7 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 		Snapshot, Prefix publication.StoredObject
 	}
 	var a, b record
-	if pe != nil || he != nil || oe != nil || root != r || keyName != "inventory-run-"+s.Run+".json" || h.RunID != s.Run || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || json.Unmarshal(fields["TwoRange"], &a) != nil || json.Unmarshal(pf["TwoRange"], &b) != nil || !(a.Stage == "SPENT_1" && b.Stage == "NEXT_1" && a.Next == 0 || a.Stage == "SPENT" && b.Stage == "NEXT" && a.Next > 0) || time.Now().UnixNano() >= a.Deadline {
+	if pe != nil || he != nil || oe != nil || root != r || keyName != "inventory-run-"+s.Run+".json" || h.RunID != s.Run || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || json.Unmarshal(fields["TwoRange"], &a) != nil || json.Unmarshal(pf["TwoRange"], &b) != nil || !(a.Stage == "SPENT_1" && b.Stage == "NEXT_1" && a.Next == 0 || a.Stage == "SPENT" && b.Stage == "NEXT" && a.Next > 0) || a.Deadline != 0 || ctx.Err() != nil {
 		return p, nil, bad
 	}
 	a.Stage = b.Stage
@@ -143,7 +142,7 @@ func (s FrozenRangeSnapshot) Resume(ctx context.Context, r *publication.Root, pr
 	if json.Unmarshal(rawManifest, &m) != nil || m.Deadline != a.Deadline || !bytes.Equal(m.Snapshot, snap) || len(px) != a.Prefix.Bytes || digest(px) != "sha256:"+a.Prefix.ID {
 		return p, nil, bad
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, a.Deadline))
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	n := prefix.Ordinal + 1
 	total := len(s.Pages)

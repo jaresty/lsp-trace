@@ -224,7 +224,7 @@ func graphRangeText(r interface{}) string { raw, _ := json.Marshal(r); return st
 // ValidateRecord checks intrinsic identity without requiring a preceding
 // alternative. Batch ordering remains the responsibility of Validate.
 func ValidateRecord(r Record) error {
-	if r.Envelope.Protocol != Protocol || r.Envelope.MessageType != MessageType || r.Envelope.Corpus != Corpus || r.Envelope.ItemType != ItemType || r.Envelope.AcquisitionMode != AcquisitionMode || r.Envelope.DeadlineMS <= 0 || r.Envelope.DeadlineMS > maxDeadlineMS || r.Envelope.TargetMessageID != "" {
+	if r.Envelope.Protocol != Protocol || r.Envelope.MessageType != MessageType || r.Envelope.Corpus != Corpus || r.Envelope.ItemType != ItemType || r.Envelope.AcquisitionMode != AcquisitionMode || r.Envelope.DeadlineMS < 0 || r.Envelope.DeadlineMS == 0 && (r.Lineage.AlternativeID != "MIXED_FOLDER" || r.Lineage.ConsumerResolution != "UNRESOLVED" || r.Lineage.AlternativeOrdinal != 0) || r.Envelope.DeadlineMS > maxDeadlineMS || r.Envelope.TargetMessageID != "" {
 		return errors.New("envelope constants mismatch")
 	}
 	s := sha256.Sum256([]byte(r.Envelope.Prompt))

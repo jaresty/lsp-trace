@@ -138,7 +138,7 @@ func TestV2EmptyRootPartialAndExplicitLimits(t *testing.T) {
 			r.Root.Locator.Symbol = "Absent"
 			r.RequiredTargets = nil
 		},
-		"partial":                     func(r *acquisition.Request) { r.Limits.MaxRequests = 1 },
+		"partial":                     func(r *acquisition.Request) { r.Limits.MaxRequests = new(1) },
 		"zero_budget":                 func(r *acquisition.Request) { r.Limits.MaxNodes = 0; r.Limits.MaxEvidenceBytes = 0 },
 		"above_future_retained_limit": func(r *acquisition.Request) { r.Limits.MaxNodes = 4097 },
 		"incoming":                    func(r *acquisition.Request) { r.Mode = acquisition.Incoming },

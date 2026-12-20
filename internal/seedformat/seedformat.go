@@ -476,8 +476,8 @@ func translateSeed(seed Seed, defaults Defaults, workspace, id string) (acquisit
 func ptrInt(value int) *int { return &value }
 
 func requireLimits(l acquisitionmanifest.Limits) error {
-	if l.MaxNodes == nil || l.MaxRequests == nil || l.MaxEvidenceBytes == nil || l.MaxPathWork == nil || l.TimeoutMS == nil || l.RequestTimeoutMS == nil || l.MaxResponseBytes == nil || l.MaxMessages == nil {
-		return errors.New("all acquisition global limits must be caller-supplied")
+	if l.MaxNodes == nil || l.MaxEvidenceBytes == nil || l.MaxPathWork == nil || l.TimeoutMS == nil || l.RequestTimeoutMS == nil || l.MaxResponseBytes == nil || l.MaxMessages == nil {
+		return errors.New("non-request acquisition limits must be supplied; request budget is optional")
 	}
 	return nil
 }

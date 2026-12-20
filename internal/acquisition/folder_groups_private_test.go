@@ -23,7 +23,7 @@ func TestFolderGroupedDistinctTargets(t *testing.T) {
 			}
 			f.edge(items[15], items[16])
 			q := request(items[0], items[1:]...)
-			q.Limits.MaxRequests = 1000
+			q.Limits.MaxRequests = new(1000)
 			q.Limits.Timeout = 10 * time.Second
 			if count > 64 && ValidateRequest(q) == nil {
 				t.Fatal("public request limit lost")

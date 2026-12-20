@@ -26,7 +26,7 @@ type PrivateReadyInitializedV2 struct {
 }
 
 func (r *PrivateReadyInitializedV2) Valid() bool {
-	return r != nil && len(r.job) != 0 && hashV2(r.head) && r.expires > 0
+	return r != nil && len(r.job) != 0 && hashV2(r.head) && r.expires >= 0
 }
 func (r *PrivateReadyInitializedV2) CanonicalJob() []byte {
 	if !r.Valid() {
@@ -45,7 +45,7 @@ func (r *PrivateReadyInitializedV2) ConfirmedHead() string {
 // particular the CLI calls this after its final owned Root.Close and before
 // writing success. Valid alone describes immutable proof shape, not freshness.
 func (r *PrivateReadyInitializedV2) CheckUsable(ctx context.Context) error {
-	if !r.Valid() || ctx == nil || ctx.Err() != nil || time.Now().UnixNano() >= r.expires {
+	if !r.Valid() || ctx == nil || ctx.Err() != nil || r.expires != 0 && time.Now().UnixNano() >= r.expires {
 		return ErrPrivateReadyProvisioningV2
 	}
 	return nil

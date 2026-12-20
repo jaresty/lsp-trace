@@ -37,7 +37,7 @@ func fixtureV2(t testing.TB, mode acquisition.Mode, variant string) ([]byte, acq
 	target := func(id, name string) acquisition.Target {
 		return acquisition.Target{ID: id, Locator: acquisition.Locator{URI: uri(name), Line: &line, Character: &char}, DownDepth: 3, UpDepth: 3}
 	}
-	r := acquisition.Request{Mode: mode, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 9007199254740993, PositionEncoding: "utf-16"}, Root: target("root", "a"), RequiredTargets: []acquisition.Target{target("required", "c"), target("alias", "a"), target("disconnected", "d")}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	r := acquisition.Request{Mode: mode, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 9007199254740993, PositionEncoding: "utf-16"}, Root: target("root", "a"), RequiredTargets: []acquisition.Target{target("required", "c"), target("alias", "a"), target("disconnected", "d")}, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	if variant == "supplies" {
 		other := uint32(1)
 		r.RequiredTargets[1].Locator.Character = &other

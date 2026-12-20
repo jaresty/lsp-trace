@@ -30,7 +30,7 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 	if ctx.Err() != nil || !x.Next.Valid() || x.Next.Bytes > 256<<10 || x.Rows >= p.Regular {
 		return x, bad
 	}
-	page, e := is.ReadNativePrepInput(r, run, x.Next)
+	page, e := is.ReadNativePrepInputContext(ctx, r, run, x.Next)
 	if e != nil || uint64(len(page.Rows)) > p.Regular-x.Rows {
 		return x, bad
 	}
@@ -106,7 +106,7 @@ func freezeNativePage(ctx context.Context, r *publication.Root, run string, c sc
 	if e != nil || len(b) > prepBound(p.PrepPageBound) || ctx.Err() != nil {
 		return x, bad
 	}
-	x.Tail, e = publication.StoreObject(r, "folder-prepared-page-", b)
+	x.Tail, e = publication.StoreObjectContext(ctx, r, "folder-prepared-page-", b)
 	if e == nil && p.PrepPageBound != 0 {
 		peak.Ref = x.Tail
 		if x.RangePricing {

@@ -72,7 +72,7 @@ func testFolderGroupedLocation(t *testing.T, count int, store *censusDocumentWri
 		if e := s.Supply(ctx, f.URI, "go"); e != nil {
 			return e
 		}
-		q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Limits: acquisition.Limits{MaxRequests: 1000, MaxNodes: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100000, Timeout: 5 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+		q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Limits: acquisition.Limits{MaxRequests: new(1000), MaxNodes: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100000, Timeout: 5 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 		for i := 0; i < count; i++ {
 			pos := lsp.Position{Line: uint32(i), Character: 5}
 			rows, e := s.FolderDiscoveryPrepare(ctx, lsp.PrepareCallHierarchyParams{TextDocument: lsp.TextDocumentIdentifier{URI: f.URI}, Position: pos})

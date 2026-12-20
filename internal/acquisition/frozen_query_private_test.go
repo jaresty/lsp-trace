@@ -97,7 +97,7 @@ func TestFrozenQueryPrivateInsideContextAndFiniteBudgets(t *testing.T) {
 	}
 	for _, n := range []int{0, 1, 2} {
 		f, r, _, _ := frozenFixturePrivate()
-		r.Limits.MaxRequests = n
+		r.Limits.MaxRequests = new(n)
 		got := run(t, f, r)
 		if got.Usage.Requests > n || got.AcquisitionComplete {
 			t.Fatal("ASSERT_FROZEN_QUERY_FINITE_BUDGET")

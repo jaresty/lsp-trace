@@ -446,7 +446,7 @@ func TestScopeAdapterPrivateNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	zero := uint32(0)
-	request := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "private", SessionID: id.SessionID, Generation: id.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: a.files[0].URI, LanguageID: "go", Line: &zero, Character: &zero}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 8, MaxRequests: 8, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 2 << 20, MaxMessages: 64}}
+	request := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "private", SessionID: id.SessionID, Generation: id.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: a.files[0].URI, LanguageID: "go", Line: &zero, Character: &zero}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 8, MaxRequests: new(8), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 2 << 20, MaxMessages: 64}}
 	result, err := acquisition.Acquire(context.Background(), a.nativeClient(), request)
 	if err != nil {
 		t.Fatal(err)

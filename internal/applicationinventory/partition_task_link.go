@@ -45,10 +45,8 @@ func (s DurableStore) LinkPartitionTask(ctx context.Context, run string, task Du
 	}
 	if h.TerminalHandoff != nil {
 		defer preparedTaskFixtureLock(s.Directory, "owner-link-lock-busy")()
-		_, e = s.changeWithLockWait(ctx, b, h, 250*time.Millisecond, true)
-		if errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy) {
-			return ErrPreparedDescribeLinkBusy
-		}
+		ctx = publication.WithPreparationQuotaLockWait(ctx, 0)
+		_, e = s.changeWithLockWait(ctx, b, h, 0, true)
 		return e
 	}
 	_, e = s.change(ctx, b, h)
@@ -121,9 +119,17 @@ func (s DurableStore) verifyPartitionTaskForChild(ctx context.Context, h durable
 		return false
 	}
 	if first.AcceptanceDeadline == 0 && h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd {
-		return false
+		// Acceptance strips mutable status/usage; it is not a live head.
+		// New untimed preparation must retain the exact absent lifetime tuple.
+		if h.TerminalHandoff == nil || !h.TerminalHandoffSpent || h.TerminalHandoffEnd != 0 || first.PreparedPartitionOwner != h.RunID || first.Deadline != 0 || first.RunDeadline != 0 || (first.FolderPrep == nil && !first.durableDescribeWait()) || !s.verifyUntimedHandoffBinding(ctx, h, l.Producer) {
+			return false
+		}
 	}
-	if verifyInventoryAcceptance(r, name, raw, first) != nil || ctx.Err() != nil {
+	end := time.Time{}
+	if first.AcceptanceDeadline != 0 {
+		end = time.Unix(0, first.AcceptanceDeadline)
+	}
+	if publication.VerifyCompletionContext(ctx, r, name, raw, end) != nil || ctx.Err() != nil {
 		return false
 	}
 	if child == nil {

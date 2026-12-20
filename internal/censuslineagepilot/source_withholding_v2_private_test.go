@@ -112,7 +112,7 @@ func TestSourceWithholdingPrivateV2ManagerConnection(t *testing.T) {
 				}
 				zero := uint32(0)
 				target := acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: members[0].URI, LanguageID: "go", Line: &zero, Character: &zero}, UpDepth: 1}
-				req := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "owned-v2", SessionID: id.SessionID, Generation: id.Generation, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: 64, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+				req := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "owned-v2", SessionID: id.SessionID, Generation: id.Generation, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: new(64), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 				for i, member := range members[1:] {
 					if member.Role != sessionruntime.RetainedScopeNominationPrivate {
 						continue

@@ -25,6 +25,8 @@ var ErrCommitCapability = errors.New("committed replacement unavailable or spent
 
 // CommitBoundFile creates the capability only after exact-predecessor CAS and
 // verified durable readback. Even committed errors produce no capability.
+// CAS lock contention waits until admission or caller cancellation; it has no
+// elapsed cutoff and is not fail-fast. Quota locks follow the context policy.
 func CommitBoundFile(ctx context.Context, root *Root, selector string, before, after []byte) (BoundFileCommit, error) {
 	return commitBoundFile(ctx, root, selector, before, after, 0)
 }

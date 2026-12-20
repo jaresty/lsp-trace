@@ -294,7 +294,7 @@ func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (count
 	if b.Traversal != nil {
 		window = sessionruntime.FrozenPartitionWindow
 	}
-	if b.Revision != "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73" || !hashV2(b.PlanIdentity) || !hashV2(b.DenominatorDigest) || !hashV2(b.MemberDigest) || !hashV2(b.RuntimeFingerprint) || !hashV2(b.PolicyDigest) || len(b.Workspace) == 0 || len(b.Workspace) > 4096 || b.Ordinal < 0 || !b.Limits.Valid() || !now.Before(b.Deadline) || b.Deadline.Sub(now) > window {
+	if b.Revision != "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73" || !hashV2(b.PlanIdentity) || !hashV2(b.DenominatorDigest) || !hashV2(b.MemberDigest) || !hashV2(b.RuntimeFingerprint) || !hashV2(b.PolicyDigest) || len(b.Workspace) == 0 || len(b.Workspace) > 4096 || b.Ordinal < 0 || !b.Limits.Valid() || !b.Deadline.IsZero() && (!now.Before(b.Deadline) || b.Deadline.Sub(now) > window) {
 		return countersV2{}, ErrPrivateDiscoveryOperationV2
 	}
 	l := b.Limits
@@ -304,7 +304,11 @@ func privateDiscoveryChargeV2(b PrivateDiscoveryBindingV2, now time.Time) (count
 	const verification = 2 * (64 << 20)
 	const metadata = 32 << 20
 	data := l.SourceBytes + l.RequestBytes + l.ResponseBytes + l.RetainedBytes + metadata
-	charge := countersV2{LogicalBytes: 32 * data, ReadHashBytes: verification + 32*data, WriteBytes: 8*metadata + 2*(recordLimitV2+2*headLimitV2), Records: 8192 + 65536, ParserBytes: verification + 32*data, ProviderRequests: l.Requests, ProviderMessages: l.Messages, Work: 32768 + 32*data + l.Work, ActiveNS: uint64(b.Deadline.Sub(now)), Calls: 32768 + 65536 + l.Requests + l.Messages, RequestBytes: l.RequestBytes, ResponseBytes: l.ResponseBytes, WireBytes: l.WireBytes, OutputBytes: l.RetainedBytes + metadata}
+	activeNS := uint64(0)
+	if !b.Deadline.IsZero() {
+		activeNS = uint64(b.Deadline.Sub(now))
+	}
+	charge := countersV2{LogicalBytes: 32 * data, ReadHashBytes: verification + 32*data, WriteBytes: 8*metadata + 2*(recordLimitV2+2*headLimitV2), Records: 8192 + 65536, ParserBytes: verification + 32*data, ProviderRequests: l.Requests, ProviderMessages: l.Messages, Work: 32768 + 32*data + l.Work, ActiveNS: activeNS, Calls: 32768 + 65536 + l.Requests + l.Messages, RequestBytes: l.RequestBytes, ResponseBytes: l.ResponseBytes, WireBytes: l.WireBytes, OutputBytes: l.RetainedBytes + metadata}
 	if t := b.Traversal; t != nil {
 		if t.Mode != partitionTraversalMode || !hashV2(t.Claim) || !hashV2(t.Frozen) {
 			return countersV2{}, ErrPrivateDiscoveryOperationV2
@@ -347,7 +351,7 @@ func (o *PrivateDiscoveryOwnerV2) ReservePartition(ctx context.Context, b Privat
 	if e != nil {
 		return PrivateDiscoveryOperationV2{}, e
 	}
-	h, e := o.k.reserve(ctx, o.job, o.head, attempt, charge, b.Deadline.UnixNano(), now.UnixNano(), o.limits)
+	h, e := o.k.reserve(ctx, o.job, o.head, attempt, charge, discoveryDeadlineMetadata(b.Deadline), now.UnixNano(), o.limits)
 	if e != nil || h.Disposition != "PENDING" || h.Attempt != attempt {
 		o.uncertain = true
 		return PrivateDiscoveryOperationV2{}, ErrPrivateDiscoveryOperationV2

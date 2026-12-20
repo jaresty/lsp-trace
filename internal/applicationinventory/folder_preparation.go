@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/publication"
@@ -120,10 +121,25 @@ func (s DurableStore) startFolderPreparation(ctx context.Context, h durableInven
 func prepControlQuote(n int) uint64 { return 32 * uint64(4096+384*n) }
 func (s DurableStore) commitPreparation(ctx context.Context, old []byte, h durableInventoryHead) (DurableTask, error) {
 	h.Acceptance = "inventory-accepted-" + h.RunID + "-" + h.TaskID
+	if h.PreparedPartitionOwner != "" {
+		ctx = publication.WithPreparationQuotaLockWait(ctx, 0)
+		if old == nil {
+			defer preparedTaskFixtureLock(s.Directory, "task-head-lock-busy")()
+		}
+	}
 	if _, e := s.change(ctx, old, h); e != nil {
 		return DurableTask{}, e
 	}
-	if e := publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline)); e != nil {
+	if old == nil && h.PreparedPartitionOwner != "" {
+		defer preparedTaskFixtureLock(s.Directory, "acceptance-lock-busy")()
+	}
+	var e error
+	if h.AcceptanceDeadline == 0 {
+		e = publication.PublishUntimedCompletionWithLockWait(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), 0)
+	} else {
+		e = publication.PublishTimedCompletion(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), time.Unix(0, h.AcceptanceDeadline))
+	}
+	if e != nil {
 		return DurableTask{}, e
 	}
 	if old == nil && h.PreparedPartitionOwner != "" {
@@ -131,14 +147,22 @@ func (s DurableStore) commitPreparation(ctx context.Context, old []byte, h durab
 	}
 	return s.Task(ctx, h.RunID, "")
 }
+func (s DurableStore) acceptedPreparation(ctx context.Context, h durableInventoryHead) error {
+	end := time.Time{}
+	if h.AcceptanceDeadline != 0 {
+		end = time.Unix(0, h.AcceptanceDeadline)
+	}
+	return publication.VerifyCompletionContext(ctx, s.Root, h.Acceptance, inventoryAcceptance(h), end)
+}
+
 func (s DurableStore) preparationTask(ctx context.Context, h durableInventoryHead, task string) (DurableTask, error) {
 	if ctx == nil || ctx.Err() != nil || task != "" && task != h.TaskID {
 		return DurableTask{}, ErrDurableInventory
 	}
 	status := "PENDING"
-	if h.Status == "CLAIMED" || s.accepted(h) != nil {
+	if h.Status == "CLAIMED" || s.acceptedPreparation(ctx, h) != nil {
 		status = "UNCERTAIN_SPENT"
-	} else if time.Now().UnixNano() >= h.RunDeadline {
+	} else if h.RunDeadline != 0 && time.Now().UnixNano() >= h.RunDeadline {
 		status = "EXPIRED"
 	}
 	ops := map[string][]string{"current_task": {"lsp-trace", "census", "durable", "task", h.RunID}}
@@ -158,11 +182,12 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		return s.activateReview(ctx, h, old, task)
 	}
 	p := h.FolderPrep
-	if p == nil || task != h.TaskID || h.Status != "READY" || s.accepted(h) != nil {
+	if p == nil || task != h.TaskID || h.Status != "READY" || s.acceptedPreparation(ctx, h) != nil {
 		return bad(ErrDurableInventory)
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.RunDeadline))
-	defer cancel()
+	if h.PreparedPartitionOwner != "" {
+		ctx = publication.WithPreparationQuotaLockWait(ctx, 0)
+	}
 	if ctx.Err() != nil {
 		return bad(ctx.Err())
 	}
@@ -213,7 +238,7 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	if e != nil {
 		return bad(e)
 	}
-	b, e := h.sliceBudget(time.Unix(0, h.RunDeadline), quote, prior, 0)
+	b, e := h.sliceBudget(time.Time{}, quote, prior, 0)
 	if e != nil {
 		return bad(e)
 	}
@@ -274,9 +299,17 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	h.FolderPrep = nil
 	h.Phase = "Describe"
 	h.Sequence = 0
+	// The final plan below already issues DurableWait. Establish that same
+	// wait mode before allocating the first task identity, rather than requiring
+	// a temporary run timer solely to survive issueNext's old expiry check.
+	if h.RunDeadline == 0 {
+		h.Completion.DurableWait = true
+		h.Completion.PortableDiscovery = true
+		h.Completion.StagedDescribe = true
+	}
 	// Keep the preparation task as the actual predecessor.
 	if e = s.issueNext(&h, v); e != nil {
-		return bad(e)
+		return bad(fmt.Errorf("prepare issue: %w", e))
 	}
 	if p.Origin != "" {
 		if h.PreviousTaskID != resetTaskID(p.Origin, "PrepareInputs") {
@@ -285,7 +318,7 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 		h.TaskID = resetTaskID(p.Origin, "Describe")
 	}
 	if e = s.buildDelivery(ctx, &h, b); e != nil {
-		return bad(e)
+		return bad(fmt.Errorf("prepare delivery: %w", e))
 	}
 	h.State, e = s.saveState(ctx, v, b)
 	if e != nil {
@@ -303,9 +336,10 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	h.Completion.Manifest = v.ManifestCost
 	h.Completion.PreparationUsed = h.Used
 	h.Completion.PreparationPackets = h.Packets
+	h.Completion.DurableWait = true
 	h.SuccessorReserve, h.SuccessorPackets, e = successorEscrow(h)
 	if e != nil {
-		return bad(e)
+		return bad(fmt.Errorf("prepare escrow: %w", e))
 	}
 	if e = h.startCapacityRefusal(); e != nil {
 		// The handoff claim already advanced the ledger. Its rejected
@@ -315,5 +349,9 @@ func (s DurableStore) PrepareFolderInput(ctx context.Context, run, task string) 
 	h.AcceptanceDeadline = h.Deadline // deadline for this publication, not for the reader
 	h.Completion.DurableWait = true
 	h.Deadline, h.RunDeadline = 0, 0
-	return s.commitPreparation(ctx, claimed, h)
+	result, err := s.commitPreparation(ctx, claimed, h)
+	if err != nil {
+		return bad(fmt.Errorf("prepare commit: %w", err))
+	}
+	return result, nil
 }

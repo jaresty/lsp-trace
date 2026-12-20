@@ -120,15 +120,11 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	if ctx == nil || c.Root == nil || !validDurableID(run) || plan == "" || obs == "" || ordinal != c.next || ordinal > 0 && (run != c.run || plan != c.plan) {
 		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "capture_identity"}
 	}
-	if caller == nil && (ctx.Err() != nil || !time.Now().Before(c.Deadline)) {
-		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "context_ended"}
+	if ctx.Err() != nil {
+		return zero, &is.RangePreclaimRefusal{Cause: ctx.Err(), Reason: "context_ended"}
 	}
-	dl, ok := ctx.Deadline()
-	if !ok {
-		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "missing_deadline"}
-	}
-	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
-	defer cancel()
+	// Caller lifetime is never serialized as range authority.
+	dl := time.Time{}
 	membership, bound := is.RangeTransferMembership(ctx, ordinal, run, plan, obs, owner)
 	if !bound {
 		return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "transfer_binding"}
@@ -195,11 +191,11 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 			if e != nil || len(raw) > 16384 {
 				return zero, ErrRangeCaptureSpent
 			}
-			ref, e = publication.StoreObject(c.Root, "folder-range-receipt-", raw)
+			ref, e = publication.StoreObjectContext(ctx, c.Root, "folder-range-receipt-", raw)
 			if e != nil {
 				return zero, errors.Join(ErrRangeCaptureSpent, e)
 			}
-			got, e := publication.ReadObject(c.Root, "folder-range-receipt-", ref)
+			got, e := publication.ReadObjectContext(ctx, c.Root, "folder-range-receipt-", ref)
 			if e != nil || !bytes.Equal(got, raw) || ctx.Err() != nil {
 				return zero, ErrRangeCaptureSpent
 			}
@@ -223,7 +219,7 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	}
 	if caller != nil && (count != 0 || n != 0) {
 		caller = nil
-		if ctx.Err() != nil || !time.Now().Before(c.Deadline) {
+		if ctx.Err() != nil {
 			return zero, &is.RangePreclaimRefusal{Cause: ErrDurableInventory, Reason: "context_ended"}
 		}
 	}
@@ -246,7 +242,7 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	if count == 0 {
 		// No source take or semantic operation is authorized by this transition.
 		// Validate the quote, then persist its debit and terminal receipt together.
-		if c.used > ^uint64(0)/32-amount || (caller == nil && !time.Now().Before(dl)) || time.Until(dl) > 180*time.Second {
+		if c.used > ^uint64(0)/32-amount || ctx.Err() != nil {
 			return zero, ErrDurableInventory
 		}
 		rec := c.rangeRecord(ordinal, run, plan, obs, amount, n*16, dl, cat.NativeDigestV3([]byte("null")))
@@ -320,11 +316,11 @@ func (c *FolderRangeCapture) transfer(ctx context.Context, caller context.Contex
 	if e != nil || !captureReceiptFits(len(raw), control) {
 		return zero, ErrRangeCaptureSpent
 	}
-	ref, e := publication.StoreObject(c.Root, "folder-range-receipt-", raw)
+	ref, e := publication.StoreObjectContext(ctx, c.Root, "folder-range-receipt-", raw)
 	if e != nil {
 		return zero, errors.Join(ErrRangeCaptureSpent, e)
 	}
-	got, e := publication.ReadObject(c.Root, "folder-range-receipt-", ref)
+	got, e := publication.ReadObjectContext(ctx, c.Root, "folder-range-receipt-", ref)
 	if e != nil || !bytes.Equal(got, raw) || ctx.Err() != nil {
 		return zero, ErrRangeCaptureSpent
 	}
@@ -403,12 +399,19 @@ func (s DurableStore) rangeSealBudget(ctx context.Context, deadline time.Time, r
 	return cat.NewRecordedCompletionStep(deadline, limit, last.Used, sealRecordCost, record)
 }
 
+func rangeTimeMetadata(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
+}
+
 func (c *FolderRangeCapture) rangeRecord(ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) rangeReceipt {
-	expiry := c.Deadline.UnixNano()
+	expiry := rangeTimeMetadata(c.Deadline)
 	if c.operationOnly {
 		expiry = 0
 	}
-	return rangeReceipt{Run: run, Plan: plan, Observation: obs, Ordinal: ordinal, Members: members, ByteLimit: c.ByteLimit, PacketLimit: c.PacketLimit, Previous: c.previous, Status: "CLAIMED", OwnerDeadline: dl.UnixNano(), Forecast: forecast, Before: c.used, Used: c.used + amount, Deadline: expiry}
+	return rangeReceipt{Run: run, Plan: plan, Observation: obs, Ordinal: ordinal, Members: members, ByteLimit: c.ByteLimit, PacketLimit: c.PacketLimit, Previous: c.previous, Status: "CLAIMED", OwnerDeadline: rangeTimeMetadata(dl), Forecast: forecast, Before: c.used, Used: c.used + amount, Deadline: expiry}
 }
 func (c *FolderRangeCapture) beginRange(ctx context.Context, ordinal int, run, plan, obs string, amount, forecast uint64, dl time.Time, members string) (rangeReceipt, []byte, string, error) {
 	rec := c.rangeRecord(ordinal, run, plan, obs, amount, forecast, dl, members)
@@ -472,7 +475,7 @@ func (s DurableStore) sealRangeManifest(ctx context.Context, q *Request, acct *p
 			if r.InlineEmpty {
 				status = "EMPTY_RECEIPT"
 			}
-			if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != acct.Run || rec.Plan != acct.Plan || rec.Ordinal != i || rec.Members != r.Members || rec.ByteLimit != q.BudgetBytes || rec.PacketLimit != q.CompletionPacketLimit || rec.InlineEmpty != r.InlineEmpty || rec.Status != status || rec.Receipt != (publication.StoredObject{}) || rec.Observation != r.Observation || rec.Before != previous || rec.Used != r.Used || rec.Used <= previous || rec.Previous != prefix || rec.OwnerDeadline <= 0 || rec.Deadline != receiptExpiry {
+			if e != nil || json.Unmarshal(raw, &rec) != nil || rec.Run != acct.Run || rec.Plan != acct.Plan || rec.Ordinal != i || rec.Members != r.Members || rec.ByteLimit != q.BudgetBytes || rec.PacketLimit != q.CompletionPacketLimit || rec.InlineEmpty != r.InlineEmpty || rec.Status != status || rec.Receipt != (publication.StoredObject{}) || rec.Observation != r.Observation || rec.Before != previous || rec.Used != r.Used || rec.Used <= previous || rec.Previous != prefix || rec.OwnerDeadline < 0 || rec.OwnerDeadline == 0 && rec.Deadline != 0 || rec.Deadline != receiptExpiry {
 				return nil, 0, ErrDurableInventory
 			}
 			var ids []string

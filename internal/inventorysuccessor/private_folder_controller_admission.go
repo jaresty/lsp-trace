@@ -81,17 +81,21 @@ func admitLocalFolderController(ctx context.Context, root *publication.Root, acq
 	if handoff && (grant.Calls != 0 || grant.RequestBytes != 0 || grant.ResponseBytes != 0 || grant.WireBytes != 0 || grant.OutputBytes != 0 || partitionReceipt == "") {
 		return ErrPrivateDiscoveryOperationV2
 	}
-	if !grant.within(cap) || !handoff && grant.Calls < 2 || grant.ActiveNS == 0 {
+	if !grant.within(cap) || !handoff && grant.Calls < 2 || binding.Deadline.IsZero() != (grant.ActiveNS == 0) {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	now := time.Now()
-	if !now.Before(binding.Deadline) {
+	if !binding.Deadline.IsZero() && !now.Before(binding.Deadline) {
 		return ErrPrivateDiscoveryOperationV2
 	}
 	// The parent pays for the executable hash and kernel bounded verification in
 	// addition to (not from) the child's frozen application allocation.
 	v := PrivateManagedInputVerificationV2{Records: 4096, Bytes: 64 << 20, Work: 16384}
-	prelude := countersV2{LogicalBytes: 64 << 10, ReadHashBytes: 64<<20 + 8*v.Bytes, WriteBytes: 4 * v.Bytes, Records: 8*v.Records + 128, ParserBytes: 8 * v.Bytes, Work: 1 << 20, ActiveNS: uint64(binding.Deadline.Sub(now))}
+	activeNS := uint64(0)
+	if !binding.Deadline.IsZero() {
+		activeNS = uint64(binding.Deadline.Sub(now))
+	}
+	prelude := countersV2{LogicalBytes: 64 << 10, ReadHashBytes: 64<<20 + 8*v.Bytes, WriteBytes: 4 * v.Bytes, Records: 8*v.Records + 128, ParserBytes: 8 * v.Bytes, Work: 1 << 20, ActiveNS: activeNS}
 	charge, e := addCountersV2(grant, prelude)
 	if e != nil || !charge.within(cap) {
 		return errors.Join(ErrPrivateDiscoveryOperationV2, e)
@@ -116,7 +120,7 @@ func admitLocalFolderController(ctx context.Context, root *publication.Root, acq
 		return e
 	}
 	decision := hashLabelV2(domain + "invocation-consent/" + attempt)
-	a := authorizationV2{Schema: authorizationSchemaV2, Job: j.Identity, Revision: 1, Previous: noneV2, BoundHead: noneV2, Ceiling: charge, MaxTranche: charge, MaxWindows: 1, MaxWindowNS: charge.ActiveNS, Expires: binding.Deadline.UnixNano(), Decision: decision, Assurance: assuranceV2}
+	a := authorizationV2{Schema: authorizationSchemaV2, Job: j.Identity, Revision: 1, Previous: noneV2, BoundHead: noneV2, Ceiling: charge, MaxTranche: charge, MaxWindows: 1, MaxWindowNS: charge.ActiveNS, Expires: discoveryDeadlineMetadata(binding.Deadline), Decision: decision, Assurance: assuranceV2}
 	auth, e := sealV2(&a)
 	if e != nil {
 		return e
@@ -127,12 +131,12 @@ func admitLocalFolderController(ctx context.Context, root *publication.Root, acq
 	}
 	k := &kernelV2{root: root}
 	limits := verificationLimitsV2{v.Records, v.Bytes, v.Work}
-	pending, e := k.reserve(ctx, j, ready.ConfirmedHead(), attempt, charge, binding.Deadline.UnixNano(), time.Now().UnixNano(), limits)
+	pending, e := k.reserve(ctx, j, ready.ConfirmedHead(), attempt, charge, discoveryDeadlineMetadata(binding.Deadline), time.Now().UnixNano(), limits)
 	if e != nil {
 		return e
 	}
 	if freeze != nil {
-		return freeze(reservedFolderController{j, pending.Identity, attempt, charge, child, binding.Deadline.UnixNano()})
+		return freeze(reservedFolderController{j, pending.Identity, attempt, charge, child, discoveryDeadlineMetadata(binding.Deadline)})
 	}
 	readback, e := useReservedFolderController(ctx, k, j, limits, pending.Identity, attempt, charge, child, false, consume)
 	if e != nil {
@@ -154,9 +158,12 @@ var ErrPreparedDescribeObservedBusy = errors.New("prepared Describe handoff spen
 // This uses an already reserved grant. Its caller supplies workflow authority;
 // the accounting head by itself is not permission to run the callback.
 func useReservedFolderController(ctx context.Context, k *kernelV2, j jobV2, limits verificationLimitsV2, pending, attempt string, charge countersV2, child [14]uint64, preparedClaim bool, consume func([14]uint64, string) error) (result resourceHeadV2, err error) {
-	finished, observedBusy := false, false
+	if preparedClaim {
+		ctx = publication.WithPreparationQuotaLockWait(ctx, 0)
+	}
+	finished := false
 	defer func() {
-		if !finished && !observedBusy {
+		if !finished {
 			_, e := k.observe(ctx, j, pending, attempt, "FAILED", time.Now().UnixNano(), limits)
 			err = errors.Join(err, e)
 		}
@@ -177,21 +184,10 @@ func useReservedFolderController(ctx context.Context, k *kernelV2, j jobV2, limi
 	if err = consume(child, producer); err != nil {
 		return result, err
 	}
-	observer := k
-	if preparedClaim {
-		// Only the spent handoff's OBSERVED commit opts into this wait bound.
-		observer = &kernelV2{root: k.root, cas: func(ctx context.Context, root *publication.Root, selector string, pred publication.BoundFilePredecessor, raw []byte, verify func([]byte) error) (*publication.CompareAndReplaceReceipt, error) {
-			return publication.CompareAndReplaceBoundFileWithLockWait(ctx, root, selector, pred, raw, verify, 250*time.Millisecond)
-		}}
-	}
-	completed, e := observer.observe(ctx, j, pending, attempt, "OBSERVED", time.Now().UnixNano(), limits)
+	// The existing exact-head CAS waits for admission or caller cancellation.
+	// A spent handoff does not authorize an elapsed-contention cutoff.
+	completed, e := k.observe(ctx, j, pending, attempt, "OBSERVED", time.Now().UnixNano(), limits)
 	if e != nil {
-		if preparedClaim && (errors.Is(e, publication.ErrBoundFileBusy) || errors.Is(e, publication.ErrBoundFileQuotaBusy)) {
-			// The selected reservation remains charged and pending. Do not wait
-			// again on the same lock to mark FAILED; the owner is already spent.
-			observedBusy = true
-			return result, ErrPreparedDescribeObservedBusy
-		}
 		return result, e
 	}
 	finished = true

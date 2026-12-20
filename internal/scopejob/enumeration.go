@@ -20,6 +20,9 @@ type EnumerationBatch struct {
 }
 
 func OpenEnumeration(c Config) (*Enumeration, error) {
+	if c.Budget.OperationTimeout != 0 || c.JobDeadline != nil {
+		return nil, ErrInvalid
+	}
 	cur, err := newCursor(c)
 	if err != nil {
 		return nil, err

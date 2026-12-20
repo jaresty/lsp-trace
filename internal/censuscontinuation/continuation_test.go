@@ -162,7 +162,7 @@ func newFixtureWithTargetCount(t *testing.T, targetCount, maxBatchTargets int) f
 		selectedIndex := 0
 		selected := b.Targets[selectedIndex]
 		line, character := selected.SelectionRange.Start.Line, selected.SelectionRange.Start.Character
-		request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: b.BatchID, SessionID: b.Session.SessionID, Generation: b.Session.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: selected.URI, Line: &line, Character: &character}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: 10, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 16}}
+		request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: b.BatchID, SessionID: b.Session.SessionID, Generation: b.Session.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: selected.URI, Line: &line, Character: &character}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(10), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 16}}
 		nodes := fixtureGraphNodes(b, sourceURI)
 		callItem := func(i int) lsp.CallHierarchyItem {
 			node, target := nodes[i], b.Targets[i]
@@ -626,7 +626,7 @@ func buildPartitionFixtureWithURISelector(t *testing.T, workspace string, target
 			}
 			if sourceV2 == nil {
 				line, character := b.Targets[0].SelectionRange.Start.Line, b.Targets[0].SelectionRange.Start.Character
-				request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "partition-source", SessionID: session.SessionID, Generation: session.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: sourceURI, Line: &line, Character: &character}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: 10, MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 16}}
+				request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "partition-source", SessionID: session.SessionID, Generation: session.Generation, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: sourceURI, Line: &line, Character: &character}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(10), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 16}}
 				item := partitionCallItem(allTargets[0], nodes[0])
 				acquired, acquireErr := acquisition.Acquire(context.Background(), acquisition.NewWireClient(func(_ context.Context, wire acquisition.WireRequest) (json.RawMessage, error) {
 					if wire.Method == "textDocument/prepareCallHierarchy" {

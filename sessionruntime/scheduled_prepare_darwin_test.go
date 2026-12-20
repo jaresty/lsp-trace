@@ -136,7 +136,7 @@ func TestScheduledDefinitionPrepareRequest(t *testing.T) {
 						return out, e
 					})
 					z := uint32(0)
-					q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", DownDepth: 1, Locator: acquisition.Locator{URI: f.URI, LanguageID: f.LanguageID, Line: &z, Character: &z}}, Limits: acquisition.Limits{MaxRequests: 64, MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
+					q := acquisition.Request{Context: s.FolderAcquisitionContext(), Mode: acquisition.Slice, Root: acquisition.Target{ID: "root", DownDepth: 1, Locator: acquisition.Locator{URI: f.URI, LanguageID: f.LanguageID, Line: &z, Character: &z}}, Limits: acquisition.Limits{MaxRequests: new(64), MaxNodes: 16, MaxEvidenceBytes: 1 << 20, MaxPathWork: 10000, Timeout: 3 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 65536, MaxMessages: 4}}
 					q, e = q.WithFolderGroupsPrivate(16)
 					if e != nil {
 						return e

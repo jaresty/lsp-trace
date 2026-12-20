@@ -82,8 +82,10 @@ type AcquisitionContext struct {
 	PositionEncoding string `json:"position_encoding"`
 }
 type Limits struct {
-	MaxNodes         int           `json:"max_nodes"`
-	MaxRequests      int           `json:"max_requests"`
+	MaxNodes int `json:"max_nodes"`
+	// MaxRequests is an optional caller-elected attempt budget. Nil means no
+	// request-count stop; a pointer to zero explicitly permits no attempts.
+	MaxRequests      *int          `json:"max_requests,omitempty"`
 	MaxEvidenceBytes int           `json:"max_evidence_bytes"`
 	MaxPathWork      int           `json:"max_path_work"`
 	Timeout          time.Duration `json:"timeout"`

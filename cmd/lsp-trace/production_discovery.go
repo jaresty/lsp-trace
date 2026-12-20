@@ -14,7 +14,7 @@ import (
 func defaultDiscoveryLimits() acquisitionops.Limits {
 	integer := func(value int) *int { return &value }
 	return acquisitionops.Limits{
-		MaxNodes: integer(100), MaxRequests: integer(1000), MaxEvidenceBytes: integer(4 << 20), MaxPathWork: integer(100000),
+		MaxNodes: integer(100), MaxEvidenceBytes: integer(4 << 20), MaxPathWork: integer(100000),
 		TimeoutMS: integer(60000), RequestTimeoutMS: integer(30000), MaxResponseBytes: integer(4 << 20), MaxMessages: integer(64),
 	}
 }

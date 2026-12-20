@@ -440,15 +440,11 @@ func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservatio
 		return o
 	}
 	o.Phases = []TeardownPhase{PhaseWait}
-	timer := time.NewTimer(p.gracePeriod)
-	defer timer.Stop()
 	select {
 	case <-p.done:
 		o.Death = p.death
 		o.Phases = append(o.Phases, PhaseReap)
 		return o
-	case <-timer.C:
-		o.PreparedDirectTrigger = "grace_timer"
 	case <-ctx.Done():
 		o.PreparedDirectTrigger = "context_done"
 	}
@@ -459,7 +455,7 @@ func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservatio
 	<-p.done
 	o.Death = p.death
 	o.Phases = append(o.Phases, PhaseReap)
-	o.Death.StderrDelivery.Err = errors.Join(o.Death.StderrDelivery.Err, killErr, closeErr, errors.New("prepared peer did not complete direct cleanup without force"))
+	o.Death.StderrDelivery.Err = errors.Join(o.Death.StderrDelivery.Err, ctx.Err(), killErr, closeErr, errors.New("prepared peer did not complete direct cleanup without force"))
 	return o
 }
 

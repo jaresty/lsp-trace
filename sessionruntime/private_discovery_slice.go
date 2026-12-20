@@ -133,13 +133,9 @@ func (s *PrivateDiscoverySession) runFolderMixed(ctx context.Context, q acquisit
 	}
 	acquire := acquisition.AcquireDefinitionProbePrivate
 	if w.frozenCensusTraffic {
-		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) <= 0 {
-			return ErrPrivateDiscovery
-		}
-		// All groups and RPCs inherit the same earlier absolute parent bound.
-		q.Limits.Timeout = time.Until(deadline)
-		q.Limits.RequestTimeout = q.Limits.Timeout
+		// Lifetime stays in ctx, never in copied permission metadata.
+		q.Limits.Timeout = 0
+		q.Limits.RequestTimeout = 0
 		acquire = acquisition.AcquireFrozenFolderPrivate
 	}
 	client := s.FolderSliceClient()
@@ -255,7 +251,7 @@ func (o PrivateDiscoveryOwnedMethods) FolderSummary() (FolderSelectionSummary, b
 	}
 	s.nativeMu.Lock()
 	defer s.nativeMu.Unlock()
-	if s.mixed == nil || s.folderSummary.Count() == 0 || !time.Now().Before(s.deadline) {
+	if s.mixed == nil || s.folderSummary.Count() == 0 || !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 		return FolderSelectionSummary{}, false
 	}
 	return s.folderSummary, true
@@ -285,7 +281,7 @@ func (o PrivateDiscoveryOwnedMethods) TakeFolderMixed() (acquisition.Result, boo
 	s := o.state
 	s.nativeMu.Lock()
 	defer s.nativeMu.Unlock()
-	if s.mixed == nil || !time.Now().Before(s.deadline) {
+	if s.mixed == nil || !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 		return acquisition.Result{}, false
 	}
 	r := s.mixed
@@ -317,7 +313,7 @@ func (s *PrivateDiscoverySession) folderRetainedSupply(ctx context.Context, ac a
 func (s *PrivateDiscoverySession) withFolderSupply(ctx context.Context, ac acquisition.AcquisitionContext, l acquisition.Locator, capture func(*privateDiscoveryWindow, *DocumentSupply, acquisition.Locator) (acquisition.Supply, error)) (acquisition.Supply, error) {
 	c := s.client
 	w := c.w
-	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !time.Now().Before(c.deadline) || ac.SessionID != c.id || ac.Generation != c.generation || ac.PositionEncoding != c.metadata.PositionEncoding || !s.admitURI(l.URI, l.LanguageID, true) {
+	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !c.deadline.IsZero() && !time.Now().Before(c.deadline) || ac.SessionID != c.id || ac.Generation != c.generation || ac.PositionEncoding != c.metadata.PositionEncoding || !s.admitURI(l.URI, l.LanguageID, true) {
 		return acquisition.Supply{}, ErrPrivateDiscovery
 	}
 	w.mu.Lock()
@@ -352,11 +348,7 @@ func (s *PrivateDiscoverySession) FolderLocation(ctx context.Context, ac acquisi
 	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || ac.SessionID != c.id || ac.Generation != c.generation || ac.PositionEncoding != c.metadata.PositionEncoding || !s.admitURI(source.URI, "", true) || bytesLimit < 1 || messages < 1 {
 		return zero, ErrPrivateDiscovery
 	}
-	dl, ok := ctx.Deadline()
-	if !ok || dl.After(c.deadline) {
-		dl = c.deadline
-	}
-	if !time.Now().Before(dl) {
+	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) {
 		return zero, ErrPrivateDiscovery
 	}
 	p := privateDiscoveryRelationPosition{TextDocument: lsp.TextDocumentIdentifier{URI: source.URI}, Position: pos}
@@ -432,7 +424,7 @@ func (w *privateDiscoveryWindow) reserveRetainedResultLocked(n int, q acquisitio
 func (s *PrivateDiscoverySession) folderSliceExchangeObserved(ctx context.Context, consumer sliceConsumer, q acquisition.WireRequest, path *acquisition.PreparePath) (json.RawMessage, error) {
 	c := s.client
 	w := c.w
-	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !time.Now().Before(c.deadline) || q.Context.SessionID != c.id || q.Context.Generation != c.generation || q.Context.PositionEncoding != c.metadata.PositionEncoding || len(q.Params) > 64<<10 || q.MaxBytes < 1 || q.MaxMessages < 1 {
+	if ctx == nil || ctx.Err() != nil || privateDiscoveryFrom(ctx) != w || s.isClosed() || !c.deadline.IsZero() && !time.Now().Before(c.deadline) || q.Context.SessionID != c.id || q.Context.Generation != c.generation || q.Context.PositionEncoding != c.metadata.PositionEncoding || len(q.Params) > 64<<10 || q.MaxBytes < 1 || q.MaxMessages < 1 {
 		return nil, ErrPrivateDiscovery
 	}
 	var uri string

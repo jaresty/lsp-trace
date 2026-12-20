@@ -231,7 +231,7 @@ func validateRecordV2(v any) error {
 			}
 		}
 	case *authorizationV2:
-		if x.Schema != authorizationSchemaV2 || !hashV2(x.Job) || x.Revision == 0 || !linkV2(x.Previous) || !linkV2(x.BoundHead) || x.MaxWindows == 0 || x.Expires <= 0 || x.MaxWindowNS == 0 || x.MaxWindowNS > math.MaxInt64 || !hashV2(x.Decision) || x.Assurance != assuranceV2 || !x.Charged.within(x.Ceiling) || !x.MaxTranche.within(x.Ceiling) {
+		if x.Schema != authorizationSchemaV2 || !hashV2(x.Job) || x.Revision == 0 || !linkV2(x.Previous) || !linkV2(x.BoundHead) || x.MaxWindows == 0 || x.Expires < 0 || (x.Expires == 0) != (x.MaxWindowNS == 0) || x.Expires == 0 && (x.Ceiling.ActiveNS != 0 || x.MaxTranche.ActiveNS != 0 || x.Charged.ActiveNS != 0) || x.MaxWindowNS > math.MaxInt64 || !hashV2(x.Decision) || x.Assurance != assuranceV2 || !x.Charged.within(x.Ceiling) || !x.MaxTranche.within(x.Ceiling) {
 			return errRecordV2
 		}
 		if x.Revision == 1 {
@@ -242,7 +242,7 @@ func validateRecordV2(v any) error {
 			return errRecordV2
 		}
 	case *reservationV2:
-		if x.Schema != reservationSchemaV2 || !hashV2(x.Job) || !hashV2(x.Authorization) || x.Revision == 0 || !hashV2(x.PreviousHead) || x.Sequence < 2 || !hashV2(x.Attempt) || x.Phase != "RESOURCE_WINDOW" || x.Tranche == (countersV2{}) || x.ClaimedAt <= 0 || x.Deadline <= x.ClaimedAt || x.Disposition != "PENDING" || !x.Tranche.within(x.Charged) {
+		if x.Schema != reservationSchemaV2 || !hashV2(x.Job) || !hashV2(x.Authorization) || x.Revision == 0 || !hashV2(x.PreviousHead) || x.Sequence < 2 || !hashV2(x.Attempt) || x.Phase != "RESOURCE_WINDOW" || x.Tranche == (countersV2{}) || x.ClaimedAt <= 0 || x.Deadline != 0 && x.Deadline <= x.ClaimedAt || x.Deadline == 0 && x.Tranche.ActiveNS != 0 || x.Disposition != "PENDING" || !x.Tranche.within(x.Charged) {
 			return errRecordV2
 		}
 	case *resourceHeadV2:

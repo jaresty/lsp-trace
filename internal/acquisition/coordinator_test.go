@@ -68,7 +68,7 @@ func (f *fakeClient) edge(a, b lsp.CallHierarchyItem) {
 	f.incoming[b.Name] = append(f.incoming[b.Name], lsp.CallHierarchyIncomingCall{From: a, FromRanges: sites})
 }
 func request(a lsp.CallHierarchyItem, rest ...lsp.CallHierarchyItem) Request {
-	r := Request{Mode: Slice, Context: AcquisitionContext{ID: "test", SessionID: "fake", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", a), Limits: Limits{MaxNodes: 100, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	r := Request{Mode: Slice, Context: AcquisitionContext{ID: "test", SessionID: "fake", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", a), Limits: Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	for _, i := range rest {
 		r.RequiredTargets = append(r.RequiredTargets, target(i.Name, i))
 	}
@@ -98,7 +98,7 @@ func TestTopmostSiblingExpansionDistinctSeedsSharesGlobalRequestBudget(t *testin
 	r.TopmostSiblings = true
 	// Two seed prepares, then documentSymbol + sibling prepare for the first seed.
 	// The second documentSymbol must observe the same exhausted global budget.
-	r.Limits.MaxRequests = 4
+	r.Limits.MaxRequests = new(4)
 	one := run(t, f, r)
 	f2 := fixture()
 	for _, i := range []lsp.CallHierarchyItem{a, b, peer} {
@@ -292,7 +292,7 @@ func TestPartialAcquisitionFreezesHistoricalGraphDiagnosticAndTypedAccounting(t 
 	}}
 	r := request(a, b)
 	r.TopmostSiblings = true
-	r.Limits.MaxRequests = 4
+	r.Limits.MaxRequests = new(4)
 	got := run(t, f, r)
 
 	t.Run("historical graph diagnostic", func(t *testing.T) {
@@ -715,7 +715,7 @@ func TestCoordinatorDeterminism(t *testing.T) {
 		return f
 	}
 	r := request(a, c, b)
-	r.Limits.MaxRequests = 6
+	r.Limits.MaxRequests = new(6)
 	one, two := run(t, makeF(), r), run(t, makeF(), r)
 	if !reflect.DeepEqual(one, two) {
 		t.Fatal("identical inputs retain deterministic allocation and records")

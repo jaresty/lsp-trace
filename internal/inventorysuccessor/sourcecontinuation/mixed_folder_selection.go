@@ -18,7 +18,6 @@ import (
 	"lsp-trace/internal/sourceposition"
 	tp "lsp-trace/internal/targetpacket"
 	"lsp-trace/sessionruntime"
-	"time"
 )
 
 // The only producer is the released one-shot mixed owner. Canonical trace bytes
@@ -72,11 +71,11 @@ func retainMixedSelectionSchema(ctx context.Context, root *publication.Root, run
 	if e != nil || len(raw) > 1<<20 {
 		return bad(ErrSelectedConsumerV3)
 	}
-	ref, e := publication.StoreObject(root, "inventory-evidence-", raw)
+	ref, e := publication.StoreObjectContext(ctx, root, "inventory-evidence-", raw)
 	if e != nil {
 		return bad(e)
 	}
-	read, e := publication.ReadObject(root, "inventory-evidence-", ref)
+	read, e := publication.ReadObjectContext(ctx, root, "inventory-evidence-", ref)
 	if e != nil || !bytes.Equal(read, raw) {
 		return bad(ErrSelectedConsumerV3)
 	}
@@ -310,15 +309,14 @@ func (x *MixedFolderBatch) take(ctx context.Context, lead, target string, b *Cal
 		}
 	}
 	unit.ID = fmt.Sprintf("sha256:%x", sha256.Sum256(trace))
-	dl, ok := ctx.Deadline()
-	if !ok {
+	if ctx == nil || ctx.Err() != nil {
 		return zero, ErrSelectedConsumerV3
 	}
 	raw, err := json.Marshal(packet)
 	if err != nil {
 		return zero, err
 	}
-	req, err := describerequest.FormatMixedFolderRequest(unit, raw, int(min(time.Until(dl).Milliseconds(), 30000)), 1<<20)
+	req, err := describerequest.FormatMixedFolderRequest(unit, raw, 0, 1<<20)
 	if err != nil {
 		return zero, err
 	}

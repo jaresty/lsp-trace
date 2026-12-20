@@ -181,7 +181,8 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		return false
 	}
 	if h.TerminalHandoff != nil {
-		if h.TerminalReceipt == nil || !h.TerminalHandoff.Valid() || h.TerminalHandoff.Bytes > 32768 || (h.TerminalHandoffEnd <= 0 && (h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd || h.NativePrep == nil || !h.NativePrep.OperationOnly)) || h.Status == "LINKED" && !h.TerminalHandoffSpent {
+		live := h.NativePrep == nil && h.PreparedAudit == nil && h.TerminalReceipt == nil && h.Candidate == nil && h.Phase == "FirstFolderPartitionsV2" && (h.Status == "CLAIMED" || h.Status == "LINKED") && h.TerminalHandoffEnd == 0
+		if !h.TerminalHandoff.Valid() || h.TerminalHandoff.Bytes > 32768 || !live && (h.TerminalReceipt == nil || (h.TerminalHandoffEnd <= 0 && (h.NativePrep == nil || !h.NativePrep.OperationOnly || h.TerminalHandoffEnd != is.PreparedDescribeUntimedEnd && (h.TerminalHandoffEnd != 0 || h.NativePrep.Deadline != 0 || h.NativePrep.InitialClaimDeadline != 0 || h.NativePrep.OperationWindow != 0)))) || h.Status == "LINKED" && !h.TerminalHandoffSpent {
 			return false
 		}
 		h.TerminalHandoff = nil
@@ -349,7 +350,7 @@ func retainedAcquisitionHeadValid(h durableInventoryHead) bool {
 		return false
 	}
 	if h.Status == "CLAIMED" || h.Status == "INSPECTING" {
-		if !validDurableID(h.TaskID) || h.Deadline <= 0 {
+		if !validDurableID(h.TaskID) || h.Deadline < 0 || h.Deadline == 0 && h.Phase != "Enumerating" {
 			return false
 		}
 	} else if h.TaskID != "" || h.Deadline != 0 {

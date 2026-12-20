@@ -93,17 +93,22 @@ type InventoryEnumerationStatus struct {
 // The existing budget-file traversal bounds are retained, but never enlarge the
 // inventory owner's 64MiB/64-packet policy. No old stored config is rewritten.
 func EnumerationConfig(c scopejob.Config) (OwnedInventoryConfig, error) {
+	if c.Budget.OperationTimeout != 0 || c.JobDeadline != nil {
+		return OwnedInventoryConfig{}, ErrDurableInventory
+	}
 	c.Budget.LogicalBytes = min(c.Budget.LogicalBytes, durableRunLimit)
 	c.Budget.Packets = min(c.Budget.Packets, 64)
-	c.Budget.OperationTimeout = min(c.Budget.OperationTimeout, 30*time.Second)
 	canonical, err := scopejob.Canonical(c)
 	if err != nil || c.JobDeadline != nil {
 		return OwnedInventoryConfig{}, ErrDurableInventory
 	}
 	return OwnedInventoryConfig{Scope: c.Workspace, Provenance: "METADATA_ONLY_NOT_SOURCE_IDENTITY", Enumeration: &canonical, ResourcePolicy: enumerationPolicy(canonical), MaxAdmissions: 1, BudgetBytes: c.Budget.LogicalBytes, AdmissionBytes: 128 << 10, MaxAdmittedEvidenceBytes: 2 << 30, OperationWindow: c.Budget.OperationTimeout, TaskWindow: time.Second}, nil
 }
+
+// Positive windows are admitted only for historical readback; fresh creation
+// and enumeration reject them before effects.
 func enumerationOnlyConfigValid(c OwnedInventoryConfig) bool {
-	return c.Schema == ownedConfigVersion && c.Scope == c.Enumeration.Workspace && c.Provenance == "METADATA_ONLY_NOT_SOURCE_IDENTITY" && c.Policy == (sc.DurableDescribePolicyV1{}) && c.Pins == (dw.HostPinsV2{}) && c.ResponseLimits == (dw.SuppliedResponseLimits{}) && c.MaxAdmissions == 1 && c.BudgetBytes > 0 && c.BudgetBytes <= durableRunLimit && c.AdmissionBytes == 128<<10 && c.MaxAdmittedEvidenceBytes == 2<<30 && c.OperationWindow > 0 && c.OperationWindow <= 30*time.Second && c.TaskWindow == time.Second
+	return c.Schema == ownedConfigVersion && c.Scope == c.Enumeration.Workspace && c.Provenance == "METADATA_ONLY_NOT_SOURCE_IDENTITY" && c.Policy == (sc.DurableDescribePolicyV1{}) && c.Pins == (dw.HostPinsV2{}) && c.ResponseLimits == (dw.SuppliedResponseLimits{}) && c.MaxAdmissions == 1 && c.BudgetBytes > 0 && c.BudgetBytes <= durableRunLimit && c.AdmissionBytes == 128<<10 && c.MaxAdmittedEvidenceBytes == 2<<30 && c.OperationWindow >= 0 && c.OperationWindow <= 30*time.Second && c.TaskWindow == time.Second
 }
 func enumerationHeadValid(h durableInventoryHead) bool {
 	e := h.Enumeration
@@ -172,8 +177,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 	if ctx == nil || ctx.Err() != nil {
 		return InventoryJobStatus{}, ErrDurableInventory
 	}
-	started := time.Now()
-	preflight, preflightCancel := context.WithTimeout(ctx, 30*time.Second)
+	preflight, preflightCancel := context.WithCancel(ctx)
 	defer preflightCancel()
 	h, old, err := s.headContext(preflight, run)
 	if err != nil {
@@ -186,7 +190,10 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 	if err != nil {
 		return InventoryJobStatus{}, err
 	}
-	if _, err := s.inspectEnumerationAt(preflight, h, started); err != nil {
+	if c.OperationWindow != 0 || c.Enumeration.Budget.OperationTimeout != 0 || c.Enumeration.JobDeadline != nil {
+		return InventoryJobStatus{}, ErrDurableInventory
+	}
+	if _, err := s.inspectEnumeration(preflight, h); err != nil {
 		return InventoryJobStatus{}, err
 	}
 	preflightCancel() // administrative inspection is not an overall job deadline
@@ -198,7 +205,10 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 	}()
 	failure := func(e error) (InventoryJobStatus, error) {
-		status, se := s.JobStatus(context.Background(), run)
+		if ctx.Err() != nil {
+			return InventoryJobStatus{Schema: "lsp-trace.inventory-job-status.v2", RunID: run, Phase: h.Phase, Status: "PARTIAL_UNCERTAIN", JobExpiry: "NONE"}, errors.Join(e, ctx.Err())
+		}
+		status, se := s.JobStatus(ctx, run)
 		if se != nil {
 			return InventoryJobStatus{Schema: "lsp-trace.inventory-job-status.v2", RunID: run, Phase: h.Phase, Status: "PARTIAL_UNCERTAIN", JobExpiry: "NONE"}, errors.Join(e, se)
 		}
@@ -220,7 +230,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 	}
 	finish := func(reason string) (InventoryJobStatus, error) {
-		op, cancel := context.WithTimeout(ctx, c.OperationWindow)
+		op, cancel := context.WithCancel(ctx)
 		defer cancel()
 		if cur != nil {
 			if e := cur.Close(); e != nil {
@@ -298,7 +308,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 			return failure(err)
 		}
 		h.Status = "CLAIMED"
-		h.Deadline = time.Now().Add(c.OperationWindow).UnixNano()
+		h.Deadline = 0 // no product-owned lifetime; the caller context governs effects
 		h.Used = nextUsed
 		h.Work = h.Used * 32
 		h.Packets += packets
@@ -308,7 +318,7 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 		}
 		h.Enumeration.Steps += n
 		h.Enumeration.PolicyWork += work
-		op, cancel := context.WithDeadline(ctx, time.Unix(0, h.Deadline))
+		op, cancel := context.WithCancel(ctx)
 		old, err = s.change(op, old, h)
 		if err != nil {
 			cancel()
@@ -403,12 +413,9 @@ func (s DurableStore) enumerate(ctx context.Context, run, expectedHead string, f
 // Administrative verification reads bounded immutable segments, never source
 // metadata. It does not acquire execution authority, renew leases or rewrite a job.
 func (s DurableStore) inspectEnumeration(ctx context.Context, h durableInventoryHead) (InventoryEnumerationStatus, error) {
-	return s.inspectEnumerationAt(ctx, h, time.Now())
+	return s.inspectEnumerationForStatus(ctx, h, nil)
 }
-func (s DurableStore) inspectEnumerationAt(ctx context.Context, h durableInventoryHead, started time.Time) (out InventoryEnumerationStatus, err error) {
-	return s.inspectEnumerationForStatus(ctx, h, started, nil)
-}
-func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durableInventoryHead, started time.Time, index *is.FolderMembershipIndex) (out InventoryEnumerationStatus, err error) {
+func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durableInventoryHead, index *is.FolderMembershipIndex) (out InventoryEnumerationStatus, err error) {
 	defer func() {
 		if e := ctx.Err(); e != nil {
 			out = InventoryEnumerationStatus{}
@@ -439,8 +446,10 @@ func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durable
 		return out, err
 	}
 	ec := *c.Enumeration
-	op, cancel := context.WithDeadline(ctx, started.Add(c.OperationWindow))
-	defer cancel()
+	op := ctx // historical operation deadlines are observed, never renewed
+	if h.Phase == "Enumerating" && h.Status == "CLAIMED" && ((c.OperationWindow == 0) != (h.Deadline == 0)) {
+		return out, ErrDurableInventory
+	}
 	e := h.Enumeration
 	if !scopejob.InventoryClaimsFit(c.ResourcePolicy, ec.Budget, e.Claims) {
 		return out, ErrDurableInventory
@@ -586,7 +595,7 @@ func (s DurableStore) inspectEnumerationForStatus(ctx context.Context, h durable
 	out.DenominatorComplete = e.Closed && !out.UnknownRemainder
 	if h.Phase == "Enumerating" && h.Status == "CLAIMED" {
 		out.PendingOperationDeadlineUnixNano = h.Deadline
-		out.PendingOperationExpired = time.Now().UnixNano() >= h.Deadline
+		out.PendingOperationExpired = h.Deadline != 0 && time.Now().UnixNano() >= h.Deadline
 	}
 	if op.Err() != nil {
 		return InventoryEnumerationStatus{}, op.Err()

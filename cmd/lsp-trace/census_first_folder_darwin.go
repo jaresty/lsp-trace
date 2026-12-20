@@ -28,18 +28,8 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			return true, writeFolderClaimFailure(diag, st.RunID, e)
 		}
 		if p.NeedsClaimedReplay() || p.Count() > 1 {
-			end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
-
-			if !o.TimeoutExplicit {
-				o.Timeout = 180 * time.Second
-			}
-			o.durableDeadline = time.Now().Add(min(180*time.Second, o.Timeout))
-			if bareStart {
-				end = minTimeForFolder(time.Now().Add(sessionruntime.FrozenPartitionWindow), o.durableDeadline)
-				if d, ok := ctx.Deadline(); ok {
-					end = minTimeForFolder(end, d)
-				}
-			}
+			end := time.Time{}
+			o.durableDeadline = time.Time{}
 			captureRoot, err := s.Root.OpenPrivateChild("durable", true)
 			if err != nil {
 				return true, writeClaimedFolderFailure(diag, st.RunID, "open_range_capture")
@@ -52,7 +42,6 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				o.PartitionTrafficPolicy = is.PartitionTraversalPolicy
 			}
 			makeRange, service := folderRangeCallbacks(o, st.RunID, construct, end)
-			p.RestrictVerificationDeadline(minTimeForFolder(end, o.durableDeadline))
 			indexedRange := makeRange
 			if bareStart && !o.TimeoutExplicit {
 				o.IndexedCheckpoint = !o.PartitionOnlyRecovery
@@ -64,7 +53,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if err != nil {
 					return err
 				}
-				freezeCtx, stop := context.WithDeadline(ctx, minTimeForFolder(end, o.durableDeadline))
+				freezeCtx, stop := context.WithCancel(ctx)
 				defer stop()
 				freezer, err = s.FreezeRanges(freezeCtx, p, st.RunID, o.Workspace, raw, o.durableDeadline, o.CompletionByteLimit, o.CompletionPacketLimit)
 				return err
@@ -89,11 +78,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 				if err != nil {
 					return true, 1
 				}
-				expiry := o.durableDeadline
-				if !o.TimeoutExplicit {
-					expiry = time.Time{}
-				}
-				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts, expiry, min(o.RequestTimeout, 15*time.Second))
+				head, err := s.BeginNativePrep(ctx, st.RunID, d, opts, time.Time{}, 0)
 				if err != nil {
 					return true, writeClaimedFolderFailure(diag, st.RunID, "begin_source_preparation")
 				}
@@ -111,7 +96,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 			if e != nil {
 				return true, folderAcquisitionFailure(diag, st.RunID, p, len(done), e)
 			}
-			child, cancel := context.WithDeadline(ctx, end)
+			child, cancel := context.WithCancel(ctx)
 			defer cancel()
 			var prepared ai.DurableTask
 			var handoff *ai.DurableTask
@@ -136,7 +121,7 @@ func firstFolderStart(ctx context.Context, o censusCLIOptions, s ai.DurableStore
 // Finish only machine-owned preparation. The caller receives the first semantic
 // task; no PrepareInputs claim is retried if its outcome is uncertain.
 func finishLinkedFolderPreparation(ctx context.Context, parent, run string, deadline time.Time, task ai.DurableTask, out io.Writer) (err error) {
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	dir, err := censusOwnedDirectory(parent, "durable", false)
 	if err != nil {
@@ -179,7 +164,7 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 		return false, 0
 	}
 	fail := func(stage censusFailureStage, e error) int { return writeCensusFailure(diag, stage, true, e) }
-	end := time.Now().Add(min(o.RequestTimeout, 15*time.Second))
+	end := time.Time{}
 	c, e := construct(ai.InventoryNativeBatchV1{Workspace: o.Workspace, Members: p.Members(), FirstFolder: true}, end, nil)
 	if e != nil {
 		return true, fail(censusStageConfig, e)
@@ -197,7 +182,7 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 		}
 		return true, fail(censusStageAcquisition, e)
 	}
-	child, cancel := context.WithDeadline(ctx, end)
+	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	op, root, e := permit.Open(child, c)
 	if e != nil {
@@ -216,10 +201,7 @@ func firstFolderWithController(ctx context.Context, o censusCLIOptions, s ai.Dur
 		root.Close()
 		return true, fail(censusStageConfig, e)
 	}
-	if !o.TimeoutExplicit {
-		o.Timeout = 180 * time.Second
-	}
-	o.durableDeadline = time.Now().Add(min(o.Timeout, 180*time.Second))
+	o.durableDeadline = time.Time{}
 	var task ai.DurableTask
 	var response bytes.Buffer
 	code := executeFirstFolder(child, o, p.Files(), op, root, c, &response, func(ctx context.Context, o censusCLIOptions, inputs product.InventoryNativeInputsV3, targets []product.InventoryTargetV3, leads []ai.Lead, out io.Writer, _ product.ApplicationGrant, _ string, expected is.DiscoveryProducer, proof is.DiscoveryCompletion) error {
@@ -356,8 +338,7 @@ func consumeAdvertisedRange(ctx context.Context, s ai.DurableStore, run, head st
 	return consumeRangeStep(ctx, s, run, head, construct, out, diag, fail, nil)
 }
 func consumeRangeStep(parent context.Context, s ai.DurableStore, run, head string, construct censusInventoryConstruction, out, diag io.Writer, fail func(error) int, next *string) int {
-	began := time.Now()
-	ctx, stop := context.WithDeadline(parent, began.Add(15*time.Second))
+	ctx, stop := context.WithCancel(parent)
 	defer stop()
 	root, e := s.Root.OpenPrivateChild("durable", false)
 	if e != nil {
@@ -431,10 +412,9 @@ func consumeRangeStep(parent context.Context, s ai.DurableStore, run, head strin
 	if json.Unmarshal(m.Options, &o) != nil {
 		return fail(ai.ErrDurableInventory)
 	}
-	o.durableDeadline = time.Unix(0, m.Deadline)
-	end := began.Add(min(o.RequestTimeout, 15*time.Second))
-	end = minTimeForFolder(end, o.durableDeadline)
-	op, cancel := context.WithDeadline(ctx, end)
+	o.durableDeadline = time.Time{}
+	end := time.Time{}
+	op, cancel := context.WithCancel(ctx)
 	defer cancel()
 	mk, service := folderRangeCallbacks(o, run, construct, end)
 	if o.RangeDirectCleanup {
@@ -461,7 +441,7 @@ func consumeRangeStep(parent context.Context, s ai.DurableStore, run, head strin
 					return fail(err)
 				}
 				previous := head
-				window, stopWindow := context.WithDeadline(parent, minTimeForFolder(time.Now().Add(15*time.Second), o.durableDeadline))
+				window, stopWindow := context.WithCancel(parent)
 				head, more, e = s.VerifyFolderFinalWindow(window, run, previous)
 				stopWindow()
 				if e != nil {
@@ -587,7 +567,7 @@ func writeVerifyContinuation(out io.Writer, dir, run, head string) int {
 	return 0
 }
 func verifyAdvertisedRanges(ctx context.Context, s ai.DurableStore, run, head string, out io.Writer, fail func(error) int) int {
-	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	head, more, e := s.VerifyFolderFinalWindow(ctx, run, head)
 	if e != nil {
@@ -619,7 +599,13 @@ func consumePreparedOrdinal(ctx context.Context, s ai.DurableStore, run, head st
 		return fail(ai.ErrDurableInventory)
 	}
 	o.durableDeadline = end
+	if provider, selection := owner.FrozenProvider(); provider != nil {
+		construct = bindFolderProvider(construct, provider, selection)
+	}
 	mk, svc := folderRangeCallbacks(o, run, construct, end)
+	if o.RangeDirectCleanup {
+		mk = indexedCheckpointRange(mk)
+	}
 	h, ready, e := owner.Execute(mk, svc)
 	if e != nil {
 		return fail(e)

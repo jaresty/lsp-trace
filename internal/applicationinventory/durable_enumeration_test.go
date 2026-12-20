@@ -172,8 +172,12 @@ func TestInventoryEnumerationCancelAndCollision(t *testing.T) {
 		}
 		return nil
 	})
-	if e == nil || result.Status != "PARTIAL_UNCERTAIN" || result.Used <= j.Used {
+	if !errors.Is(e, context.Canceled) || result.Status != "PARTIAL_UNCERTAIN" || result.RunID != j.RunID || result.Enumeration != nil {
 		t.Fatal(result, e)
+	}
+	observed, e := s.JobStatus(context.Background(), j.RunID)
+	if e != nil || observed.Used <= j.Used || observed.Status != "PARTIAL_UNCERTAIN" {
+		t.Fatal(observed, e)
 	}
 	if _, e = s.JobStatus(ctx, j.RunID); e == nil {
 		t.Fatal("canceled status")
@@ -267,24 +271,22 @@ func TestInventoryEnumerationStoredRootProof(t *testing.T) {
 		t.Fatal("accepted invented closed root proof")
 	}
 }
-func TestInventoryEnumerationExistingAdmissionReservation(t *testing.T) {
+func TestInventoryEnumerationRejectsMixedSemanticLeaseSettings(t *testing.T) {
 	s := ownedTestStore(t)
 	metadata := enumerationTestConfig(t, 20)
 	c := ownedTestConfig()
 	c.Enumeration = metadata.Enumeration
 	c.ResourcePolicy = metadata.ResourcePolicy
 	c.BudgetBytes = metadata.BudgetBytes
-	c.OperationWindow = metadata.OperationWindow
-	created, ready := enumerationRun(t, s, c)
-	op, err := s.ReserveAdmission(context.Background(), ready.RunID, ready.Head, InventoryAdmissionBinding{RequestID: "future-genuine-request", SourceUnitID: "future-genuine-unit"})
-	if err != nil {
-		t.Fatal(err)
+	// This fixture proceeds to semantic admission; keep its explicit lease.
+	c.Enumeration.Budget.OperationTimeout = c.OperationWindow
+	if _, err := s.Create(context.Background(), c); err == nil {
+		t.Fatal("fresh enumeration accepted a semantic operation lease")
 	}
-	reopened, err := s.JobStatus(context.Background(), ready.RunID)
-	if err != nil || reopened.RunID != created.RunID || reopened.Phase != "Collecting" || reopened.Status != "PARTIAL_UNCERTAIN" || reopened.Used != ready.Used+c.AdmissionBytes || reopened.Packets != ready.Packets+1 || !reopened.Enumeration.Closed || op.state.head.RunID != created.RunID {
-		t.Fatal(reopened, err)
+	names, err := os.ReadDir(s.Directory)
+	if err != nil || len(names) != 0 {
+		t.Fatal("rejected mixed contract had effects", names, err)
 	}
-	// Reservation only: no fabricated native result is admitted by this test.
 }
 func TestInventoryEnumerationDirectRootsAndPaidSourceValidation(t *testing.T) {
 	s := ownedTestStore(t)
@@ -313,15 +315,21 @@ func TestInventoryEnumerationDirectRootsAndPaidSourceValidation(t *testing.T) {
 		t.Fatal(failed, e)
 	}
 }
-func TestInventoryEnumerationStatusLeaseStartsAtEntry(t *testing.T) {
+func TestInventoryEnumerationStatusUsesCallerContext(t *testing.T) {
 	s := ownedTestStore(t)
-	_, j := enumerationRun(t, s, enumerationTestConfig(t, 1))
+	c := enumerationTestConfig(t, 1)
+	_, j := enumerationRun(t, s, c)
 	h, _, e := s.head(j.RunID)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.inspectEnumerationAt(context.Background(), h, time.Now().Add(-time.Hour)); e == nil {
-		t.Fatal("status renewed frozen operation window")
+	if _, e = s.inspectEnumeration(context.Background(), h); e != nil {
+		t.Fatal("status invented an operation window", e)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
+	defer cancel()
+	if _, e = s.inspectEnumeration(ctx, h); !errors.Is(e, context.DeadlineExceeded) {
+		t.Fatal(e)
 	}
 }
 func TestInventoryEnumerationStoredDepthAndFrontier(t *testing.T) {

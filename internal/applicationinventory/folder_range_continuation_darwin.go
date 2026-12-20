@@ -33,10 +33,10 @@ type RangeYieldOwner struct {
 func (s DurableStore) FreezeRanges(ctx context.Context, p *is.FolderPartitionsV2, run, workspace string, options []byte, dl time.Time, bytes, packets uint64) (*RangeYieldOwner, error) {
 	h, b, e := s.headContext(ctx, run)
 	q := p.FreezeDebit()
-	if e != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.TwoRange != nil || q == 0 || q > h.acquisitionRemaining() || time.Until(dl) <= 0 || time.Until(dl) > 180*time.Second || len(options) > 8192 {
+	if e != nil || h.Phase != "FirstFolderPartitionsV2" || h.Status != "CLAIMED" || h.TwoRange != nil || q == 0 || q > h.acquisitionRemaining() || !dl.IsZero() || len(options) > 8192 {
 		return nil, ErrDurableInventory
 	}
-	h.TwoRange = &twoRangeHead{Stage: "FREEZING", Debit: q, Deadline: dl.UnixNano()}
+	h.TwoRange = &twoRangeHead{Stage: "FREEZING", Debit: q, Deadline: 0}
 	h.Used += q
 	h.Work = h.Used * 32
 	after, e := encodeInventoryHead(h)
@@ -52,19 +52,19 @@ func (s DurableStore) FreezeRanges(ctx context.Context, p *is.FolderPartitionsV2
 	if e != nil || snap.Run != run {
 		return nil, ErrDurableInventory
 	}
-	m := FrozenRangeManifest{Snapshot: snap, Options: options, Deadline: dl.UnixNano(), ByteLimit: bytes, PacketLimit: packets}
+	m := FrozenRangeManifest{Snapshot: snap, Options: options, Deadline: 0, ByteLimit: bytes, PacketLimit: packets}
 	raw, e := json.Marshal(m)
 	if e != nil || len(raw) > 128<<10 || len(snap.Pages) > 0 && len(raw) > is.FolderRangeIndexMax {
 		return nil, ErrDurableInventory
 	}
-	ref, e := publication.StoreObject(s.Root, "folder-frozen-", raw)
+	ref, e := publication.StoreObjectContext(ctx, s.Root, "folder-frozen-", raw)
 	if e != nil {
 		return nil, e
 	}
 	return &RangeYieldOwner{store: s, run: run, before: b, h: h, ref: ref, manifest: m}, nil
 }
 func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d is.PartitionExecutionV2, c *FolderRangeCapture) (string, error) {
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, f.manifest.Deadline))
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	x, e := p.CapturedBoundary(ctx, d)
 	if e != nil {
@@ -84,7 +84,7 @@ func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d 
 	if e != nil || len(b) > 16384 || len(f.manifest.Snapshot.Pages) > 0 && len(b) > is.FolderRangePrefixMax {
 		return "", ErrDurableInventory
 	}
-	ref, e := publication.StoreObject(f.store.Root, "folder-prefix-", b)
+	ref, e := publication.StoreObjectContext(ctx, f.store.Root, "folder-prefix-", b)
 	if e != nil {
 		return "", e
 	}
@@ -98,7 +98,7 @@ func (f *RangeYieldOwner) Yield(ctx context.Context, p is.FolderPartitionsV2, d 
 			h.TwoRange.Audit = &is.FinalRangeAudit{Remaining: d.Ordinal + 1, Link: ref, Expected: x.Captured}
 		}
 	}
-	if time.Now().UnixNano() >= h.TwoRange.Deadline {
+	if ctx.Err() != nil || h.TwoRange.Deadline != 0 {
 		return "", ErrDurableInventory
 	}
 	after, e := f.store.change(ctx, f.before, h)
@@ -150,7 +150,7 @@ func restoreBoundRangeCapture(ctx context.Context, r *publication.Root, m Frozen
 	if e != nil || !bytes.Equal(got, want) {
 		return nil, ErrDurableInventory
 	}
-	return &FolderRangeCapture{Root: r, Deadline: time.Unix(0, m.Deadline), ByteLimit: m.ByteLimit, PacketLimit: m.PacketLimit, used: rec.Used, next: x.Ordinal + 1, previous: c.Ref, plan: rec.Plan, run: run}, nil
+	return &FolderRangeCapture{Root: r, Deadline: time.Time{}, ByteLimit: m.ByteLimit, PacketLimit: m.PacketLimit, used: rec.Used, next: x.Ordinal + 1, previous: c.Ref, plan: rec.Plan, run: run}, nil
 }
 func (s DurableStore) ClaimNextRange(ctx context.Context, run, expected string, r *publication.Root) (m FrozenRangeManifest, x is.CapturedRangePrefix, c *FolderRangeCapture, proof publication.BoundFileCommit, err error) {
 	h, b, e := s.headContext(ctx, run)
@@ -160,10 +160,10 @@ func (s DurableStore) ClaimNextRange(ctx context.Context, run, expected string, 
 		m.Options = opts
 		return m, x, nil, q, err
 	}
-	if e != nil || cat.NativeDigestV3(b) != expected || h.TwoRange == nil || (h.TwoRange.Stage != "NEXT_1" && h.TwoRange.Stage != "NEXT") || h.Status != "CLAIMED" || time.Now().UnixNano() >= h.TwoRange.Deadline {
+	if e != nil || cat.NativeDigestV3(b) != expected || h.TwoRange == nil || (h.TwoRange.Stage != "NEXT_1" && h.TwoRange.Stage != "NEXT") || h.Status != "CLAIMED" || ctx.Err() != nil || h.TwoRange.Deadline != 0 {
 		return m, x, nil, proof, ErrDurableInventory
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(0, h.TwoRange.Deadline))
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if h.TwoRange.Next == 0 {
 		h.TwoRange.Stage = "SPENT_1"
@@ -178,7 +178,7 @@ func (s DurableStore) ClaimNextRange(ctx context.Context, run, expected string, 
 		return m, x, nil, proof, e
 	}
 	get := func(ns string, ref publication.StoredObject, v any) error {
-		raw, e := publication.ReadObject(s.Root, ns, ref)
+		raw, e := publication.ReadObjectContext(ctx, s.Root, ns, ref)
 		if ns == "folder-frozen-" {
 			m.committed = raw
 		}

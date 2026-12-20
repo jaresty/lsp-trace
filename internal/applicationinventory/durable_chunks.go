@@ -95,7 +95,7 @@ func (s DurableStore) buildDelivery(ctx context.Context, h *durableInventoryHead
 		if ctx.Err() != nil {
 			return ErrDurableInventory
 		}
-		ref, e := publication.StoreObject(s.Root, "inventory-chunk-", raw[at:min(len(raw), at+inventoryChunkBytes)])
+		ref, e := publication.StoreObjectContext(ctx, s.Root, "inventory-chunk-", raw[at:min(len(raw), at+inventoryChunkBytes)])
 		if e != nil {
 			return ErrDurableInventory
 		}
@@ -105,17 +105,21 @@ func (s DurableStore) buildDelivery(ctx context.Context, h *durableInventoryHead
 	if e != nil || uint64(len(encoded)) > chunkIndexUpper(len(raw)) {
 		return ErrDurableInventory
 	}
-	ref, e := publication.StoreObject(s.Root, "inventory-chunk-index-", encoded)
+	ref, e := publication.StoreObjectContext(ctx, s.Root, "inventory-chunk-index-", encoded)
 	if e != nil {
 		return ErrDurableInventory
 	}
 	h.Delivery.Index = ref
-	_, e = s.readChunkIndex(*h)
+	_, e = s.readChunkIndexContext(ctx, *h)
 	return e
 }
 func (s DurableStore) readChunkIndex(h durableInventoryHead) (inventoryChunkIndex, error) {
+	return s.readChunkIndexContext(context.Background(), h)
+}
+
+func (s DurableStore) readChunkIndexContext(ctx context.Context, h durableInventoryHead) (inventoryChunkIndex, error) {
 	var v inventoryChunkIndex
-	raw, e := publication.ReadObject(s.Root, "inventory-chunk-index-", h.Delivery.Index)
+	raw, e := publication.ReadObjectContext(ctx, s.Root, "inventory-chunk-index-", h.Delivery.Index)
 	if e != nil || strictInventory(raw, &v) != nil || v.Version != "lsp-trace.inventory-chunks.v1" || v.RunID != h.RunID || v.TaskID != h.TaskID || v.PreviousTaskID != h.PreviousTaskID || v.Original != h.Input || len(v.Chunks) != chunkCount(h.Input.Bytes) {
 		return v, ErrDurableInventory
 	}

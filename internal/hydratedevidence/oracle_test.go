@@ -69,7 +69,7 @@ func TestV2NativeAdmission(t *testing.T) {
 		t.Fatal(e)
 	}
 	line, char := uint32(0), uint32(0)
-	req := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "s", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: 20, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	req := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "s", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(20), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	client := acquisition.NewWireClient(func(_ context.Context, r acquisition.WireRequest) (json.RawMessage, error) {
 		if r.Method == "textDocument/prepareCallHierarchy" {
 			return json.Marshal([]lsp.CallHierarchyItem{{Name: "A", Kind: 12, URI: uri, Range: lsp.Range{End: lsp.Position{Character: 3}}, SelectionRange: lsp.Range{End: lsp.Position{Character: 1}}, Data: json.RawMessage(`{"uri":"file:///opaque-ignored","range":{"start":0}}`)}})

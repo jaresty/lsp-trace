@@ -51,7 +51,7 @@ func withholdingFixturePrivateV2(t *testing.T, nom, con int) (acquisition.Result
 	outside := (&url.URL{Scheme: "file", Path: forbidden}).String()
 	zero := uint32(0)
 	target := acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: p.Members[0].URI, Line: &zero, Character: &zero}, UpDepth: 1}
-	req := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "v2", SessionID: p.SessionID, Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: 64, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	req := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "v2", SessionID: p.SessionID, Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: new(64), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	for i, m := range p.Members[1:] {
 		if m.Role != "NOMINATION" {
 			continue

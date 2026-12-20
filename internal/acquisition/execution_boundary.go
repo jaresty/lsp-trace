@@ -196,6 +196,9 @@ func AcquireMixedWithBoundary(parent context.Context, request Request, boundary 
 }
 
 func newRunner(ctx context.Context, client Client, request Request) *runner {
+	if request.Limits.MaxRequests != nil {
+		request.Limits.MaxRequests = new(*request.Limits.MaxRequests)
+	}
 	return &runner{ctx: ctx, client: client, result: Result{Request: request, Policy: Policy,
 		PathProjection: "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1", AcquisitionComplete: true},
 		items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{},

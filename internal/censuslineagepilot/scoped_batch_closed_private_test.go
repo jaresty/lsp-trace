@@ -128,7 +128,10 @@ func TestScopedClosedAcquireRequiresOriginalAuthorityAndExactRequest(t *testing.
 			case "context":
 				request.Context.Generation++
 			case "budget":
-				request.Limits.MaxRequests++
+				if request.Limits.MaxRequests != nil {
+					t.Fatal("fixture request budget must be absent")
+				}
+				request.Limits.MaxRequests = new(1)
 			case "route":
 				actual.Route = "other"
 			case "session":

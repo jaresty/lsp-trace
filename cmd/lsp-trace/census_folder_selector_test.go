@@ -1,3 +1,5 @@
+//go:build darwin
+
 package main
 
 import (
@@ -6,7 +8,6 @@ import (
 
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/prepareselector"
-	"lsp-trace/sessionruntime"
 )
 
 func TestMixedSelectorCapability(t *testing.T) {
@@ -14,7 +15,4 @@ func TestMixedSelectorCapability(t *testing.T) {
 		PrepareSelectorDecision(context.Context, lsp.PrepareCallHierarchyParams, func(lsp.CallHierarchyItem) bool) (prepareselector.Decision, error)
 	}
 	var _ selector = mixedFolderDiscovery{}
-	if _, ok := any((*sessionruntime.PrivateDiscoverySession)(nil)).(selector); ok {
-		t.Fatal("ordinary discovery opted into direct-root selection")
-	}
 }

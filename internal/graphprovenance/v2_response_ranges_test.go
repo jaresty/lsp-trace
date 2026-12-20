@@ -50,7 +50,7 @@ func TestV2ResponseRangeContext(t *testing.T) {
 		return json.RawMessage(`[]`), nil
 	})
 	zero := uint32(0)
-	request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ranges", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: aURI, Symbol: "A"}, DownDepth: 1, UpDepth: 1}, RequiredTargets: []acquisition.Target{{ID: "b", Locator: acquisition.Locator{URI: bURI, Line: &zero, Character: &zero}, DownDepth: 1, UpDepth: 1}}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: 100, MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	request := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ranges", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: aURI, Symbol: "A"}, DownDepth: 1, UpDepth: 1}, RequiredTargets: []acquisition.Target{{ID: "b", Locator: acquisition.Locator{URI: bURI, Line: &zero, Character: &zero}, DownDepth: 1, UpDepth: 1}}, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	result, err := acquisition.Acquire(context.Background(), client, request)
 	if err != nil {
 		t.Fatal(err)

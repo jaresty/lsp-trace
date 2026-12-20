@@ -163,38 +163,17 @@ func TestScopeJobInvalidConfigHasNoArtifacts(t *testing.T) {
 		}
 	}
 }
-func TestScopeJobOptionalDeadlineAndOperationTimeout(t *testing.T) {
-	t.Run("optional deadline fixed", func(t *testing.T) {
-		c, root, _ := fixture(t)
-		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		deadline := now.Add(time.Hour)
-		c.JobDeadline = &deadline
-		r, e := Start(context.Background(), root, c, Hooks{Now: func() time.Time { return now }, AfterClaim: func(uint64) error { now = now.Add(2 * time.Hour); return nil }})
-		if e != nil || r.Reason != "EXPIRED" || !r.Expired || r.Spent.Steps != BatchSteps {
-			t.Fatalf("%+v %v", r, e)
-		}
-		again, e := Inspect(root, r.JobID, now.Add(24*time.Hour))
-		if e != nil || !again.Head.Expires.Equal(deadline) || again.Spent != r.Spent {
-			t.Fatalf("%+v %v", again, e)
-		}
-	})
-	t.Run("operation timeout no global expiry", func(t *testing.T) {
-		c, root, _ := fixture(t)
-		file(t, c.Workspace, "a.go")
-		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		calls := 0
-		c.Budget.OperationTimeout = time.Second
-		r, e := Start(context.Background(), root, c, Hooks{Now: func() time.Time {
-			calls++
-			if calls > 3 {
-				now = now.Add(2 * time.Second)
-			}
-			return now
-		}})
-		if e != nil || r.Reason != "OPERATION_TIMEOUT" || r.Expired || r.Head.Expires != nil {
-			t.Fatalf("%+v %v", r, e)
-		}
-	})
+func TestScopeJobExternalDeadlineBeforeEffects(t *testing.T) {
+	c, root, store := fixture(t)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
+	defer cancel()
+	if _, err := Start(ctx, root, c, Hooks{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	names, err := os.ReadDir(store)
+	if err != nil || len(names) != 0 {
+		t.Fatal("expired caller had effects", names, err)
+	}
 }
 func TestScopeJobPruneBoundaryAndSymlinks(t *testing.T) {
 	c, root, _ := fixture(t)

@@ -56,7 +56,7 @@ func NewReservedCompletionStep(deadline time.Time, amount, prior uint64, semanti
 	// constructor's default ceiling a second time to that reservation.
 	const maxTotal = ^uint64(0) / 32
 	window := time.Until(deadline)
-	if amount == 0 || prior > maxTotal || amount > maxTotal-prior || window <= 0 || window > 180*time.Second || semantic < 0 || semantic > 120*time.Second {
+	if amount == 0 || prior > maxTotal || amount > maxTotal-prior || !deadline.IsZero() && (window <= 0 || window > 180*time.Second) || semantic < 0 || semantic > 120*time.Second {
 		return nil, ErrCallerBudgetV3
 	}
 	return &CallerBudgetV3{deadline: deadline, limit: prior + amount, spent: prior, semantic: semantic}, nil

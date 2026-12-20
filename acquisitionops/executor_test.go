@@ -722,7 +722,7 @@ func TestManifestDefaultsAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := m.Request(Slice)
-	if err != nil || r.Root.DownDepth != 2 || r.Root.UpDepth != 2 || r.Limits.MaxRequests != 1000 {
+	if err != nil || r.Root.DownDepth != 2 || r.Root.UpDepth != 2 || r.Limits.MaxRequests != nil {
 		t.Fatal("ASSERT_EXPLICIT_DEFAULTS")
 	}
 	zero := 0
@@ -733,7 +733,7 @@ func TestManifestDefaultsAndBounds(t *testing.T) {
 	m.Limits.MaxEvidenceBytes = &zero
 	m.Limits.MaxPathWork = &zero
 	r, err = m.Request(Incoming)
-	if err != nil || r.Root.DownDepth != 0 || r.Root.UpDepth != 0 || r.Limits.MaxRequests != 0 || r.Limits.MaxNodes != 0 || r.Limits.MaxPathWork != 0 || r.Limits.MaxEvidenceBytes != 0 {
+	if err != nil || r.Root.DownDepth != 0 || r.Root.UpDepth != 0 || (r.Limits.MaxRequests == nil || *r.Limits.MaxRequests != 0) || r.Limits.MaxNodes != 0 || r.Limits.MaxPathWork != 0 || r.Limits.MaxEvidenceBytes != 0 {
 		t.Fatal("ASSERT_ZERO_NOT_DEFAULT")
 	}
 	for i := 0; i < 63; i++ {

@@ -13,6 +13,27 @@ import (
 	"time"
 )
 
+// Checks cancellation between bounded in-memory original-copy chunks. This
+// makes no claim to preempt an underlying OS syscall.
+type rangeOriginalContextReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r rangeOriginalContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(p) > 32<<10 {
+		p = p[:32<<10]
+	}
+	n, err := r.source.Read(p)
+	if err == nil {
+		err = r.ctx.Err()
+	}
+	return n, err
+}
+
 type rangeCompactBinding struct {
 	Request, Supply string
 	Observation     [32]byte
@@ -36,7 +57,7 @@ type rangeOriginalSeal struct {
 // A seal records observed inputs only. It is not a range claim or capture.
 func (c *FolderRangeCapture) storeRangeOriginals(ctx context.Context, ordinal int, run, plan, obs, members string, deadline time.Time, owner sessionruntime.PrivateDiscoveryOwnedMethods) (publication.StoredObject, error) {
 	var zero publication.StoredObject
-	s := rangeOriginalSeal{Schema: "lsp-trace.range-originals.v1", Run: run, Plan: plan, Observation: obs, Membership: members, Ordinal: ordinal, Deadline: c.Deadline.UnixNano(), OwnerDeadline: deadline.UnixNano(), Session: owner.GroupingSession()}
+	s := rangeOriginalSeal{Schema: "lsp-trace.range-originals.v1", Run: run, Plan: plan, Observation: obs, Membership: members, Ordinal: ordinal, Deadline: rangeTimeMetadata(c.Deadline), OwnerDeadline: rangeTimeMetadata(deadline), Session: owner.GroupingSession()}
 	if ctx.Err() != nil || s.Session.SessionID == "" || s.Session.Generation == 0 || members == "" {
 		return zero, ErrDurableInventory
 	}
@@ -49,7 +70,7 @@ func (c *FolderRangeCapture) storeRangeOriginals(ctx context.Context, ordinal in
 			return zero, e
 		}
 		c.used += n
-		ref, e := publication.StoreObject(c.Root, prefix, raw)
+		ref, e := publication.StoreObjectContext(ctx, c.Root, prefix, raw)
 		if e != nil {
 			return zero, e
 		}
@@ -65,7 +86,7 @@ func (c *FolderRangeCapture) storeRangeOriginals(ctx context.Context, ordinal in
 		if e := c.checkTransferBytes(ordinal, uint64(r.Len())); e != nil {
 			return e
 		}
-		raw, e := io.ReadAll(r)
+		raw, e := io.ReadAll(rangeOriginalContextReader{ctx, r})
 		if e != nil {
 			return e
 		}

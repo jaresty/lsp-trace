@@ -99,7 +99,7 @@ func (m Manifest) request(mode operation.Name, width int) (acquisition.Request, 
 	if timeout < 1 || timeout > 60000 || requestTimeout < 1 || requestTimeout > 60000 {
 		return r, fmt.Errorf("timeouts must be 1..60000 milliseconds")
 	}
-	r.Limits = acquisition.Limits{MaxNodes: val(l.MaxNodes, 100), MaxRequests: val(l.MaxRequests, 1000), MaxEvidenceBytes: val(l.MaxEvidenceBytes, 4<<20), MaxPathWork: val(l.MaxPathWork, 100000), Timeout: time.Duration(timeout) * time.Millisecond, RequestTimeout: time.Duration(requestTimeout) * time.Millisecond, MaxResponseBytes: val(l.MaxResponseBytes, 4<<20), MaxMessages: val(l.MaxMessages, 64)}
+	r.Limits = acquisition.Limits{MaxNodes: val(l.MaxNodes, 100), MaxRequests: cloneRequestBudget(l.MaxRequests), MaxEvidenceBytes: val(l.MaxEvidenceBytes, 4<<20), MaxPathWork: val(l.MaxPathWork, 100000), Timeout: time.Duration(timeout) * time.Millisecond, RequestTimeout: time.Duration(requestTimeout) * time.Millisecond, MaxResponseBytes: val(l.MaxResponseBytes, 4<<20), MaxMessages: val(l.MaxMessages, 64)}
 	// Expansion is output-contract gated by Execute. A bare manifest must retain
 	// the frozen v2/v3 acquisition behavior.
 	if width != 0 {
