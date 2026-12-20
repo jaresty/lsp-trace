@@ -157,6 +157,93 @@ A locally checked answer is not native admission. A completed proposal is not an
 independent review. A successful assisted reading run is not an unassisted pass,
 authenticated execution or full-repository qualification.
 
+### Ordinary author → reviewer → parent → delivery
+
+Reuse verified setup and advertised argv; the startup contract above is definitive.
+Do not repeat setup per item or probe speculative `census durable --help` syntax.
+The ordinary path is author preparation, independent semantic review, parent
+custody/coverage integration, then delivery of the actual reviewed item. Parent
+semantic rereview is exception-driven, not a routine duplicate review. This never
+means no verification: the parent retains acceptance responsibility and inspects
+attributable process, coverage and exact current native candidate identity.
+
+Use these instruction templates, replacing angle-bracket placeholders with exact
+native values or artifacts, not invented CLI syntax:
+
+**Author handoff**
+> Prepare only <eligible record, task, binding> under <original native author
+> instructions> using <exact native evidence packet and authorized bounds>.
+> Read the required material completely; produce the native answer without
+> submitting or publishing. Return the compact handoff below, referencing the native
+> receipt and exact answer file rather than copying their metadata into a new report.
+> Report missing evidence or a required source escalation; do not bridge gaps.
+
+**Independent reviewer handoff**
+> Review only <current candidate identity and hash> under <original native reviewer
+> instructions> using <fresh native review packet: descriptor, exact raw candidate
+> bytes and selected evidence>. Do not receive the author report, parent
+> interpretation or prior judgments. Independently assess the candidate and return
+> the compact handoff below, referencing the native decision and review receipt.
+> Put source-qualified feedback in the required native decision, not a second report.
+> Do not submit, publish, repair the candidate or force APPROVE; stop at the packet's
+> authorized bounds.
+
+**Compact worker return**
+
+```text
+Outcome: prepared | APPROVE | REJECT | incomplete
+Artifact: <answer/decision path>; SHA256 <digest>; <byte length>
+Native references: <task/packet receipt paths>; <final observation receipt if taken>
+Coverage: <actual ordered parts read>/<selected total>; unread scope <brief limits>
+Exceptions: <truncation, recovery, assistance, changed identity or blocker> | none
+```
+
+Return this directly in the worker's final message; no separate `handoff.json` or
+Markdown report is required. Native task, binding, candidate, actor, contract and
+file indexes remain in their authoritative artifacts. Reference them rather than
+copying them. Do not add a second semantic summary or per-file coverage table when
+ordered read evidence and the native manifest already establish that coverage.
+The artifact hash and length bind the returned file; native references supply the
+remaining identity checks. Coverage is still a claim to check against attributable
+reads, not proof of comprehension. An exception must name the affected parts and
+recovery or unread boundary precisely enough to verify; brevity cannot hide gaps.
+
+Use retained launch/return events and invocation receipts for timing. Do not make
+workers reconstruct a timeline, calculate performance metrics or invent missing
+timestamps before returning a ready artifact. Parent measurement happens separately
+and must not delay dispatch merely to finish a report.
+
+The coordinator alone performs these transitions under the unchanged eligibility,
+reauthorization and single-submit rules above:
+
+1. Check unchanged author answer digest, binding and coverage against attributable
+   evidence; observe `current_task`, then make the authorized native author Submit
+   once. Observe its successor, obtain the fresh native review packet and dispatch
+   independently, without adding the author report or parent judgments.
+2. Check the returned review hash, exact candidate, actor and coverage, including
+   attributable process evidence; observe `current_task`, then make the authorized
+   native review Submit once. Observe the completed native record before reporting
+   completion. An ambiguous response still requires observation, never automatic
+   retry. On REJECT, relay feedback to the author through the existing native
+   successor; do not manufacture approval or silently rebase a predecessor.
+3. Deliver the actual reviewed description and its limits to the user now, not
+   merely a completion status or receipt. Ready reviewed-item content is not a
+   published inventory. Native publication needs separate authorization; all
+   authority ceilings below remain unchanged.
+
+Escalate parent semantic rereview or additional source reading only for a named
+contradiction, missing coverage, changed evidence or ambiguous review. Record the
+reason and affected scope; preserve native bounds and stop for any authorization
+needed. Never bypass evidence gaps or treat a worker's summary as process proof.
+
+Use existing transcripts/receipts to record author return, review dispatch, review
+return, parent integration and user-content delivery. Distinguish startup/setup
+and full-workflow elapsed time from selected-reading time; mark unavailable times
+unknown. Count parent source rereads, corrections and interventions with their
+scopes. Do not add per-record custom verifiers, a benchmark harness or automatic
+agent timers. Single-trial observations establish neither general speedups nor
+comparable defect rates.
+
 ## End at the right checkpoint
 
 Do not publish another specimen solely because a reading qualification produced

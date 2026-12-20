@@ -9,7 +9,7 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 
 Load references progressively:
 
-- For starting or continuing a native run, inspecting progress/results, or handing aggregate reading to a Pi subagent, read [Native Pi workflow](references/native-pi-workflow.md) first. It owns complete-reading, interruption, capacity-forecast and single-submitter guidance; native task contracts remain authoritative for operations and limits.
+- For starting or continuing a native run, inspecting progress/results, or handing aggregate reading to a Pi subagent, read [Native Pi workflow](references/native-pi-workflow.md) first. It owns complete-reading, interruption, capacity-forecast, single-submitter and ordinary author/reviewer/parent handoff guidance (including reviewed-item delivery and exception-driven parent semantic rereview); native task contracts remain authoritative for operations and limits.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
 - For structural command details or authority ceilings, also load the `lsp-trace` skill and its relevant reference.
