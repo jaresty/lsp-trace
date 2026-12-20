@@ -1,5 +1,52 @@
 # Native census semantic I/O
 
+## Explicit final-Reviewer publication repair
+
+This is publication repair of an already spent, supported CLAIMED Reviewer with an existing corrected catalog—not Submit retry, another Reviewer, fresh source acquisition, or renewed semantic authority. Real-run use requires separate operational authorization; the implementation checkpoint uses only disposable authored fixtures.
+
+```sh
+lsp-trace census durable recovery-binding RUN_ID SPENT_TASK_ID --store EXACT_CANONICAL_STORE
+lsp-trace census durable recover-review RUN_ID SPENT_TASK_ID --store EXACT_CANONICAL_STORE < saved-recovery-request.json
+lsp-trace census durable task RUN_ID --store EXACT_CANONICAL_STORE
+lsp-trace census durable result RUN_ID PUBLISHED_TASK_ID --store EXACT_CANONICAL_STORE
+```
+
+The two repair commands require exactly RUN_ID and SPENT_TASK_ID, both lowercase 64-hex identifiers, and an explicit direct `--store` naming the canonical private owned store. They reject `--publication-root`, aliases, relative paths, duplicate store flags, environment-only/default selection, extra positional arguments, and legacy fallback. There is no destination argument and no recovery byte/operation allowance. `--machine` retains its existing no-op machine-output compatibility meaning.
+
+`recovery-binding` performs read-only original-binding inspection through the owner. Its closed `lsp-trace.reviewer-recovery-binding.v3` JSON contains `Schema`, `Binding`, `Operations` (`recover_review`, `current_task` argv arrays), and `Rules`; it contains no semantic answer or source payload. The returned spent task must equal argv. Binding inspection does not reconstruct the recovery request or establish full repair eligibility.
+
+`recover-review` reads **at most 128 KiB**, requires EOF under caller cancellation/deadline, and calls `DecodeReviewerRecoveryRequest` before opening the store or performing owner work. Request `Binding.RunID` and `Binding.SpentTaskID` must equal argv. Oversize, unknown/duplicate fields, case aliases, trailing JSON, noncanonical objects, invalid identities and cancellation refuse without claim or debit. Save the canonical request as a private file before invocation. For interruption, retain the **same request bytes, original spent-task argv, and store selection**; do not derive a new request from status.
+
+### Canonical request contract
+
+The request is the canonical Go `encoding/json.Marshal` representation of `applicationinventory.ReviewerRecoveryRequest` (outer surrounding whitespace is allowed; do not pretty-print or reorder the object). Required fields occur in this order:
+
+1. `Binding`: unchanged original binding, with fields `Version`, `RunID`, `SpentTaskID`, `HeadSHA256`, `Sequence`, `HeadBytes`, `State`, `Input`, `ProposalTaskID`, `ProposalSequence`, `ProposalCatalog`, `ProposalView` in that order. Version is `lsp-trace.reviewer-publication-recovery.v4`.
+2. `RecoveryID`: fresh lowercase 64-hex repair identity, fixed on resumption.
+3. `Reason`: explicit nonempty portable narrative.
+4. `Quiescence`: exactly `OPERATOR_ATTESTS_LEGACY_EXECUTOR_TERMINATED_AND_EXCLUSIVE_STORE_OPERATION`.
+5. `Answer`: canonical base64 of the **exact original reviewer answer bytes**. Never trim, normalize, regenerate, or re-marshal the decoded answer. LF, CR, TAB and interior JSON whitespace are preserved. Maximum decoded answer: 65536 bytes.
+6. `AnswerSHA256`: `sha256:` plus lowercase SHA-256 of those exact decoded bytes.
+7. `Corrected`: reference to the already-existing corrected catalog, never a replacement catalog.
+
+`BytesPerOperation` and `MaxOperations` are not v4 fields and are rejected. Old v1/v2/v3 saved requests/intents are never rewritten or silently reinterpreted. Preserve old artifacts; construct a separate v4 request only after explicitly authorized binding inspection, preserving exact answer and object bytes. An existing incompatible intent is a refusal, not an invitation to overwrite it.
+
+Object references are canonical `{ "ID": "64-lowercase-hex", "Bytes": positive-integer }` objects in ID/Bytes field order, without the illustrative whitespace. Binding head/answer digests use the `sha256:` prefix; object IDs do not. Marshal the typed request to produce the exact accepted representation rather than hand-sorting keys. Preserve the existing corrected reference and original binding; neither is supplied by semantic inference.
+
+### Observation, readback, and failures
+
+A supported claimed head may advertise `recovery_binding` and `recover_review`, both pinned to its exact spent task and direct store. This is explicit repair guidance, not retry permission. Unsupported prepared-partition-owner and other excluded profiles do not gain these operations.
+
+Task may include bounded `ReviewerRecovery` metadata: `Version`, `SpentTaskID`, `Intent` (`ABSENT`, `PRESENT`, `UNAVAILABLE`), `Receipt` (`UNCONFIRMED`, `CONFIRMED`), and `Eligible`. Intent describes metadata presence; eligibility permits binding inspection, not automatic repair admission. Task does not start recovery attempts, reopen publication artifacts, or prove their current integrity. A completion candidate without its valid receipt remains UNCERTAIN_SPENT. After publication, only task observation and fully verified `result` are advertised: **no ordinary read, submit, packet, answer, or reading-view operations are restored by decoration**.
+
+Full Result starts a separate durable attempt and verifies the complete plan, dependencies, manifest and output. Logical-work observations are not credits or actual memory measurements; unfinished/crashed observations remain explicitly unknown. The immutable report retains its attempt-start snapshot; Result returns current observed/unobserved attempt counts without rewriting artifacts. Original semantic counters and Reviewer/GroupDecision lineage remain frozen. PROVISIONAL, Authority 0, Accepted false, completeness UNKNOWN, absence PROHIBITED and unresolved Feature/Consumer qualifications remain unchanged.
+
+Repair failures and failures of an observed recovered Result use the separate closed `lsp-trace.reviewer-recovery-diagnostic.v2` schema. It retains `schema_version`, `operation`, `reason`, `action`, `retry`, optional `recovery` (`run_id`, `store_context: SAME_SELECTION`), and adds the bounded `recovery_cause` enum: INPUT, CONFIG, BINDING, UNSUPPORTED, OUTPUT, BUDGET, CANCELED, DEADLINE, OVERFLOW, ACCOUNTING, BUSY, UNCONFIRMED. Historical v1 schemas remain unchanged. BUDGET is retained for structural/payload-bound refusals, not a recovery work quota. Reasons retain the normal INVALID_OPERATION/configuration/RUN_UNAVAILABLE/OPERATION_UNCONFIRMED taxonomy. Actions are STOP, CORRECT_CONFIG, or OBSERVE_CURRENT_TASK; **retry is always false**. Diagnostics never echo raw request/answer/source bytes, exception text, or private paths. Observe `task RUN_ID --store SAME_EXACT_STORE` after an unconfirmed operation; never replay Submit. Identical-request repair resumption is an explicit operator action, not automatic retry.
+
+Root-close and output-write errors retain the existing nonzero/unconfirmed dispatch handling, not a successful completion report. A broken output channel cannot guarantee delivery; observe current task before deciding on explicit resumption.
+
+Recovery v4 has no fixed logical-work or attempt quota and no invented internal operation deadline. CLI cancellation follows SIGINT/SIGTERM; API callers own cancellation and deadlines. Timeout policy uses the same normalized arguments as dispatch: operation-first, `--machine`-first and `--store`-first are equivalent, including recovered Result. Ordinary operation timeout policy is unchanged. Existing structural bounds remain: 8 MiB individual JSON payload/parser ceiling, 512 KiB intent, 128 KiB recovery head and 4 KiB ordinary controls. The 256 KiB reference-backed plan does not embed catalog/report payloads or cap their combined bytes. Exact-prefix initialization can resume before its immutable admission marker; acknowledged accounting loss never permits a reset. Existing explicitly limited constructors retain their contracts. These bounds are not OS-memory containment or real-run qualification. Stable locks do not fence legacy binaries; quiescence remains an unauthenticated operator attestation. See [reviewer-publication-recovery.md](reviewer-publication-recovery.md) for owner invariants, failure boundaries and checkpoint evidence.
+
 ## Default Describe reading handoff (V4 only)
 
 `record-packet` delivers selected reading files without running a

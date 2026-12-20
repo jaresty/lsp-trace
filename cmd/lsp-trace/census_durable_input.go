@@ -48,7 +48,13 @@ func readCensusInputChunks(ctx context.Context, r io.Reader, ceiling int64) ([]b
 func readCensusDurableInput(ctx context.Context, input io.Reader) ([]byte, error) {
 	return readCensusDurableInputBound(ctx, input, 64<<10)
 }
-func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling int64) (data []byte, returnErr error) {
+func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling int64) ([]byte, error) {
+	return readCensusDurableInputPolicy(ctx, input, ceiling, true)
+}
+
+// Recovery retains bounded input and owned-descriptor cancellation, but does
+// not manufacture a deadline when the caller supplied none.
+func readCensusDurableInputPolicy(ctx context.Context, input io.Reader, ceiling int64, requireDeadline bool) (data []byte, returnErr error) {
 	// Zero reads to EOF under cancellation; positive values are explicit limits.
 	if ceiling < 0 || ceiling == int64(^uint64(0)>>1) {
 		return nil, errors.New("invalid durable input bound")
@@ -95,7 +101,7 @@ func readCensusDurableInputBound(ctx context.Context, input io.Reader, ceiling i
 			return raw, errors.Join(err, ctx.Err())
 		}
 		deadline, ok := ctx.Deadline()
-		if !ok {
+		if !ok && requireDeadline {
 			return nil, errors.New("durable input requires deadline")
 		}
 		if err = owned.SetReadDeadline(deadline); err != nil {

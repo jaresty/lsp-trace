@@ -1,0 +1,18 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "$id":"https://jaresty.github.io/lsp-trace/schemas/lsp-trace.reviewer-recovery-binding.v2.schema.json",
+ "type":"object","additionalProperties":false,"required":["Schema","Binding","Operations","Rules"],
+ "properties":{
+  "Schema":{"const":"lsp-trace.reviewer-recovery-binding.v2"},
+  "Binding":{"type":"object","additionalProperties":false,"required":["Version","RunID","SpentTaskID","HeadSHA256","Sequence","HeadBytes","State","Input","ProposalTaskID","ProposalSequence","ProposalCatalog","ProposalView"],"properties":{
+   "Version":{"const":"lsp-trace.reviewer-publication-recovery.v3"},
+   "RunID":{"$ref":"#/$defs/id"},"SpentTaskID":{"$ref":"#/$defs/id"},"ProposalTaskID":{"$ref":"#/$defs/id"},
+   "HeadSHA256":{"type":"string","pattern":"^sha256:[a-f0-9]{64}$"},
+   "Sequence":{"type":"integer","minimum":1},"ProposalSequence":{"type":"integer","minimum":1},"HeadBytes":{"type":"integer","minimum":1,"maximum":131072},
+   "State":{"$ref":"#/$defs/object"},"Input":{"$ref":"#/$defs/object"},"ProposalCatalog":{"$ref":"#/$defs/object"},"ProposalView":{"$ref":"#/$defs/object"}
+  }},
+  "Operations":{"type":"object","additionalProperties":false,"required":["recover_review","current_task"],"properties":{"recover_review":{"type":"array","items":{"type":"string"},"minItems":8,"maxItems":8},"current_task":{"type":"array","items":{"type":"string"},"minItems":7,"maxItems":7}}},
+  "Rules":{"type":"string"}
+ },
+ "$defs":{"id":{"type":"string","pattern":"^[a-f0-9]{64}$"},"object":{"type":"object","additionalProperties":false,"required":["ID","Bytes"],"properties":{"ID":{"$ref":"#/$defs/id"},"Bytes":{"type":"integer","minimum":1,"maximum":8388608}}}}
+}

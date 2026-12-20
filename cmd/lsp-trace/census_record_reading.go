@@ -696,6 +696,9 @@ func censusRecordPacketDelivery(ctx context.Context, s censusReadingReader, dire
 }
 
 func censusAdvertiseReading(t ai.DurableTask) ai.DurableTask {
+	if t.ReviewerRecovery != nil {
+		return censusRecoveryFence(t)
+	}
 	ops := make(map[string][]string, len(t.Contract.Operations))
 	for k, v := range t.Contract.Operations {
 		if k != "record_packet" {

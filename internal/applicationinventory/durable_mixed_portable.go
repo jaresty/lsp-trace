@@ -54,6 +54,14 @@ func portableText(s string) bool {
 	return len(s) <= 4096 && !pathText.MatchString(s) && !strings.ContainsAny(s, "\\") && !strings.Contains(strings.ToLower(s), "file:") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+// portableNarrativeText preserves ordinary prose whitespace without relaxing
+// identifier/path restrictions or admitting terminal and other control codes.
+func portableNarrativeText(s string) bool {
+	return len(s) <= 4096 && !pathText.MatchString(s) && !strings.ContainsAny(s, "\\") && !strings.Contains(strings.ToLower(s), "file:") && strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t'
+	}) < 0
+}
+
 func makePortableItem(workspace string, input, receipt []byte) (portableItem, error) {
 	return projectPortableItem(workspace, input, receipt, nil)
 }
@@ -92,7 +100,7 @@ func projectPortableItem(workspace string, input, receipt []byte, policy *scopej
 		return out, ErrDurableInventory
 	}
 	for _, s := range append([]string{v.Role, v.Behavior.Value, v.Boundary}, v.Limitations...) {
-		if policy == nil && !portableText(s) || len(s) > 4096 {
+		if policy == nil && !portableNarrativeText(s) || len(s) > 4096 {
 			return out, ErrDurableInventory
 		}
 	}

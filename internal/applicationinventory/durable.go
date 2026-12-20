@@ -92,6 +92,7 @@ func (x nativePrepHead) validDeadlines() bool {
 }
 
 type durableInventoryHead struct {
+	ReviewerRecovery                                     *reviewerRecoveryHead          `json:",omitempty"`
 	DescriptionReview                                    string                         `json:",omitempty"`
 	DescriptionTransitions                               int                            `json:",omitempty"`
 	DescriptionCandidate                                 *DescriptionCandidate          `json:",omitempty"`
@@ -158,8 +159,9 @@ type issuedFolder struct {
 	proof is.DiscoveryCompletion
 }
 type DurableTask struct {
-	DescriptionReview                                                                       string                `json:",omitempty"`
-	DescriptionCandidate                                                                    *DescriptionCandidate `json:",omitempty"`
+	ReviewerRecovery                                                                        *ReviewerRecoveryStatus `json:",omitempty"`
+	DescriptionReview                                                                       string                  `json:",omitempty"`
+	DescriptionCandidate                                                                    *DescriptionCandidate   `json:",omitempty"`
 	issuedFolder                                                                            *issuedFolder
 	Inventory                                                                               *LocalInventory                `json:",omitempty"`
 	InventoryPath                                                                           string                         `json:",omitempty"`
@@ -320,6 +322,9 @@ func inventoryAcceptance(h durableInventoryHead) []byte {
 	return raw
 }
 func (s DurableStore) accepted(h durableInventoryHead) error {
+	if h.ReviewerRecovery != nil {
+		return s.acceptedReviewerRecovery(h)
+	}
 	if h.Acceptance == "" {
 		return ErrDurableInventory
 	}
@@ -1048,7 +1053,7 @@ func (s DurableStore) startInventory(ctx context.Context, q Request, policy sc.D
 	return s.Task(ctx, run, "")
 }
 func (s DurableStore) Task(ctx context.Context, run, task string) (DurableTask, error) {
-	h, _, e := s.headContext(ctx, run)
+	h, _, e := s.taskResultHead(ctx, run)
 	if e != nil {
 		return DurableTask{}, e
 	}
@@ -1073,7 +1078,13 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		return DurableTask{}, ErrDurableInventory
 	}
 	status := "PENDING"
-	if h.Status == "CLAIMED" || s.accepted(h) != nil {
+	accepted := func() error {
+		if h.ReviewerRecovery != nil {
+			return s.acceptedReviewerRecoveryContext(ctx, h)
+		}
+		return s.accepted(h)
+	}
+	if h.Status == "CLAIMED" || accepted() != nil {
 		status = "UNCERTAIN_SPENT"
 	} else if h.Phase == "Published" {
 		status = "PUBLISHED"
@@ -1096,6 +1107,25 @@ func (s DurableStore) taskFromHead(ctx context.Context, h durableInventoryHead, 
 		t.TaskIssuedNS = h.TaskIssuedNS
 	}
 	t.Contract = taskContractWithAccounting(t, h.observationalSemantic())
+	if s.recoveryInspectionEligible(ctx, h) {
+		t.ReviewerRecovery = &ReviewerRecoveryStatus{Version: ReviewerRecoveryVersion, SpentTaskID: h.TaskID, Eligible: true, Receipt: "UNCONFIRMED", Intent: "ABSENT"}
+	}
+	if h.ReviewerRecovery != nil {
+		t.ReviewerRecovery = &ReviewerRecoveryStatus{Version: ReviewerRecoveryVersion, SpentTaskID: h.ReviewerRecovery.SpentTaskID, Intent: "PRESENT", Receipt: "UNCONFIRMED"}
+		if status == "PUBLISHED" {
+			t.ReviewerRecovery.Receipt = "CONFIRMED"
+		}
+		delete(t.Contract.Operations, "read")
+		t.Contract.Rules += " Recovered publication: Task observes completion control metadata only, not current artifact integrity. Original semantic counters are frozen; use charged Result for full verified readback with the separate bounded recovery ledger. Ordinary Read/Submit cannot spend this head. Recovery receipt records verification during recovery, not a renewed original lease."
+	}
+	if t.ReviewerRecovery != nil {
+		t.ReviewerRecovery.Intent = "ABSENT"
+		if _, e := os.Lstat(filepath.Join(s.Directory, recoveryName(h.RunID, "intent"))); e == nil {
+			t.ReviewerRecovery.Intent = "PRESENT"
+		} else if !errors.Is(e, os.ErrNotExist) {
+			t.ReviewerRecovery.Intent = "UNAVAILABLE"
+		}
+	}
 	if h.usesRetainedDescribeV4() && h.Phase == "Describe" {
 		applyRetainedDescribeContractV4(&t.Contract)
 	}
@@ -1231,7 +1261,7 @@ func (s DurableStore) Submit(ctx context.Context, run, task, role string, answer
 	return s.submitRecordOrTask(ctx, run, task, role, answer, nil, nil)
 }
 
-func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role string, answer []byte, selected *RecordBinding, checkpoint func(string), semantic ...[]byte) (DurableTask, error) {
+func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role string, answer []byte, selected *RecordBinding, checkpoint func(string), semantic ...[]byte) (result DurableTask, resultErr error) {
 	bad := func(e error) (DurableTask, error) { return DurableTask{}, recordError(ctx, e) }
 	if ctx == nil {
 		return bad(ErrDurableInventory)
@@ -1242,6 +1272,23 @@ func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role st
 	h, old, e := s.headContext(ctx, run)
 	if e != nil {
 		return bad(e)
+	}
+	var reviewLock *publication.ReviewerOperationLock
+	if h.Phase == "Reviewer" && h.Status == "READY" && task == h.TaskID && role == h.Role && selected == nil {
+		reviewLock, e = publication.LockReviewerOperation(ctx, s.Root, run)
+		if e != nil {
+			return bad(e)
+		}
+		defer func() {
+			if err := reviewLock.Close(); err != nil {
+				result = DurableTask{}
+				resultErr = errors.Join(resultErr, err)
+			}
+		}()
+		h, old, e = s.headContext(ctx, run)
+		if e != nil {
+			return bad(e)
+		}
 	}
 	// Record bindings cannot be discarded by delegation to a legacy handler.
 	if selected != nil && (h.RecordsVersion != RecordsVersionV1 || h.Schema != discoveryInventoryHeadVersion || h.MixedDescribe != nil) {
@@ -1538,6 +1585,9 @@ func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role st
 			h.Phase = "Reviewer"
 		} else {
 			v.Corrected = stored
+			if checkpoint != nil {
+				checkpoint("corrected-stored")
+			}
 			var report Report
 			finalRaw := raw
 			if h.Completion.CommitmentReview {
@@ -1584,6 +1634,12 @@ func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role st
 				if e != nil {
 					return bad(e)
 				}
+			}
+			if reviewLock == nil {
+				return bad(ErrDurableInventory)
+			}
+			if e = reviewLock.Validate(); e != nil {
+				return bad(e)
 			}
 			report, e = publishInventoryFiles(ctx, Request{Destination: filepath.Join(s.Directory, "inventory-output-"+run)}, b, report, v.ManifestCost, baseRaw, proposedRaw, finalRaw, inventory, stream)
 			if e != nil {
@@ -1731,6 +1787,11 @@ func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role st
 	if checkpoint != nil {
 		checkpoint("successor-CAS")
 	}
+	if reviewLock != nil {
+		if e = reviewLock.Validate(); e != nil {
+			return bad(e)
+		}
+	}
 	_, e = s.change(ctx, claimed, h)
 	if boundDiag {
 		fixtureBoundDiag(b, "successor.commit.return", e)
@@ -1747,12 +1808,16 @@ func (s DurableStore) submitRecordOrTask(ctx context.Context, run, task, role st
 // Result verifies all artifacts against the committed manifest before advertising the local file.
 // It never reruns semantic transitions, including after task/run expiry.
 func (s DurableStore) Result(ctx context.Context, run, task string) (Report, error) {
-	h, old, e := s.head(run)
+	h, old, e := s.taskResultHead(ctx, run)
 	if e != nil {
 		return Report{}, e
 	}
 	if h.Phase != "Published" || h.TaskID != task || !h.Report.Valid() {
 		return Report{}, ErrDurableInventory
+	}
+	if h.ReviewerRecovery != nil {
+		report, err := s.reviewerRecoveryResult(ctx, h)
+		return report, boundedReviewerRecoveryError(err)
 	}
 	allocation := h.OutputBytes*8 + 8*uint64(h.Manifest.Bytes)
 	if h.Completion.OrdinaryV1Upper != 0 {

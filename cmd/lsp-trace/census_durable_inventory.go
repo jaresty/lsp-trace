@@ -9,9 +9,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	ai "lsp-trace/internal/applicationinventory"
@@ -46,6 +48,9 @@ func censusPinOperation(argv []string, flag, path string) []string {
 }
 
 func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
+	if t.ReviewerRecovery != nil {
+		return censusRecoveryTask(t, store)
+	}
 	t = censusAdvertiseReading(t)
 	if t.Schema != "lsp-trace.durable-inventory-task.v3" && !(t.Schema == "lsp-trace.durable-inventory-task.v2" && len(t.Contract.Operations) == 0) {
 		for name, argv := range t.Contract.Operations {
@@ -71,6 +76,12 @@ func censusOwnerTask(t ai.DurableTask, store string) ai.DurableTask {
 }
 
 func censusTaskStoreContext(task ai.DurableTask, explicit string) ai.DurableTask {
+	if task.ReviewerRecovery != nil {
+		if explicit != "" {
+			return censusRecoveryTask(task, filepath.Join(explicit, "durable"))
+		}
+		return censusRecoveryFence(task)
+	}
 	task = censusAdvertiseReading(task)
 	if explicit != "" {
 		for name, argv := range task.Contract.Operations {
@@ -85,8 +96,20 @@ func openDefaultCensusStore(workspace string) (*publication.Root, string, error)
 }
 
 // Explicit public selection wins; the environment override is compatibility only.
-func openSelectedCensusStore(workspace, explicit string) (root *publication.Root, directory string, err error) {
+func openSelectedCensusStore(workspace, explicit string) (*publication.Root, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return openSelectedCensusStoreContext(ctx, workspace, explicit)
+}
+
+func openSelectedCensusStoreContext(ctx context.Context, workspace, explicit string) (root *publication.Root, directory string, err error) {
 	defer func() { err = censusStoreIOError(err) }()
+	if ctx == nil {
+		return nil, "", ai.ErrDurableInventory
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, "", e
+	}
 	path := explicit
 	if path == "" {
 		path = os.Getenv(censusDurableStoreEnv)
@@ -140,9 +163,7 @@ func openSelectedCensusStore(workspace, explicit string) (root *publication.Root
 		_ = root.Close()
 		return nil, "", e
 	}
-	quotaCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if _, e = publication.ReadStorageStatus(quotaCtx, root); e != nil {
+	if _, e = publication.ReadStorageStatus(ctx, root); e != nil {
 		_ = root.Close()
 		return nil, "", e
 	}
@@ -179,6 +200,14 @@ func preflightCensusInventoryStore(workspace, explicit string) (string, string, 
 }
 
 func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer) int {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	ctx, stop := censusDurableCommandContext(ctx, args)
+	defer stop()
+	return runCensusDurableContext(ctx, args, input, out, diagnostic)
+}
+
+func runCensusDurableContext(ctx context.Context, args []string, input io.Reader, out, diagnostic io.Writer) int {
 	if len(args) > 0 && args[0] == "inventory-consumer" {
 		return runCensusInventoryConsumer(args[1:], out, diagnostic)
 	}
@@ -192,12 +221,13 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	stage := censusStageSyntax
 	trustedRun := "" // Set only after an owned-store current-run observation succeeds.
+	recoveredResult := false
 	operation := "unknown"
 	if len(args) > 0 {
 		switch args[0] {
 		case "consumer-view", "packet-view":
 			operation = args[0]
-		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
+		case "recovery-binding", "recover-review", "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -213,46 +243,21 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 				reason = censusresult.OperationUnconfirmed
 			}
 		}
+		if censusRecoveryOperation(operation) || recoveredResult {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				reason = censusresult.RunUnavailable
+				if trustedRun != "" {
+					reason = censusresult.OperationUnconfirmed
+				}
+			}
+			return writeCensusRecoveryFailure(diagnostic, operation, reason, trustedRun, err)
+		}
 		return writeCensusOperationFailure(diagnostic, operation, reason, trustedRun)
 	}
 	// A single explicit store option, repeated on ID-only calls; never import a manifest.
-	explicit, direct := "", ""
-	var positional []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--machine" {
-			continue
-		}
-		if arg == "--store" {
-			if direct != "" || i+1 >= len(args) {
-				return fail(ai.ErrDurableInventory)
-			}
-			i++
-			direct = args[i]
-			if direct == "" {
-				return fail(ai.ErrDurableInventory)
-			}
-			continue
-		}
-		if arg == "--publication-root" || strings.HasPrefix(arg, "--publication-root=") {
-			if explicit != "" {
-				return fail(ai.ErrDurableInventory)
-			}
-			if arg == "--publication-root" {
-				i++
-				if i >= len(args) {
-					return fail(ai.ErrDurableInventory)
-				}
-				explicit = args[i]
-			} else {
-				explicit = strings.TrimPrefix(arg, "--publication-root=")
-			}
-			if explicit == "" {
-				return fail(ai.ErrDurableInventory)
-			}
-		} else {
-			positional = append(positional, arg)
-		}
+	positional, explicit, direct, parseErr := censusDurableArguments(args)
+	if parseErr != nil {
+		return fail(parseErr)
 	}
 	args = positional
 	if len(args) > 0 && args[0] == "record-packet" {
@@ -272,7 +277,7 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		switch args[0] {
 		case "consumer-view", "packet-view":
 			operation = args[0]
-		case "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
+		case "recovery-binding", "recover-review", "task", "read", "submit", "result", "prepare", "packet", "answer", "work", "record-packet", "record-answer", "record-read", "record-view", "aggregate-view":
 			operation = args[0]
 		}
 	}
@@ -284,6 +289,25 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	if args[0] == "packet-view" && direct == "" && explicit == "" {
 		return fail(ai.ErrDurableInventory)
+	}
+	var recoveryRequest ai.ReviewerRecoveryRequest
+	if censusRecoveryOperation(operation) {
+		if len(args) != 3 || direct == "" || explicit != "" || !censusRecoveryID(args[1]) || !censusRecoveryID(args[2]) {
+			return fail(ai.ErrReviewerRecoveryBinding)
+		}
+		if ctx == nil {
+			return fail(ai.ErrReviewerRecoveryBinding)
+		}
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		if operation == "recover-review" {
+			var err error
+			recoveryRequest, err = censusReadRecoveryRequest(ctx, input, args[1], args[2])
+			if err != nil {
+				return fail(err)
+			}
+		}
 	}
 	stage = censusStageConfig
 	selected := direct
@@ -301,13 +325,23 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		}
 		selected = filepath.Join(explicit, "durable")
 	}
-	root, dir, e := openSelectedCensusStore("", selected)
+	if ctx == nil || ctx.Err() != nil {
+		return fail(ai.ErrDurableInventory)
+	}
+	var root *publication.Root
+	var dir string
+	var e error
+	if censusRecoveryOperation(operation) || operation == "result" {
+		root, dir, e = openSelectedCensusStoreContext(ctx, "", selected)
+	} else {
+		root, dir, e = openSelectedCensusStore("", selected)
+	}
 	if e != nil {
 		return fail(e)
 	}
 	// Preserve explicitly configured one-item milestone handles without interpreting
 	// a corrupt inventory record as a legacy fallback.
-	if len(args[1]) == 64 {
+	if !censusRecoveryOperation(operation) && len(args[1]) == 64 {
 		_, probe := root.ReadSelectorWithAbsence("inventory-run-"+args[1]+".json", 16384)
 		if errors.Is(probe, os.ErrNotExist) && explicit == "" && direct == "" && os.Getenv(censusDurableStoreEnv) != "" {
 			_ = root.Close()
@@ -316,11 +350,27 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	stage = censusStageAssembly
 	store := ai.DurableStore{Root: root, Directory: dir}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	run := args[1]
-	if current, lookupErr := store.Task(ctx, run, ""); lookupErr == nil {
-		trustedRun = current.RunID
+	if censusRecoveryOperation(operation) {
+		if current, lookupErr := store.ReviewerPublicationRecoveryTask(ctx, run); lookupErr == nil {
+			trustedRun = current.RunID
+		}
+	} else {
+		if operation == "result" {
+			if current, lookupErr := store.ReviewerPublicationRecoveryTask(ctx, run); lookupErr == nil && current.ReviewerRecovery != nil {
+				trustedRun = current.RunID
+				recoveredResult = true
+			} else {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+			}
+		}
+		if !recoveredResult {
+			if current, lookupErr := store.Task(ctx, run, ""); lookupErr == nil {
+				trustedRun = current.RunID
+			}
+		}
 	}
 	task := ""
 	if len(args) > 2 {
@@ -328,6 +378,10 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 	}
 	var result any
 	switch args[0] {
+	case "recovery-binding":
+		result, e = censusRecoveryBinding(ctx, store, run, task, dir)
+	case "recover-review":
+		result, e = store.RecoverReviewerPublication(ctx, recoveryRequest)
 	case "work":
 		if len(args) != 2 {
 			e = ai.ErrDurableInventory
@@ -529,6 +583,9 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 		return fail(e)
 	}
 	decorate := func(task ai.DurableTask) ai.DurableTask {
+		if task.ReviewerRecovery != nil {
+			return censusOwnerTask(task, dir)
+		}
 		if explicit != "" {
 			return censusTaskStoreContext(task, explicit)
 		}

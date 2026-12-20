@@ -266,7 +266,7 @@ func reopenInventoryDescription(ctx context.Context, root *publication.Root, ref
 	if !ref.Valid() || budget.Reserve(ctx, uint64(ref.Bytes)*6+16384) != nil {
 		return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1
 	}
-	raw, e := publication.ReadObject(root, "inventory-description-", ref)
+	raw, e := publication.ReadObjectContext(ctx, root, "inventory-description-", ref)
 	var p SelectedEvidenceV3
 	if e != nil || durableStrict(raw, &p) != nil || p.ID == "" || p.HandoffID == "" || p.CheckpointID == "" || p.Unit.ID != p.Request.Envelope.AdmissionID || describerequest.ValidateRecord(p.Request) != nil {
 		return BoundSelectedDescriptionV3{}, ErrDurableDescribeV1

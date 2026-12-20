@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
@@ -117,9 +118,13 @@ func TestDescriptionReviewApprovalBarrier(t *testing.T) {
 
 // Seed only the review-transition precondition with the existing synthetic
 // record fixture. This does not qualify fresh V4 authoring/source transport.
-func descriptionReviewTransitionFixture(t *testing.T) (DurableStore, DurableTask, []byte) {
+func descriptionReviewTransitionFixture(t *testing.T, semantic ...[]byte) (DurableStore, DurableTask, []byte) {
 	t.Helper()
-	s, task := recordFixture(t, 1)
+	return descriptionReviewBodyFixture(t, "", semantic...)
+}
+func descriptionReviewBodyFixture(t *testing.T, body string, semantic ...[]byte) (DurableStore, DurableTask, []byte) {
+	t.Helper()
+	s, task := recordBodyFixture(t, 1, body)
 	ctx := v4Context(t)
 	h, old, err := s.head(task.RunID)
 	if err != nil {
@@ -133,7 +138,12 @@ func descriptionReviewTransitionFixture(t *testing.T) (DurableStore, DurableTask
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := sc.CompleteInventoryEvidence(ctx, s.Root, h.Input, h.RunID, v.Report.Census[0].ID, v.Interpreter, time.Now().Add(30*time.Second), b, recordAnswer())
+	answer := recordAnswer()
+	if len(semantic) == 1 {
+		answer = dw.EncodeAdapterResultV2(string(semantic[0]))
+		h.Completion.PortableDiscovery = true
+	}
+	d, err := sc.CompleteInventoryEvidence(ctx, s.Root, h.Input, h.RunID, v.Report.Census[0].ID, v.Interpreter, time.Now().Add(30*time.Second), b, answer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,10 +159,13 @@ func descriptionReviewTransitionFixture(t *testing.T) (DurableStore, DurableTask
 	v.DescriptionReview = h.DescriptionReview
 	h.RetainedDescribeRevision = initialRetainedDescribeV4()
 	var adapter struct{ Text string }
-	if err = json.Unmarshal(recordAnswer(), &adapter); err != nil {
+	if err = json.Unmarshal(answer, &adapter); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte("{\n" + adapter.Text[1:])
+	if len(semantic) == 1 {
+		raw = append([]byte(nil), semantic[0]...)
+	}
 	if err = s.prepareDescriptionCandidate(ctx, &h, &v, recordBinding(v, 0), description, raw); err != nil {
 		t.Fatal(err)
 	}

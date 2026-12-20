@@ -25,9 +25,17 @@ import (
 // uses the real durable reader, semantic completion, CAS and catalog builder.
 func recordFixture(t *testing.T, count int, legacy ...bool) (DurableStore, DurableTask) {
 	t.Helper()
+	return recordBodyFixture(t, count, "", legacy...)
+}
+func recordBodyFixture(t *testing.T, count int, largeBody string, legacy ...bool) (DurableStore, DurableTask) {
+	t.Helper()
 	s := ownedTestStore(t)
 	c := ownedTestConfig()
-	v := durableInventoryState{Schema: "lsp-trace.inventory-state.v1", RunID: strings.Repeat("a", 64), Interpreter: "i", Reviewer: "r", Policy: c.Policy, Report: initialInventoryReport(), RecordsVersion: RecordsVersionV1}
+	run, err := newDurableID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := durableInventoryState{Schema: "lsp-trace.inventory-state.v1", RunID: run, Interpreter: "i", Reviewer: "r", Policy: c.Policy, Report: initialInventoryReport(), RecordsVersion: RecordsVersionV1}
 	if len(legacy) == 1 && legacy[0] {
 		v.RecordsVersion = ""
 	}
@@ -36,8 +44,15 @@ func recordFixture(t *testing.T, count int, legacy ...bool) (DurableStore, Durab
 		lead := fmt.Sprintf("record-%d", i)
 		trace := json.RawMessage(fmt.Sprintf(`{"synthetic":%d}`, i))
 		body := "synthetic function " + strings.Repeat("x", i*8192)
-		u := tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, ClaimCeiling: tp.PrivateSourceCeiling, ID: cat.NativeDigestV3(trace), SessionID: "synthetic-capture", Body: body, SourceDigest: cat.NativeDigestV3([]byte(body))}
-		q, e := describerequest.FormatPrivateSourceRequestCandidate(u, 1000, 1<<20)
+		if largeBody != "" {
+			body = largeBody
+		}
+		u := tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, ClaimCeiling: tp.PrivateSourceCeiling, ID: cat.NativeDigestV3(trace), SessionID: "synthetic-capture", URI: "file:///synthetic/fixture.go", Workspace: "/synthetic", PositionEncoding: "utf-16", Body: body, SourceDigest: cat.NativeDigestV3([]byte(body))}
+		requestBound := 1 << 20
+		if largeBody != "" {
+			requestBound = 8 << 20
+		}
+		q, e := describerequest.FormatPrivateSourceRequestCandidate(u, 1000, requestBound)
 		if e != nil {
 			t.Fatal(e)
 		}

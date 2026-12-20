@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
@@ -60,9 +61,32 @@ type RecordEvidencePacket struct {
 	Evidence json.RawMessage
 }
 
+// Private test-only boundary observations are keyed by the disposable root,
+// rather than only by context, so a lost caller context remains observable.
+// Production leaves this registry empty. A test may stop before the actual I/O.
+var inventoryHeadReadObservers sync.Map // root path -> func(context.Context, int64) error
+
+func observeInventoryHeadRead(ctx context.Context, root string, limit int64) error {
+	if hook, ok := inventoryHeadReadObservers.Load(root); ok {
+		return hook.(func(context.Context, int64) error)(ctx, limit)
+	}
+	return nil
+}
+
+// Every head passes decodeInventoryHead -> strictInventory -> DecodeNativeV3,
+// whose raw JSON ceiling is 8 MiB. Enforce that pre-existing acceptance ceiling
+// before reading; ordinary heads larger than the recovery limit remain supported.
+const inventoryHeadJSONLimit int64 = 8 << 20
+
 // Read the observed current head length through the official verified reader.
 // A concurrent replacement may fail this read; callers never silently rebase.
 func (s DurableStore) readInventoryHeadBytes(ctx context.Context, run string) ([]byte, error) {
+	return s.readInventoryHeadBytesBounded(ctx, run, inventoryHeadJSONLimit)
+}
+func (s DurableStore) readInventoryHeadBytesBounded(ctx context.Context, run string, limit int64) ([]byte, error) {
+	if !validDurableID(run) || limit <= 0 || limit > inventoryHeadJSONLimit {
+		return nil, ErrDurableInventory
+	}
 	if ctx == nil || s.Root == nil {
 		return nil, ErrDurableInventory
 	}
@@ -77,8 +101,14 @@ func (s DurableStore) readInventoryHeadBytes(ctx context.Context, run string) ([
 	if e != nil {
 		return nil, e
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 {
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
 		return nil, ErrDurableInventory
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	if e := observeInventoryHeadRead(ctx, s.Root.Path(), info.Size()); e != nil {
+		return nil, e
 	}
 	return publication.ReadVerifiedBoundFileCheckedContext(ctx, s.Root, name, info.Size())
 }

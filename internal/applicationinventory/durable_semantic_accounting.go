@@ -115,7 +115,7 @@ func (s DurableStore) reserveSemantic(ctx context.Context, h durableInventoryHea
 	if e := ctx.Err(); e != nil {
 		return h, nil, e
 	}
-	if h.Status != "READY" || !h.completionValid() || s.accepted(h) != nil {
+	if h.ReviewerRecovery != nil || h.Status != "READY" || !h.completionValid() || s.accepted(h) != nil {
 		return h, nil, ErrDurableInventory
 	}
 	if !h.durableDescribeWait() && h.Phase != "Published" {

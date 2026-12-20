@@ -22,6 +22,7 @@ type CallerBudgetV3 struct {
 	exhausted           bool
 	dataOnly            bool
 	observational       bool
+	observationFailure  error
 	record              func(context.Context, uint64, uint64) error
 	recordCost          uint64
 }
@@ -102,10 +103,20 @@ func (b *CallerBudgetV3) Reserve(ctx context.Context, bytes uint64) error {
 	defer b.mu.Unlock()
 	if b.exhausted || ctx.Err() != nil || !b.deadline.IsZero() && !time.Now().Before(b.deadline) || bytes == 0 {
 		b.exhausted = true
+		if b.observational && b.observationFailure == nil {
+			b.observationFailure = ctx.Err()
+			if b.observationFailure == nil {
+				b.observationFailure = ErrCallerBudgetV3
+			}
+		}
 		return ErrCallerBudgetV3
 	}
 	if b.observational {
+		if b.observationFailure != nil {
+			return b.observationFailure
+		}
 		if bytes > ^uint64(0)/32-b.spent {
+			b.observationFailure = ErrObservationOverflowV3
 			return ErrObservationOverflowV3
 		}
 		b.spent += bytes
@@ -147,6 +158,18 @@ func (b *CallerBudgetV3) Exchange(ctx context.Context, window time.Duration) (co
 	c, cancel := context.WithDeadline(ctx, end)
 	return c, cancel, nil
 }
+
+// ObservationFailure preserves a causal error through legacy validators that
+// collapse Reserve errors. It changes no limited constructor's contract.
+func (b *CallerBudgetV3) ObservationFailure() error {
+	if b == nil {
+		return ErrCallerBudgetV3
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.observationFailure
+}
+
 func (b *CallerBudgetV3) Usage() (uint64, time.Duration) {
 	if b == nil {
 		return 0, 0

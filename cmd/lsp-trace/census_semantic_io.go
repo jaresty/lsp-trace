@@ -221,6 +221,9 @@ func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task stri
 }
 
 func censusAdvertiseSemanticIO(t ai.DurableTask) ai.DurableTask {
+	if t.ReviewerRecovery != nil {
+		return censusRecoveryFence(t)
+	}
 	// Re-decoration must not retain an ineligible readable Describe operation.
 	delete(t.Contract.Operations, "packet_view")
 	if t.Status != "PENDING" {

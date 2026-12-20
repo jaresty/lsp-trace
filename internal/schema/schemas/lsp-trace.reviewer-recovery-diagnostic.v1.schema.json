@@ -1,0 +1,20 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "$id":"https://jaresty.github.io/lsp-trace/schemas/lsp-trace.reviewer-recovery-diagnostic.v1.schema.json",
+ "type":"object","additionalProperties":false,
+ "required":["schema_version","operation","reason","action","retry","recovery_cause"],
+ "properties":{
+  "schema_version":{"const":"lsp-trace.reviewer-recovery-diagnostic.v1"},
+  "operation":{"enum":["recovery-binding","recover-review"]},
+  "reason":{"enum":["INVALID_OPERATION","RUN_UNAVAILABLE","OPERATION_UNCONFIRMED","STORE_ROOT_MISSING","STORE_PATH_INVALID","STORE_ALIAS_REFUSED","STORE_PERMISSIONS","STORE_SOURCE_OVERLAP","STORE_IO","CONFIG_UNCLASSIFIED"]},
+  "action":{"enum":["STOP","CORRECT_CONFIG","OBSERVE_CURRENT_TASK"]},"retry":{"const":false},
+  "recovery_cause":{"enum":["INPUT","CONFIG","BINDING","UNSUPPORTED","OUTPUT","BUDGET","BUSY","UNCONFIRMED"]},
+  "recovery":{"type":"object","additionalProperties":false,"required":["run_id","store_context"],"properties":{"run_id":{"type":"string","pattern":"^[a-f0-9]{64}$"},"store_context":{"const":"SAME_SELECTION"}}}
+ },
+ "oneOf":[
+  {"properties":{"reason":{"const":"INVALID_OPERATION"},"action":{"const":"STOP"},"recovery_cause":{"const":"INPUT"}},"not":{"required":["recovery"]}},
+  {"properties":{"reason":{"enum":["STORE_ROOT_MISSING","STORE_PATH_INVALID","STORE_ALIAS_REFUSED","STORE_PERMISSIONS","STORE_SOURCE_OVERLAP","STORE_IO","CONFIG_UNCLASSIFIED"]},"action":{"const":"CORRECT_CONFIG"},"recovery_cause":{"const":"CONFIG"}},"not":{"required":["recovery"]}},
+  {"properties":{"reason":{"const":"RUN_UNAVAILABLE"},"action":{"const":"STOP"},"recovery_cause":{"enum":["BINDING","UNSUPPORTED","OUTPUT","BUDGET","BUSY","UNCONFIRMED"]}},"not":{"required":["recovery"]}},
+  {"properties":{"reason":{"const":"OPERATION_UNCONFIRMED"},"action":{"const":"OBSERVE_CURRENT_TASK"},"recovery_cause":{"enum":["BINDING","UNSUPPORTED","OUTPUT","BUDGET","BUSY","UNCONFIRMED"]}},"required":["recovery"]}
+ ]
+}

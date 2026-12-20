@@ -84,7 +84,7 @@ func (s DurableStore) projectFromProposalView(ctx context.Context, b *sc.CallerB
 	if e := b.Reserve(ctx, decisionViewRead(p.View.Bytes)+uint64(len(review))); e != nil {
 		return nil, e
 	}
-	raw, e := publication.ReadObject(s.Root, "inventory-proposal-view-", p.View)
+	raw, e := publication.ReadObjectContext(ctx, s.Root, "inventory-proposal-view-", p.View)
 	if e != nil {
 		return nil, e
 	}

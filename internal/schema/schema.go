@@ -13,6 +13,8 @@ import (
 var files embed.FS
 
 const (
+	FamilyReviewerRecoveryDiagnostic  = "reviewer-recovery-diagnostic"
+	FamilyReviewerRecoveryBinding     = "reviewer-recovery-binding"
 	FamilyGraph                       = "graph"
 	FamilyInspect                     = "inspect"
 	FamilyInspectAncillary            = "inspect-ancillary"
@@ -50,6 +52,8 @@ const (
 )
 
 var familyVersions = map[string]map[string]string{
+	FamilyReviewerRecoveryDiagnostic:  {"v1": "lsp-trace.reviewer-recovery-diagnostic.v1", "v2": "lsp-trace.reviewer-recovery-diagnostic.v2"},
+	FamilyReviewerRecoveryBinding:     {"v1": "lsp-trace.reviewer-recovery-binding.v1", "v2": "lsp-trace.reviewer-recovery-binding.v2", "v3": "lsp-trace.reviewer-recovery-binding.v3"},
 	FamilyGraph:                       {"v1": graph.SchemaVersionV1, "v2": graph.SchemaVersionV2, "v3": graph.SchemaVersionV3, "v4": "lsp-trace.graph.v4", "v5": graph.SchemaVersionV5},
 	FamilyInspect:                     {"v1": "lsp-trace.inspect.v1"},
 	FamilyInspectAncillary:            {"v1": "lsp-trace.inspect-ancillary.v1"},
@@ -85,6 +89,8 @@ var familyVersions = map[string]map[string]string{
 }
 
 var versionFields = map[string]string{
+	FamilyReviewerRecoveryDiagnostic:  "schema_version",
+	FamilyReviewerRecoveryBinding:     "Schema",
 	FamilyGraph:                       "schema_version",
 	FamilyInspect:                     "inspection_schema_version",
 	FamilyInspectAncillary:            "schema_version",

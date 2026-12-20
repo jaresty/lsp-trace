@@ -95,7 +95,7 @@ func encodeOrdinaryFixtureParity(stream *portableStream, d discoveryInventory, d
 
 func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, review []byte, steps []decisionStep, stream *portableStream) ([]byte, error) {
 	var c cat.NativeCatalogWireV3
-	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableText(p.Reason) || !portableText(c.Reason) {
+	if cat.DecodeNativeV3(review, &c) != nil || p.Revision != c.Predecessor || c.Revision != r.CatalogRevision || c.Authority != 0 || c.Accepted || c.ReviewMode != r.ReviewMode || !portableNarrativeText(p.Reason) || !portableNarrativeText(c.Reason) {
 		return nil, ErrDurableInventory
 	}
 	d := discoveryInventory{
@@ -172,7 +172,7 @@ func projectReviewedInventory(r Report, run string, p cat.ProposalProjectionV3, 
 		reviewed bool
 	}{{p.Groups, false}, {c.Groups, true}} {
 		for _, g := range decision.groups {
-			if !portableText(g.ID) || !portableText(g.Label) || !portableText(g.Reason) {
+			if !portableText(g.ID) || !portableText(g.Label) || !portableNarrativeText(g.Reason) {
 				return nil, ErrDurableInventory
 			}
 			pg := portableGroup{ID: g.ID, Name: g.Label, Description: g.Reason}

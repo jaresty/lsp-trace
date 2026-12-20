@@ -2,6 +2,7 @@ package publication
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 )
@@ -42,10 +43,17 @@ func StoreObject(root *Root, prefix string, raw []byte) (StoredObject, error) {
 	return v, nil
 }
 func ReadObject(root *Root, prefix string, v StoredObject) ([]byte, error) {
+	return ReadObjectContext(context.Background(), root, prefix, v)
+}
+
+// ReadObjectContext preserves the stored-object contract and additionally
+// checks cancellation between verified stream reads. Callers still fund and
+// bound the reference before calling; StoredObject.Valid is not a size policy.
+func ReadObjectContext(ctx context.Context, root *Root, prefix string, v StoredObject) ([]byte, error) {
 	if !v.Valid() {
 		return nil, errors.New("invalid stored reference")
 	}
-	raw, e := ReadVerifiedBoundFileChecked(root, prefix+v.ID+".json", int64(v.Bytes))
+	raw, e := ReadVerifiedBoundFileCheckedContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
 	if e != nil || len(raw) != v.Bytes || DigestForTest(raw) != "sha256:"+v.ID {
 		return nil, errors.Join(errors.New("stored object unavailable"), e)
 	}
