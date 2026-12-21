@@ -208,12 +208,9 @@ func runCensusDurable(args []string, input io.Reader, out, diagnostic io.Writer)
 }
 
 func runCensusDurableContext(ctx context.Context, args []string, input io.Reader, out, diagnostic io.Writer) int {
-	if len(args) > 0 && args[0] == "inventory-consumer" {
-		return runCensusInventoryConsumer(args[1:], out, diagnostic)
-	}
-	// Local inventory selection precedes ordinary RunID positional lookup.
-	if len(args) > 0 && args[0] == "inventory-context" {
-		return runCensusInventoryContext(args[1:], out, diagnostic)
+	if len(args) > 0 && (args[0] == "inventory-consumer" || args[0] == "inventory-context") {
+		_, _ = io.WriteString(diagnostic, "unknown census command; use inventory read\n")
+		return 1
 	}
 	// Fresh retained preparation has no existing run and must precede lookup.
 	if len(args) > 0 && args[0] == "start-retained" {

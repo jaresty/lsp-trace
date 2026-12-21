@@ -13,7 +13,6 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 	reading "lsp-trace/internal/inventoryreading"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
-	"lsp-trace/internal/inventoryview"
 	"lsp-trace/internal/publication"
 )
 
@@ -210,7 +209,7 @@ func censusBoundRecordView(d censusRecordViewDocument, offset int, store string)
 		}
 		return censusEncodeRecordView(p, d.Format)
 	}
-	// Like inventoryview's published-source fitter, never render a body
+	// Never render a body
 	// candidate larger than the final response cap. Whole fitting source takes
 	// priority because it needs no continuation metadata.
 	maxEnd := offset + min(len(d.Content)-offset, censusRecordViewBytes)
@@ -271,5 +270,5 @@ func censusEncodeRecordView(p censusRecordViewPage, format string) ([]byte, erro
 	raw = append(raw, []byte(content)...)
 	// Escape the complete human response, including metadata, before the fitter
 	// measures its final bytes. JSON above remains lossless original source.
-	return []byte(inventoryview.DisplaySafe(string(append(raw, '\n')))), nil
+	return []byte(censusDisplaySafe(string(append(raw, '\n')))), nil
 }

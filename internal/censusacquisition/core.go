@@ -680,7 +680,7 @@ func reconcileSeed(t PreparedTarget, workspace string) error {
 	}
 	seed := f.Seeds[0].Position
 	relative, pathErr := canonicalWorkspaceRelativePath(workspace, t.URI)
-	if pathErr != nil || !platformPathEqual(runtime.GOOS, relative, seed.Path) || seed.Line != uint64(t.Position().Line)+1 || seed.Column != uint64(t.Position().Character)+1 || seed.Label != fmt.Sprintf("census-%06d", t.CensusOrdinal) {
+	if pathErr != nil || relative != seed.Path || seed.Line != uint64(t.Position().Line)+1 || seed.Column != uint64(t.Position().Character)+1 || seed.Label != fmt.Sprintf("census-%06d", t.CensusOrdinal) {
 		return errors.New("canonical seed target reconciliation mismatch")
 	}
 	return nil
@@ -716,14 +716,6 @@ func canonicalWorkspaceRelativePath(workspace, rawURI string) (string, error) {
 	return relative, nil
 }
 
-func platformPathEqual(goos, a, b string) bool {
-	if goos == "windows" {
-		a = strings.ReplaceAll(a, `\`, "/")
-		b = strings.ReplaceAll(b, `\`, "/")
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
 func batchTargetID(index int, target PreparedTarget) string {
 	if index == 0 {
 		return "root"

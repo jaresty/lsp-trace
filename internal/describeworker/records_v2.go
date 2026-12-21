@@ -8,42 +8,26 @@ import (
 	"errors"
 	"io"
 	"regexp"
+
+	"lsp-trace/internal/describerequest"
 )
 
 const ResponseSchemaV2 = "lsp-trace.describe-response.v2"
 
 const (
-	ConsumerResolvedV2   = "RESOLVED"
-	ConsumerUnresolvedV2 = "UNRESOLVED"
+	ConsumerResolvedV2   = describerequest.ConsumerResolvedV2
+	ConsumerUnresolvedV2 = describerequest.ConsumerUnresolvedV2
 )
 
-type ConsumerNeedV2 struct {
-	Status string `json:"status"`
-	Value  string `json:"value"`
-}
-type ProvidedBehaviorV2 struct {
-	Value            string `json:"value"`
-	ConsumerRelative bool   `json:"consumer_relative"`
-}
-type CitationSuggestionsV2 struct {
-	TargetRole           []string `json:"target_role"`
-	ConsumerNeed         []string `json:"consumer_need"`
-	ProvidedBehavior     []string `json:"provided_behavior"`
-	BoundaryContribution []string `json:"boundary_contribution"`
-	Limitations          []string `json:"limitations"`
-}
+// Semantic values are owned by the pure request/response contract.
+type ConsumerNeedV2 = describerequest.ConsumerNeedV2
+type ProvidedBehaviorV2 = describerequest.ProvidedBehaviorV2
+type CitationSuggestionsV2 = describerequest.CitationSuggestionsV2
+type SemanticResponseV2 = describerequest.SemanticResponseV2
+
 type AttributedCitationSuggestionsV2 struct {
 	Label       string                `json:"label"`
 	Suggestions CitationSuggestionsV2 `json:"suggestions"`
-}
-type SemanticResponseV2 struct {
-	Verdict              string                 `json:"verdict"`
-	TargetRole           string                 `json:"target_role"`
-	ConsumerNeed         ConsumerNeedV2         `json:"consumer_need"`
-	ProvidedBehavior     ProvidedBehaviorV2     `json:"provided_behavior"`
-	BoundaryContribution string                 `json:"boundary_contribution"`
-	Limitations          []string               `json:"limitations"`
-	CitationSuggestions  *CitationSuggestionsV2 `json:"citation_suggestions,omitempty"`
 }
 type ConsumerIdentityV2 struct {
 	Resolution         string `json:"resolution"`
@@ -97,124 +81,20 @@ type responseWireV2 struct {
 }
 type ResponseRecordV2 struct{ wire responseWireV2 }
 
-var (
-	citationIDV2          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
-	errSemanticSyntaxV2   = errors.New("semantic response v2 syntax")
-	errSemanticSchemaV2   = errors.New("semantic response v2 schema mismatch")
-	errSemanticValueV2    = errors.New("semantic response v2 value invalid")
-	errInternalValidateV2 = errors.New("semantic response v2 internal validation")
-)
-
-// ParseSemanticResponseV2Unbounded retains semantic validation without resource quotas.
-func ParseSemanticResponseV2Unbounded(raw []byte) (SemanticResponseV2, []byte, error) {
-	return parseSemanticResponseV2(raw, false)
-}
-
-func ParseSemanticResponseV2(raw []byte) (SemanticResponseV2, []byte, error) {
-	return parseSemanticResponseV2(raw, true)
-}
-func parseSemanticResponseV2(raw []byte, bounded bool) (SemanticResponseV2, []byte, error) {
-	var semantic SemanticResponseV2
-	if len(raw) == 0 || bounded && len(raw) > 64*1024 || bytes.HasPrefix(raw, []byte{0xef, 0xbb, 0xbf}) || !json.Valid(raw) || rejectDuplicateJSON(raw) != nil {
-		return semantic, nil, errSemanticSyntaxV2
-	}
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &members); err != nil {
-		return semantic, nil, errSemanticSyntaxV2
-	}
-	allowed := map[string]bool{"verdict": true, "target_role": true, "consumer_need": true, "provided_behavior": true, "boundary_contribution": true, "limitations": true, "citation_suggestions": true}
-	for key := range members {
-		if !allowed[key] {
-			return semantic, nil, errSemanticSchemaV2
-		}
-	}
-	for _, key := range []string{"verdict", "target_role", "consumer_need", "provided_behavior", "boundary_contribution", "limitations"} {
-		if _, ok := members[key]; !ok {
-			return semantic, nil, errSemanticSchemaV2
-		}
-	}
-	if suggestion, present := members["citation_suggestions"]; present && bytes.Equal(bytes.TrimSpace(suggestion), []byte("null")) {
-		return semantic, nil, errSemanticValueV2
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&semantic); err != nil {
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) {
-			return semantic, nil, errSemanticValueV2
-		}
-		return semantic, nil, errSemanticSchemaV2
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return semantic, nil, errSemanticSyntaxV2
-	}
-	if err := validateSemanticV2Kind(semantic, bounded); err != nil {
-		return semantic, nil, errSemanticValueV2
-	}
-	canonical, err := json.Marshal(semantic)
-	if err != nil {
-		return semantic, nil, errInternalValidateV2
-	}
-	return cloneSemanticV2(semantic), canonical, nil
-}
-
-func validateSemanticV2(s SemanticResponseV2) error { return validateSemanticV2Kind(s, true) }
-func validateSemanticV2Kind(s SemanticResponseV2, bounded bool) error {
-	textValid := func(s string) bool { return s != "" && (!bounded || len(s) <= 4096) }
-	if s.Verdict != "COMPLETE" && s.Verdict != "ABSTAINED" {
-		return errors.New("invalid semantic response v2 verdict")
-	}
-	if !textValid(s.TargetRole) || !textValid(s.ProvidedBehavior.Value) || !textValid(s.BoundaryContribution) || s.Limitations == nil || bounded && len(s.Limitations) > 8 {
-		return errors.New("invalid semantic response v2 bounds")
-	}
-	if s.ConsumerNeed.Status != ConsumerResolvedV2 && s.ConsumerNeed.Status != ConsumerUnresolvedV2 {
-		return errors.New("invalid semantic response v2 consumer status")
-	}
-	if s.ConsumerNeed.Status == ConsumerResolvedV2 && !textValid(s.ConsumerNeed.Value) || s.ConsumerNeed.Status == ConsumerUnresolvedV2 && s.ConsumerNeed.Value != "" {
-		return errors.New("invalid semantic response v2 consumer need")
-	}
-	for _, limitation := range s.Limitations {
-		if !textValid(limitation) {
-			return errors.New("invalid semantic response v2 limitation")
-		}
-	}
-	if s.CitationSuggestions != nil {
-		for _, ids := range [][]string{s.CitationSuggestions.TargetRole, s.CitationSuggestions.ConsumerNeed, s.CitationSuggestions.ProvidedBehavior, s.CitationSuggestions.BoundaryContribution, s.CitationSuggestions.Limitations} {
-			if bounded && len(ids) > 8 {
-				return errors.New("invalid semantic response v2 citation suggestions")
-			}
-			seen := map[string]bool{}
-			for _, id := range ids {
-				if !knownCitationSuggestionV2(id) || seen[id] {
-					return errors.New("invalid semantic response v2 citation suggestions")
-				}
-				seen[id] = true
-			}
-		}
-	}
-	return nil
-}
+var citationIDV2 = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
 
 func boundedV2(s string, empty bool) bool {
 	return (empty || s != "") && len(s) <= 4096
 }
 
-func knownCitationSuggestionV2(id string) bool {
-	switch id {
-	case "C1", "C2", "PACKET_SCOPE", "UNRESOLVED_CUSTODY":
-		return true
-	}
-	return false
-}
-
 func NewResponseRecordV2(raw []byte, host ResponseHostV2) (ResponseRecordV2, error) {
-	semantic, _, err := ParseSemanticResponseV2(raw)
+	semantic, _, err := describerequest.ParseSemanticResponseV2(raw)
 	if err != nil {
 		return ResponseRecordV2{}, err
 	}
 	var suggestions *AttributedCitationSuggestionsV2
 	if semantic.CitationSuggestions != nil {
-		copy := cloneSuggestionsV2(*semantic.CitationSuggestions)
+		copy := semantic.CitationSuggestions.Clone()
 		suggestions = &AttributedCitationSuggestionsV2{Label: "MODEL_ATTRIBUTED_NON_AUTHORITATIVE", Suggestions: copy}
 		semantic.CitationSuggestions = nil
 	}
@@ -274,7 +154,7 @@ func (r ResponseRecordV2) Validate() error {
 	if wire.SchemaVersion != ResponseSchemaV2 || wire.ResponseID != responseIdentityV2(wire) || wire.Authority != 0 || wire.Accepted || wire.Completeness != CompletenessUnknown || !digestPattern.MatchString(wire.RawStdoutSHA256) || wire.RawStdoutLength <= 0 || !digestPattern.MatchString(wire.CanonicalSemanticSHA256) {
 		return errors.New("response record v2 integrity mismatch")
 	}
-	_, canonical, err := ParseSemanticResponseV2(wire.CanonicalSemantic)
+	_, canonical, err := describerequest.ParseSemanticResponseV2(wire.CanonicalSemantic)
 	if err != nil {
 		return errors.New("response record v2 canonical semantic invalid: " + err.Error())
 	}
@@ -298,7 +178,7 @@ func (r ResponseRecordV2) Validate() error {
 			return errors.New("response record v2 citation attribution mismatch")
 		}
 		candidate := SemanticResponseV2{Verdict: "COMPLETE", TargetRole: "x", ConsumerNeed: ConsumerNeedV2{Status: ConsumerUnresolvedV2}, ProvidedBehavior: ProvidedBehaviorV2{Value: "x"}, BoundaryContribution: "x", Limitations: []string{}, CitationSuggestions: &wire.CitationSuggestions.Suggestions}
-		if err := validateSemanticV2(candidate); err != nil {
+		if err := candidate.Validate(); err != nil {
 			return err
 		}
 	}
@@ -333,27 +213,7 @@ func digestOfBytesV2(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
-func digestOfV2(s string) string { return digestOfBytesV2([]byte(s)) }
-func cloneSuggestionsV2(s CitationSuggestionsV2) CitationSuggestionsV2 {
-	s.TargetRole = append([]string(nil), s.TargetRole...)
-	s.ConsumerNeed = append([]string(nil), s.ConsumerNeed...)
-	s.ProvidedBehavior = append([]string(nil), s.ProvidedBehavior...)
-	s.BoundaryContribution = append([]string(nil), s.BoundaryContribution...)
-	s.Limitations = append([]string(nil), s.Limitations...)
-	return s
-}
-func cloneSemanticV2(s SemanticResponseV2) SemanticResponseV2 {
-	if s.Limitations != nil {
-		cloned := make([]string, len(s.Limitations))
-		copy(cloned, s.Limitations)
-		s.Limitations = cloned
-	}
-	if s.CitationSuggestions != nil {
-		copy := cloneSuggestionsV2(*s.CitationSuggestions)
-		s.CitationSuggestions = &copy
-	}
-	return s
-}
+func digestOfV2(s string) string                  { return digestOfBytesV2([]byte(s)) }
 func cloneHostV2(h ResponseHostV2) ResponseHostV2 { return h }
 func cloneBasisV2(b EvidenceBasisV2) EvidenceBasisV2 {
 	b.TargetRole = append([]string(nil), b.TargetRole...)
@@ -379,7 +239,7 @@ func (r ResponseRecordV2) Host() ResponseHostV2            { return cloneHostV2(
 func (r ResponseRecordV2) Semantic() SemanticResponseV2 {
 	var s SemanticResponseV2
 	_ = json.Unmarshal(r.wire.CanonicalSemantic, &s)
-	return cloneSemanticV2(s)
+	return s.Clone()
 }
 func (r ResponseRecordV2) AdmissibleEvidenceBasis() EvidenceBasisV2 {
 	return cloneBasisV2(r.wire.AdmissibleEvidenceBasis)
@@ -388,7 +248,7 @@ func (r ResponseRecordV2) CitationSuggestions() AttributedCitationSuggestionsV2 
 	if r.wire.CitationSuggestions == nil {
 		return AttributedCitationSuggestionsV2{}
 	}
-	return AttributedCitationSuggestionsV2{Label: r.wire.CitationSuggestions.Label, Suggestions: cloneSuggestionsV2(r.wire.CitationSuggestions.Suggestions)}
+	return AttributedCitationSuggestionsV2{Label: r.wire.CitationSuggestions.Label, Suggestions: r.wire.CitationSuggestions.Suggestions.Clone()}
 }
 
 var _ = citationIDV2

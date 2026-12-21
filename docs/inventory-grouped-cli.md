@@ -1,8 +1,8 @@
 # Offline grouped inventory CLI — connection contract
 
 This increment connects `lsp-trace inventory` to the common `inventory.Owner`
-Start/Read/Submit/Cancel API. MCP is not connected. Native `start` remains offline;
-`source-start` can launch an explicitly configured ordinary provider. Source-start
+Start/Read/Submit/Cancel API. MCP is not connected. `source-start` is the only
+public startup and can launch an explicitly configured ordinary provider. Source-start
 is qualified here only with controlled offline stdio processes, not real providers.
 The CLI enforces one admitted invocation per canonical snapshot path. The
 in-process Owner remains single-owner; its mutex is not a process lock.
@@ -127,16 +127,17 @@ stopping that process. Interrupt its caller context instead. The worker retires
 and the provider is reaped before admission is released. New snapshots never
 overwrite an existing snapshot. Reopen never replays uncertain source effects.
 
-## Native input and actual reuse
+## Internal native comparison fixtures
 
-Start takes an existing canonical mixed-collection JSON carrier. It uses
+There is no public native-carrier `inventory start` command. The test-only
+comparison adapter takes a canonical mixed-collection JSON carrier. It uses
 `censusacquisition.OpenMixedSeal`, then `GroupRetainedWorkspaceMixedForVersion`
 (V2 projection), which calls `ProjectMixedGroupingInputForVersion` and
 `programc.PartitionRetainedWorkspaceCandidate` (the existing Leiden kernel).
 No detached caller graph or accepted groups are input. Native acquisition depth,
 D/R and incoming/outgoing observations remain those of the supplied collection;
-start does not silently extend scope or reacquire anything. Integrity/replay is
-not source authentication. Production use needs a caller-produced native carrier.
+the fixture adapter does not extend scope or reacquire anything. Integrity/replay
+is not source authentication. The original controlled carrier remains unchanged.
 
 Assignments are the collection's original selected roots with available source.
 Structural partition membership orders nominations; it is not semantic membership.
@@ -179,13 +180,13 @@ Cancellation preserves results; duplicate submissions remain idempotent.
 
 ## Connected command surface
 
-`inventory start SNAPSHOT MIXED_COLLECTION` outputs the RunID and initial view.
+`inventory source-start SNAPSHOT SOURCE_JSON` outputs the RunID and initial view.
 `inventory read SNAPSHOT RUN` accepts an optional Selection JSON file; the default
 shows grouped output without reading stdin. Pass `-` for an explicit Selection on
 stdin. Index, original evidence, coverage and packet selection use the same
-common Read API. `{"Structure":true}` reads the exact native carrier plus derived
+common Read API. `{"Structure":true}` reads the original source record plus derived
 partition/facet ledger. Grouped output includes a link and qualification for this
-selection: this adapter does not populate the older range-accounting counters.
+selection. Native carriers appear only in internally constructed comparison snapshots.
 `inventory submit SNAPSHOT RUN TASK REV ACTOR ANSWER_JSON` supplies Actor from the
 caller, not authored JSON. Caller must independently execute author/reviewer;
 different labels alone do not prove independence.
@@ -194,7 +195,7 @@ different labels alone do not prove independence.
 Example (build the normal CLI first):
 
 ```sh
-lsp-trace inventory start /tmp/my-inventory.json cmd/lsp-trace/testdata/inventory-grouped-native.json
+lsp-trace inventory source-start /tmp/my-inventory.json source.json
 # Use the returned Run field below.
 lsp-trace inventory read /tmp/my-inventory.json RUN
 printf '%s' '{"Index":{"Size":2}}' | lsp-trace inventory read /tmp/my-inventory.json RUN -
@@ -227,9 +228,10 @@ recorded up/down depth 1, and these exact method-qualified observations:
 Its nonempty CALLS-weighted graph exercises the existing Leiden path. Depth
 frontiers and the excluded source remain separate qualifications, not absence.
 The unchanged fixture is synthetic protocol evidence, not live capture or
-independent semantic acceptance. The CLI test dispatches Start through `run`,
-checks exact method/state and weighting dispositions, and uses distinct reviewer
-OS processes for exact description and group review.
+independent semantic acceptance. The comparison test initializes the common Owner
+internally, checks exact method/state and weighting dispositions, and uses distinct
+reviewer OS processes for exact description and group review. Writer tests start
+through the production source-start dispatcher with the controlled stdio peer.
 
 The frozen native carrier required integer `max_requests`; a shared DTO pointer
 change had unintentionally drifted its schema. The adapter dependency repair keeps
@@ -243,7 +245,7 @@ charges or record_read ownership instructions. No packet version was added.
 Each CLI operation uses `<canonical-snapshot-path>.inventory-writer`, created
 with portable `O_CREATE|O_EXCL`, as a nonwaiting exclusive guard. Relative paths
 and ordinary symlink aliases resolve to the same snapshot/guard. Answer/selection
-input and native-input preflight occur **before** admission; `New`/`Reopen` occur
+input and source-configuration validation occur **before** admission; `New`/`Reopen` occur
 **after** admission. The guard covers state validation, mutation, commit and
 receipt output. No stale pre-admission owner is reused. Reads participate because
 `Reopen` can persist an acquiring-to-interrupted transition. Slow output holds
@@ -265,5 +267,27 @@ concurrently with the CLI. Hard-link aliases, hostile path replacement, manual
 lock removal during execution and unqualified network-filesystem semantics are
 outside the contract. No Windows rename/runtime guarantee is claimed. There is
 no fsync/power-loss guarantee, new database, daemon, autonomous author or lifecycle.
-Historical stores are not opened or changed. The original input is copied into
-the new snapshot only as required by the native-evidence adapter.
+Historical stores are not opened or changed. Source observations are retained in
+the new snapshot.
+
+## Identity and dependency boundary
+
+Retained source identities are exact canonical workspace-relative slash paths,
+with exact path/URI correspondence. Case is not folded based on GOOS. Thus distinct
+case-only paths remain distinct namespace members. Fresh source acquisition also
+uses `os.SameFile` to reject selected aliases (including hard links) before discovery
+or supply. This is an observation of the current filesystem, not an atomic snapshot
+or custody proof. Retained replay never consults today's filesystem. Symlinks remain
+ineligible under enumeration policy. Native Windows URI/path parsing still uses Go's
+platform path rules; no synthetic Windows filesystem claim is made.
+
+Pure retained-member selection is owned by `internal/retainedcontext`, not
+`inventorysuccessor/sourcecontinuation`. The production new-route dependency guard
+checks the transitive package closure for `inventorysuccessor` and
+`applicationinventory`. It deliberately does not claim the larger cleanup is done:
+`inventory -> censusacquisition -> publication/sessionruntime`,
+`inventory -> targetpacket -> sessionruntime`, and
+`inventory -> describeworker -> managedprocess` remain package-level dependencies.
+They need further extraction or deletion of displaced consumers, not portability
+stubs. Linux and Windows core/provider compilation is distinct from runtime proof;
+the whole Windows CLI still fails in legacy inventorysuccessor code.

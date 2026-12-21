@@ -208,11 +208,11 @@ func (r *Runner) RecordV2(adapterLine []byte, request describerequest.Record, pa
 
 func recordV2Subcode(err error) string {
 	switch {
-	case errors.Is(err, errSemanticSyntaxV2):
+	case errors.Is(err, describerequest.ErrSemanticSyntaxV2):
 		return subcodeSemanticSyntaxV2
-	case errors.Is(err, errSemanticSchemaV2):
+	case errors.Is(err, describerequest.ErrSemanticSchemaV2):
 		return subcodeSemanticSchemaV2
-	case errors.Is(err, errSemanticValueV2):
+	case errors.Is(err, describerequest.ErrSemanticValueV2):
 		return subcodeSemanticValueV2
 	case errors.Is(err, errHostBindingV2):
 		return subcodeHostBindingV2

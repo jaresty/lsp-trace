@@ -172,7 +172,7 @@ func replayRetainedReferenceStageWithCustodyV3(ctx context.Context, root *public
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		member := retainedMemberWithCorrespondence(collection, node, correspondence)
+		member := rc.RetainedInventoryMember(collection, node, correspondence)
 		shared.Members = append(shared.Members, member)
 		if node.ID == m.Root.NodeID {
 			if found || !reflect.DeepEqual(member.Unit, m.RootUnit) {

@@ -10,7 +10,6 @@ import (
 
 	census "lsp-trace/internal/censusacquisition"
 	dr "lsp-trace/internal/describerequest"
-	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/publication"
 	rc "lsp-trace/internal/retainedcontext"
 	inv "lsp-trace/inventory"
@@ -47,7 +46,7 @@ func inventoryNativeAcquire(ctx context.Context, raw []byte) (inv.Scope, inv.Bat
 	shared := rc.RetainedWorkspaceSharedContextV3{Version: rc.RetainedWorkspaceSharedVersionV3, SourceVersion: rc.RetainedWorkspaceStageVersionV3, SealDigest: seal.Digest(), GroupingDigest: g.Digest(), GlobalPartition: gr, PolicyStatus: d.PolicyStatus, SourceCeiling: d.Input.SourceCeiling, Completeness: d.Completeness, Absence: d.Absence, Partition: d.Math.Partition, Relations: d.Input.Dispositions, Facets: d.Input.Occurrences.Facets}
 	byNode := map[string]rc.RetainedWorkspaceMemberContext{}
 	for _, n := range d.Input.Nodes {
-		m := sc.RetainedInventoryMember(c, n, correspondence)
+		m := rc.RetainedInventoryMember(c, n, correspondence)
 		shared.Members = append(shared.Members, m)
 		byNode[n.ID] = m
 	}

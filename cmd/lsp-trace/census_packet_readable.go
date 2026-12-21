@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	ai "lsp-trace/internal/applicationinventory"
-	"lsp-trace/internal/inventoryview"
 )
 
 // This grammar is part of the hashed presentation, printed once, not per token.
@@ -27,7 +26,7 @@ const packetReadableGrammar = "Packet readable v2 — ordered JSON-like input; d
 	"--- JSON-like input ---\n"
 
 func packetDisplay(s string) string {
-	return inventoryview.DisplaySafe(strings.ReplaceAll(s, `\`, `\\`))
+	return censusDisplaySafe(strings.ReplaceAll(s, `\`, `\\`))
 }
 func packetUndisplay(s string) (string, error) {
 	var b strings.Builder
@@ -184,7 +183,7 @@ func (p *packetPresenter) value(depth int) error {
 		if !bytes.Equal(canonical, token) {
 			// Keep simple, safe noncanonical scalar strings literal too. Expanded or
 			// unsafe spellings need an explicit authoritative original lexeme.
-			if !strings.ContainsAny(text, "\n\t") && inventoryview.DisplaySafe(string(token)) == string(token) {
+			if !strings.ContainsAny(text, "\n\t") && censusDisplaySafe(string(token)) == string(token) {
 				p.out.Write(token)
 			} else {
 				p.frame("lexeme", packetDisplay(string(token)), packetDisplay(text))
@@ -208,7 +207,7 @@ func (p *packetPresenter) value(depth int) error {
 				return nil
 			}
 		}
-		if strings.ContainsAny(text, "\n\t") || inventoryview.DisplaySafe(text) != text {
+		if strings.ContainsAny(text, "\n\t") || censusDisplaySafe(text) != text {
 			p.frame("text", packetDisplay(text))
 		} else {
 			p.out.Write(token)

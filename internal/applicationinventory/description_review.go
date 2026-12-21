@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lsp-trace/internal/describerequest"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
@@ -124,7 +125,7 @@ func (s DurableStore) SubmitRecordSemantic(ctx context.Context, task string, bin
 			return DurableTask{}, ErrDurableInventory
 		}
 	}
-	_, canonical, err := dw.ParseSemanticResponseV2(raw)
+	_, canonical, err := describerequest.ParseSemanticResponseV2(raw)
 	if err != nil {
 		return DurableTask{}, err
 	}

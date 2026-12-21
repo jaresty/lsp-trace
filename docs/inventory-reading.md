@@ -1,4 +1,19 @@
-# Read a standalone published inventory offline
+# Retired published-file inventory reader
+
+The `census inventory`, `census durable inventory-context`, and
+`census durable inventory-consumer` routes have been removed. They reject before
+opening an inventory file or durable store. Use `inventory read SNAPSHOT RUN
+[SELECTION_JSON|-]` for the snapshot-native product; see
+[inventory-grouped-cli.md](inventory-grouped-cli.md). This is not a converter for
+old published inventories. No historical inventory data is changed or migrated.
+
+The ID-bound `census durable consumer-view` and raw record/packet commands remain
+separate legacy workflows pending their own retirement. Their terminal escaping
+is preserved locally without the old published-file reader dependency.
+
+The remainder records the **retired interface**, not executable instructions.
+
+## Historical published-file reader contract
 
 This reader opens **one local inventory file only**. It does not create a census,
 open a durable store, contact an owner/provider, read source URIs, fetch support

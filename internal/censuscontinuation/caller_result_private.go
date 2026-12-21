@@ -9,7 +9,6 @@ import (
 	"regexp"
 
 	"lsp-trace/internal/describerequest"
-	"lsp-trace/internal/describeworker"
 )
 
 const (
@@ -341,7 +340,7 @@ func retainOutcome(raw json.RawMessage) (json.RawMessage, error) {
 		if err := strictCanonical(raw, &arm); err != nil || arm.Kind != kind.Kind || len(arm.Semantic) == 0 {
 			return nil, errors.New("private caller semantic outcome invalid")
 		}
-		semantic, canonical, err := describeworker.ParseSemanticResponseV2(arm.Semantic)
+		semantic, canonical, err := describerequest.ParseSemanticResponseV2(arm.Semantic)
 		if err != nil || !bytes.Equal(arm.Semantic, canonical) {
 			return nil, errors.New("private caller semantic outcome invalid")
 		}
@@ -385,7 +384,7 @@ func validateRetainedOutcome(raw json.RawMessage) error {
 		if err := strictCanonical(raw, &arm); err != nil || arm.Kind != kind || !validDigest(arm.RawSemanticSHA256) || arm.RawSemanticByteLength == 0 {
 			return errors.New("private caller retained semantic invalid")
 		}
-		semantic, canonical, err := describeworker.ParseSemanticResponseV2(arm.CanonicalSemantic)
+		semantic, canonical, err := describerequest.ParseSemanticResponseV2(arm.CanonicalSemantic)
 		if err != nil || !bytes.Equal(canonical, arm.CanonicalSemantic) || arm.RawSemanticSHA256 != digestOf(canonical) || arm.RawSemanticByteLength != uint64(len(canonical)) {
 			return errors.New("private caller retained semantic invalid")
 		}

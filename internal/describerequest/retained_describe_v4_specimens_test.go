@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"lsp-trace/internal/describerequest"
 	"lsp-trace/internal/describeworker"
 )
 
@@ -48,7 +49,7 @@ func TestRetainedDescribeV4OfflineSpecimens(t *testing.T) {
 			if !bytes.Equal([]byte(outer.Text), bytes.TrimSuffix(semantic, []byte("\n"))) {
 				t.Fatal("adapter text differs from original semantic bytes")
 			}
-			_, canonical, err := describeworker.ParseSemanticResponseV2([]byte(outer.Text))
+			_, canonical, err := describerequest.ParseSemanticResponseV2([]byte(outer.Text))
 			if err != nil {
 				t.Fatalf("canonical semantic parser rejected original: %v", err)
 			}

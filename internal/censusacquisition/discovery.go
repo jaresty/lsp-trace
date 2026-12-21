@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -675,7 +674,7 @@ func canonicalDiscoveryFiles(workspace string, files []SourceFile) ([]SourceFile
 	}
 	sort.Slice(files, func(i, j int) bool { return sourceFileKey(files[i]) < sourceFileKey(files[j]) })
 	for i := 1; i < len(files); i++ {
-		if platformPathEqual(runtimeGOOS(), files[i-1].Path, files[i].Path) {
+		if files[i-1].Path == files[i].Path {
 			return nil, errors.New("duplicate canonical source-file identity")
 		}
 	}
@@ -688,7 +687,7 @@ func validateSourceFile(f SourceFile, workspace string) error {
 	}
 	if _, err := canonicalWorkspaceRelativePath(workspace, f.URI); err != nil {
 		return err
-	} else if rel, _ := canonicalWorkspaceRelativePath(workspace, f.URI); !platformPathEqual(runtimeGOOS(), rel, f.Path) {
+	} else if rel, _ := canonicalWorkspaceRelativePath(workspace, f.URI); rel != f.Path {
 		return errors.New("path and URI identity mismatch")
 	}
 	switch f.Disposition {
@@ -711,15 +710,10 @@ func validSourceRelativePath(value string) bool {
 	return true
 }
 
+// Retained identities are exact canonical slash paths, independent of the
+// host OS or the present filesystem. Live acquisition checks actual aliases.
 func sourceFileKey(f SourceFile) string {
-	return normalizedPlatformPath(runtimeGOOS(), f.Path) + "\x00" + f.URI + "\x00" + f.LanguageID
-}
-func normalizedPlatformPath(goos, value string) string {
-	value = strings.ReplaceAll(value, "\\", "/")
-	if goos == "windows" {
-		return strings.ToLower(value)
-	}
-	return value
+	return f.Path + "\x00" + f.URI + "\x00" + f.LanguageID
 }
 
 func selectPath(includes, excludes []string, candidate string) bool {
@@ -1029,5 +1023,3 @@ func workspaceSourceFiles(workspace string, records []source.Record, language fu
 	}
 	return out
 }
-
-var runtimeGOOS = func() string { return runtime.GOOS }

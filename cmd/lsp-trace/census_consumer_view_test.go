@@ -12,7 +12,6 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 	census "lsp-trace/internal/censusacquisition"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
-	"lsp-trace/internal/inventoryview"
 )
 
 func TestConsumerSchema(t *testing.T) {
@@ -161,7 +160,7 @@ func TestConsumerPages(t *testing.T) {
 	}
 	d.Format = "text"
 	raw, e := censusBoundConsumerView(d, 0, "/store\x1b")
-	if e != nil || len(raw) > 32768 || inventoryview.DisplaySafe(string(raw)) != string(raw) {
+	if e != nil || len(raw) > 32768 || censusDisplaySafe(string(raw)) != string(raw) {
 		t.Fatal("P5 display-safe bounded text", e)
 	}
 	if _, e = censusBoundConsumerView(d, 1, "/store"); e == nil {

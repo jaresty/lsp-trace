@@ -13,6 +13,7 @@ func TestLargeDescriptionSubmissionReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := description(strings.Repeat("x", 65537))
+	a.Description = bytes.Replace(a.Description, []byte(`["runtime use unknown"]`), []byte(`["a","b","c","d","e","f","g","h","i"]`), 1)
 	task := *v.Next
 	if _, err = o.Submit(t.Context(), run, task.ID, task.Revision, a); err != nil {
 		t.Fatal(err)

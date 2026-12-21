@@ -7,16 +7,13 @@ import (
 	"errors"
 	"fmt"
 
-	qt "lsp-trace/internal/adr0011querytarget"
 	census "lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/describerequest"
 	dw "lsp-trace/internal/describeworker"
-	"lsp-trace/internal/graph"
 	"lsp-trace/internal/programc"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
 	rc "lsp-trace/internal/retainedcontext"
-	"lsp-trace/internal/sourceposition"
 	tp "lsp-trace/internal/targetpacket"
 )
 
@@ -111,52 +108,6 @@ func StageRetainedWorkspaceInputsForVersion(ctx context.Context, root *publicati
 	return out, ctx.Err()
 }
 
-// RetainedInventoryMember exposes the existing pure source-selection algorithm
-// without staging, publication ownership, budgets or provider execution.
-func RetainedInventoryMember(c census.MixedCollection, n census.MixedGroupingNode, correspondence census.RetainedSelectedRootCorrespondence) RetainedWorkspaceMemberContext {
-	return retainedMemberWithCorrespondence(c, n, correspondence)
-}
-
-func retainedMember(c census.MixedCollection, n census.MixedGroupingNode) RetainedWorkspaceMemberContext {
-	return retainedMemberWithCorrespondence(c, n, census.RetainedSelectedRootCorrespondence{})
-}
-
-func retainedMemberWithCorrespondence(c census.MixedCollection, n census.MixedGroupingNode, correspondence census.RetainedSelectedRootCorrespondence) RetainedWorkspaceMemberContext {
-	out := RetainedWorkspaceMemberContext{NodeID: n.ID, Status: "DOCUMENT_SYMBOL_OR_SOURCE_UNAVAILABLE"}
-	for _, s := range c.AllSources() {
-		if s.Supply.URI != n.Node.URI || s.Language != n.Source.LanguageID || int64(s.Supply.DocumentVersion) != n.Source.Version || cat.NativeDigestV3(s.Supply.Content) != n.Source.ContentSHA256 || s.Encoding != c.Namespace.PositionEncoding {
-			continue
-		}
-		for _, e := range c.Executions {
-			if e.Query.Method != "textDocument/documentSymbol" || e.Query.Source != n.Source || e.Result.Outcome != "SUCCESS" || e.Pair == nil {
-				continue
-			}
-			q := qt.Query{OccurrenceID: n.ID, URI: n.Node.URI, Encoding: s.Encoding, DocumentVersion: fmt.Sprint(n.Source.Version), SourceDigest: n.Source.ContentSHA256, SessionID: c.Namespace.SessionID, Generation: c.Namespace.Generation, Line: n.Node.SelectionRange.Start.Line, Character: n.Node.SelectionRange.Start.Character}
-			sym, err := qt.SelectDocumentSymbolCandidateV1(q, e.Pair.Result)
-			if err != nil {
-				continue
-			}
-			sr := graph.Range{Start: graph.Position(sym.SelectionRange.Start), End: graph.Position(sym.SelectionRange.End)}
-			if sr != n.Node.SelectionRange || (sym.SymbolName != n.Node.Name || sym.SymbolKind != n.Node.Kind) && !correspondence.Matches(n.ID, e.ID, sym) {
-				continue
-			}
-			start, end, err := sourceposition.Offsets(s.Supply.Content, s.Encoding, sourceposition.Range{Start: sourceposition.Position(sym.DisplayRange.Start), End: sourceposition.Position(sym.DisplayRange.End)})
-			if err != nil || end <= start {
-				out.Status = "SOURCE_RANGE_UNAVAILABLE"
-				continue
-			}
-			out.DocumentSymbolExecution = e.ID
-			out.Unit = tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, InputID: n.ID, URI: n.Node.URI, SourceDigest: n.Source.ContentSHA256, Revision: n.Source.ContentSHA256, Privacy: "RETAINED_SUPPLIED_BYTES", Workspace: c.Discovery.Discovery.Workspace, SessionID: c.Namespace.SessionID, Generation: c.Namespace.Generation, DocumentVersion: q.DocumentVersion, PositionEncoding: s.Encoding, SymbolID: sym.SymbolID, DisplayRange: sym.DisplayRange, SelectionRange: sym.SelectionRange, Body: string(s.Supply.Content[start:end]), ClaimCeiling: tp.PrivateSourceCeiling}
-			out.Status = "SERVER_REPORTED_DISPLAY_RANGE;ANALYZED_VERSION_UNVERIFIED"
-			if sym.DisplayRange == sym.SelectionRange {
-				out.Status = "IDENTIFIER_ONLY_DISPLAY;FULL_DEFINITION_CONTEXT_UNAVAILABLE"
-			}
-			return out
-		}
-	}
-	return out
-}
-
 func retainedStageVersion(version string) bool {
 	return version == RetainedWorkspaceStageVersion || version == RetainedWorkspaceStageVersionV2
 }
@@ -198,7 +149,7 @@ func buildRetainedStageVersion(ctx context.Context, run, lead string, seal censu
 		if err := ctx.Err(); err != nil {
 			return v, err
 		}
-		m := retainedMemberWithCorrespondence(c, n, correspondence)
+		m := rc.RetainedInventoryMember(c, n, correspondence)
 		packet.Members = append(packet.Members, m)
 		if n.ID == packet.Root.NodeID {
 			v.Unit = m.Unit

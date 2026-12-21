@@ -155,7 +155,7 @@ func (p *inventoryCLIProcess) finish() (int, string, string) {
 func inventoryProcessFixture(t *testing.T) (string, inv.RunID, inv.Task) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "run.json")
-	p := inventoryStartProcess(t, "", nil, "start", path, "testdata/inventory-grouped-native.json")
+	p := inventoryStartProcess(t, "", nil, "source-start", path, inventorySourceFixtureConfig(t))
 	code, raw, err := p.finish()
 	if code != 0 {
 		t.Fatal(err)

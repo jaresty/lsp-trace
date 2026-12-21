@@ -542,20 +542,6 @@ func TestDiscoveryAdapterIncompleteCauseCancellationPrecedence(t *testing.T) {
 	}
 }
 
-func TestDiscoveryAdapterRejectsDuplicateCanonicalFilesAndPreservesWindowsNormalizationOrder(t *testing.T) {
-	workspace := t.TempDir()
-	f := testSource(workspace, "Dir/F.go")
-	old := runtimeGOOS
-	runtimeGOOS = func() string { return "windows" }
-	defer func() { runtimeGOOS = old }()
-	duplicate := f
-	duplicate.Path = `dir/f.go`
-	_, err := (DiscoveryAdapter{Workspace: workspace, Files: StaticFiles{f, duplicate}, Supplier: &fakeSupplier{}, Client: &fakeDiscoveryClient{}}).Discover(context.Background(), SessionIdentity{"s", 1})
-	if err == nil {
-		t.Fatal("ASSERT_WINDOWS_SLASH_NORMALIZE_BEFORE_CASE_FOLD")
-	}
-}
-
 func TestStaticFilesReturnsIndependentSlice(t *testing.T) {
 	in := StaticFiles{{Path: "a.go"}}
 	got, _ := in.Enumerate(context.Background())

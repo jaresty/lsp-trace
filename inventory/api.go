@@ -20,7 +20,6 @@ import (
 
 	"lsp-trace/internal/acquisition/provider"
 	dr "lsp-trace/internal/describerequest"
-	dw "lsp-trace/internal/describeworker"
 	pa "lsp-trace/internal/partitionaccounting"
 	tp "lsp-trace/internal/targetpacket"
 )
@@ -312,7 +311,7 @@ func apply(s snapshot, items []Item, r submission) error {
 			if a.Review != nil || !utf8.Valid(a.Description) {
 				return ErrInvalid
 			}
-			if _, _, err := dw.ParseSemanticResponseV2Unbounded(a.Description); err != nil {
+			if _, _, err := dr.ParseSemanticResponseV2Unbounded(a.Description); err != nil {
 				return fmt.Errorf("%w: %v", ErrInvalid, err)
 			}
 			raw, _ := json.Marshal(r)

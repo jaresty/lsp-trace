@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	ai "lsp-trace/internal/applicationinventory"
+	"lsp-trace/internal/describerequest"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/strictjson"
@@ -124,7 +125,7 @@ func censusSemanticAnswer(ctx context.Context, s censusSemanticStore, run, id st
 		return bad(e)
 	}
 	if t.Phase == "Describe" {
-		_, canonical, e := dw.ParseSemanticResponseV2(raw)
+		_, canonical, e := describerequest.ParseSemanticResponseV2(raw)
 		if e != nil {
 			return bad(e)
 		}
@@ -209,7 +210,7 @@ func censusRecordAnswer(ctx context.Context, s censusRecordStore, run, task stri
 		}
 		return censusRecordResponse{Binding: input.Binding, Task: next}, nil
 	}
-	_, canonical, e := dw.ParseSemanticResponseV2(input.Answer)
+	_, canonical, e := describerequest.ParseSemanticResponseV2(input.Answer)
 	if e != nil {
 		return out, e
 	}

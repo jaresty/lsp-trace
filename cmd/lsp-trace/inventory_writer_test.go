@@ -76,7 +76,7 @@ func TestInventoryCLIWriterCancelSubmit(t *testing.T) {
 
 func TestInventoryCLIWriterStartAndErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.json")
-	args := []string{"start", path, "testdata/inventory-grouped-native.json"}
+	args := []string{"source-start", path, inventorySourceFixtureConfig(t)}
 	first := inventoryStartProcess(t, "output", nil, args...)
 	first.barrier(t)
 	inventoryExpectBusy(t, inventoryStartProcess(t, "", nil, args...))

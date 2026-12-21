@@ -6,12 +6,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	cat "lsp-trace/internal/provisionalfeaturecatalog"
+	"lsp-trace/internal/describerequest"
 	"lsp-trace/internal/strictjson"
 )
 
 // Members are exact reviewed Candidate.IDs, never source or community IDs.
-type Group = cat.NativeGroupV3
+type Group = describerequest.Group
 type GroupProposal struct {
 	Groups              []Group
 	RejectionConditions []string
@@ -99,7 +99,7 @@ func parseGroups(raw []byte, items []Item) (GroupProposal, error) {
 			}
 		}
 	}
-	if cat.ValidateGroupMembershipUnbounded(p.Groups, eligible) != nil {
+	if describerequest.ValidateGroupMembershipUnbounded(p.Groups, eligible) != nil {
 		return p, ErrInvalid
 	}
 	return p, nil

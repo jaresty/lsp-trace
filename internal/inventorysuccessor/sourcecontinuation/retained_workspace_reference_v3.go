@@ -112,7 +112,7 @@ func stageRetainedWorkspaceReferenceV3(ctx context.Context, root *publication.Ro
 				}
 			}
 		}
-		member := retainedMemberWithCorrespondence(collection, node, correspondence)
+		member := rc.RetainedInventoryMember(collection, node, correspondence)
 		if _, exists := units[node.ID]; exists {
 			return nil, errors.New("duplicate retained member identity")
 		}

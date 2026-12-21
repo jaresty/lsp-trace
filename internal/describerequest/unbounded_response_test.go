@@ -1,4 +1,4 @@
-package describeworker
+package describerequest
 
 import (
 	"encoding/json"

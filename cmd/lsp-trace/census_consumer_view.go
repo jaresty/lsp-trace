@@ -10,9 +10,16 @@ import (
 	ai "lsp-trace/internal/applicationinventory"
 	census "lsp-trace/internal/censusacquisition"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
-	"lsp-trace/internal/inventoryview"
 	"lsp-trace/internal/publication"
 )
+
+// The ID-bound consumer-view route remains a separate legacy workflow; the
+// published-file inventory attachment bridge has been removed.
+const censusConsumerInstructions = "Read context, root and dependencies; follow every native NextOperation until Next=Total. Read target member bodies AND member-info critical to each claim, using exact NodeID, never names. Disclose unread helpers and all unshown evidence; selected dependencies are not all dependencies. Send Binding itself on stdin and close stdin; execute argv as arguments, not shell interpolation. Raw legacy inspection remains separately governed by its old instructions and is not a prerequisite for narrow consumer interpretation. No full-manifest human-reading obligation is imposed by this consumer contract. Native reads spend accounting, including failed and repeated reads; they do not renew a semantic lease. Authority=0; Accepted=false; Completeness=UNKNOWN; Absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED. Feature identity and consumer purpose remain unresolved. No runtime, authenticity, completeness or acceptance upgrade. No answer or submission is authorized. Task observation is not a reservation; stop on a changed task."
+
+func censusConsumerArgv(binding ai.RecordBinding, task, section, member, offset, format, store string) []string {
+	return []string{"lsp-trace", "census", "durable", "consumer-view", binding.RunID, task, section, member, offset, format, "--store", store}
+}
 
 func censusConsumerEvidence(raw []byte) bool {
 	var h struct{ Schema string }
@@ -166,7 +173,7 @@ func censusBoundConsumerView(d censusRecordViewDocument, offset int, store strin
 		if e != nil {
 			return nil, e
 		}
-		return []byte(inventoryview.DisplaySafe(string(raw) + "\n--- Content (display-escaped; offsets/digest refer to original UTF-8) ---\n" + content + "\n")), nil
+		return []byte(censusDisplaySafe(string(raw) + "\n--- Content (display-escaped; offsets/digest refer to original UTF-8) ---\n" + content + "\n")), nil
 	}
 	maxEnd := offset + min(len(d.Content)-offset, censusRecordViewBytes)
 	if maxEnd == len(d.Content) {

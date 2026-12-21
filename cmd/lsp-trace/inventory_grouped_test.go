@@ -31,15 +31,7 @@ func TestInventoryGroupedCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		code := 0
-		if args[0] == "start" {
-			var stdout, diagnostic string
-			code, stdout, diagnostic = captureProcessOutput(func() int { return run(append([]string{"inventory"}, args...)) })
-			out.WriteString(stdout)
-			stderr.WriteString(diagnostic)
-		} else {
-			code = runInventory(context.Background(), args, &in, &out, &stderr)
-		}
+		code := runInventory(context.Background(), args, &in, &out, &stderr)
 		if code != 0 {
 			t.Fatalf("CLI %v: %s", args, stderr.String())
 		}
@@ -49,7 +41,7 @@ func TestInventoryGroupedCLI(t *testing.T) {
 		}
 		return v
 	}
-	v := call(nil, "start", path, "testdata/inventory-grouped-native.json")
+	v := inventoryNativeFixture(t, path)
 	run := string(v.Run)
 	v = call(inv.Selection{Structure: true}, "read", path, run)
 	if v.Structure == nil || !strings.Contains(string(v.Structure.Proposal), "CANDIDATE_UNQUALIFIED") {

@@ -1,6 +1,10 @@
 package describeworker
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"lsp-trace/internal/describerequest"
+)
 
 const SuppliedTerminalResponseOnly = "SUPPLIED_TERMINAL_RESPONSE_ONLY"
 const NoProcessOrHostExecutionVerified = "NO_PROCESS_OR_HOST_EXECUTION_VERIFIED"
@@ -46,7 +50,7 @@ func ParseSuppliedTerminalResponse(line []byte, limits SuppliedResponseLimits) (
 	if err := strictCanonical(line[:len(line)-1], &outer); err != nil || outer.Status != "COMPLETE" || outer.Text == "" || outer.Error != "" {
 		return bad(subcodeOuterProtocolV2)
 	}
-	semantic, canonical, err := ParseSemanticResponseV2([]byte(outer.Text))
+	semantic, canonical, err := describerequest.ParseSemanticResponseV2([]byte(outer.Text))
 	if err != nil {
 		return bad(recordV2Subcode(err))
 	}
@@ -75,7 +79,7 @@ func (c SuppliedTerminalCandidate) Semantic() SemanticResponseV2 {
 	if c.state == nil {
 		return SemanticResponseV2{}
 	}
-	return cloneSemanticV2(c.state.semantic)
+	return c.state.semantic.Clone()
 }
 
 // MarshalJSON deliberately exports only a non-admitting description. JSON

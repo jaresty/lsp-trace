@@ -15,7 +15,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory start SNAPSHOT MIXED_COLLECTION | source-start SNAPSHOT SOURCE_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
 
 // runInventory is the production dispatcher. Caller input is parsed before
 // admission. The exclusive guard then spans state opening, validation, commit
@@ -37,7 +37,6 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	var revision inv.Revision
 	var answer inv.Answer
 	var scope inv.Scope
-	var batch inv.Batch
 	var sourceConfig inventorySourceConfig
 	var acquire inv.Acquire
 	var receipt *inv.Receipt
@@ -68,7 +67,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		return d.Decode(v)
 	}
 	// No state is opened and no admission held while waiting on an answer file or
-	// stdin. Native evidence preflight likewise does not read the destination state.
+	// stdin. Source configuration parsing does not read the destination state.
 	switch args[0] {
 	case "source-start":
 		if len(args) != 3 {
@@ -83,18 +82,6 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		scope = inv.Scope{Roots: sourceConfig.Roots}
 		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
 			return inventorySourceAcquire(ctx, sourceConfig)
-		}
-	case "start":
-		if len(args) != 3 {
-			return fail(inv.ErrInvalid)
-		}
-		raw, e := os.ReadFile(args[2])
-		if e != nil {
-			return fail(e)
-		}
-		scope, batch, err = inventoryNativeAcquire(ctx, raw)
-		if err != nil {
-			return fail(err)
 		}
 	case "read":
 		if len(args) < 3 || len(args) > 4 {
@@ -157,10 +144,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if args[0] == "start" || args[0] == "source-start" {
-		if acquire == nil {
-			acquire = func(context.Context, inv.Scope) (inv.Batch, error) { return batch, nil }
-		}
+	if args[0] == "source-start" {
 		o, err = inv.New(path, acquire)
 		if err != nil {
 			return fail(err)

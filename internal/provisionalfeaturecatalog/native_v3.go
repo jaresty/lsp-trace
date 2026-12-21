@@ -56,12 +56,7 @@ func genuineNativeBoundV3(v NativeBoundDescriptionV3) bool {
 	return t != nil && t.Kind() == reflect.Struct && t.PkgPath() == "lsp-trace/internal/inventorysuccessor/sourcecontinuation" && t.Name() == "BoundSelectedDescriptionV3"
 }
 
-type NativeGroupV3 struct {
-	ID      string   `json:"id"`
-	Label   string   `json:"label"`
-	Reason  string   `json:"reason"`
-	Members []string `json:"members"`
-}
+type NativeGroupV3 = describerequest.Group
 type NativeDecisionV3 struct {
 	Predecessor string          `json:"predecessor"`
 	Actor       string          `json:"actor"`

@@ -18,7 +18,6 @@ import (
 	census "lsp-trace/internal/censusacquisition"
 	dw "lsp-trace/internal/describeworker"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
-	"lsp-trace/internal/inventoryview"
 	tp "lsp-trace/internal/targetpacket"
 )
 
@@ -191,7 +190,7 @@ func TestRecordDependenciesPaginationP6(t *testing.T) {
 				err = json.Unmarshal([]byte(parts[0]), &p)
 				// JSON section content already escapes controls; raw Unicode must still be display-safe.
 				p.Content = content[p.Offset:p.Next]
-				if strings.TrimSuffix(parts[1], "\n") != inventoryview.DisplaySafe(p.Content) {
+				if strings.TrimSuffix(parts[1], "\n") != censusDisplaySafe(p.Content) {
 					t.Fatal("P6 bounded exact continuation")
 				}
 			}
@@ -296,22 +295,6 @@ func TestRecordDependenciesAdvertisementP7(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(p.Assignment.Operations["record_dependencies"], want) || !strings.Contains(p.Assignment.Reading, "record_dependencies") {
 			t.Fatal("P7 assignment dependencies navigation missing", err)
 		}
-	}
-	f, s := contextFixture()
-	r := f.records[2]
-	argv := []string{"lsp-trace", "census", "durable", "record-view", s.RunID, f.current.TaskID, "dependencies", "-", "0", "text"}
-	r.Operations["record_dependencies"] = argv
-	f.records[2] = r
-	var out bytes.Buffer
-	if err := writeCensusInventoryContext(context.Background(), f, s, "/exact/store", &out); err != nil {
-		t.Fatal(err)
-	}
-	var h censusInventoryContextHandoff
-	if err := json.Unmarshal(out.Bytes(), &h); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(h.Operations["record_dependencies"], append(argv, "--store", "/exact/store")) || !strings.Contains(h.Instructions, "record_dependencies") {
-		t.Fatal("P7 handoff dependencies navigation missing")
 	}
 	t.Log("P7 advertised root-only dependencies route")
 }

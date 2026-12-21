@@ -118,6 +118,9 @@ func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence
 	if err != nil {
 		return out, err
 	}
+	if err := rejectSourceAliases(ctx, scope.Workspace, selected); err != nil {
+		return out, err
+	}
 	owner := &owner{client: client, out: &out, files: map[string]censusacquisition.SourceFile{}, sources: map[string]Source{}, slots: map[string]*slot{}}
 	for _, f := range selected {
 		owner.files[f.URI] = f
