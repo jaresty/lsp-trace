@@ -83,10 +83,10 @@ def fake_gopls_identity(module, runner, base):
 class PostcheckTest(unittest.TestCase):
     def setUp(self):
         self.module = runpy.run_path(str(SCRIPT))
-        self.root = 'TestOrdinaryReviewedInventoryV3'
+        self.root = 'TestSyntheticCapture'
         self.package = 'lsp-trace/cmd/lsp-trace'
         self.expected_argv = ['go', 'test', '-json', './cmd/lsp-trace', '-run', '^' + self.root + '$', '-count=1']
-        self.invocation = {'id': 'ordinary-reviewed-v3', 'packages': [self.package],
+        self.invocation = {'id': 'synthetic-capture', 'packages': [self.package],
                            'roots': [self.root], 'selector': '^' + self.root + '$',
                            'stdout': 'raw.jsonl', 'state': 'finished', 'exit_code': 0}
 
@@ -124,7 +124,7 @@ class PostcheckTest(unittest.TestCase):
 
     def test_missing_alternative_is_failure(self):
         self.check_records(self.passing(), roots=[self.root, 'TestMissing'],
-                           selector='^(TestOrdinaryReviewedInventoryV3|TestMissing)$')
+                           selector='^(TestSyntheticCapture|TestMissing)$')
 
     def test_skip_unfinished_and_missing_run_are_failure(self):
         for records in ([self.event('start'), self.event('run', self.root),
@@ -145,16 +145,12 @@ class PostcheckTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.check_records(self.passing(), **changes)
 
-    def test_workflow_capture_once_retains_status_and_propagates_failure(self):
-        # Execute the actual scoped workflow Python, never a Go/native command.
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        marker = '      - name: Check current inventory owner\n'
-        self.assertIn(marker, workflow, 'current-owner capture must be an independent step')
-        block = workflow.split(marker, 1)[1].split('      - name:', 1)[0]
-        code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+    def test_synthetic_capture_once_retains_status_and_propagates_failure(self):
+        # Synthetic script with injected launcher; no retired CI producer dependency.
+        code = (ROOT / 'scripts/testdata/synthetic-postcheck.py').read_text()
         runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
         expected_argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
-                         './cmd/lsp-trace', '-run', '^TestOrdinaryReviewedInventoryV3$', '-count=1', '-timeout=3m']
+                         './cmd/lsp-trace', '-run', '^TestSyntheticCapture$', '-count=1', '-timeout=3m']
         for mode in ('pass', 'empty', 'nonzero', 'signal', 'interrupt'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 calls = []
@@ -172,10 +168,10 @@ class PostcheckTest(unittest.TestCase):
                 local_runner = dict(runner, launch=fake)
                 with mock.patch.dict(os.environ, RUNNER_TEMP=td), mock.patch('runpy.run_path', return_value=local_runner):
                     with self.assertRaises(SystemExit) as stopped:
-                        exec(compile(code, 'ci-ordinary-reviewed-v3-postcheck', 'exec'), {})
+                        exec(compile(code, 'ci-synthetic-capture-postcheck', 'exec'), {})
                 self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
                 self.assertEqual(calls, [expected_argv])
-                bases = list(Path(td).glob('go-test-ordinary-reviewed-v3-*'))
+                bases = list(Path(td).glob('go-test-synthetic-capture-*'))
                 self.assertEqual(len(bases), 1)
                 base = bases[0]
                 receipt = json.loads((base / 'manifest.json').read_text())
@@ -184,21 +180,16 @@ class PostcheckTest(unittest.TestCase):
                 result = json.loads((base / 'go-test-summary.json').read_text())
                 self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
                 for name in ('stdout.jsonl', 'stderr.txt', 'command.json'):
-                    self.assertTrue((base / 'ordinary-reviewed-v3' / name).is_file())
+                    self.assertTrue((base / 'synthetic-capture' / name).is_file())
                 if mode in ('signal', 'interrupt'):
                     self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
                     self.assertNotIn('stdout_sha256', receipt)
 
-    def test_retained_native_workflow_capture_and_accounting(self):
-        # Execute only the actual embedded Python with an injected fake launcher.
-        # This is accounting evidence, never native qualification or a Go invocation.
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        marker = '      - name: Check retained ordinary originals across files (Darwin)\n'
-        self.assertIn(marker, workflow, 'retained native postcheck must exist')
-        block = workflow.split(marker, 1)[1].split('      - name:', 1)[0]
-        code = textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
+    def test_synthetic_identity_capture_and_accounting(self):
+        # Capture integrity only, not native/provider qualification.
+        code = (ROOT / 'scripts/testdata/synthetic-identity-postcheck.py').read_text()
         runner = runpy.run_path(str(ROOT / 'scripts/run-ci-shard.py'))
-        self.root = 'TestHostedRetainedOrdinaryOriginalsAcrossFiles'
+        self.root = 'TestSyntheticIdentityCapture'
         expected_argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
                          './cmd/lsp-trace', '-run', '^' + self.root + '$', '-count=1', '-timeout=2m']
         cases = {
@@ -235,8 +226,8 @@ class PostcheckTest(unittest.TestCase):
                         path.write_text(json.dumps(changed))
                 context = {'run_id': '123', 'run_attempt': '2', 'revision': 'a' * 40,
                            'job': 'test-' + platform, 'platform': platform, 'shard': 'linux-4' if platform == 'linux' else 'darwin-1',
-                           'mode': 'retained-native', 'gopls_binary': str(binary.resolve()), 'gopls_pin': 'v0.23.0',
-                           'backend': 'ordinary-linux-v1' if platform == 'linux' else 'retained-darwin-v1'}
+                           'mode': 'synthetic-identity', 'gopls_binary': str(binary.resolve()), 'gopls_pin': 'v0.23.0',
+                           'backend': 'synthetic-linux' if platform == 'linux' else 'synthetic-darwin'}
                 def fake(argv, stdout, stderr):
                     calls.append(argv)
                     pending = json.loads((stdout.parent.parent / 'manifest.json').read_text())
@@ -269,18 +260,18 @@ class PostcheckTest(unittest.TestCase):
                            RETAINED_SHARD=context['shard'], LSP_TRACE_RETAINED_GOPLS=context['gopls_binary'])
                 with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=dict(runner, launch=fake, capture=corrupt_capture)):
                     with self.assertRaises(SystemExit) as stopped:
-                        exec(compile(code, 'ci-retained-native-postcheck', 'exec'), {})
+                        exec(compile(code, 'ci-synthetic-identity-postcheck', 'exec'), {})
                 self.assertEqual(stopped.exception.code, 0 if mode == 'pass' else 1)
                 if mode.startswith('identity-'):
                     self.assertEqual(calls, [])
                     continue
                 self.assertEqual(calls, [expected_argv])
-                bases = list(Path(td).glob('go-test-retained-native-*'))
+                bases = list(Path(td).glob('go-test-synthetic-identity-*'))
                 self.assertEqual(len(bases), 1)
                 base = bases[0]
                 invocation = json.loads((base / 'manifest.json').read_text())
                 result = json.loads((base / 'go-test-summary.json').read_text())
-                receipt = json.loads((base / 'retained-native/command.json').read_text())
+                receipt = json.loads((base / 'synthetic-identity/command.json').read_text())
                 self.assertEqual(invocation['argv'], ['go', 'test', 'wrong'] if mode == 'wrong-argv' else expected_argv)
                 self.assertEqual(receipt['argv'], ['go', 'test', 'wrong'] if mode in ('wrong-argv', 'command-argv') else expected_argv)
                 self.assertEqual(result['id'], invocation['id'])
@@ -288,7 +279,7 @@ class PostcheckTest(unittest.TestCase):
                 self.assertEqual(result['context'], invocation['context'])
                 self.assertEqual(result['status'], 'success' if mode == 'pass' else 'failure')
                 for name in ('stdout.jsonl', 'stderr.txt', 'command.json'):
-                    self.assertTrue((base / 'retained-native' / name).is_file())
+                    self.assertTrue((base / 'synthetic-identity' / name).is_file())
                 if mode in ('signal', 'interrupt', 'timeout'):
                     self.assertEqual(receipt['capture_stability'], 'quarantined-mutable')
                     self.assertNotIn('stdout_sha256', receipt)
@@ -355,6 +346,11 @@ class LinuxWitnessTest(unittest.TestCase):
         self.summary = self.runner['SUMMARY']
         self.revision = 'a' * 40
         self.toolchain = self.runner['CHECK'].POLICY['root_batching']['toolchain']
+        self.ownership = json.loads((ROOT / 'scripts/ci-shards.json').read_text())
+        self.package_census = {p: [pkg for shard in value['shards'] for pkg in shard['packages']]
+                               for p, value in self.ownership['platforms'].items()}
+        self.owner = self.runner['CHECK'].canonical_owner(self.ownership, self.package_census, 'linux', self.summary.LINUX_PACKAGE)
+        self.non_owners = [s['id'] for s in self.ownership['platforms']['linux']['shards'] if s['id'] != self.owner]
 
     def records(self, roots=None, subcases=None, package=None):
         package = package or self.summary.LINUX_PACKAGE
@@ -390,7 +386,8 @@ class LinuxWitnessTest(unittest.TestCase):
         receipt = capture('invocations/ordinary', ['go', 'test', '-json', '-timeout=10m'] + definition['packages'],
                           ''.join(json.dumps(e) + '\n' for e in events), exit_code)
         save(base / 'context.json', context)
-        save(base / 'plan.json', dict(shard='linux-4', context=context, invocations=[definition]))
+        save(base / 'package-checker.json', dict(errors=[], packages=self.package_census))
+        save(base / 'plan.json', dict(shard=self.owner, context=context, invocations=[definition]))
         save(base / 'manifest.json', dict(state='finished', errors=[], context=context,
              evidence_qualification='parent-exit-observation', cleanup_status='not_observed',
              invocations=[dict(definition, **receipt)]))
@@ -444,6 +441,22 @@ class LinuxWitnessTest(unittest.TestCase):
                 self.assertEqual(result['status'], 'failure', test)
                 self.assertFalse(result['race_ready'], test)
 
+    def test_normal_owner_comes_from_canonical_manifest_not_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td); self.fixture(base)
+            plan = json.loads((base / 'plan.json').read_text())
+            self.assertEqual(plan['shard'], self.owner)
+            self.assertEqual(self.normal(base)['status'], 'success')
+            for old_owner in self.non_owners:  # includes the displaced linux-4 owner
+                self.mutate_json(base, 'plan.json', lambda v: v.update(shard=old_owner))
+                self.assertEqual(self.normal(base)['status'], 'failure')
+            self.fixture(base)
+            self.mutate_json(base, 'package-checker.json', lambda v: v['packages']['linux'].remove(self.summary.LINUX_PACKAGE))
+            self.assertEqual(self.normal(base)['status'], 'failure')
+            self.fixture(base)
+            self.mutate_json(base, 'package-checker.json', lambda v: v.update(errors=['failed']))
+            self.assertEqual(self.normal(base)['status'], 'failure')
+
     def test_normal_identity_and_quarantine_gates(self):
         mutations = [
             ('manifest.json', lambda v: v.update(state='quarantined')),
@@ -457,7 +470,7 @@ class LinuxWitnessTest(unittest.TestCase):
             ('manifest.json', lambda v: v['invocations'][0].update(stdout_sha256='wrong')),
             ('manifest.json', lambda v: v['invocations'][0].update(state='running')),
             ('manifest.json', lambda v: v['invocations'].append(dict(id='unrelated', packages=['unrelated'], state='running'))),
-            ('plan.json', lambda v: v.update(shard='linux-3')),
+            ('plan.json', lambda v: v.update(shard=self.non_owners[0])),
             ('plan.json', lambda v: v['invocations'][0].update(selector='^TestMissing$')),
             ('plan.json', lambda v: v['invocations'][0].update(packages=['wrong/package'])),
             ('context.json', lambda v: v.update(revision='b' * 40)),
@@ -509,7 +522,11 @@ class LinuxWitnessTest(unittest.TestCase):
                 env = dict(RUNNER_TEMP=td, GITHUB_SHA=self.revision, GITHUB_OUTPUT=str(Path(td)/'outputs'),
                            NORMAL_EVIDENCE=str(base) if valid else '')
                 runner = dict(self.runner, launch=mock.Mock(side_effect=AssertionError('normal must not execute')))
-                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', return_value=runner):
+                real_run_path = runpy.run_path
+                def load(path):
+                    return runner if Path(path).name == 'run-ci-shard.py' else real_run_path(path)
+                with mock.patch.dict(os.environ, env), mock.patch('runpy.run_path', side_effect=load), \
+                     mock.patch('subprocess.run', side_effect=AssertionError('normal must not execute')):
                     with self.assertRaises(SystemExit) as stopped: exec(compile(code, 'normal-workflow', 'exec'), {})
                 self.assertEqual(stopped.exception.code, 0 if valid else 1)
                 runner['launch'].assert_not_called()

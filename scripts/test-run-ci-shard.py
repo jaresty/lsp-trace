@@ -97,7 +97,7 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.generator.root_selector(['TestA/child'])
 
-    def fixture(self, td, platform='linux'):
+    def fixture(self, td, platform='linux', package=PACKAGE):
         root = Path(td)
         source = root / 'selected.go'
         source.write_text('package fixture\n')
@@ -105,21 +105,22 @@ class RunnerTest(unittest.TestCase):
                'GOFLAGS': '', 'GOEXPERIMENT': '', 'CGO_ENABLED': '1'}
         context = {'platform': platform, 'revision': 'a' * 40, 'goarch': 'amd64',
                    'toolchain': 'go1.27.4', 'goflags': '', 'cgo_enabled': '1', 'go_env': env}
-        shard = {'id': platform + '-1', 'packages': [PACKAGE, OTHER]}
+        shard = {'id': platform + '-1', 'packages': [package, OTHER]}
         names = ['Test%03d' % n for n in range(65)] + ['TestHelper', 'Example', 'FuzzSeeds', 'BenchmarkExcluded']
         calls = []
         def fake(argv, stdout, stderr):
             calls.append(argv)
             stderr.write_bytes(b'')
             if argv[:3] == ['go', 'list', '-deps']:
-                stdout.write_text(json.dumps({'ImportPath': PACKAGE, 'Dir': str(root), 'GoFiles': ['selected.go']}))
+                stdout.write_text(json.dumps({'ImportPath': package, 'Dir': str(root), 'GoFiles': ['selected.go'],
+                                             'Module': {'Path': 'lsp-trace', 'Dir': str(root.parents[len(package.split('/')) - 2])}}))
                 return 0
             if '-list' in argv:
-                stdout.write_text(lines(listing(names)))
+                stdout.write_text(lines(listing(names, package)))
             else:
                 packages = [a for a in argv if a.startswith('lsp-trace/')]
                 selected = argv[argv.index('-run') + 1][2:-2].split('|') if '-run' in argv else []
-                stdout.write_text(''.join(lines(events(selected if p == PACKAGE else [], p)) for p in packages))
+                stdout.write_text(''.join(lines(events(selected if p == package else [], p)) for p in packages))
             return 0
         return context, shard, names, calls, fake
 

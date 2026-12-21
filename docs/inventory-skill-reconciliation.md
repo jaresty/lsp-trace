@@ -9,6 +9,60 @@ replacement is consumer-complete and parent-checked.** See the separately mainta
 [cleanup checkpoint](qualification/inventory-cleanup-checkpoint.md); its historical
 claims are not rewritten here.
 
+## Batch3a: explicitly discontinued metadata-only scope jobs
+
+This bounded retirement follows baseline `63dda70ef` and an explicit parent
+decision to discontinue the metadata-only scope-job/job-status owner. It is
+**not** a finding that common source-start is an equivalent replacement and does
+not lift the hold on remaining retained semantic capabilities.
+
+Removed: the CLI scope-job implementation/platform sibling/syntax validator,
+exclusive scope-job enumeration/status/repair/blocker tests, and its exclusive
+`freezeCensusSelection` helper. Neutral source-policy document-supplier and
+profile-resolution tests remain. `census job-status`, `--scope-job-candidate`
+and `--scope-job-budget` fail at syntax, including durable dispatch, before
+stores, providers or stdin. Old scope-job stores are not migrated or deleted.
+
+Preserved: ordinary enumeration-preflight, explicit-workspace acquisition,
+common inventory, legacy retained semantic startup/read/submit/review, and
+shared `applicationinventory`/`inventorysuccessor` owners. Remaining shared
+durable helpers and private-host source-identity ownership are outside this batch.
+
+CI removes invocations of absent ordinary-reviewed, hosted-retained,
+normal-folder caller and durable normal-folder producer tests. The surviving
+durable checks follow source identity directly, without a retired folder-caller
+prerequisite. Historical owner publication/refusal capture, Linux managedprocess
+normal/race witnesses, Darwin execution joins, complete platform package
+accounting, Unix/Windows build/vet and generic qualification remain.
+Generic capture integrity and zero-test rejection use injected-launcher synthetic
+fixtures; they do not claim native producer qualification. The shard manifest is
+regenerated from the unchanged canonical policy and current package lists.
+
+**Bounded CI alignment verified locally:** canonical regeneration exposed stale
+numeric Linux-owner gates and a CLI-only Darwin correspondence check. The approved
+repair keeps package placement/weights/pins unchanged. Independently validated
+manifest selection emits supervision-owner and provider-required booleans; Linux
+normal/race and pinned-gopls installation use those outputs. Normal evidence
+independently resolves the owner against the checkout manifest and retained package
+census, preserving all invocation/receipt/root/subcase/quarantine checks. Both
+platforms now validate gopls markers against canonical package classification.
+Darwin verifies exact compiler-selected package/module-directory correspondence
+for the two already-allowlisted batched packages. Only CLI batches 1–90 transfer;
+lineagepilot remains on its logical owner, with complete root/command accounting.
+
+Offline `scripts/check-ci.sh` passes all 101 Python tests, shard accounting,
+workflow topology and the release-command wiring check. Two independent canonical
+regenerations match the checked-in manifest byte-for-byte; changed Python syntax
+and `git diff --check` pass. Negative fixtures reject missing/duplicate ownership,
+wrong provider markers, displaced-owner evidence, foreign/swapped source metadata,
+omitted lineagepilot inventory/plans/roots, and prior capture/identity failures.
+This is controlled local contract evidence, not hosted native CI qualification,
+new provider execution or release acceptance.
+
+No installed binary, private snapshot, evidence store or historical receipt is
+changed. Source/consumer qualification gaps below remain; deleting this owner is
+an explicit discontinuation, not consumer-complete acceptance.
+
 ## Two active routes, not one capability set
 
 - **New common snapshot route:** `lsp-trace inventory source-start/retained-start/read/submit/cancel`.

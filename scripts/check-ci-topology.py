@@ -96,31 +96,30 @@ INDEPENDENT_POSTCHECK_CONDITION = (
     "!cancelled() && matrix.shard.id == 'darwin-1'"
     " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
     " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
-SHARD_CONDITION = f"success() || ({INDEPENDENT_POSTCHECK_CONDITION})"
+SHARD_CONDITION = "success()"
 PREREQUISITE_IDS = {'Check controlled inventory source identity': 'source_identity',
-                    'Check Go-only normal-folder caller': 'folder_caller',
                     'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
                     'Validate Linux supervision normal witness': 'linux_normal',
                     'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
-CURRENT_INVENTORY_POSTCHECK = """python3 - <<'PY'
+HISTORICAL_INVENTORY_POSTCHECK = """python3 - <<'PY'
 import os, runpy, tempfile
 from pathlib import Path
 runner = runpy.run_path('scripts/run-ci-shard.py')
-base = Path(tempfile.mkdtemp(prefix='go-test-ordinary-reviewed-v3-', dir=os.environ['RUNNER_TEMP']))
-invocation = {'id': 'ordinary-reviewed-v3', 'packages': ['lsp-trace/cmd/lsp-trace'],
-              'roots': ['TestOrdinaryReviewedInventoryV3'], 'selector': '^TestOrdinaryReviewedInventoryV3$'}
+base = Path(tempfile.mkdtemp(prefix='go-test-historical-inventory-owner-', dir=os.environ['RUNNER_TEMP']))
+invocation = {'id': 'historical-inventory-owner', 'packages': ['lsp-trace/internal/applicationinventory'],
+              'roots': ['TestInventoryReferencePublication', 'TestInventorySemanticRefusal'], 'selector': '^(TestInventoryReferencePublication|TestInventorySemanticRefusal)$'}
 argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
-        './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=3m']
+        './internal/applicationinventory', '-run', invocation['selector'], '-count=1', '-timeout=3m']
 runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-invocation.update(runner['capture'](argv, base, 'ordinary-reviewed-v3', runner['launch']))
+invocation.update(runner['capture'](argv, base, 'historical-inventory-owner', runner['launch']))
 runner['save'](base / 'manifest.json', invocation)
 result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
 runner['save'](base / 'go-test-summary.json', result)
-print('Current inventory postcheck:', result['status'], result['errors'])
+print('Historical inventory postcheck:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
 PY"""
-RETAINED_NATIVE_CONDITION = INDEPENDENT_POSTCHECK_CONDITION.replace("matrix.shard.id == 'darwin-1'", "(matrix.shard.id == 'linux-4' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' && steps.linux_race.outcome == 'success')")
+GOPLS_INSTALL_CONDITION = "!cancelled() && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.packages.outputs.needs_gopls == 'true'"
 PINNED_GOPLS_INSTALL = r"""go install golang.org/x/tools/gopls@v0.23.0
 GOPLS_INSTALL_PATH="$(go env GOPATH)/bin/gopls" python3 - <<'PY'
 import os, runpy, tempfile
@@ -131,54 +130,8 @@ receipt = runner['SUMMARY'].retain_gopls_identity(os.environ['GOPLS_INSTALL_PATH
 with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
     output.write('binary=' + receipt['path'] + '\nidentity=' + str(base) + '\n')
 PY"""
-RETAINED_NATIVE_POSTCHECK = """python3 - <<'PY'
-import os, runpy, tempfile
-from pathlib import Path
-runner = runpy.run_path('scripts/run-ci-shard.py')
-base = Path(tempfile.mkdtemp(prefix='go-test-retained-native-', dir=os.environ['RUNNER_TEMP']))
-identity_base = Path(os.environ['GOPLS_IDENTITY'])
-try:
-    identity = runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS'])
-except (OSError, ValueError, KeyError) as error:
-    print('gopls identity prerequisite refused; retained capture not started')
-    raise SystemExit(1)
-def checked_launch(argv, stdout, stderr):
-    if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
-        raise ValueError('gopls identity changed before launch')
-    return runner['launch'](argv, stdout, stderr)
-context = {'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
-           'revision': os.environ['GITHUB_SHA'], 'job': os.environ['GITHUB_JOB'],
-           'platform': os.environ['PLATFORM'], 'shard': os.environ['RETAINED_SHARD'], 'mode': 'retained-native',
-           'attempt': base.name, 'gopls_binary': os.environ['LSP_TRACE_RETAINED_GOPLS'],
-           'gopls_pin': identity['version'], 'backend': 'ordinary-linux-v1' if os.environ['PLATFORM'] == 'linux' else 'retained-darwin-v1'}
-invocation = {'id': 'retained-native', 'packages': ['lsp-trace/cmd/lsp-trace'],
-              'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles'],
-              'selector': '^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', 'context': context, 'gopls_identity': identity}
-# Two sequential 15s acquisition leases, then remaining last-lease wait;
-# 2m adds setup/reopen/inspection allowance, not a measured runtime claim.
-argv = ['go', 'test', '-json', '-tags', 'lsp_trace_retained_native',
-        './cmd/lsp-trace', '-run', invocation['selector'], '-count=1', '-timeout=2m']
-runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))
-runner['save'](base / 'manifest.json', invocation)
-result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
-if invocation.get('capture_stability') != 'quarantined-mutable':
-    try:
-        if runner['SUMMARY'].verify_gopls_identity(identity_base, os.environ['LSP_TRACE_RETAINED_GOPLS']) != identity:
-            raise ValueError('gopls identity changed after capture')
-    except (OSError, ValueError, KeyError) as error:
-        result['status'] = 'failure'
-        result['errors'].append(str(error))
-result['context'] = context
-result['gopls_identity'] = identity
-runner['save'](base / 'go-test-summary.json', result)
-# Child output stays in the artifact; only fixed diagnostic categories reach the log.
-reason = 'capture identity mismatch or unsuccessful exit' if 'unsuccessful or mismatched capture identity' in result['errors'] else 'see shard timing artifact'
-print('Retained native postcheck:', 'success' if result['status'] == 'success' else 'failure: ' + reason)
-raise SystemExit(0 if result['status'] == 'success' else 1)
-PY"""
-LINUX_NORMAL_CONDITION = "!cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success'"
-LINUX_RACE_CONDITION = "!cancelled() && matrix.shard.id == 'linux-4' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true'"
+LINUX_NORMAL_CONDITION = "!cancelled() && env.PLATFORM == 'linux' && steps.packages.outputs.owns_linux_supervision == 'true' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success'"
+LINUX_RACE_CONDITION = "!cancelled() && env.PLATFORM == 'linux' && steps.packages.outputs.owns_linux_supervision == 'true' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true'"
 LINUX_NORMAL_POSTCHECK = r"""python3 - <<'PY'
 import os, runpy, tempfile
 from pathlib import Path
@@ -231,41 +184,18 @@ POSTCHECKS = {
     'Check controlled inventory source identity': (
         "(success() && matrix.shard.id == 'linux-1') || (!cancelled() && matrix.shard.id == 'darwin-1' && steps.shard_run.outcome == 'success')",
         "go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m", {}),
-    'Check Go-only normal-folder caller': (
-        "(!cancelled() && matrix.shard.id == 'darwin-1' && steps.source_identity.outcome == 'success')",
-        "go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFolder(GoHost|HostNeutralBuild|AdmissionRequest|CrossFileInventory)$' -count=1 -timeout=2m", {}),
     'Check durable inventory and legacy Describe across process exit': (
-        "(!cancelled() && matrix.shard.id == 'darwin-1' && steps.folder_caller.outcome == 'success')",
+        "(!cancelled() && matrix.shard.id == 'darwin-1' && steps.source_identity.outcome == 'success')",
         "go test -race ./internal/inventorysuccessor -run '^TestDurableDescribe(ProcessBoundary|CompetingProcesses|KilledClaim)$' -count=1 -timeout=2m\n"
         "go test -race ./internal/inventorysuccessor/sourcecontinuation -run '^TestDurableMutationDeadline$' -count=1 -timeout=1m\n"
         "go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m\n"
-        "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusDurableNormalFolderProcesses$' -count=1 -timeout=3m\n"
         "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m",
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
-    'Check current inventory owner': (
-        INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK.replace(
-            "print('Current inventory postcheck:', result['status'], result['errors'])",
-            """# Child output stays in the artifact; only fixed diagnostic categories reach the log.
-reason = 'capture identity mismatch or unsuccessful exit' if 'unsuccessful or mismatched capture identity' in result['errors'] else 'see shard timing artifact'
-print('Current inventory postcheck:', 'success' if result['status'] == 'success' else 'failure: ' + reason)"""),
-        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
     'Check historical inventory owner': (
-        INDEPENDENT_POSTCHECK_CONDITION, CURRENT_INVENTORY_POSTCHECK
-        .replace('ordinary-reviewed-v3', 'historical-inventory-owner')
-        .replace('cmd/lsp-trace', 'internal/applicationinventory')
-        .replace("['TestOrdinaryReviewedInventoryV3']", "['TestInventoryReferencePublication', 'TestInventorySemanticRefusal']")
-        .replace('^TestOrdinaryReviewedInventoryV3$', '^(TestInventoryReferencePublication|TestInventorySemanticRefusal)$')
-        .replace('Current inventory postcheck:', 'Historical inventory postcheck:'),
+        INDEPENDENT_POSTCHECK_CONDITION, HISTORICAL_INVENTORY_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
-    'Check retained ordinary originals across files': (
-        RETAINED_NATIVE_CONDITION, RETAINED_NATIVE_POSTCHECK,
-        {'RETAINED_SHARD': '${{ matrix.shard.id }}', 'LSP_TRACE_RETAINED_GOPLS': '${{ steps.gopls.outputs.binary }}', 'GOPLS_IDENTITY': '${{ steps.gopls.outputs.identity }}',
-         'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 
-
-EARLY_CHECKS = ('Check current inventory owner', 'Check retained ordinary originals across files (Darwin)')
-POSTCHECKS[EARLY_CHECKS[1]] = (INDEPENDENT_POSTCHECK_CONDITION, *POSTCHECKS['Check retained ordinary originals across files'][1:])
 
 
 def condition_matches(owner, expected='success()'):
@@ -310,8 +240,8 @@ def validate_shard_envelope(job, platform, errors):
             or set(strategy.get('matrix', {})) != {'shard'}):
         fail(errors, f'{name}: full matrix execution contract mismatch')
     expected_steps = ['actions/checkout@v4', 'actions/setup-go@v5', 'Validate manifest and resolve packages',
-                      'Install pinned gopls', *EARLY_CHECKS, 'Run shard once and summarize',
-                      *(label for label in POSTCHECKS if label not in EARLY_CHECKS), 'Upload shard timing']
+                      'Install pinned gopls', 'Run shard once and summarize',
+                      *POSTCHECKS, 'Upload shard timing']
     steps = job.get('steps', [])
     ids = [s['id'] for s in steps if 'id' in s]
     if len(ids) != len(set(ids)):
@@ -334,7 +264,7 @@ def validate_shard_envelope(job, platform, errors):
             expected = SHARD_CONDITION if label == 'Run shard once and summarize' else 'success()'
             common_ok = common_ok and condition_matches(step, expected)
         if label == 'Validate manifest and resolve packages':
-            manifest_script = ('packages=$(python3 scripts/check-ci-shards.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}")\n'
+            manifest_script = ('packages=$(python3 scripts/check-ci-shards.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" --github-output "$GITHUB_OUTPUT")\n'
                                'test -n "$packages"\n'
                                'echo "packages=$packages" >> "$GITHUB_OUTPUT"')
             common_ok = common_ok and step.get('run', '').strip() == manifest_script and 'uses' not in step
@@ -371,17 +301,12 @@ def validate(data):
         validate_shard_envelope(job, platform, errors)
         matrix = job.get("strategy", {}).get("matrix", {}).get("shard", [])
         expected_ids = [f"{platform}-{i}" for i in range(1, count + 1)]
-        if any(set(entry) != {'id', 'needs_gopls'} or type(entry.get('needs_gopls')) is not bool for entry in matrix):
+        if any(set(entry) != {'id'} for entry in matrix):
             fail(errors, f'{name}: unsupported matrix entry schema')
         if job.get("runs-on") != runner:
             fail(errors, f"{name}: wrong runner")
         if [entry.get("id") for entry in matrix] != expected_ids:
             fail(errors, f"{name}: shard matrix mismatch")
-        marked = [entry for entry in matrix if entry.get("needs_gopls") is True]
-        if platform == "linux" and [entry.get("id") for entry in marked] != ["linux-4"]:
-            fail(errors, "test-linux: only linux-4 may own gopls")
-        if platform == "darwin" and [entry.get("id") for entry in marked] != ["darwin-1"]:
-            fail(errors, "test-darwin: only darwin-1 may own gopls")
         run_step = step_by_name(job, "Run shard once and summarize") or {}
         pipeline_ok, script_ok, telemetry_ok = validate_shard_script(run_step.get("run", ""))
         if not pipeline_ok:
@@ -400,7 +325,7 @@ def validate(data):
         if 'timeout-minutes' in job:
             fail(errors, f'{name}: job timeout policy must remain unchanged')
         install = step_by_name(job, "Install pinned gopls") or {}
-        if install.get("if") != "matrix.shard.needs_gopls" or install.get("run", "").strip() != PINNED_GOPLS_INSTALL:
+        if not condition_matches(install, GOPLS_INSTALL_CONDITION) or install.get("run", "").strip() != PINNED_GOPLS_INSTALL:
             fail(errors, f"{name}: gopls step mismatch")
     elixir = jobs.get("elixir-companion", {})
     if elixir.get("runs-on") != "ubuntu-22.04":

@@ -58,9 +58,7 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
-	FolderInvocation                                                           bool // Explicit metadata-only scope-job folder; not inventory acquisition.
-	ScopeJobCandidate                                                          bool
-	ScopeJobBudgetPath                                                         string
+	FolderInvocation                                                           bool // Reserved false for retained compatibility; folder creation is retired.
 	Sources, Includes, Excludes, PrunedDirectories                             []string
 	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot string
 	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath         string
@@ -114,8 +112,6 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.IntVar(&o.MaxBatchTargets, "batch-targets", o.MaxBatchTargets, "maximum census targets per acquisition batch (1..63)")
 	fs.DurationVar(&o.Timeout, "timeout", o.Timeout, "")
 	fs.DurationVar(&o.RequestTimeout, "request-timeout", o.RequestTimeout, "")
-	fs.BoolVar(&o.ScopeJobCandidate, "scope-job-candidate", false, "metadata-only repository scope candidate; no acquisition")
-	fs.StringVar(&o.ScopeJobBudgetPath, "scope-job-budget", "", "optional finite scope-job budget JSON")
 	fs.BoolVar(&o.Machine, "machine", false, "emit machine-readable JSON")
 	fs.BoolVar(&o.EnumerationPreflight, "enumeration-preflight", false, "enumerate bounded source paths without starting a language server")
 	fs.BoolVar(&o.PrivateEnumerationProjection, "private-enumeration-projection", false, "")
@@ -191,31 +187,13 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	if fs.NArg() > 1 || fs.NArg() != 0 && (legacy || o.Help) {
 		return o, errors.New("folder invocation rejects legacy/private controls and accepts one folder")
 	}
-	o.FolderInvocation = !legacy && !o.Help
-	if o.FolderInvocation && !o.ScopeJobCandidate {
+	if !legacy && !o.Help {
 		return o, errors.New("ordinary folder inventory is retired; use inventory source-start, or explicit --workspace for plain acquisition")
-	}
-	if o.FolderInvocation {
-		if !censusFlagPresent(clean, "down-depth") {
-			o.DownDepth = 2
-		}
-		if !censusFlagPresent(clean, "up-depth") {
-			o.UpDepth = 2
-		}
-		o.Machine = true // Structured scope-job protocol; no provider acquisition.
-		o.Workspace = "."
-		if fs.NArg() == 1 {
-			o.Workspace = fs.Arg(0)
-		}
-		o.Catalog = true
 	}
 	if o.Resume != "" {
 		o.Catalog = true
 	} else if o.Catalog && !censusFlagPresent(clean, "batch-targets") {
 		o.MaxBatchTargets = 16
-	}
-	if err := validateCensusScopeJobSyntax(o, clean); err != nil {
-		return o, err
 	}
 	if err := validateCensusCLIOptions(o, clean); err != nil {
 		return o, err
@@ -308,16 +286,16 @@ func validateCensusCLIOptions(o censusCLIOptions, args []string) error {
 		}
 		return nil
 	}
-	if o.Workspace == "" || len(o.Sources) == 0 || !o.FolderInvocation && o.PublicationRoot == "" {
+	if o.Workspace == "" || len(o.Sources) == 0 || o.PublicationRoot == "" {
 		return errors.New("workspace, source, and publication root are required")
 	}
-	if o.Catalog && !o.FolderInvocation && o.CatalogConfigPath == "" {
+	if o.Catalog && o.CatalogConfigPath == "" {
 		return errors.New("catalog requires catalog config and publication root")
 	}
 	if !o.Catalog && o.CatalogConfigPath != "" {
 		return errors.New("catalog config requires catalog or resume")
 	}
-	if !o.FolderInvocation && o.Server == "" && o.Profile == "" {
+	if o.Server == "" && o.Profile == "" {
 		return errors.New("server or profile is required")
 	}
 	if o.ConfigPath != "" && o.Profile == "" {

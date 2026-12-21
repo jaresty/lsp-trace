@@ -1,5 +1,7 @@
 """Controlled offline producer-to-join; no Go, providers, GitHub or shared stores."""
 import json
+import hashlib
+import copy
 from pathlib import Path
 import runpy
 import tempfile
@@ -13,6 +15,20 @@ F = runpy.run_path(str(HERE/'test-run-ci-shard.py'))
 
 
 class ExecutionTest(unittest.TestCase):
+    def fixture(self, base):
+        launchers, names = {}, {}
+        for package in sorted(d.a.C['BATCH_PACKAGES']):
+            src = base / 'checkout' / package.removeprefix('lsp-trace/')
+            src.mkdir(parents=True)
+            ctx, _, roots, _, launch = F['RunnerTest']().fixture(src, 'darwin', package)
+            if package == d.a.CLI:
+                roots.extend(f'TestMore{i:03d}' for i in range(310))
+            launchers[package], names[package] = launch, roots
+        def fake(argv, out, err):
+            package = argv[-1] if argv[-1] in launchers else d.a.CLI
+            return launchers[package](argv, out, err)
+        return ctx, names, fake
+
     def test_independent_workers_and_fail_closed_aggregate(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve(); paths = {}; dispatches = {}
@@ -21,9 +37,7 @@ class ExecutionTest(unittest.TestCase):
             # Consumer first: it cannot rely on any state from Darwin-2.
             for runner in reversed(d.a.OWNERS):
                 base = root/runner; base.mkdir(); paths[runner]=base
-                src = base/'checkout/cmd/lsp-trace'; src.mkdir(parents=True)
-                ctx, _, names, _, fake = F['RunnerTest']().fixture(src,'darwin')
-                names.extend(f'TestMore{i:03d}' for i in range(310))
+                ctx, names, fake = self.fixture(base)
                 seen=[]
                 def launch(argv,out,err):
                     if argv[:2]==['go','test'] and '-list' not in argv:
@@ -33,13 +47,21 @@ class ExecutionTest(unittest.TestCase):
                     return fake(argv,out,err)
                 self.assertEqual(d.produce(R,runner,ctx,base,launch,env),0)
                 dispatches[runner]=seen
-            self.assertEqual(len(dispatches['darwin-3']),91)
+            self.assertEqual(len(dispatches['darwin-3']),108)  # 90 CLI transfers, 17 lineage batches, ordinary
+            expected = d.a.assignment(d.authorities(paths['darwin-3']), {k: env['GITHUB_' + v] for k, v in
+                                      [('repository', 'REPOSITORY'), ('revision', 'SHA'), ('run_id', 'RUN_ID'), ('run_attempt', 'RUN_ATTEMPT')]})
+            moved = [row for row in expected['rows'] if row['logical'] != row['runner']]
+            self.assertEqual({row['id'] for row in moved}, d.a.MOVED)
+            self.assertTrue(all(row['packages'] == [d.a.CLI] for row in moved))
+            lineage = [row for row in expected['rows'] if row['packages'] == ['lsp-trace/internal/censuslineagepilot']]
+            self.assertEqual(len(lineage), 17)
+            self.assertTrue(all(row['runner'] == row['logical'] == 'darwin-3' for row in lineage))
             self.assertTrue(set(dispatches['darwin-3']).isdisjoint(dispatches['darwin-2']))
             aggregate_env = dict(env,GITHUB_JOB='repository-qualified')
             result = d.aggregate(paths,aggregate_env)
             self.assertEqual(result['commands'],sum(map(len,dispatches.values())))
-            self.assertEqual(result['selected_passed'],len(names)-2)  # one benchmark, one explicit helper skip
-            self.assertEqual([s['test'] for s in result['selected_skips']],['TestHelper'])
+            self.assertEqual(result['selected_passed'],sum(len(n)-2 for n in names.values()))  # one benchmark, one explicit helper skip
+            self.assertEqual([s['test'] for s in result['selected_skips']],['TestHelper', 'TestHelper'])
             for bad in (dict(aggregate_env,GITHUB_RUN_ATTEMPT='1'), dict(aggregate_env,GITHUB_JOB='quality')):
                 with self.assertRaises(ValueError): d.aggregate(paths,bad)
             with self.assertRaises(ValueError): d.aggregate({'darwin-2': paths['darwin-3'], 'darwin-3': paths['darwin-2']},aggregate_env)
@@ -53,11 +75,85 @@ class ExecutionTest(unittest.TestCase):
             p.write_bytes(original)
             self.assertEqual(d.aggregate(paths,aggregate_env),result)
 
+    def test_lineage_correspondence_rejects_foreign_swapped_and_omitted_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            ctx, names, launch = self.fixture(base)
+            env = dict(GITHUB_ACTIONS='true', GITHUB_JOB='test-darwin', GITHUB_REPOSITORY='fixture/local',
+                       GITHUB_SHA='a'*40, GITHUB_RUN_ID='17', GITHUB_RUN_ATTEMPT='2')
+            self.assertEqual(d.produce(R, 'darwin-3', ctx, base, launch, env), 0)
+            bases = d.authorities(base)
+            attempt = d.ci_attempt(env, 'test-darwin')
+            expected = d.a.assignment(bases, attempt)
+            directory = bases['darwin-3']
+            package = 'lsp-trace/internal/censuslineagepilot'
+            inventory_path = directory / 'inventory.json'
+            original = json.loads(inventory_path.read_text())
+            record = original['packages'][package]
+            receipt = record['metadata']
+            source = directory / receipt['stdout']
+            raw = source.read_bytes()
+            command_path = source.parent / 'command.json'
+            original_command = command_path.read_bytes()
+            # Rebind all transport hashes so these mutants challenge semantic
+            # package/directory correspondence rather than merely stale digests.
+            for mode, diagnostic in [('foreign', 'package source directory'),
+                                     ('suffix-lookalike', 'package source directory'),
+                                     ('swapped', 'selected paths'),
+                                     ('module', 'package module directory')]:
+                with self.subTest(mode=mode):
+                    metadata = json.loads(raw)
+                    if mode == 'foreign': metadata['Dir'] = str(base / 'foreign')
+                    elif mode == 'suffix-lookalike': metadata['Dir'] += '-lookalike'
+                    elif mode == 'swapped': metadata['ImportPath'] = d.a.CLI
+                    else: metadata['Module']['Path'] = 'foreign-module'
+                    source.write_text(json.dumps(metadata))
+                    changed = copy.deepcopy(original)
+                    capture = changed['packages'][package]['metadata']
+                    capture['stdout_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+                    command_path.write_text(json.dumps(capture))
+                    changed['inventory_id'] = d.a.C['inventory_identity'](changed)
+                    inventory_path.write_text(json.dumps(changed))
+                    R['save'](directory / 'checker.json', dict(state='checked', errors=[], inventory_id=changed['inventory_id']))
+                    with self.assertRaisesRegex(ValueError, diagnostic): d.a.assignment(bases, attempt)
+            source.write_bytes(raw); command_path.write_bytes(original_command)
+            inventory_path.write_text(json.dumps(original))
+            R['save'](directory / 'checker.json', dict(state='checked', errors=[], inventory_id=original['inventory_id']))
+            for name, diagnostic, mutate in [
+                ('inventory.json', 'inventory packages', lambda v: v['packages'].pop(package)),
+                ('plan.json', 'canonical plan', lambda v: v['invocations'].pop())]:
+                path = directory / name; before = path.read_bytes(); changed = json.loads(before)
+                mutate(changed)
+                if name == 'inventory.json':
+                    changed['inventory_id'] = d.a.C['inventory_identity'](changed)
+                    R['save'](directory / 'checker.json', dict(state='checked', errors=[], inventory_id=changed['inventory_id']))
+                path.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(ValueError, diagnostic): d.a.assignment(bases, attempt)
+                path.write_bytes(before)
+                R['save'](directory / 'checker.json', dict(state='checked', errors=[], inventory_id=original['inventory_id']))
+            self.assertEqual(d.a.assignment(bases, attempt), expected)
+
+    def test_missing_lineage_root_fails_execution_accounting(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve(); ctx, names, fake = self.fixture(base)
+            package = 'lsp-trace/internal/censuslineagepilot'
+            env = dict(GITHUB_ACTIONS='true', GITHUB_JOB='test-darwin', GITHUB_REPOSITORY='fixture/local',
+                       GITHUB_SHA='a'*40, GITHUB_RUN_ID='17', GITHUB_RUN_ATTEMPT='2')
+            def omit(argv, out, err):
+                code = fake(argv, out, err)
+                if '-run' in argv and argv[-1] == package:
+                    events = [json.loads(line) for line in out.read_text().splitlines()]
+                    out.write_text(''.join(json.dumps(e) + '\n' for e in events if e.get('Test') != 'Test000'))
+                return code
+            self.assertEqual(d.produce(R, 'darwin-3', ctx, base, omit, env), 1)
+            summary = json.loads((base / 'go-test-summary.json').read_text())
+            self.assertEqual(summary['status'], 'failure')
+
     def test_source_change_during_assigned_command_never_finalizes_binding(self):
         with tempfile.TemporaryDirectory() as td:
-            base = Path(td).resolve(); src = base/'cmd/lsp-trace'; src.mkdir(parents=True)
-            ctx, _, names, _, fake = F['RunnerTest']().fixture(src,'darwin')
-            names.extend(f'TestMore{i:03d}' for i in range(310))
+            base = Path(td).resolve()
+            ctx, names, fake = self.fixture(base)
+            src = base/'checkout/cmd/lsp-trace'
             env = dict(GITHUB_ACTIONS='true', GITHUB_JOB='test-darwin', GITHUB_REPOSITORY='fixture/local',
                        GITHUB_SHA='a'*40, GITHUB_RUN_ID='17', GITHUB_RUN_ATTEMPT='2')
             def changed(argv,out,err):

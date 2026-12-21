@@ -43,13 +43,14 @@ func TestRetiredCensusOwnerSymbols(t *testing.T) {
 		"census_folder_selected.go", "census_folder_controller.go", "census_partition_controller_darwin.go",
 		"census_prepared_terminal_darwin.go", "census_candidate_seal_darwin.go",
 		"census_capacity_diagnostic.go", "census_capacity_diagnostic_other.go", "census_durable_inventory_start.go",
+		"census_scope_job.go", "census_scope_job_other.go", "census_scope_job_syntax.go", "census_source_policy.go",
 	} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("retired direct owner import site/sibling remains: %s (%v)", file, err)
 		}
 	}
 	retired := map[string]bool{}
-	for _, name := range []string{"runCensusOwnerStart", "startWithConstruction", "runCensusOwnerOperation", "runCensusOwnerOperationWithFactory", "censusInventoryConstruction", "censusOwnerView", "censusAcquireInventoryBatch", "runCensusFolderAcquisition", "runCensusFolderAcquisitionTo", "runCensusFolderController", "prepareCensusFolder", "censusFolderPreparation", "firstFolderStart", "consumeAdvertisedRange", "consumePreparedOrdinal", "consumePreparedTerminal", "sealCandidateRange", "writeCensusCapacityFailure"} {
+	for _, name := range []string{"runCensusScopeJob", "runCensusScopeJobStatus", "validateCensusScopeJobSyntax", "freezeCensusSelection", "ScopeJobCandidate", "ScopeJobBudgetPath", "runCensusOwnerStart", "startWithConstruction", "runCensusOwnerOperation", "runCensusOwnerOperationWithFactory", "censusInventoryConstruction", "censusOwnerView", "censusAcquireInventoryBatch", "runCensusFolderAcquisition", "runCensusFolderAcquisitionTo", "runCensusFolderController", "prepareCensusFolder", "censusFolderPreparation", "firstFolderStart", "consumeAdvertisedRange", "consumePreparedOrdinal", "consumePreparedTerminal", "sealCandidateRange", "writeCensusCapacityFailure"} {
 		retired[name] = true
 	}
 	paths, err := filepath.Glob("*.go")

@@ -26,6 +26,9 @@ def eligible(expression, shard, outcomes, prior_success=True, cancelled=False):
     expression = expression.replace('!cancelled()', str(not cancelled))
     expression = expression.replace('success()', str(prior_success)).replace('always()', 'True')
     expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(outcomes.get('race_ready', 'missing')))
+    expression = expression.replace('env.PLATFORM', repr(shard.split('-')[0]))
+    for output in ('owns_linux_supervision', 'needs_gopls'):
+        expression = expression.replace('steps.packages.outputs.' + output, repr(outcomes.get(output, 'missing')))
     expression = expression.replace('matrix.shard.id', repr(shard))
     expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
     return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
@@ -213,44 +216,24 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             data = copy.deepcopy(self.workflow); data[key] = value
             self.assertTrue(self.checker['validate'](data))
 
-    def test_postchecks_run_after_unrelated_failure_but_require_setup(self):
-        # Evaluate the actual workflow's bounded Actions expression vocabulary.
-        # Status functions suppress Actions' implicit success() prefix.
-        names = ('Check retained ordinary originals across files', 'Check retained ordinary originals across files (Darwin)', 'Check current inventory owner', 'Check historical inventory owner')
+    def test_historical_postcheck_survives_unrelated_failure_but_requires_setup(self):
+        name = 'Check historical inventory owner'
         job = self.workflow['jobs']['test-darwin']
+        expression = self.checker['step_by_name'](job, name)['if']
         good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
-        for name in names:
-            with self.subTest(postcheck=name):
-                step = self.checker['step_by_name'](job, name)
-                self.assertIsNotNone(step, 'strict postcheck must be independent of earlier shell commands')
-                expression = step['if']
-                self.assertEqual(eligible(expression, 'darwin-1', good, prior_success=False), name != names[0],
-                                'earlier caller failure must not suppress strict capture')
-                self.assertEqual(eligible(expression, 'darwin-1', good), name != names[0])
-                self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
-                self.assertFalse(eligible(expression, 'linux-1', good))
-                self.assertFalse(eligible(expression, 'darwin-2', good))
-                native_good = dict(good, linux_normal='success', linux_race='success', race_ready='true')
-                self.assertEqual(eligible(expression, 'linux-4', native_good, prior_success=False), name == names[0])
-                for key in ('linux_normal', 'linux_race', 'race_ready'):
-                    for outcome in ('missing', 'failure', 'skipped', 'cancelled', 'quarantined', 'false'):
-                        self.assertFalse(eligible(expression, 'linux-4', dict(native_good, **{key: outcome}), prior_success=False))
-                        self.assertEqual(eligible(expression, 'darwin-1', dict(native_good, **{key: outcome}), prior_success=False), name != names[0])
-                self.assertFalse(eligible(expression, 'linux-4', good, cancelled=True))
-                for prerequisite in good:
-                    for outcome in ('failure', 'skipped', 'cancelled'):
-                        self.assertFalse(eligible(expression, 'linux-4', dict(good, **{prerequisite: outcome}), prior_success=False))
-                for prerequisite in good:
-                    for outcome in ('failure', 'skipped', 'cancelled'):
-                        with self.subTest(prerequisite=prerequisite, outcome=outcome):
-                            bad = dict(good, **{prerequisite: outcome})
-                            self.assertFalse(eligible(expression, 'darwin-1', bad, prior_success=False))
-                for bad_expression in ("matrix.shard.id == 'darwin-1'", 'always()',
-                                       expression.replace(" && steps.gopls.outcome == 'success'", ''),
-                                       expression.replace('!cancelled()', 'always()')):
-                    def mutate(job):
-                        self.checker['step_by_name'](job, name)['if'] = bad_expression
-                    self.assertTrue(self.changed(mutate), 'topology must reject unsafe or suppressing gates')
+        self.assertTrue(eligible(expression, 'darwin-1', good, prior_success=False))
+        self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
+        for shard in ('linux-1', 'linux-4', 'darwin-2'):
+            self.assertFalse(eligible(expression, shard, good))
+        for prerequisite in good:
+            for outcome in ('failure', 'skipped', 'cancelled'):
+                self.assertFalse(eligible(expression, 'darwin-1', dict(good, **{prerequisite: outcome}), prior_success=False))
+        for bad in ("matrix.shard.id == 'darwin-1'", 'always()',
+                    expression.replace(" && steps.gopls.outcome == 'success'", ''),
+                    expression.replace('!cancelled()', 'always()')):
+            def mutate(job):
+                self.checker['step_by_name'](job, name)['if'] = bad
+            self.assertTrue(self.changed(mutate))
 
     def test_darwin_transport_provenance_is_not_optional(self):
         mutations = [lambda jobs: jobs['test-darwin']['outputs'].pop('darwin3'),
@@ -264,18 +247,18 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             mutate(data['jobs'])
             self.assertTrue(self.checker['validate'](data))
 
-    def test_early_failures_preserve_downstream_eligibility(self):
+    def test_surviving_darwin_chain_has_no_retired_prerequisites(self):
         job = self.workflow['jobs']['test-darwin']
         setup = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
         labels = ('Run shard once and summarize', 'Check controlled inventory source identity',
-                  'Check Go-only normal-folder caller', 'Check durable inventory and legacy Describe across process exit')
-        for bits in itertools.product((False, True), repeat=7):
-            current, retained, shard, source, folder, setup_ok, cancelled = bits
+                  'Check durable inventory and legacy Describe across process exit')
+        for bits in itertools.product((False, True), repeat=4):
+            shard, source, setup_ok, cancelled = bits
             outcomes = dict(setup, gopls='success' if setup_ok else 'failure')
-            prior = current and retained and setup_ok and not cancelled
-            expected = setup_ok and not cancelled
-            for label, result, step_id in zip(labels, (shard, source, folder, True),
-                                              ('shard_run', 'source_identity', 'folder_caller', 'durable')):
+            prior = setup_ok and not cancelled
+            expected = prior
+            for label, result, step_id in zip(labels, (shard, source, True),
+                                              ('shard_run', 'source_identity', 'durable')):
                 expression = self.checker['step_by_name'](job, label)['if']
                 actual = eligible(expression, 'darwin-1', outcomes, prior, cancelled)
                 self.assertEqual(actual, expected, (bits, label))
@@ -284,8 +267,8 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                 expected = expected and result
 
     def test_early_path_regressions_rejected(self):
-        for label in ('Check current inventory owner', 'Check retained ordinary originals across files (Darwin)', 'Run shard once and summarize',
-                      'Check controlled inventory source identity', 'Check Go-only normal-folder caller',
+        for label in ('Check historical inventory owner',
+                      'Check controlled inventory source identity',
                       'Check durable inventory and legacy Describe across process exit'):
             for mode in ('omit', 'duplicate', 'late', 'mask', 'implicit-success', 'always'):
                 with self.subTest(label=label, mode=mode):
@@ -314,11 +297,11 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             self.checker['step_by_name'](job, 'Validate manifest and resolve packages')['run'] = 'true'
         self.assertTrue(self.changed(fake_manifest))
 
-    def test_current_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
-        name = 'Check current inventory owner'
+    def test_historical_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
+        name = 'Check historical inventory owner'
         mutations = [
-            ('TestOrdinaryReviewedInventoryV3', 'TestCensusDefaultDurableInventoryProcesses'),
-            ("'roots': ['TestOrdinaryReviewedInventoryV3']", "'roots': []"),
+            ('TestInventoryReferencePublication', 'TestMissing'),
+            ("'roots': ['TestInventoryReferencePublication', 'TestInventorySemanticRefusal']", "'roots': []"),
             ("'-json', ", ''),
             ("'-race', ", ''),
             ("'-timeout=3m'", "'-timeout=30m'"),
@@ -329,7 +312,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             ("python3 - <<'PY'", "python3 - <<'PY' | tee ignored.log"),
             ("runner['save'](base / 'manifest.json', invocation)", ''),
             ("runner['save'](base / 'go-test-summary.json', result)", ''),
-            ("prefix='go-test-ordinary-reviewed-v3-'", "prefix='unuploaded-'"),
+            ("prefix='go-test-historical-inventory-owner-'", "prefix='unuploaded-'"),
         ]
         for old, new in mutations:
             with self.subTest(old=old, new=new):
@@ -341,7 +324,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         def remove_guard(job):
             step = self.checker['step_by_name'](job, name)
             prefix = step['run'].split("python3 - <<'PY'", 1)[0]
-            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestOrdinaryReviewedInventoryV3$' -count=1 -timeout=3m"
+            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestInventoryReferencePublication$' -count=1 -timeout=3m"
         self.assertTrue(self.changed(remove_guard))
 
     def test_historical_inventory_requires_both_owner_roots(self):
@@ -352,65 +335,34 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                     step['run'] = step['run'].replace(root, 'TestMissing')
                 self.assertTrue(self.changed(mutate))
 
-    def test_linux_retained_uses_actual_pinned_gopls(self):
+    def test_native_shards_keep_actual_pinned_gopls(self):
         job = self.workflow['jobs']['test-linux']
-        self.assertEqual([e['id'] for e in job['strategy']['matrix']['shard'] if e['needs_gopls']], ['linux-4'])
-        self.assertEqual(self.checker['step_by_name'](job, 'Install pinned gopls')['run'].strip(), self.checker['PINNED_GOPLS_INSTALL'])
-        for index in range(5):
-            data = copy.deepcopy(self.workflow)
-            matrix = data['jobs']['test-linux']['strategy']['matrix']['shard']
-            matrix[index]['needs_gopls'] = not matrix[index]['needs_gopls']
-            self.assertTrue(self.checker['validate'](data))
+        install = self.checker['step_by_name'](job, 'Install pinned gopls')
+        self.assertEqual(install['run'].strip(), self.checker['PINNED_GOPLS_INSTALL'])
+        good = dict.fromkeys(('checkout', 'setup_go', 'packages'), 'success')
+        good['needs_gopls'] = 'true'
+        for shard in ('linux-1', 'linux-3', 'linux-4', 'darwin-1'):
+            self.assertTrue(eligible(install['if'], shard, good, prior_success=False))
+            for marker in ('false', '', 'True', True, None):
+                self.assertFalse(eligible(install['if'], shard, dict(good, needs_gopls=marker), prior_success=False))
+        for prerequisite in ('checkout', 'setup_go', 'packages'):
+            self.assertFalse(eligible(install['if'], 'linux-3', dict(good, **{prerequisite: 'failure'}), prior_success=False))
+        self.assertFalse(eligible(install['if'], 'linux-3', good, cancelled=True))
         for wrong in ('go install golang.org/x/tools/gopls@latest', 'go install golang.org/x/tools/gopls@v0.23.0', 'true'):
             def mutate(job):
                 self.checker['step_by_name'](job, 'Install pinned gopls')['run'] = wrong
             self.assertTrue(self.changed(mutate))
+        for wrong in ('matrix.shard.needs_gopls', "matrix.shard.id == 'linux-4'", 'always()'):
+            def mutate(job):
+                self.checker['step_by_name'](job, 'Install pinned gopls')['if'] = wrong
+            self.assertTrue(self.changed(mutate))
 
-    def test_retained_native_postcheck_is_exactly_once_and_fail_closed(self):
-        name = 'Check retained ordinary originals across files'
-        step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
-        self.assertIsNotNone(step, 'retained native postcheck must exist')
-        self.assertTrue(self.checker['condition_matches'](step, self.checker['RETAINED_NATIVE_CONDITION']))
-        mutations = [
-            ("'shard': os.environ['RETAINED_SHARD']", "'shard': 'darwin-1'"),
-            ("os.environ['LSP_TRACE_RETAINED_GOPLS']", "'gopls'"),
-            ("'ordinary-linux-v1'", "'controlled-fixture'"),
-            ('lsp_trace_retained_native', 'lsp_trace_controlled_describe_fixture'),
-            ('^TestHostedRetainedOrdinaryOriginalsAcrossFiles$', '^TestMissing$'),
-            ("'roots': ['TestHostedRetainedOrdinaryOriginalsAcrossFiles']", "'roots': []"),
-            ("'-json', ", ''),
-            ("'-count=1'", "'-count=0'"),
-            ("'-timeout=2m'", "'-timeout=20m'"),
-            ("invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))",
-             "invocation.update(runner['capture'](argv, base, 'retained-native', checked_launch))\n"
-             "runner['capture'](argv, base, 'again', runner['launch'])"),
-            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)",
-             "result = {'status': 'success', 'errors': []}"),
-            ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
-            ("python3 - <<'PY'", "python3 - <<'PY' || true"),
-            ("runner['save'](base / 'manifest.json', invocation)", ''),
-            ("runner['save'](base / 'go-test-summary.json', result)", ''),
-            ("prefix='go-test-retained-native-'", "prefix='unuploaded-'"),
-            ("'run_attempt': os.environ['GITHUB_RUN_ATTEMPT']", "'run_attempt': 'unknown'"),
-        ]
-        for old, new in mutations:
-            with self.subTest(old=old):
-                def mutate(job):
-                    target = self.checker['step_by_name'](job, name)
-                    self.assertIn(old, target['run'])
-                    target['run'] = target['run'].replace(old, new)
-                self.assertTrue(self.changed(mutate))
-        for mode in ('delete', 'duplicate', 'linux', 'always', 'mask', 'env'):
-            with self.subTest(mode=mode):
-                def mutate(job):
-                    target = self.checker['step_by_name'](job, name)
-                    if mode == 'delete': job['steps'].remove(target)
-                    elif mode == 'duplicate': job['steps'].append(copy.deepcopy(target))
-                    elif mode == 'linux': target['if'] = "matrix.shard.id == 'linux-1'"
-                    elif mode == 'always': target['if'] = 'always()'
-                    elif mode == 'mask': target['continue-on-error'] = True
-                    elif mode == 'env': target['env']['GOTOOLCHAIN'] = 'auto'
-                self.assertTrue(self.changed(mutate))
+    def test_retired_producers_are_absent(self):
+        text = WORKFLOW.read_text() + CHECK.read_text()
+        for retired in ('TestOrdinaryReviewedInventoryV3', 'TestHostedRetainedOrdinaryOriginalsAcrossFiles',
+                        'TestCensusFolder(GoHost', 'TestCensusDurableNormalFolderProcesses',
+                        'steps.folder_caller', 'retained-command', 'retained-env'):
+            self.assertNotIn(retired, text)
 
     def test_linux_witness_gates_use_boolean_output_and_real_setup(self):
         import re
@@ -418,11 +370,14 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         normal = self.checker['step_by_name'](job, 'Validate Linux supervision normal witness')
         race = self.checker['step_by_name'](job, 'Check Linux supervision race witness')
         good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'linux_normal'), 'success')
-        def eligible(step, outcomes=good, ready='true', shard='linux-4', cancelled=False):
+        good['owns_linux_supervision'] = 'true'
+        def eligible(step, outcomes=good, ready='true', shard='linux-3', cancelled=False):
             expression = step['if'][3:-2].strip()
             self.assertIn('!cancelled()', expression, 'must override implicit success() after unrelated failures')
             expression = expression.replace('!cancelled()', str(not cancelled))
             expression = expression.replace('steps.linux_normal.outputs.race_ready', repr(ready))
+            expression = expression.replace('env.PLATFORM', repr(shard.split('-')[0]))
+            expression = expression.replace('steps.packages.outputs.owns_linux_supervision', repr(outcomes.get('owns_linux_supervision', 'missing')))
             expression = expression.replace('matrix.shard.id', repr(shard))
             expression = re.sub(r'steps\.([a-z_]+)\.outcome', lambda m: repr(outcomes.get(m[1], 'skipped')), expression)
             return eval(expression.replace('&&', ' and '), {'__builtins__': {}}, {})
@@ -432,8 +387,12 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             self.assertFalse(eligible(race, ready=value), 'only the exact true output string admits race')
         for step in (normal, race):
             self.assertFalse(eligible(step, cancelled=True))
-            for shard in ('linux-1', 'linux-5', 'darwin-1'):
-                self.assertFalse(eligible(step, shard=shard))
+            self.assertFalse(eligible(step, shard='darwin-1'))
+            for shard in ('linux-1', 'linux-4', 'linux-5'):
+                self.assertFalse(eligible(step, shard=shard, outcomes=dict(good, owns_linux_supervision='false')))
+                self.assertTrue(eligible(step, shard=shard))  # validated owner may move
+            for marker in ('false', '', 'True', True, None):
+                self.assertFalse(eligible(step, outcomes=dict(good, owns_linux_supervision=marker)))
             for prerequisite in ('checkout', 'setup_go', 'packages'):
                 for outcome in ('failure', 'skipped', 'cancelled'):
                     self.assertFalse(eligible(step, outcomes=dict(good, **{prerequisite: outcome})))
@@ -475,10 +434,12 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         self.assertTrue(self.changed(wrong_output))
 
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
-        names = ['Check controlled inventory source identity', 'Check Go-only normal-folder caller',
+        names = ['Check controlled inventory source identity',
                  'Check durable inventory and legacy Describe across process exit']
         for name in names:
             for mode in ('delete', 'selector', 'deadline', 'condition', 'status', 'env', 'tag', 'count', 'always'):
+                if mode == 'tag' and name != 'Check controlled inventory source identity':
+                    continue  # Surviving durable checks are untagged.
                 with self.subTest(name=name, mode=mode):
                     def mutate(job):
                         step = self.checker['step_by_name'](job, name)

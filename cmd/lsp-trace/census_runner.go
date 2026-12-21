@@ -32,7 +32,7 @@ import (
 
 const censusInvocationUsage = "lsp-trace census --workspace PATH [acquisition or enumeration options]"
 const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--server COMMAND | --profile NAME [--config PATH]) --publication-root ABSOLUTE_PATH [--catalog --catalog-config HOST_JSON] [--stop-after describe-requests] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] [--max-nodes N] [--batch-targets N] [--timeout DURATION] [--request-timeout DURATION]) | (--workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine)) | (--resume SELECTOR --catalog-config HOST_JSON --publication-root ABSOLUTE_PATH [--workspace PATH] [--stop-after describe-requests])) [--machine]"
-const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nSeparately dispatched census durable task/read/submit/start-retained operations remain available with --store ABSOLUTE_PATH; these are not snapshot-native operations.\nMetadata-only scope candidate: lsp-trace census FOLDER --scope-job-candidate [--scope-job-budget BUDGET_JSON] [--publication-root ABSOLUTE_PATH] [--profile NAME] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--machine]\nNo provider acquisition or inventory creation."
+const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nSeparately dispatched census durable task/read/submit/start-retained operations remain available with --store ABSOLUTE_PATH; these are not snapshot-native operations.\nMetadata-only scope jobs and job-status are discontinued, not redirected to source-start."
 
 type censusRunnerDependencies struct {
 	openRoot                 func(string) (*publication.Root, error)
@@ -98,16 +98,16 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 	}
 	// These subcommands bypass the creation FlagSet. Reject the retired option
 	// before dispatch, including before opening a store or consuming stdin.
-	if len(args) > 0 && (args[0] == "durable" || args[0] == "job-status") {
+	if len(args) > 0 && args[0] == "job-status" {
+		return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("metadata-only scope jobs are discontinued"))
+	}
+	if len(args) > 0 && args[0] == "durable" {
 		for _, arg := range args[1:] {
 			name, _, _ := strings.Cut(arg, "=")
-			if name == "-acquisition-byte-limit" || name == "--acquisition-byte-limit" {
+			if name == "-acquisition-byte-limit" || name == "--acquisition-byte-limit" || strings.TrimLeft(name, "-") == "scope-job-candidate" || strings.TrimLeft(name, "-") == "scope-job-budget" {
 				return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("unknown census flag"))
 			}
 		}
-	}
-	if len(args) > 0 && args[0] == "job-status" {
-		return runCensusScopeJobStatus(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "durable" {
 		if retiredCensusOwnerOperation(args[1:]) {
@@ -122,9 +122,6 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 	if options.Help {
 		fmt.Fprintln(stdout, censusUsage)
 		return 0
-	}
-	if options.ScopeJobCandidate {
-		return runCensusScopeJob(options, stdout, stderr)
 	}
 	if options.EnumerationPreflight {
 		return runCensusEnumerationPreflight(options, stdout, stderr, deps.enumeratePreflight)

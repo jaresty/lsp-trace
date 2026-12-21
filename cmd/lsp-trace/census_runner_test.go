@@ -71,7 +71,7 @@ func TestRunCensusHelpGrammarIsValidatedWithoutSideEffects(t *testing.T) {
 }
 
 func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
-	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--scope-job-budget", "--scope-job-candidate", "--server", "--server-arg", "--source", "--stop-after", "--store", "--timeout", "--up-depth", "--workspace"}
+	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--server", "--server-arg", "--source", "--stop-after", "--store", "--timeout", "--up-depth", "--workspace"}
 	flags := func(text string) []string {
 		t.Helper()
 		seen := map[string]bool{}

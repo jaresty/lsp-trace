@@ -73,7 +73,7 @@ def assignment(bases, attempt, *, before_execution=False):
         shard = next(s for s in shards if s['id'] == owner)
         require(set(inv['packages']) == (set(shard['packages']) & C['BATCH_PACKAGES']), 'inventory packages')
         for pkg, rec in inv['packages'].items():
-            require(pkg == CLI, 'unsupported batch package')
+            require(pkg in C['BATCH_PACKAGES'], 'unsupported batch package')
             prefix = 'inventory/' + pkg.replace('/', '_')
             listing, raw = capture(base, prefix + '/listing', ['go','test','-json','-list','.','-count=1','-timeout=10m',pkg])
             require(listing == rec['listing'] and C['parse_listing'](raw, pkg) == rec['roots'], 'listing roots')
@@ -82,15 +82,25 @@ def assignment(bases, attempt, *, before_execution=False):
             # Paths are host custody. Compare compiler-selected paths without opening
             # archived absolute paths; source bytes themselves were checked on host.
             paths = set()
+            package_directory = None
             for record in C['json_records'](raw):
                 require(not any(record.get(k) for k in ('Error','DepsErrors','Incomplete')), 'incomplete metadata')
                 if record.get('ImportPath','').split(' [')[0] in (pkg, pkg + '_test'):
+                    module = record.get('Module', {})
+                    module_dir = PurePosixPath(module.get('Dir', ''))
+                    require(module.get('Path') == 'lsp-trace' and module_dir.is_absolute() and
+                            str(module_dir) == module.get('Dir') and '..' not in module_dir.parts,
+                            'package module directory')
+                    expected_dir = module_dir / PurePosixPath(pkg).relative_to('lsp-trace')
+                    require(record.get('Dir') == str(expected_dir) and
+                            package_directory in (None, expected_dir), 'package source directory')
+                    package_directory = expected_dir
                     for key in ('GoFiles','CgoFiles','TestGoFiles','XTestGoFiles','CompiledGoFiles'):
-                        paths.update(str(PurePosixPath(record['Dir']) / n) for n in record.get(key, []))
+                        paths.update(str(expected_dir / n) for n in record.get(key, []))
             require(paths and sorted(paths) == [s['path'] for s in rec['sources']], 'selected paths')
             for source in rec['sources']:
                 path = PurePosixPath(source['path']); key = pkg + '/' + path.name
-                require(str(path.parent).endswith('/cmd/lsp-trace') and key not in sources and
+                require(path.parent == package_directory and '..' not in path.parts and key not in sources and
                         re.fullmatch('[a-f0-9]{64}', source['sha256']), 'nonportable or duplicate source')
                 sources[key] = source['sha256']
         plan = G['invocation_plan'](inv, shard)

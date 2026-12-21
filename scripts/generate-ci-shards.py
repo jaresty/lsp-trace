@@ -55,6 +55,7 @@ def assign(goos, packages, weights):
         shard["weight"] += weights.get(package, FALLBACK_WEIGHT)
     for shard in shards:
         shard["packages"].sort()
+        shard["needs_gopls"] = bool(GOPLS_PACKAGES.intersection(shard["packages"]))
     return shards
 
 

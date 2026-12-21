@@ -79,6 +79,77 @@ class CIShardsTest(unittest.TestCase):
         reserved = next(shard for shard in first["platforms"]["linux"]["shards"] if shard["id"] == "linux-5")
         self.assertEqual(reserved["packages"], ["lsp-trace/sessionruntime"])
 
+    def test_common_inventory_cannot_be_omitted_on_either_platform(self):
+        packages = {platform: values + ['lsp-trace/inventory'] for platform, values in PACKAGES.items()}
+        manifest = runpy.run_path(str(GENERATE))['build'](packages)
+        self.check(manifest, packages=packages)
+        for platform in ('linux', 'darwin'):
+            with self.subTest(platform=platform):
+                omitted = copy.deepcopy(manifest)
+                owner = next(s for s in omitted['platforms'][platform]['shards'] if 'lsp-trace/inventory' in s['packages'])
+                owner['packages'].remove('lsp-trace/inventory')
+                self.recompute_shard_weights(omitted)
+                self.assertEqual(self.check(omitted, expected=False, packages=packages),
+                                 f"FAIL {platform}: omitted packages: ['lsp-trace/inventory']\n")
+
+    def test_canonical_owner_moves_and_missing_duplicate_owners_fail_closed(self):
+        checker = runpy.run_path(str(CHECK))
+        build = runpy.run_path(str(GENERATE))['build']
+        package = checker['LINUX_SUPERVISION_PACKAGE']
+        packages = {p: values + [package] for p, values in PACKAGES.items()}
+        first = checker['canonical_owner'](build(packages), packages, 'linux', package)
+        observed = {first}
+        for count in range(1, 12):
+            moved_packages = {p: values + [f'lsp-trace/a{i}' for i in range(count)] for p, values in packages.items()}
+            manifest = build(moved_packages)
+            owner = checker['canonical_owner'](manifest, moved_packages, 'linux', package)
+            observed.add(owner)
+            self.assertIn(package, next(s for s in manifest['platforms']['linux']['shards'] if s['id'] == owner)['packages'])
+        self.assertGreater(len(observed), 1, 'fixture must actually move the canonical owner')
+        missing = copy.deepcopy(packages)
+        missing['linux'].remove(package)
+        with self.assertRaisesRegex(ValueError, 'exactly one canonical owner'):
+            checker['canonical_owner'](build(missing), missing, 'linux', package)
+        duplicate = build(packages)
+        duplicate['platforms']['linux']['shards'][0]['packages'].append(package)
+        with self.assertRaisesRegex(ValueError, 'duplicate packages'):
+            checker['canonical_owner'](duplicate, packages, 'linux', package)
+
+    def test_provider_markers_and_validated_workflow_outputs(self):
+        checker = runpy.run_path(str(CHECK))
+        build = runpy.run_path(str(GENERATE))['build']
+        package = checker['LINUX_SUPERVISION_PACKAGE']
+        packages = {p: values + [package] for p, values in PACKAGES.items()}
+        manifest = build(packages)
+        owner = checker['canonical_owner'](manifest, packages, 'linux', package)
+        for platform in ('linux', 'darwin'):
+            for shard in manifest['platforms'][platform]['shards']:
+                expected_provider = bool(set(shard['packages']) & checker['EXPECTED_GOPLS'])
+                self.assertIs(shard['needs_gopls'], expected_provider)
+                for marker in (not expected_provider, 'true', 1, None):
+                    malformed = copy.deepcopy(manifest)
+                    next(s for s in malformed['platforms'][platform]['shards'] if s['id'] == shard['id'])['needs_gopls'] = marker
+                    self.assertTrue(any('needs_gopls marker differs' in error for error in checker['validate'](malformed, packages)))
+                with tempfile.TemporaryDirectory() as td:
+                    base = Path(td)
+                    for name, data in (('manifest', manifest), ('packages', packages)):
+                        (base / name).write_text(json.dumps(data))
+                    output = base / 'outputs'
+                    argv = ['python3', str(CHECK), '--manifest', str(base / 'manifest'), '--packages-file', str(base / 'packages'),
+                            '--platform', platform, '--shard', shard['id'], '--github-output', str(output)]
+                    result = subprocess.run(argv, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(),
+                                     'owns_linux_supervision=' + str(platform == 'linux' and shard['id'] == owner).lower() + '\n' +
+                                     'needs_gopls=' + str(expected_provider).lower() + '\n')
+                    bad = copy.deepcopy(manifest)
+                    next(s for s in bad['platforms'][platform]['shards'] if s['id'] == shard['id'])['needs_gopls'] = not expected_provider
+                    (base / 'manifest').write_text(json.dumps(bad))
+                    output.unlink()
+                    result = subprocess.run(argv, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists(), 'invalid manifest must not publish prerequisite outputs')
+
     def test_invalid_selectors_do_not_publish_packages(self):
         manifest = self.generate()
         for selector in [("--platform", "linux"), ("--shard", "linux-1"),
@@ -150,7 +221,10 @@ class CIShardsTest(unittest.TestCase):
         source["packages"].remove("lsp-trace/cmd/lsp-trace-mcp")
         target["packages"].append("lsp-trace/cmd/lsp-trace-mcp")
         self.recompute_shard_weights(misplaced)
-        cases.append(("gopls misplaced", misplaced, "FAIL darwin: gopls package misplaced\n"))
+        cases.append(("gopls misplaced", misplaced,
+                      "FAIL darwin: needs_gopls marker differs from canonical classification\n"
+                      "FAIL darwin: needs_gopls marker differs from canonical classification\n"
+                      "FAIL darwin: gopls package misplaced\n"))
         extra_platform = copy.deepcopy(base)
         extra_platform["platforms"]["windows"] = {"goos": "windows", "shards": []}
         cases.append(("platform", extra_platform, "FAIL platform keys must be exactly ['darwin', 'linux']\n"))
@@ -170,6 +244,8 @@ class CIShardsTest(unittest.TestCase):
         candidates = [s for s in noncanonical["platforms"]["linux"]["shards"] if s["id"] not in {"linux-1", "linux-2"} and s["packages"]]
         left, right = candidates[:2]
         left["packages"][0], right["packages"][0] = right["packages"][0], left["packages"][0]
+        for shard in (left, right):
+            shard['needs_gopls'] = 'lsp-trace/cmd/lsp-trace-mcp' in shard['packages']
         self.recompute_shard_weights(noncanonical)
         cases.append(("noncanonical assignment", noncanonical, "FAIL linux: assignment is not canonical deterministic LPT\n"))
         for name, manifest, diagnostic in cases:

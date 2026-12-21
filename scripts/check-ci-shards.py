@@ -170,6 +170,11 @@ def validate(manifest, packages_by_os):
             if owners[HEAVY[0]] == owners[HEAVY[1]]:
                 fail(errors, "linux: heavy packages must be in distinct shards")
         gopls_valid = True
+        for shard in shards:
+            expected_marker = bool(EXPECTED_GOPLS.intersection(shard.get('packages', [])))
+            if type(shard.get('needs_gopls')) is not bool or shard['needs_gopls'] != expected_marker:
+                fail(errors, f"{goos}: needs_gopls marker differs from canonical classification")
+                gopls_valid = False
         if goos == "darwin":
             marked = [s for s in shards if s.get("needs_gopls") is True]
             if len(marked) != 1:
@@ -190,6 +195,26 @@ def validate(manifest, packages_by_os):
         if accounting_valid and gopls_valid and actual_assignment_by_id != expected_assignment_by_id:
             fail(errors, f"{goos}: assignment is not canonical deterministic LPT")
     return errors
+
+
+LINUX_SUPERVISION_PACKAGE = 'lsp-trace/internal/managedprocess'
+
+
+def canonical_owner(manifest, packages_by_os, platform, package):
+    """Resolve one owner only after independent accounting/LPT validation.
+
+    packages_by_os must come from current go list at producer admission, or its
+    retained package-checker receipt when checking evidence without launching Go.
+    The manifest is the trusted checkout manifest, never one supplied by evidence.
+    """
+    errors = validate(manifest, packages_by_os)
+    if errors:
+        raise ValueError('; '.join(errors))
+    owners = [s['id'] for s in manifest['platforms'][platform]['shards']
+              for p in s['packages'] if p == package]
+    if len(owners) != 1:
+        raise ValueError('package must have exactly one canonical owner: ' + package)
+    return owners[0]
 
 
 BATCH_PACKAGES = {'lsp-trace/cmd/lsp-trace', 'lsp-trace/internal/censuslineagepilot'}
@@ -397,6 +422,7 @@ def main():
     parser.add_argument("--packages-file")
     parser.add_argument("--platform", choices=["linux", "darwin"])
     parser.add_argument("--shard")
+    parser.add_argument("--github-output", help="append validated shard prerequisite booleans")
     parser.add_argument("--invocation-plan")
     parser.add_argument("--inventory")
     parser.add_argument("--context", help="independently captured expected execution context JSON")
@@ -404,6 +430,8 @@ def main():
     selecting = args.platform is not None or args.shard is not None
     if selecting and not (args.platform and args.shard):
         parser.error('selection requires both a platform and a nonempty shard ID')
+    if args.github_output and not selecting:
+        parser.error('github-output requires shard selection')
     diagnostics = sys.stderr if selecting else sys.stdout
     policy_errors = validate_batch_policy()
     if policy_errors:
@@ -437,6 +465,15 @@ def main():
         if not shard["packages"]:
             print(f"FAIL empty shard {args.shard}", file=sys.stderr)
             return 1
+        if args.github_output:
+            try:
+                owner = canonical_owner(manifest, packages, 'linux', LINUX_SUPERVISION_PACKAGE)
+            except ValueError as exc:
+                print('FAIL ' + str(exc), file=sys.stderr)
+                return 1
+            with Path(args.github_output).open('a') as output:
+                output.write('owns_linux_supervision=' + str(args.platform == 'linux' and args.shard == owner).lower() + '\n')
+                output.write('needs_gopls=' + str(shard['needs_gopls']).lower() + '\n')
         print(" ".join(shard["packages"]))
     else:
         print("PASS CI shard manifest accounting")

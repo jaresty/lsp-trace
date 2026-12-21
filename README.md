@@ -2,30 +2,25 @@
 
 [Program C qualification policy](qualification/program-c/ACTIVE-POLICY.md): candidate process-tree RSS is not an acceptance, CI, or release requirement. The frozen Gonum modules and their recorded commands are historical evidence, not run instructions.
 
-## Start a folder census
+## Start a common inventory
 
 ```sh
-lsp-trace census .       # omit FOLDER to use the current directory
+lsp-trace inventory source-start SNAPSHOT SOURCE_JSON
 ```
 
-This starts a private job and enumerates the selected files. Use a supported project
-(for example, an unambiguous root Go module with gopls available for acquisition).
-For configured language servers, launch settings come from trusted user profiles,
-not workspace commands. The default store is per-user; an explicit
-`--publication-root` must be an existing, caller-owned, private (0700) directory
-outside the workspace.
+Use the [common inventory README](inventory/README.md) for source configuration,
+exact input contracts and the read/submit/cancel lifecycle. Source-start invokes
+the configured provider and requires acquisition authorization. For supplied
+canonical retained evidence, use `inventory retained-start SNAPSHOT RETAINED_JSON`.
+Neither startup produces accepted feature truth: exact reading, independent
+review and correction remain required.
 
-Read the returned status and run only the next argv offered in `Operations`.
-The first response is **not a finished inventory**. What can follow depends on the platform:
-
-- **Supported Linux/amd64:** enumeration and bounded Go/gopls acquisition only.
-  Jobs do not offer review or publish an inventory.
-- **macOS (Darwin):** only jobs that offer review and publication can produce a
-  private provisional inventory. The interpreter and a distinct reviewer must
-  supply their judgments. Publication does not establish feature acceptance or
-  complete source coverage.
-
-Unsupported scope is not an empty inventory.
+Bare `census FOLDER` inventory creation is retired. Metadata-only scope jobs
+(`--scope-job-candidate`, `--scope-job-budget`, and `census job-status`) are
+discontinued, not redirected or equivalently replaced by source-start.
+Explicit-workspace census acquisition and provider-free enumeration-preflight
+remain available, as does the limited legacy retained semantic route. See the
+[retirement boundary and remaining gaps](docs/inventory-skill-reconciliation.md).
 
 ## Other common tasks
 

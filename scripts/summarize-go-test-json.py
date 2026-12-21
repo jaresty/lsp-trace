@@ -7,6 +7,7 @@ import hashlib
 import io
 import re
 import os
+import runpy
 import stat
 from contextlib import contextmanager
 from pathlib import Path
@@ -472,7 +473,13 @@ def summarize_linux_normal(base, revision, toolchain):
             raise ValueError('normal shard incomplete or quarantined; race blocked')
         context = read_evidence_json(base, 'context.json')
         env = context.get('go_env', {})
-        if (plan.get('shard') != 'linux-4' or plan.get('context') != context or manifest.get('context') != context
+        checker = runpy.run_path(str(Path(__file__).with_name('check-ci-shards.py')))
+        ownership = json.loads(Path(__file__).with_name('ci-shards.json').read_text())
+        package_check = read_evidence_json(base, 'package-checker.json')
+        if package_check.get('errors') != []:
+            raise ValueError('normal package accounting missing or failed')
+        owner = checker['canonical_owner'](ownership, package_check['packages'], 'linux', LINUX_PACKAGE)
+        if (plan.get('shard') != owner or plan.get('context') != context or manifest.get('context') != context
                 or context.get('revision') != revision or not re.fullmatch('[0-9a-f]{40}', revision)
                 or context.get('platform') != 'linux' or context.get('goarch') != 'amd64'
                 or context.get('toolchain') != toolchain or context.get('goflags') != ''
