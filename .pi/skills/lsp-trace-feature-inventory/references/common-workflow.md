@@ -207,6 +207,20 @@ decode to this shape (members are reviewed Candidate.IDs, not evidence IDs):
 {"Groups":[{"id":"working-group","label":"Provisional label","reason":"Source-qualified reason","members":["EXACT_REVIEWED_CANDIDATE_ID"]}],"RejectionConditions":["Observation that would defeat this grouping"],"Uncertainty":"Explicit unresolved scope"}
 ```
 
+Keep semantic uncertainty separate from lifecycle state. `Uncertainty` describes
+missing evidence, unresolved meaning and provisional grouping boundaries, not a
+mutable assertion that review is pending or no groups/history exist. When historical
+workflow context is necessary, explicitly label it "state when authored" and bind
+it to the proposal task/revision. Do not predict the current state after submission.
+
+Consumers report current status from native `Status`, `Stale`, `Candidate`,
+`Reviewed`, `Groups`, `Unassigned` and `History`, separately from authored proposal
+text. Label historical assertions with their author-time binding; never silently
+rewrite exact submitted or reviewed bytes to make them appear current. If existing
+wording is ambiguous, propose a new revision and independent review, preserving the
+previous candidate and history. Reviewers check temporal qualification as well as
+semantic grouping; author-time statements must not be presented as current status.
+
 Unassigned eligible descriptions are allowed; no target group count is required.
 Both review kinds submit a decision, **not a full replacement group view**:
 

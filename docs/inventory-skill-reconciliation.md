@@ -142,8 +142,16 @@ operation is not qualified. Four-part fetching improved retrieval in a controlle
 selection experiment, not demonstrated whole-inventory latency.
 
 Consumer feedback identified proposal-time lifecycle statements embedded in the
-approved grouping as ambiguous beside current state. Explicit author-time labeling
-is a pending presentation correction; no correction was performed in this exercise.
+approved grouping as ambiguous beside current state. A subsequent wording-only
+correction explicitly labeled the original revision-17 observations and deferrals
+as author-time statements and directed consumers to current native lifecycle fields.
+Independent review approved revision 18; submission and reopen confirmed it current,
+with both approved revisions retained in history and the predecessor's exact bytes
+preserved. All five groups, eight memberships, labels, reasons and rejection
+conditions remained unchanged. This exercises genuine feedback-driven temporal
+correction, not semantic regrouping or feature acceptance. The workflow guidance
+now separates semantic uncertainty, historical prose and native current state;
+there is still no dedicated human-readable renderer or strictly no-write reader.
 The controlled rejection/correction tests above remain distinct from this semantic
 run. Source selectivity, bounded aggregate pagination, no-write consumption, fresh
 public producer qualification and larger-scale usability remain open. Legacy
