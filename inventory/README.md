@@ -98,7 +98,7 @@ an existing run.
 
 ## Read contract
 
-Eight exclusive Selection modes return detached data:
+Nine exclusive Selection modes return detached data:
 
 | Selection | Content and bound |
 |---|---|
@@ -109,22 +109,79 @@ Eight exclusive Selection modes return detached data:
 | Reviewed | Exact last-approved description bound to evidence/candidate/authored revision, with body-free source locator and current task/pending state; whole description, no pagination or hard byte bound. |
 | Packet | Current task-bound ordered instruction/evidence parts; see adapter distinction below. |
 | Grouping | Current groups, unassigned descriptions, proposed exact bytes/decoded proposal, feedback, superseded proposals, staleness and approved history, **all in one response**. |
+| GroupIndex | Row-paginated current group headers, member Reviewed bindings, then unassigned Reviewed bindings; no descriptions, proposals, feedback or history. |
 | Structure | Original structural nominations/carrier and source payload when present, not semantic acceptance; not paginated. |
 
 The CLI default without a selection file is **Grouping**, not `{}`. Page size zero
-means one entry/range/part; positive sizes are navigation choices, not quotas.
-`Page.Next` is an opaque string continuation. Index/coverage cursors bind state
+means one entry/range/part/row; positive sizes are navigation choices, not quotas.
+`Page.Next` is an opaque string continuation. Index/coverage/group-index cursors bind state
 and mode; packet cursors also bind exact task and selection. Changed state returns
 stale, malformed/wrong-mode cursors invalid. An unchanged reopen or identical retry
 preserves revision. Empty Page.Next only ends that collection. `Next` names work
 within the selected page/content; it does not summarize all work.
 
 Every view's Coverage is run-wide. `Coverage.Pending` counts description work;
-consult Grouping for grouping work. Status `reviewed` means all acquired items have
-approved descriptions and grouping is reviewed, nonstale and without pending
+consult Grouping for grouping work or GroupIndex.Pending for its pending disposition.
+Status `reviewed` means all acquired items have approved descriptions and grouping
+is reviewed, nonstale and without pending
 correction; it does not establish complete source coverage or product acceptance.
 All-unassigned grouping is valid. Failed/interrupted/canceled states retain partial
 outcomes and issue no work. Original missing accounting is not observed empty.
+
+## Flat current-group discovery
+
+Use an explicit selection file, or stdin, through the unchanged generic CLI read:
+
+```sh
+printf '%s\n' '{"GroupIndex":{"Size":1}}' | lsp-trace inventory read SNAPSHOT RUN -
+```
+
+`View.GroupIndex.Rows` is a flat typed stream: each approved group contributes one
+`{"Kind":"group","GroupID":"...","Label":"..."}` header followed by its
+members in approved order. A member row has `Kind: "member"`, `GroupID`, and
+`Reviewed: {Evidence, Candidate, Revision}`. Unassigned rows follow all groups in
+existing replay order and have `Kind: "unassigned"` and the same Reviewed binding,
+with no GroupID or Label. Only headers carry labels. GroupID remains on every
+member even when its page does not include the header. No embedded group,
+candidate, proposal, description, feedback or history payload is delivered.
+
+`Size` counts **rows**, not groups: a large group spans pages. Zero means one row,
+negative sizes are invalid, and there is no new positive size cap. Continue with
+`{"GroupIndex":{"Size":1,"After":"<exact Page.Next>"}}`; changing Size between
+pages is supported. `Page.Total` counts the entire row stream. The distinct
+`group-index` continuation binds the digest of the full persisted state, not just
+group membership. Any accepted state change, including unrelated description work
+or cancellation, invalidates it with `ErrStale`. Malformed or cross-mode cursors
+are invalid. Exact duplicate acknowledgements and unchanged ready-state reopen
+preserve it. `View.Next` is always nil for discovery, even when work is pending.
+
+`LastApprovedGrouping` is null before any grouping approval; otherwise it contains
+only the approved grouping's Candidate and authored Revision, never a pending
+proposal's identity. `Stale` and `Pending` reuse existing grouping replay semantics.
+Pending or rejected grouping corrections do not replace the approved stream.
+Stale approved membership is suppressed, not exposed as current: current reviewed
+descriptions become unassigned, including last-approved predecessors while their
+corrections are pending or rejected. No approved grouping is a valid empty or
+all-unassigned discovery. Approval of zero groups is valid; a zero-member group is
+still invalid. Canceled runs retain discovery without issuing work.
+
+For each member or unassigned row, use `Selection{Reviewed: row.Reviewed}` (JSON
+`{"Reviewed": <the row's Reviewed object>}`) to retrieve the exact last-approved
+description separately. **GroupIndex and subsequent Reviewed reads are not an
+atomic membership snapshot.** A replacement approval can stale the binding;
+grouping changes can alter membership without invalidating an unchanged description
+binding. Recheck the discovery revision if a consistent membership view is needed.
+`AdditionalReading` is exactly `Selection{Grouping:true}` for full grouping details.
+
+Fixed Qualification and Delivery disclosures preserve PROVISIONAL, authority=0,
+accepted=false, completeness=UNKNOWN, absence=PROHIBITED, and
+ANALYZED_VERSION_UNVERIFIED. Unassigned is not absent; review is not semantic
+acceptance. Omitted payloads are **NOT DELIVERED**, not absent or unavailable.
+Shared run metadata, Coverage, detached cloning, existing selectors, API default
+Index, CLI default Grouping and writer admission are unchanged. This is metadata
+pagination, **not a hard byte or memory bound**: labels have no new cap, and
+snapshot loading, full-state hashing, replay and accumulated history remain in
+memory. This selector does not deliver an aggregate semantic inventory.
 
 ## Compact last-approved description
 
@@ -146,8 +203,9 @@ lsp-trace inventory read SNAPSHOT RUN reviewed-selection.json
 
 These are placeholders for the actual evidence reference, approved candidate ID
 and **authored** revision, not the current task revision or description digest.
-Obtain the binding from an existing exact approval handoff or an explicit Evidence
-read's `Items[].Reviewed`; Index alone does not supply the approved candidate ID.
+Obtain the binding from GroupIndex member/unassigned rows, an existing exact approval
+handoff, or an explicit Evidence read's `Items[].Reviewed`; Index alone does not
+supply the approved candidate ID.
 The selection cannot be combined with another mode. Empty/malformed bindings,
 unknown evidence and known evidence without an approval return `ErrInvalid`.
 A candidate/revision mismatch on an approved record returns `ErrStale`, including
@@ -201,7 +259,7 @@ expose `RejectionReading` explicitly; feedback is not automatically in parts.
 `AdditionalReading` retrieves original retained evidence; `SourceReading` retrieves
 existing source payload. Neither acquires new evidence. Unsupported contracts fail
 without guessed conversion. Canceled runs reject task packets; Evidence, latest
-Rejection and compact Reviewed selections stay readable.
+Rejection, compact Reviewed and GroupIndex selections stay readable.
 
 Packet parts carry section/member, status, content path, section digest, offset and
 total. Content is `[]byte`, hence base64 in JSON; concatenate decoded section parts
@@ -242,8 +300,9 @@ path, with provider retirement before admission release.
 
 A human-readable aggregate common consumer view and strict no-write reading remain
 unresolved product decisions; compact Reviewed selection only delivers one exact
-last-approved description and its qualifications. Common bounded aggregate grouping
-is not supplied by index pagination. Common retained-start supports only the carrier documented above;
+last-approved description and its qualifications. GroupIndex supplies paginated
+membership metadata and bindings, not a hard-bounded aggregate description view.
+Common retained-start supports only the carrier documented above;
 legacy bounded aggregate reading remains separate with its existing limits and
 single-submit rules. No large-run performance,
 production selectivity, independent model judgment or whole-inventory acceptance

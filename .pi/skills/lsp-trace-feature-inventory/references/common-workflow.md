@@ -213,8 +213,19 @@ mutable assertion that review is pending or no groups/history exist. When histor
 workflow context is necessary, explicitly label it "state when authored" and bind
 it to the proposal task/revision. Do not predict the current state after submission.
 
-For compact consumption after group discovery, map a group's member candidate IDs
-through `Grouping.Descriptions`, then request
+For compact discovery, request `{"GroupIndex":{"Size":4}}` and follow native
+`Page.Next` using `GroupIndex.After` until the needed rows are read. Size counts
+rows: group headers and members can span pages. Retain each header's GroupID/Label;
+every member repeats GroupID and supplies an exact `Reviewed` request binding.
+Unassigned rows supply the same binding without claiming group membership. Check
+`Stale`, `Pending`, `LastApprovedGrouping` and the page revision separately; stale
+membership is suppressed. Continuations fail after state changes. Discovery and
+later description reads are not atomic; recheck discovery revision when current
+membership matters. Use `AdditionalReading` only when full rationale/history is
+needed, rather than automatically delivering historical feedback.
+
+For compact consumption, use a member/unassigned row's `Reviewed` object, or map
+an explicitly fetched full group's candidate IDs through `Grouping.Descriptions`, then request
 `{"Reviewed":{"Evidence":"<exact evidence>","Candidate":"<approved candidate>","Revision":1}}`
 using the selected description's actual authored revision, not the current task
 revision. This returns exact approved bytes, body-free source locators, current
@@ -222,8 +233,9 @@ pending state and qualifications without shared-context bodies. It selects the
 last approval, not current group membership; stale candidate bindings fail rather
 than silently selecting a replacement. `AdditionalReading` retrieves the original
 evidence when needed. This does not replace claim-critical reading for review.
-Grouping discovery remains aggregate/unpaginated; compact descriptions also have
-no hard byte bound. CLI reads still use writer admission, not strictly no-write access.
+Full `Grouping` remains aggregate/unpaginated; `GroupIndex` pages metadata only.
+Neither row pagination nor compact descriptions establish a hard byte or memory
+bound. CLI reads still use writer admission, not strictly no-write access.
 
 Consumers report current status from native `Status`, `Stale`, `Candidate`,
 `Reviewed`, `Groups`, `Unassigned` and `History`, separately from authored proposal

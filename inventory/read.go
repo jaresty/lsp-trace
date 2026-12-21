@@ -9,7 +9,7 @@ import (
 	pa "lsp-trace/internal/partitionaccounting"
 )
 
-// Selection has eight exclusive modes. Zero value discovers one metadata entry;
+// Selection has nine exclusive modes. Zero value discovers one metadata entry;
 // it never returns item bodies. Evidence explicitly selects original records.
 // Index pages record/task metadata; Coverage pages original run-level ranges.
 // There is no inferred relationship between a record and an accounting range.
@@ -20,14 +20,15 @@ type Selection struct {
 	// Rejection explicitly reads the latest rejected candidate and exact feedback
 	// for one evidence record, without source, approved results or older history.
 	// A known record with no rejection returns nil. Valid after cancellation.
-	Rejection *EvidenceRef
-	Index     *PageRequest
-	Coverage  *PageRequest
-	Packet    *PacketRequest
-	Reviewed  *ReviewedRequest // Exact last-approved description; no source bodies or history.
+	Rejection  *EvidenceRef
+	Index      *PageRequest
+	Coverage   *PageRequest
+	Packet     *PacketRequest
+	Reviewed   *ReviewedRequest // Exact last-approved description; no source bodies or history.
+	GroupIndex *PageRequest     // Flat current group/member/unassigned discovery; no description bodies.
 }
 
-// Size is a navigation page size, not a quota. Zero means one entry/range.
+// Size is a navigation page size, not a quota. Zero means one entry/range/row.
 // After is the previous Page.Next, and is bound to unchanged state and mode.
 type PageRequest struct {
 	Size  int
@@ -67,6 +68,7 @@ type Coverage struct {
 type View struct {
 	Source          *provider.Record    `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
 	Grouping        *GroupingView       `json:",omitempty"`
+	GroupIndex      *GroupIndexView     `json:",omitempty"`
 	Structure       *StructuralEvidence `json:",omitempty"`
 	Run             RunID
 	Scope           Scope
@@ -174,6 +176,9 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 	if selection.Reviewed != nil {
 		modes++
 	}
+	if selection.GroupIndex != nil {
+		modes++
+	}
 	if modes > 1 {
 		return View{}, ErrInvalid
 	}
@@ -208,6 +213,12 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 			t := groups.Task
 			v.Next = &t
 		}
+	} else if selection.GroupIndex != nil {
+		index, page, err := groupIndexView(o.state, groups, *selection.GroupIndex)
+		if err != nil {
+			return View{}, err
+		}
+		v.GroupIndex, v.Page = index, page
 	} else if selection.Rejection != nil {
 		found := false
 		for _, it := range items {
