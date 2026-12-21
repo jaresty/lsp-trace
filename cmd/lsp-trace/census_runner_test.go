@@ -27,7 +27,7 @@ func TestRunCensusHelpGrammarIsValidatedWithoutSideEffects(t *testing.T) {
 	}{
 		{name: "long", args: []string{"--help"}, wantHelp: true},
 		{name: "short", args: []string{"-h"}, wantHelp: true},
-		{name: "new-owner-policy-help", args: []string{"--interpreter", "a", "--reviewer", "b", "--semantic-window", "10m", "--help"}, wantHelp: true},
+		{name: "retired-owner-policy-help", args: []string{"--interpreter", "a", "--reviewer", "b", "--semantic-window", "10m", "--help"}, wantCode: 1},
 		{name: "leading-machine-long", args: []string{"--machine", "--help"}, wantHelp: true, machine: true},
 		{name: "leading-machine-short", args: []string{"--machine", "-h"}, wantHelp: true, machine: true},
 		{name: "help-after-valid-option", args: []string{"--workspace", "ignored", "--help"}, wantHelp: true},
@@ -71,7 +71,7 @@ func TestRunCensusHelpGrammarIsValidatedWithoutSideEffects(t *testing.T) {
 }
 
 func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
-	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--interpreter", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--reviewer", "--scope-job-budget", "--scope-job-candidate", "--semantic-window", "--server", "--server-arg", "--source", "--stop-after", "--storage-bytes", "--store", "--timeout", "--up-depth", "--workspace"}
+	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--scope-job-budget", "--scope-job-candidate", "--server", "--server-arg", "--source", "--stop-after", "--store", "--timeout", "--up-depth", "--workspace"}
 	flags := func(text string) []string {
 		t.Helper()
 		seen := map[string]bool{}
@@ -92,10 +92,9 @@ func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
 	if got := flags(censusUsage); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ASSERT_CENSUS_COMMAND_HELP_SUPPORTED_FLAGS got=%v want=%v", got, want)
 	}
-	// Top-level usage intentionally advertises the ordinary entry; census --help
-	// owns the detailed ordinary, follow-up and explicit legacy grammars.
-	if got := strings.TrimSpace(strings.SplitN(usageText, "\n", 3)[1]); got != censusInvocationUsage {
-		t.Fatalf("ASSERT_CENSUS_TOP_LEVEL_ENTRY got=%q want=%q", got, censusInvocationUsage)
+	// Inventory is the primary entry; census must still advertise its retained mode exactly once.
+	if strings.Count(usageText, censusInvocationUsage) != 1 || !strings.HasPrefix(usageText, "usage:\n  lsp-trace inventory") {
+		t.Fatalf("ASSERT_CENSUS_TOP_LEVEL_ENTRY missing retained census or primary inventory entry: %s", usageText)
 	}
 }
 

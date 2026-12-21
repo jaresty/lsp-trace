@@ -12,7 +12,7 @@ func validateCensusScopeJobSyntax(o censusCLIOptions, args []string) error {
 		}
 		return nil
 	}
-	if !o.FolderInvocation || o.DurableDescribe {
+	if !o.FolderInvocation {
 		return errors.New("scope-job candidate requires a normal folder, not a legacy route")
 	}
 	allowed := map[string]bool{"scope-job-candidate": true, "scope-job-budget": true, "source": true, "include": true, "exclude": true, "prune-dir": true, "publication-root": true, "profile": true, "machine": true}

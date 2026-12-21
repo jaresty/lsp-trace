@@ -1,22 +1,12 @@
-# Legacy opt-in durable one-item Describe
+# Durable one-item Describe — retained reads, retired creation
 
-**Current default:** ordinary folder invocation now uses the multi-item durable
-inventory flow documented in [census-durable-inventory.md](census-durable-inventory.md).
-The partial-flow descriptions below apply only to hidden compatibility parsing of
-`--durable-describe`. This option is not advertised in normal help and is not an
-alias for the full inventory. Its explicit environment-store and caller-declaration
-requirements, and legacy continuation diagnostic formatting, remain exceptions;
-new callers should use plain `census [FOLDER]`.
+`--durable-describe` and all normal-folder inventory creation are retired.
+No caller declaration or inherited descriptor restores creation. Snapshot-native
+inventory uses the separate `inventory source-start` workflow.
 
-This is a **partial durable continuation**, not the completed inventory workflow.
-It supports genuine normal-folder preparation, producer exit, bounded evidence
-reads from another process, a single Describe submission, and verified description
-reopen. Multi-item suspend/advance, grouping, separate sequential review and final
-inventory publication are **not implemented in this path**. Larger lead sets
-refuse with `DURABLE_DESCRIBE_ONE_ITEM_ONLY`; no lead is silently dropped and no
-budget is multiplied. The existing connected caller/controller remains available
-through its explicitly configured IPC/legacy routes; without such configuration,
-the ordinary folder command now starts the durable multi-item flow.
+The durable task/read/submit/result dispatch for already retained one-item tasks
+remains pending cleanup batch 3. The stored-task contracts below describe that
+legacy state, not a supported new producer or renewed qualification.
 
 ## Local authority and custody
 
@@ -48,31 +38,11 @@ old filesystem snapshots can restore spent state: rollback prevention is outside
 this local trust model. Preserve the store; do not manually copy or edit its
 records as a continuation procedure.
 
-## Start
+## Creation retired
 
-On Darwin, configure the private store and a bounded caller declaration:
-
-```sh
-export LSP_TRACE_CENSUS_STORE=/absolute/private/lsp-trace-store
-export LSP_TRACE_CENSUS_CALLER='{"Protocol":"lsp-trace.census-caller.v1","Subagents":false,"Interpreter":"main","Reviewer":"main","Pins":{"worker_sha256":"sha256:<64 lowercase hex>","model_sha256":"sha256:<64 lowercase hex>","grammar_sha256":"sha256:<64 lowercase hex>","prompt_sha256":""}}'
-lsp-trace census /absolute/source-folder --durable-describe \
-  --request-timeout 30s --timeout 180s
-```
-
-Replace pin placeholders with actual **caller-declared** values. They are not
-execution authentication. For declared distinct roles, set `Subagents:true` and
-use different Interpreter/Reviewer names. The mode, identities and existing
-interpreter/reviewer role-prompt hashes are frozen before task exposure. Task
-metadata explicitly says review has not occurred; names alone do not prove
-semantic independence. The full role prompts are available in the prepared
-artifact's `Policy` field. This milestone does not execute the review stage.
-
-Normal parsing, source traversal, controlled/native acquisition, cleanup,
-retained transfer, original owner M/P/S and the existing controller/preparer seam
-are used. No model credentials, model client, Python, Node or Pi is required.
-The process returns a `lsp-trace.durable-describe-task.v1` record with `RunID`,
-`TaskID`, `PENDING`, absolute deadline and artifact sizes, then exits. It is **not**
-an inventory terminal. A caller connected by the older optional IPC is not needed.
+The former folder acquisition/controller issuer and caller-declaration parser
+are removed. Do not invoke the former creation command, manufacture replacement
+records, or treat retained task IDs as snapshot-native inventory IDs.
 
 ## Ordinary successive requests
 
@@ -177,7 +147,11 @@ it does not qualify every fsync/close or power-loss boundary. Concurrent safe re
 retry within remaining allowance; answer submissions must not be automatically
 retried after uncertainty.
 
-## Qualification boundary
+## Historical qualification boundary
+
+The normal-folder producer fixtures described below were removed with their
+producer. This section preserves their earlier account, not passing evidence for
+the current revision. Current bounded checks are recorded in the cleanup ledger.
 
 The controlled Go fixture runs real normal folder preparation/acquisition with a
 controlled LSP transport, exactly one admitted definition query and observed-empty
@@ -199,7 +173,6 @@ its kernel lock. A genuine normal-folder CLI subprocess with partial, held-open
 stdin returns after the stored deadline without submitting the partial answer.
 These are bounded Darwin runtime witnesses, not exhaustive crash qualification.
 
-The successor default route now implements shared applicationinventory transitions,
-run-wide accounting, sequential review and actual publication/reopen. See
-`census-durable-inventory.md` for its interface and qualification boundaries.
-This explicit one-item option itself remains DESCRIBED_NOT_REVIEWED.
+The former successor default route is also retired. Separately dispatched durable
+operations remain; see `census-durable-inventory.md`. Existing one-item results
+remain DESCRIBED_NOT_REVIEWED.

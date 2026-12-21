@@ -2,7 +2,7 @@
 
 ## Product disposition
 
-This is an explicitly gated, metadata-only candidate for Vertical 1. **It does not replace `census .`, and the ordinary-default vertical is not complete.** The existing normal route still owns its legacy bounded preparation/acquisition/task pipeline. Its single 16-file acquisition window is unchanged. No legacy v1/v2 head is migrated, renamed, reset or reinterpreted.
+This is an explicitly gated, metadata-only candidate. It remains independently dispatched after retirement of ordinary `census .` inventory creation. It does not acquire provider evidence or create an inventory. No legacy v1/v2 head is migrated, renamed, reset or reinterpreted.
 
 ```sh
 lsp-trace census . --scope-job-candidate
@@ -111,4 +111,4 @@ The bounded follow-up changes `progress.go` frame admission, `job.go` / `legacy_
 
 Controlled tests cover >128 entries and >16 selected files, selected/unsupported/excluded accounting, root overlap, unknown prune boundaries, symlink safety, finite budget dimensions, disk escrow, invalid configuration before artifacts, fixed optional deadline, disabled default deadline, operation timeout, pending reservation readback, corruption, legacy-version refusal and provider-factory spies. The source tree probe uses the same `scopejob.Start` production function, not native acquisition or a second synthetic inventory path.
 
-The gated route is useful and testable now. Integrating its preflight into ordinary `census .` without breaking small-census behavior, introducing a paid multipart acquisition owner, global catalog assembly and semantic/review continuations remain future work. No automatic hidden legacy flag or fake acquisition-ready operation bridges that gap.
+The gated route remains metadata-only. Ordinary folder inventory creation has been retired rather than integrated here. Snapshot-native inventory is a separate workflow; no automatic hidden flag, fake acquisition-ready operation or store migration bridges them.

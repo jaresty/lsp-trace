@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -42,9 +41,9 @@ func TestApplicationInventoryV3OwnerOrdinaryRoute(t *testing.T) {
 	if embedding.production {
 		t.Fatal("ASSERT_OWNER_EMBEDDING_MAP_PRESERVED")
 	}
-	// Structural integration guard, not a semantic CALLS claim: the ordinary
-	// foreground dispatch still reaches the controller and its actual ai.Run
-	// request uses the production selector only AFTER NewInventoryTransportV3.
+	// The retained private-host controller's actual ai.Run request uses the
+	// production selector only AFTER NewInventoryTransportV3. This does not
+	// assert a surviving ordinary/folder census dispatch.
 	_, file, _, _ := runtime.Caller(0)
 	dir := filepath.Dir(file)
 	fset := token.NewFileSet()
@@ -81,10 +80,6 @@ func TestApplicationInventoryV3OwnerOrdinaryRoute(t *testing.T) {
 	})
 	if ready == 0 || routePos <= ready || run <= routePos || !override {
 		t.Fatal("ASSERT_OWNER_FOREGROUND_READY_ROUTE_RUN")
-	}
-	b, e := os.ReadFile(filepath.Join(dir, "census_folder_controller.go"))
-	if e != nil || !strings.Contains(string(b), "runApplicationInventoryControllerContextV3(runCtx,") {
-		t.Fatal("ASSERT_OWNER_ORDINARY_DISPATCH_CONNECTED")
 	}
 	t.Log("ASSERT_OWNER_ORDINARY_CLI_PRODUCTION_ROUTE A-pass; ASSERT_OWNER_MISSING_DECLARATION_REFUSED A-pass; ASSERT_OWNER_FOREGROUND_READY_ROUTE_RUN A-pass; ASSERT_OWNER_EMBEDDING_MAP_PRESERVED A-pass")
 }

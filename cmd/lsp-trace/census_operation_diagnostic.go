@@ -9,8 +9,6 @@ import (
 	"lsp-trace/internal/publication"
 )
 
-type censusOperationDiagnosticWriter struct{ io.Writer }
-
 // Only checks that establish a closed reason construct this carrier. Raw causes
 // remain internal and are never serialized into an operation diagnostic.
 type censusStoreConfigError struct {

@@ -43,8 +43,8 @@ func TestPrimaryHelpKeepsLegacyAcquisitionCommandsVisible(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("ASSERT_PRIMARY_HELP_STREAMS: code=%d stderr=%q", code, stderr)
 	}
-	if !strings.HasPrefix(stdout, "usage:\n  lsp-trace census [FOLDER]") {
-		t.Fatalf("folder census must be the first task: %q", stdout)
+	if !strings.HasPrefix(stdout, "usage:\n  lsp-trace inventory") || strings.Count(stdout, censusInvocationUsage) != 1 {
+		t.Fatalf("snapshot inventory and retained census entry must be visible: %q", stdout)
 	}
 	for _, visible := range []string{"lsp-trace slice ", "lsp-trace incoming ", "lsp-trace trace ", "lsp-trace context ", "lsp-trace inspect ", "lsp-trace render ", "lsp-trace filter ", "lsp-trace advanced ", "lsp-trace legacy "} {
 		if !strings.Contains(stdout, visible) {

@@ -109,14 +109,11 @@ func writeStructuredIncompleteStatus(w io.Writer, published bool) {
 }
 
 const usageText = `usage:
-  lsp-trace inventory --help  (supplied-native grouped inventory; no live provider)
+  lsp-trace inventory --help  (snapshot-native SOURCE, grouped review, read/submit/cancel)
   ` + censusInvocationUsage + `
-    Start a job in FOLDER (default: current directory) with private storage outside it.
-    Supported Linux/amd64: enumeration and bounded Go/gopls acquisition only;
-    no review or inventory publication.
-    macOS (Darwin): if the job offers review and publication, completing them
-    produces a private provisional inventory.
-    Run only the next argv advertised in Operations.
+    Explicit workspace acquisition or --enumeration-preflight --machine.
+    Bare/positional folder inventory and its acquire/seal/range operations are retired.
+    No automatic redirection to snapshot-native inventory. Use census --help for syntax.
 
 Trace callers or inspect live context at one position (requires a language server):
   lsp-trace trace --workspace . --server gopls --at main.go:12:8 --format tree

@@ -220,3 +220,150 @@ separate qualification. Do not reinterpret a build failure as permission for stu
 
 This checkpoint does not start any of those batches. Parent inspection and an
 explicit-path local commit are the next handoff, not further workflow deletion.
+
+## Batch 2 working-tree addendum (baseline `7f8ea06cc3be25330060b55dbab02f4fb995b50f`)
+
+This subsequent authorized implementation does not revise the historical
+checkpoint or batch-1 observations above. HEAD was unchanged and the initial
+worktree was clean. No staging, commit, push, network/install, live provider,
+MCP/LSP service, or historical-store mutation was performed. Controlled stdio
+peers and temporary test stores were used. No new resource quota or portability
+stub/build tag was introduced.
+
+### Removed public and call boundaries
+
+- Removed both ordinary creation paths: runner → `runCensusOwnerStart` /
+  `startWithConstruction`, and runner folder resolution/preparation → native
+  catalog folder branch → folder acquisition/controller. Bare and positional
+  folder inventory now reject at syntax, rather than becoming plain acquisition.
+- Removed `--durable-describe` creation as the concrete inseparable batch-3 edge:
+  it used the same removed folder controller. The separate durable
+  task/read/submit/result/prepare and `start-retained` dispatch remains.
+- Removed the ordinary operation interceptor and its status/acquire/seal,
+  inspect-retained, next-range, prepared-range, verify-prepared,
+  terminal-prepared, prepare-describe, prepare-source-page and verify-ranges
+  implementation. Those operation slots reject before store IO, including
+  leading-store syntax. Operand values are not blanket-banned; batch-3 `prepare`
+  is not confused with the retired preparation operations.
+- Removed nine registered owner flags: interpreter, reviewer, semantic-window,
+  storage-bytes, acquisition-bytes, acquisition-batches, acquisition-queries,
+  completion-byte-limit and completion-packet-limit. Removed exclusive option
+  fields, owner view/refusal schema producers, caller framing/service DTOs and
+  diagnostic carriers. Updated main/census help and current command documents.
+  No separately registered JSON schema belonged to the removed inline owner
+  view; shared census operation/continuation schemas remain for later families.
+- Explicit `--workspace` acquisition still reaches `runCensusCore` and its
+  existing manager lifecycle. Enumeration-preflight still returns independently
+  before provider setup. The explicitly gated metadata-only scope-job and its
+  job-status route remain batch-3 debt; they do not restore folder acquisition.
+
+### Files and shared-symbol disposition
+
+Removed 25 production files directly under `cmd/lsp-trace/`:
+
+```text
+census_caller_env.go
+census_candidate_seal_darwin.go
+census_capacity_diagnostic.go
+census_capacity_diagnostic_other.go
+census_configured_environment.go
+census_configured_environment_fixture_darwin.go
+census_discovery_budget_private.go
+census_durable_inventory_start.go
+census_first_folder_darwin.go
+census_first_folder_linux.go
+census_folder_acquisition.go
+census_folder_controller.go
+census_folder_other.go
+census_folder_preparation.go
+census_folder_preparation_other.go
+census_folder_selected.go
+census_folder_workspace.go
+census_ordinary_linux_v1.go
+census_owned_inventory.go
+census_owned_inventory_other.go
+census_partition_controller_darwin.go
+census_prepared_terminal_darwin.go
+census_storage_quota.go
+census_trusted_routes.go
+ordinary_profile_v1.go
+```
+
+Also removed 86 CLI owner/producer-exclusive test files and the two files in
+`testdata/retained-failure-helper`. Exact paths and before/after identities are
+in the external manifest, not inferred from a filename glob. The removed tagged
+historical durable producer explicitly disabled the ordinary dependency and
+used the fallback folder controller; its dependent process fixtures were retired
+rather than restoring that producer. Independent record/semantic/consumer and
+snapshot-native tests remain. No deletion is counted as a passing test.
+
+- `censusCallerHello`, `censusFolderInventoryRequest`, default caller declaration,
+  and the durable creation helpers had no independent surviving production
+  callers after creation retirement. No whole controller or compatibility wrapper
+  was retained to preserve them.
+- The batch-1-retained digest/marshal/source-revision/discovery-limit helpers and
+  minimal paid-pipe fixture lost their last callers in this batch and are removed.
+- `censusDefaultConfigDirectory`, `censusOwnedDirectory`, `censusPathWithin`,
+  durable store open/preflight helpers and operation diagnostic reason helpers
+  remain for batch-3 store selection and metadata-only scope jobs. The one-item
+  durable store opener and read/submit function remain; its creation function is
+  gone. `freezeCensusSelection` remains for the metadata-only scope job.
+- The slice-depth test retained its independent slice arm. Its only shared wire
+  dependency was the initialize response: the exact reply is now local, with
+  canonical private temporary directories. No folder acquisition/controller
+  fixture was moved. Its controlled stdio functional selection passes.
+- The private-host readiness/order test no longer asserts that the deleted
+  folder controller exists; its private-host route/readiness assertions remain.
+- No internal lifecycle packages were deleted. `inventorysuccessor`,
+  `applicationinventory`, private host, MCP managed grouping, and the
+  targetpacket/sourceprojection/publication/sessionruntime/Program-C chains are
+  still later ledger work, not claimed necessary forever or fully retired.
+
+### Snapshot-bound verification
+
+Evidence is outside the repository at `/tmp/lsp-batch2-evidence/`.
+`verify.sh`, command files and logs record the offline Go environment:
+`env -u GORACE GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off`.
+Tests use `-count=1`; cross-builds are compilation only.
+
+| Gate | Result |
+| --- | --- |
+| Initial `red.log`; final guard definitions over isolated baseline archive in `final-guards-red.log` | Expected RED: old creation syntax and exclusive production symbols/import sites remain |
+| `operations-red.log` against the same baseline archive | Expected RED: all 22 operation/leading-store cases miss syntax-stage rejection |
+| `focused.log` | PASS: retirement/operand guards, exact help flag parity, retained workspace/core acquisition, enumeration/preflight, SOURCE/grouped/read/submit/cancel and CLI writer/process-collision checks |
+| `retained-consumers.log` | PASS: durable start-input cancellation/schema/decoration, record/semantic readers, common API retained-native/selected approval, scope jobs, native catalog, private-host readiness and CLI process help |
+| `core.log` | PASS: inventory, describerequest, retainedcontext, acquisition/provider, censuspreflight, censusenumerationprojection and censusrequest packages |
+| `race.log`, `core-race.log` | PASS: focused CLI retirement/enumeration/core cancellation/SOURCE/grouped/writer selection; inventory and provider packages |
+| `tagged-compile.log` | PASS: controlled-describe-fixture tagged CLI test compilation, no test execution |
+| `slice-fixture.log` | PASS: retained slice-depth functional cases with controlled stdio peer only |
+| `native.log` | PASS: native whole CLI and MCP build |
+| `linux.log` | PASS: whole CLI Linux amd64 cross-build |
+| `windows.log` | FAIL, baseline-matched: the same six diagnostics for inventoryNativePermitV1, NativePrepCursor, PrepPeak, publication.CommitBoundFile in inventorysuccessor |
+| `git diff --check`, changed Go formatting | PASS |
+
+The Windows log is byte-for-byte equal to `baseline-windows.log`, produced from
+`git archive` of the baseline with the same offline configuration. No stubs or
+build-tag exclusions conceal it. Native core/CLI/MCP dependency listings retain
+the later lifecycle closure explicitly.
+
+`baseline-known-failures.log` reproduces both prior
+`PROVIDER_CONFIGURATION_REQUIRED` failures (`TestBareOwnerFirstRetainedUnit`,
+`TestRetainedPaidCompletionFailure`), and both census-first help assertions.
+The first two are exclusive removed-owner tests, not repaired successes. Help
+now preserves exact supported flag parity while asserting inventory-first and
+one retained explicit-workspace census entry. A scope-job syntax test passed on
+baseline (`baseline-scope-syntax.log`) but retained an obsolete bare-folder
+success assertion; only that assertion was changed to require retirement, with
+all candidate isolation and functional checks preserved. Intermediate vet
+newline and unused-import errors were corrected; they are not baseline defects.
+
+`changed-manifest.tsv` records each changed path, status, original mode/blob and
+SHA-256, and final mode/blob and SHA-256. `deleted-production.txt` includes the
+standalone test provider as a non-`_test.go` file; the 25 CLI-production count above
+excludes that fixture. `deleted-tests.txt`, `manifest-summary.txt`, and the final
+patch provide exact accounting. The manifest is generated after this addendum.
+
+Batch 2's ordinary/folder owner removal is ready for parent diff review, not a
+commit or blanket acceptance. Batches 3–7 remain open. No full-repository suite,
+live-provider qualification, independent semantic acceptance, MCP service
+integration, or foreign-platform runtime qualification is claimed.

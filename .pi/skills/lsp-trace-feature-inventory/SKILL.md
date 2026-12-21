@@ -1,6 +1,6 @@
 ---
 name: lsp-trace-feature-inventory
-description: Start, continue, inspect progress, and read results of native lsp-trace inventory runs in Pi; prepare and review correction-safe provisional inventories. Use for retained-only startup, bounded aggregate reading, interrupted reading, parallel description preparation with coordinated submission, independent review, and stakeholder correction. Never accept feature identity from structural evidence alone.
+description: Route source-acquisition inventory work to common snapshots and retained evidence to the supported retained-only workflow. Start authorized source or pinned-retained runs, inspect results, and prepare correction-safe provisional inventories with exact selected reading, independent review, correction and content delivery. Identify route-specific gaps; never accept feature identity from structural evidence alone.
 ---
 
 # lsp-trace feature inventory
@@ -9,7 +9,9 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 
 Load references progressively:
 
-- For starting or continuing a native run, inspecting progress/results, or handing aggregate reading to a Pi subagent, read [Native Pi workflow](references/native-pi-workflow.md) first. It owns complete-reading, interruption, capacity-forecast, single-submitter and ordinary author/reviewer/parent handoff guidance (including reviewed-item delivery and exception-driven parent semantic rereview); native task contracts remain authoritative for operations and limits.
+- For a new snapshot-native `inventory` run or an existing common snapshot, read [Common Pi workflow](references/native-pi-workflow.md). Retained-only startup, source-packet member selectivity and bounded aggregate grouping are gaps in that route, not in every CLI route.
+- For explicitly pinned retained input or an existing census semantic run, read [Retained-only workflow](references/retained-workflow.md). It covers `census durable start-retained`, task/work, selective V4 record-packet, bounded aggregate-view and exact-candidate review under their actual contracts.
+- Both references preserve complete-reading, interruption, single-submitter and author/reviewer/parent handoffs, immediate reviewed-item delivery and exception-driven parent semantic rereview. Do not mix their schemas, encodings or retry rules.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
 - For structural command details or authority ceilings, also load the `lsp-trace` skill and its relevant reference.
@@ -22,7 +24,7 @@ CALLS remains server-reported only. Capture sets preserve constituents without i
 
 ## Workflow
 
-For an existing native run, follow the native-run reference rather than restarting the preparation sequence below. Use only advertised operations for its current phase. This skill is guidance, not an autonomous controller or acquisition authorization.
+Choose by task: source acquisition uses the common snapshot workflow; supplied retained evidence uses the retained-only workflow. For an existing run, inspect its actual task/status rather than restarting preparation. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
 
 1. Retain a transport-neutral technical evidence packet and reconcile all seeds and counts.
 2. Prepare external `PROVISIONAL` candidate records with exact typed evidence references, alternatives, rejection conditions, authority ceilings, and correction lineage.
@@ -31,4 +33,4 @@ For an existing native run, follow the native-run reference rather than restarti
 5. Request stakeholder correction for product/domain meaning. Record corrections as revisions with predecessors and finite inventory-state deltas; never rewrite native evidence.
 6. Accept an inventory only under an explicit external authority and acceptance contract. Otherwise stop as provisional, unresolved, externally adjudicated, accepted-boundary, or bounded-review-dry as applicable.
 
-The documented CLI `census` command may be used for accountable source-symbol enumeration and batched acquisition; use only syntax printed by current executable help. Its structural output cannot accept feature identity or upgrade authority, completeness, custody, cross-capture CALLS, or Leiden admission. `context` is AVAILABLE for bounded transient live structural analysis; use only current help or capability syntax and do not treat its output as retained evidence, feature identity, architecture, safety, or authority.
+For source acquisition, follow the common snapshot workflow and separately authorized provider configuration. Any source-symbol census or structural output used as evidence cannot accept feature identity or upgrade authority, completeness, custody, cross-capture CALLS, or Leiden admission. `context` is AVAILABLE for bounded transient live structural analysis; use only current help or capability syntax and do not treat its output as retained evidence, feature identity, architecture, safety, or authority.

@@ -58,35 +58,19 @@ func marshalCensusCLIDiagnostic(d censusCLIDiagnostic) ([]byte, error) {
 }
 
 type censusCLIOptions struct {
-	PartitionTrafficPolicy                                                           string `json:",omitempty"` // Written only at fresh indexed ordinary admission, never inferred on reopen.
-	PartitionOnlyRecovery                                                            bool   `json:",omitempty"` // Frozen at fresh ordinary indexed admission; absent in legacy options.
-	RangeDirectCleanup                                                               bool   `json:",omitempty"` // Frozen at bare start; absent on older jobs.
-	IndexedCheckpoint                                                                bool   `json:",omitempty"` // Frozen only by a newly indexed ordinary job; not a CLI option.
-	CompletionPacketLimit, CompletionByteLimit                                       uint64
-	StorageBytes                                                                     uint64
-	AcquisitionBytesExplicit, AcquisitionBatchesExplicit, AcquisitionQueriesExplicit bool
-	AcquisitionBytes, AcquisitionBatches, AcquisitionQueries                         uint64
-	OwnedLegacyControls, SemanticFlagsExplicit                                       bool
-	InventoryInterpreter, InventoryReviewer                                          string
-	SemanticWindow                                                                   time.Duration
-	FolderInvocation                                                                 bool // Normal inventory entry; runtime resolution owns all IO.
-	ScopeJobCandidate                                                                bool
-	ScopeJobBudgetPath                                                               string
-	Sources, Includes, Excludes, PrunedDirectories                                   []string
-	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot       string
-	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath               string
-	PrivateProviderProbePath, PrivateProviderProbeVersion                            string
-	PrivateProviderProbeByteTimeNotifications                                        bool
-	ServerArgs                                                                       []string
-	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                                    int
-	Timeout, RequestTimeout                                                          time.Duration
-	TimeoutExplicit                                                                  bool // syntax presence, not comparison with the shared default
-	Resume, StopAfter                                                                string
-	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight       bool
-	DurableInventory                                                                 bool // default normal-folder continuation; legacy routes remain explicit
-	DurableDescribe                                                                  bool
-	durableStorePath, durablePublicRoot                                              string
-	durableDeadline                                                                  time.Time // invocation wall bound, never renewed by preparation
+	FolderInvocation                                                           bool // Explicit metadata-only scope-job folder; not inventory acquisition.
+	ScopeJobCandidate                                                          bool
+	ScopeJobBudgetPath                                                         string
+	Sources, Includes, Excludes, PrunedDirectories                             []string
+	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot string
+	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath         string
+	PrivateProviderProbePath, PrivateProviderProbeVersion                      string
+	PrivateProviderProbeByteTimeNotifications                                  bool
+	ServerArgs                                                                 []string
+	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                              int
+	Timeout, RequestTimeout                                                    time.Duration
+	Resume, StopAfter                                                          string
+	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight bool
 }
 type censusStringFlags []string
 
@@ -105,15 +89,6 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs := flag.NewFlagSet("census", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var src, inc, exc, prune, serverArgs censusStringFlags
-	fs.StringVar(&o.InventoryInterpreter, "interpreter", "interpreter", "declared semantic interpreter identity (not authentication)")
-	fs.StringVar(&o.InventoryReviewer, "reviewer", "reviewer", "distinct declared semantic reviewer identity (not authentication)")
-	fs.DurationVar(&o.SemanticWindow, "semantic-window", 10*time.Minute, "new-job finite response lease; four stages, no overall expiry")
-	fs.Uint64Var(&o.CompletionPacketLimit, "completion-packet-limit", 0, "optional cumulative packet ceiling for ordinary first-folder completion")
-	fs.Uint64Var(&o.CompletionByteLimit, "completion-byte-limit", 0, "optional cumulative logical byte ceiling for ordinary first-folder completion")
-	fs.Uint64Var(&o.StorageBytes, "storage-bytes", publication.DefaultStorageBytes, "new shared-store content-length capacity; immutable; not allocated filesystem blocks")
-	fs.Uint64Var(&o.AcquisitionBytes, "acquisition-bytes", 64<<20, "explicit finite logical H allowance; not storage capacity")
-	fs.Uint64Var(&o.AcquisitionBatches, "acquisition-batches", 0, "explicit finite native/conversion allocation units; history checks also spend this immutable budget; zero preserves the small native-only allowance and may pause")
-	fs.Uint64Var(&o.AcquisitionQueries, "acquisition-queries", 16, "finite provider-request bound per operation (1..128), not total job queries")
 	fs.Var(&src, "source", "workspace-relative source root")
 	fs.Var(&inc, "include", "include pattern")
 	fs.Var(&exc, "exclude", "exclude pattern")
@@ -141,7 +116,6 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.DurationVar(&o.RequestTimeout, "request-timeout", o.RequestTimeout, "")
 	fs.BoolVar(&o.ScopeJobCandidate, "scope-job-candidate", false, "metadata-only repository scope candidate; no acquisition")
 	fs.StringVar(&o.ScopeJobBudgetPath, "scope-job-budget", "", "optional finite scope-job budget JSON")
-	fs.BoolVar(&o.DurableDescribe, "durable-describe", false, "") // hidden legacy one-item milestone
 	fs.BoolVar(&o.Machine, "machine", false, "emit machine-readable JSON")
 	fs.BoolVar(&o.EnumerationPreflight, "enumeration-preflight", false, "enumerate bounded source paths without starting a language server")
 	fs.BoolVar(&o.PrivateEnumerationProjection, "private-enumeration-projection", false, "")
@@ -172,19 +146,6 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	}
 	if err := fs.Parse(append(flags, append([]string{"--"}, folders...)...)); err != nil {
 		return o, errors.New("invalid census syntax")
-	}
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "acquisition-bytes":
-			o.AcquisitionBytesExplicit = true
-		case "acquisition-batches":
-			o.AcquisitionBatchesExplicit = true
-		case "acquisition-queries":
-			o.AcquisitionQueriesExplicit = true
-		}
-	})
-	if o.AcquisitionBytes == 0 || o.AcquisitionBytes > 1<<40 || o.AcquisitionBatches > 1<<20 || o.AcquisitionQueries == 0 || o.AcquisitionQueries > 128 {
-		return o, errors.New("invalid finite acquisition allowance")
 	}
 	if machineCount > 1 {
 		return o, errors.New("duplicate machine flag")
@@ -223,15 +184,6 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	}
 	legacy := false
 	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "max-nodes", "batch-targets", "request-timeout", "catalog", "catalog-config", "stop-after":
-			o.OwnedLegacyControls = true
-		case "interpreter", "reviewer", "semantic-window", "storage-bytes":
-			o.SemanticFlagsExplicit = true
-		}
-		if f.Name == "timeout" {
-			o.TimeoutExplicit = true
-		}
 		if f.Name == "workspace" || f.Name == "catalog" || f.Name == "catalog-config" || f.Name == "resume" || f.Name == "stop-after" || f.Name == "enumeration-preflight" || strings.HasPrefix(f.Name, "private-") {
 			legacy = true
 		}
@@ -240,14 +192,8 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		return o, errors.New("folder invocation rejects legacy/private controls and accepts one folder")
 	}
 	o.FolderInvocation = !legacy && !o.Help
-	if censusFlagPresent(clean, "completion-packet-limit") && (!o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.CompletionPacketLimit == 0) {
-		return o, errors.New("invalid ordinary completion packet limit")
-	}
-	if censusFlagPresent(clean, "completion-byte-limit") && (!o.FolderInvocation || o.DurableDescribe || o.ScopeJobCandidate || o.CompletionByteLimit == 0 || o.CompletionByteLimit > ^uint64(0)/32) {
-		return o, errors.New("invalid ordinary completion byte limit")
-	}
-	if o.DurableDescribe && !o.FolderInvocation {
-		return o, errors.New("durable Describe requires normal folder invocation")
+	if o.FolderInvocation && !o.ScopeJobCandidate {
+		return o, errors.New("ordinary folder inventory is retired; use inventory source-start, or explicit --workspace for plain acquisition")
 	}
 	if o.FolderInvocation {
 		if !censusFlagPresent(clean, "down-depth") {
@@ -256,7 +202,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		if !censusFlagPresent(clean, "up-depth") {
 			o.UpDepth = 2
 		}
-		o.Machine = true // Structured normal protocol; --machine is compatibility syntax only.
+		o.Machine = true // Structured scope-job protocol; no provider acquisition.
 		o.Workspace = "."
 		if fs.NArg() == 1 {
 			o.Workspace = fs.Arg(0)
@@ -309,15 +255,6 @@ func censusMachineFlagCount(args []string) int {
 }
 
 func validateCensusCLIOptions(o censusCLIOptions, args []string) error {
-	for _, name := range []string{"interpreter", "reviewer", "semantic-window", "storage-bytes"} {
-		count := censusNamedFlagCount(args, name)
-		if count > 1 || count > 0 && !o.FolderInvocation && !o.Help {
-			return errors.New("semantic policy flags require a fresh ordinary folder invocation")
-		}
-	}
-	if !o.Help && censusNamedFlagCount(args, "storage-bytes") > 0 && (o.ScopeJobCandidate || o.DurableDescribe) {
-		return errors.New("storage policy requires a new ordinary owner job")
-	}
 	if o.Help {
 		return nil
 	}

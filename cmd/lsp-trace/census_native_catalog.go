@@ -24,7 +24,6 @@ import (
 const censusNativeSourcePartitionSize = 16
 
 var (
-	errCensusCallerHostUnavailable       = errors.New("caller-hosted inventory connection is unavailable; no native acquisition was started")
 	errNativeCatalogAggregateUnavailable = errors.New("native census catalog handoff unavailable")
 	errNativeCatalogBoundReached         = errors.New("native census catalog assembly bound reached")
 	errNativeCatalogDeadlineReached      = errors.New("native census catalog assembly deadline reached")
@@ -63,14 +62,6 @@ func runCensusNativeCatalog(options censusCLIOptions, cfg censusCoreConfig, stdo
 }
 
 func runCensusNativeCatalogWithDependencies(options censusCLIOptions, cfg censusCoreConfig, stdout io.Writer, stderr io.Writer, deps censusNativeCatalogDependencies) int {
-	if options.FolderInvocation {
-		// Invocation-consented acquisition has its own fresh bound admission.
-		// Missing preparation is not permission to re-enumerate or start work.
-		if cfg.folderPreparation == nil || cfg.folderStarter == nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, errCensusCallerHostUnavailable)
-		}
-		return runCensusFolderAcquisition(options, cfg, stderr, stdout)
-	}
 	fail := func(stage censusFailureStage, err error) int {
 		cfg.controlFlow.cause(censuscontrolflow.CoreFailed, censusControlFlowPhase(stage))
 		return writeCensusFailure(stderr, stage, options.Machine, err)

@@ -1,5 +1,17 @@
 # Preparation and reversible grouping
 
+## Current product boundary
+
+For source acquisition choose the [common snapshot workflow](native-pi-workflow.md);
+for supplied retained evidence choose the [retained-only workflow](retained-workflow.md).
+The steps below are evidence discipline, not authority to acquire or open protected
+stores. Common source MIXED_FOLDER packets assemble all members and common grouping
+reads have no aggregate pagination. The retained route supplies selective V4
+record-packet and bounded aggregate-view under its own contracts. Choose explicitly
+according to the user's input and current run, not by silently switching routes.
+If the selected route cannot supply complete evidence/group input within actual
+bounds, stop that action; do not substitute partial input or a silent full dump.
+
 ## Retain the evidence packet
 
 Retain one transport-neutral set containing:
@@ -63,13 +75,13 @@ Reference exact native IDs without copying and rewriting native records. Keep na
 
 **Headline: a community is a structurally notable set worth examining, never a feature.** Community membership does not establish semantic identity, purpose, value, production use, confidence, coverage, or acceptance.
 
-Before grouping, perform an independent entry-point census rather than deriving the census from the captured graph. The documented CLI `census` command may supply that accountable enumeration and batched structural acquisition, but its authority remains `0`, source-graph completeness remains `UNKNOWN`, and its capture set has neither native aggregate custody nor inferred cross-capture `CALLS` nor direct Leiden admission. Acquire source-bearing evidence first; if required source bytes are unavailable, preserve that gap instead of treating structure as semantics. Keep the native directed graph intact and retain per-seed attribution rather than symmetrizing edges, flattening direction, or assigning the union graph to each seed.
+Before grouping, perform an independent entry-point census rather than deriving the census from the captured graph. Use accountable enumeration from the selected, authorized evidence workflow; its authority remains `0` and source-graph completeness remains `UNKNOWN`. A capture set has neither native aggregate custody nor inferred cross-capture `CALLS` nor direct Leiden admission. Acquire source-bearing evidence first; if required source bytes are unavailable, preserve that gap instead of treating structure as semantics. Keep the native directed graph intact and retain per-seed attribution rather than symmetrizing edges, flattening direction, or assigning the union graph to each seed.
 
 Run Leiden at a fixed declared resolution with a deterministic seed. Treat the resulting partition as one bounded structural observation, then run A-08 instability campaigns using deterministic alternate seeds and declared perturbations. Record stable and unstable memberships without converting stability into feature confidence.
 
 For every semantically relevant community member, prepare a source-complete evidence packet containing its exact source bytes and native typed evidence references. Split packets that are too large for bounded review or whose memberships remain unstable; do not hide unstable or omitted members behind a community label. Review technical behavior first. Only after that review ask task, feature, infrastructure, overlap, and split/merge questions.
 
-Report explicit denominators for unmatched entry points, members lacking source bytes, failed acquisitions, successful-empty results, and candidates not assigned to a community. Recapture only bytes that are missing, mismatched, or unavailable; reuse matching retained bytes rather than reacquiring an entire packet.
+Report explicit denominators for unmatched entry points, members lacking source bytes, failed acquisitions, successful-empty results, and candidates not assigned to a community. Propose new acquisition only for missing, mismatched, or unavailable bytes and only with separate authorization; reuse matching retained bytes. The common run has no operation to add acquisition to an existing snapshot, so this is an escalation policy, not an executable recapture recipe.
 
 ## Form grouping hypotheses
 

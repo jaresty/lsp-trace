@@ -13,12 +13,25 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-// Only protocol replies. No candidate graph, retained record or traversal is supplied to either caller.
+// Independent slice fixture: preserve canonical private temporary roots without
+// retaining the retired folder-owner test fixture.
+func sliceDepthTemp(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Only protocol replies. No candidate graph, retained record or traversal is supplied to the slice caller.
 func TestSharedDepthStdioPeer(t *testing.T) {
 	log := os.Getenv("SHARED_DEPTH_LOG")
 	if log == "" {
@@ -58,7 +71,10 @@ func TestSharedDepthStdioPeer(t *testing.T) {
 			uri = p.Item.URI
 		}
 		name := strings.TrimSuffix(filepath.Base(uri), ".go")
-		v, _ := namedFolderInventoryResponse(q, "unused", "unused2", "unused", "unused2")
+		var v any
+		if q.Method == "initialize" {
+			v = map[string]any{"serverInfo": map[string]string{"name": "gopls", "version": "controlled-folder"}, "capabilities": map[string]any{"positionEncoding": "utf-16", "documentSymbolProvider": true, "callHierarchyProvider": true, "definitionProvider": true, "referencesProvider": true}}
+		}
 		switch q.Method {
 		case "textDocument/documentSymbol", "textDocument/prepareCallHierarchy", "textDocument/definition", "textDocument/references", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls":
 			v = []any{}
@@ -148,15 +164,15 @@ func btoiDepth(b bool) int {
 	return 0
 }
 func TestSharedDepthActualCallers(t *testing.T) {
-	for _, route := range []string{"slice", "plain"} {
+	for _, route := range []string{"slice"} {
 		for _, arm := range []string{"definition", "reference", "mixed", "unbound", "definition-call", "siblings"} {
 			for _, depth := range []int{0, 1, 2} {
 				t.Run(fmt.Sprintf("%s/%s/%d", route, arm, depth), func(t *testing.T) {
-					home := censusF11ProtectedHome(t)
+					home := t.TempDir()
 					t.Setenv("HOME", home)
-					bin, ws := folderInventoryTemp(t), folderInventoryTemp(t)
+					bin, ws := sliceDepthTemp(t), sliceDepthTemp(t)
 					t.Setenv("PATH", bin)
-					for _, k := range []string{censusCallerFDEnv, censusDurableCallerEnv, censusDurableStoreEnv} {
+					for _, k := range []string{censusDurableStoreEnv} {
 						t.Setenv(k, "")
 					}
 					exe, e := os.Executable()
@@ -194,15 +210,11 @@ func TestSharedDepthActualCallers(t *testing.T) {
 					}
 					var out, diag bytes.Buffer
 					var code int
-					if route == "plain" {
-						code = runCensus([]string{ws, "--up-depth", strconv.Itoa(up), "--down-depth", strconv.Itoa(down)}, &out, &diag)
-					} else {
-						uri := (&url.URL{Scheme: "file", Path: filepath.Join(ws, "A.go")}).String()
-						manifest := fmt.Sprintf(`{"schema_version":"lsp-trace.seed-manifest.v2","coordinate_convention":"zero-based-session","root":{"id":"root","locator":{"uri":%q,"line":1,"character":5,"language_id":"go"},"down_depth":%d,"up_depth":%d},"required_targets":[],"limits":{}}`, uri, down, up)
-						path := filepath.Join(bin, "manifest.json")
-						write(path, manifest, 0600)
-						code = runAcquisitionVersion("slice", "v3", []string{"--workspace", ws, "--server", server, "--seed-manifest", path, "--language-id", "go"}, &out, &diag)
-					}
+					uri := (&url.URL{Scheme: "file", Path: filepath.Join(ws, "A.go")}).String()
+					manifest := fmt.Sprintf(`{"schema_version":"lsp-trace.seed-manifest.v2","coordinate_convention":"zero-based-session","root":{"id":"root","locator":{"uri":%q,"line":1,"character":5,"language_id":"go"},"down_depth":%d,"up_depth":%d},"required_targets":[],"limits":{}}`, uri, down, up)
+					path := filepath.Join(bin, "manifest.json")
+					write(path, manifest, 0600)
+					code = runAcquisitionVersion("slice", "v3", []string{"--workspace", ws, "--server", server, "--seed-manifest", path, "--language-id", "go"}, &out, &diag)
 					raw, e := os.ReadFile(log)
 					if e != nil {
 						t.Fatal(e)
@@ -223,9 +235,6 @@ func TestSharedDepthActualCallers(t *testing.T) {
 					t.Logf("exit=%d actual requests=%v peer=%s", code, events, log)
 					if code != 0 {
 						t.Fatalf("terminal refusal (no retained result): %s", diag.String())
-					}
-					if route == "plain" {
-						t.Fatal("plain reached execution: verify frozen single-A membership before evaluating traversal")
 					}
 					var env graphprovenance.EvidenceV3
 					if e = json.Unmarshal(out.Bytes(), &env); e != nil {

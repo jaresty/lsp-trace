@@ -257,6 +257,9 @@ func runCensusDurableContext(ctx context.Context, args []string, input io.Reader
 		return fail(parseErr)
 	}
 	args = positional
+	if retiredCensusOwnerOperation(args) {
+		return fail(errors.New("ordinary inventory owner operation is retired"))
+	}
 	if len(args) > 0 && args[0] == "record-packet" {
 		preflight, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		request, err := censusReadingPreflight(preflight, args, input)

@@ -34,11 +34,6 @@ func TestScopeJobCandidateCLIHasNoProviderEffects(t *testing.T) {
 	}
 	calls := 0
 	deps := censusRunnerDependencies{
-		resolveFolder: func(o censusCLIOptions) (censusCLIOptions, error) {
-			calls++
-			t.Fatal("legacy folder resolution reached")
-			return o, nil
-		},
 		lookPath:   func(string) (string, error) { calls++; t.Fatal("provider lookup reached"); return "", nil },
 		newStarter: func() (sessionruntime.Starter, error) { calls++; t.Fatal("native starter reached"); return nil, nil },
 		newManager: func(sessionruntime.Config) (*sessionruntime.Manager, error) {
@@ -76,9 +71,8 @@ func TestScopeJobCandidateCLIHasNoProviderEffects(t *testing.T) {
 	}
 }
 func TestScopeJobCandidateSyntaxAndLegacyIsolation(t *testing.T) {
-	normal, e := parseCensusCLIOptions([]string{"census", "."})
-	if e != nil || normal.ScopeJobCandidate || !normal.FolderInvocation {
-		t.Fatalf("%+v %v", normal, e)
+	if _, e := parseCensusCLIOptions([]string{"census", "."}); e == nil {
+		t.Fatal("retired ordinary folder syntax accepted without explicit scope candidate")
 	}
 	// Eligibility is resolved from the configured declaration, not a syntax enum.
 	if _, e := parseCensusCLIOptions([]string{"census", ".", "--scope-job-candidate", "--profile", "python"}); e != nil {

@@ -1,4 +1,9 @@
-# Owned-store retained-content quota v1
+# Owned-store retained-content quota v1 — internal/legacy contract
+
+The ordinary CLI owner and its `--storage-bytes` option are retired. No current
+folder command creates these quota stores. The description below records the
+legacy/internal publication contract retained for later cleanup; it is not a
+snapshot-native inventory resource policy or a new quota requirement.
 
 ## Contract, not a disk quota
 

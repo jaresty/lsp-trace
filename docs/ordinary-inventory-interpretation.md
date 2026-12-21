@@ -1,4 +1,10 @@
-# Interpretation of an ordinary inventory run
+# Historical interpretation of an ordinary inventory run
+
+**Superseded workflow:** cleanup batches 1–2 retired the preview, ordinary owner
+and connected folder producer discussed below. The source-bounded account at
+`5aaadfdad` is historical, including its retirement recommendation; it does not
+instruct current callers to retain or invoke those routes. See
+`census-owned-command.md` for the current boundary.
 
 Running ordinary inventory authorizes the current LLM and its subagents to interpret that run’s results. They need no second approval of the exact bytes to do so. The handoff must still verify integrity and bind the interpreter’s inputs to the originating run; a valid artifact from another run is not a substitute.
 

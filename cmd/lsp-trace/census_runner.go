@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,14 +30,11 @@ import (
 	"lsp-trace/sessionruntime"
 )
 
-const censusInvocationUsage = "lsp-trace census [FOLDER]"
+const censusInvocationUsage = "lsp-trace census --workspace PATH [acquisition or enumeration options]"
 const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--server COMMAND | --profile NAME [--config PATH]) --publication-root ABSOLUTE_PATH [--catalog --catalog-config HOST_JSON] [--stop-after describe-requests] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] [--max-nodes N] [--batch-targets N] [--timeout DURATION] [--request-timeout DURATION]) | (--workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine)) | (--resume SELECTOR --catalog-config HOST_JSON --publication-root ABSOLUTE_PATH [--workspace PATH] [--stop-after describe-requests])) [--machine]"
-const censusUsage = "usage: lsp-trace census [FOLDER] [--publication-root ABSOLUTE_PRIVATE_PARENT] [--interpreter ID] [--reviewer DISTINCT_ID] [--semantic-window DURATION] [--storage-bytes BYTES] [scope flags]\nInventory reading uses the snapshot-native inventory read command. The old published-file reader and attachment bridges are retired.\nNormal entry creates/enumerates one consolidated-owner job and returns exact public Operations; it does not return a completed inventory. Default eligibility requires an unambiguous root Go project; project file associations and unknown/excluded counts remain visible.\nCurrent acquisition capability: exactly 17 eligible Go/gopls members in one closed enumeration segment, 16+1 bounded native batches and two query-side original-R admissions. Other scopes/profiles return honest unsupported/partial capability without silently narrowing population. Real-provider/general repository qualification is not implied.\nReturned argv carries actual --store identity, run and exact head/task IDs. Follow acquire (one process owns native through admission), clean READY pause, second acquire, seal, task/read/submit/result. No private capability or hidden workflow script is required. Existing --publication-root follow-up semantics remain a parent directory; --store is the actual owned durable store.\nNew jobs default to 10m/task, four stages and 40m cumulative reserved response windows, no overall expiry. Native/source windows remain <=15s; no renewal or replay. InputSHA256 and task Contract define exact input paging, role/actor, lease and stdin response encoding. Examples are syntax, not judgments. Publication stays PROVISIONAL, Authority 0, Accepted false, completeness UNKNOWN.\n--source --include --exclude --prune-dir retain scope meaning; --machine is a compatibility alias. Legacy native limit/depth/timeout overrides are not silently applied to this frozen profile. Explicit --workspace and one-item compatibility routes remain separate. Connected caller-HOST and private-inventory routes are retired. Darwin native command lane. See docs/census-owned-command.md.\nGated --scope-job-candidate [--scope-job-budget BUDGET_JSON] remains a separate metadata-only compatibility path.\nLegacy explicit compatibility grammar:\n" + censusLegacyInvocationUsage
+const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nSeparately dispatched census durable task/read/submit/start-retained operations remain available with --store ABSOLUTE_PATH; these are not snapshot-native operations.\nMetadata-only scope candidate: lsp-trace census FOLDER --scope-job-candidate [--scope-job-budget BUDGET_JSON] [--publication-root ABSOLUTE_PATH] [--profile NAME] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--machine]\nNo provider acquisition or inventory creation."
 
 type censusRunnerDependencies struct {
-	runOwnedInventory        func(censusCLIOptions, io.Writer, io.Writer) int
-	runOwnedOperation        func([]string, io.Reader, io.Writer, io.Writer) int
-	resolveFolder            func(censusCLIOptions) (censusCLIOptions, error)
 	openRoot                 func(string) (*publication.Root, error)
 	lookPath                 func(string) (string, error)
 	abs                      func(string) (string, error)
@@ -60,12 +55,9 @@ type censusRunnerDependencies struct {
 
 func productionCensusRunnerDependencies() censusRunnerDependencies {
 	return censusRunnerDependencies{
-		runOwnedInventory: runCensusOwnerStart,
-		runOwnedOperation: runCensusOwnerOperation,
-		resolveFolder:     resolveCensusFolderInvocation,
-		openRoot:          publication.OpenRoot,
-		lookPath:          exec.LookPath,
-		abs:               filepath.Abs,
+		openRoot: publication.OpenRoot,
+		lookPath: exec.LookPath,
+		abs:      filepath.Abs,
 		newManager: func(cfg sessionruntime.Config) (*sessionruntime.Manager, error) {
 			return sessionruntime.New(cfg)
 		},
@@ -118,8 +110,8 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		return runCensusScopeJobStatus(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "durable" {
-		if deps.runOwnedOperation != nil {
-			return deps.runOwnedOperation(args[1:], os.Stdin, stdout, stderr)
+		if retiredCensusOwnerOperation(args[1:]) {
+			return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("ordinary inventory owner operation is retired"))
 		}
 		return runCensusDurable(args[1:], os.Stdin, stdout, stderr)
 	}
@@ -134,28 +126,6 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 	if options.ScopeJobCandidate {
 		return runCensusScopeJob(options, stdout, stderr)
 	}
-	options.DurableInventory = options.FolderInvocation && !options.DurableDescribe && os.Getenv("LSP_TRACE_CALLER_FD") == ""
-	if options.SemanticFlagsExplicit && (!options.DurableInventory || os.Getenv(censusDurableCallerEnv) != "") {
-		return writeCensusFailure(stderr, censusStageSyntax, options.Machine, errors.New("semantic policy flags require a new ordinary owner job"))
-	}
-	if options.DurableInventory && deps.runOwnedInventory != nil && os.Getenv(censusDurableCallerEnv) == "" {
-		return deps.runOwnedInventory(options, stdout, stderr)
-	}
-	if options.DurableInventory {
-		// Select the normal durable default before any store or source preparation.
-		// Shared receipt defaults, connected routes and explicit overrides stay intact.
-		if !options.TimeoutExplicit {
-			options.Timeout = 180 * time.Second
-		}
-		stderr = censusOperationDiagnosticWriter{Writer: stderr}
-		options.durableDeadline = time.Now().Add(min(options.Timeout, 180*time.Second))
-	}
-	if options.DurableDescribe {
-		options.durableDeadline = time.Now().Add(min(options.Timeout, 180*time.Second))
-		if err := preflightCensusDurableDescribe(options); err != nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-		}
-	}
 	if options.EnumerationPreflight {
 		return runCensusEnumerationPreflight(options, stdout, stderr, deps.enumeratePreflight)
 	}
@@ -163,31 +133,9 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		return runCensusCatalogResume(options, stdout, stderr, deps)
 	}
 
-	var folderPreparation *censusFolderPreparation
-	if options.FolderInvocation {
-		preparationDeadline := time.Now().Add(min(options.Timeout, 15*time.Second))
-		resolve := deps.resolveFolder
-		if resolve == nil {
-			resolve = resolveCensusFolderInvocation
-		}
-		options, err = resolve(options)
-		if err != nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-		}
-		stderr = censusFolderDiagnosticWriter{Writer: stderr, runPath: options.PublicationRoot}
-		// Local observation does not depend on a provider executable, a
-		// credential-bearing profile, or a connected execution grant.
-		folderPreparation, err = prepareCensusFolder(options, preparationDeadline)
-		if err != nil {
-			return writeCensusFailure(stderr, censusStageDiscovery, options.Machine, err)
-		}
-	}
 	profile, err := loadRequestedProfile(options.Workspace, profileFlags{Name: options.Profile, ConfigPath: options.ConfigPath})
 	if err != nil {
 		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	if options.FolderInvocation && options.Profile == "" && options.Server == "gopls" {
-		profile.LanguageID = "go"
 	}
 	command := options.Server
 	if command == "" {
@@ -261,12 +209,6 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		controlFlowObserver = newCensusControlFlowObserver()
 	}
 	cfg := censusCoreConfig{runner: initializedAcquisitionRunnerConfig{providerProbe: providerProbe, privateEnumerationProjection: options.PrivateEnumerationProjection, start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: profile.LanguageID, Process: managedprocess.Spec{Path: command, Args: serverArgs, Dir: workspace, Env: append(os.Environ(), profile.Environment...)}}, timeout: options.Timeout, requestTimeout: options.RequestTimeout, stderr: io.Discard}, limits: limits, callHierarchy: true, diagnostic: diagnostic, controlFlow: controlFlowObserver}
-	if options.FolderInvocation {
-		// The normal route constructs its only runtime inside a fresh funded
-		// enclosure. Metadata preparation never authorizes provider effects.
-		cfg.folderPreparation, cfg.folderStarter = folderPreparation, deps.newStarter
-		return deps.runNativeCatalog(options, cfg, stdout, stderr)
-	}
 	starter, err := deps.newStarter()
 	if err != nil {
 		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
@@ -301,113 +243,6 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		}
 	}
 	return code
-}
-
-// resolveCensusFolderInvocation is the normal-entry adapter only. The parser
-// remains pure, and legacy explicit acquisition, resume and private routes never
-// enter here. No host configuration or authority is manufactured.
-func resolveCensusFolderInvocation(o censusCLIOptions) (censusCLIOptions, error) {
-	refuse := func(reason string) (censusCLIOptions, error) {
-		return o, fmt.Errorf("census folder configuration: %s", reason)
-	}
-	workspace, err := filepath.Abs(o.Workspace)
-	if err != nil {
-		return refuse("cannot resolve folder; supply an existing directory")
-	}
-	workspace, err = filepath.EvalSymlinks(workspace)
-	if err != nil {
-		return refuse("folder is missing or unreadable; supply an existing directory")
-	}
-	info, err := os.Stat(workspace)
-	if err != nil || !info.IsDir() {
-		return refuse("folder must be a directory")
-	}
-	o.Workspace = workspace
-	for _, source := range o.Sources {
-		resolved, e := filepath.EvalSymlinks(filepath.Join(workspace, source))
-		if e != nil {
-			return refuse("source directory is missing or unreadable: " + source)
-		}
-		info, e := os.Stat(resolved)
-		if e != nil || !info.IsDir() || !censusPathWithin(workspace, resolved) {
-			return refuse("source must be a directory within the workspace: " + source)
-		}
-	}
-	if o.Server == "" && o.Profile == "" {
-		goEvidence := false
-		for _, name := range []string{"go.mod", "go.work"} {
-			info, e := os.Lstat(filepath.Join(workspace, name))
-			if e == nil && info.Mode().IsRegular() {
-				goEvidence = true
-			}
-			if e != nil && !os.IsNotExist(e) {
-				return refuse("cannot inspect Go workspace evidence; supply --server or --profile")
-			}
-		}
-		if !goEvidence {
-			return refuse("automatic profile requires a root go.mod or go.work; supply --server COMMAND or --profile NAME [--config PATH]")
-		}
-		for _, name := range []string{"package.json", "Cargo.toml", "pyproject.toml", "CMakeLists.txt"} {
-			if _, e := os.Lstat(filepath.Join(workspace, name)); e == nil || !os.IsNotExist(e) {
-				return refuse("ambiguous workspace profiles; supply --server COMMAND or --profile NAME [--config PATH]")
-			}
-		}
-		o.Server = "gopls"
-	}
-	base := o.PublicationRoot
-	if o.DurableInventory {
-		o.durablePublicRoot = base
-		var storeBase string
-		o.durableStorePath, storeBase, err = preflightCensusInventoryStore(workspace, base)
-		if err != nil {
-			return o, censusStoreIOError(err)
-		}
-		base = storeBase
-	}
-	if base == "" {
-		base, err = os.UserConfigDir()
-		if err != nil || !filepath.IsAbs(base) {
-			return refuse("no durable per-user store; supply --publication-root ABSOLUTE_PRIVATE_DIRECTORY")
-		}
-		base, err = censusDefaultConfigDirectory(base, workspace)
-		if err != nil {
-			return refuse("unsafe per-user configuration ancestry; supply --publication-root ABSOLUTE_PRIVATE_DIRECTORY")
-		}
-		for _, child := range []string{"lsp-trace", "census"} {
-			base, err = censusOwnedDirectory(base, child, false)
-			if err != nil {
-				return refuse("unsafe per-user census store; supply a private --publication-root outside the workspace")
-			}
-		}
-	} else {
-		if !filepath.IsAbs(base) || filepath.Clean(base) != base {
-			return refuse("publication root must be a canonical absolute private directory")
-		}
-		canonical, e := filepath.EvalSymlinks(base)
-		if e != nil || canonical != base {
-			return refuse("publication root must not contain symlinks")
-		}
-	}
-	if censusPathWithin(workspace, base) {
-		return refuse("publication root must be outside the workspace to avoid scanning output")
-	}
-	root, err := publication.OpenRoot(base)
-	if err != nil {
-		return refuse("cannot open private census store; supply --publication-root ABSOLUTE_PRIVATE_DIRECTORY")
-	}
-	err = errors.Join(root.ValidatePrivate(), root.Close())
-	if err != nil {
-		return refuse("census store must be owned by the current user with mode 0700")
-	}
-	var nonce [16]byte
-	if _, err = rand.Read(nonce[:]); err != nil {
-		return refuse("cannot allocate fresh census run")
-	}
-	o.PublicationRoot, err = censusOwnedDirectory(base, "run-"+hex.EncodeToString(nonce[:]), true)
-	if err != nil {
-		return refuse("cannot create fresh private census run (no overwrite)")
-	}
-	return o, nil
 }
 
 // Resolve only the OS-owned base aliases. Missing ancestry is derived from an
@@ -619,54 +454,16 @@ func runCensusEnumerationPreflight(options censusCLIOptions, stdout, stderr io.W
 	return 0
 }
 
-// This context carries only a locator for a successfully allocated normal-folder
-// run. It is not a grant, resume command, replay permission or inventory result.
-// Embedding the writer leaves all other writes untouched, including native ones.
-type censusFolderDiagnosticWriter struct {
-	io.Writer
-	runPath string
-}
-
 func writeCensusFailure(stderr io.Writer, stage censusFailureStage, machine bool, err error) int {
-	locator := ""
-	if folder, ok := stderr.(censusFolderDiagnosticWriter); ok {
-		locator = "Retained census run directory: " + folder.runPath + "; locator only, not resume permission or completed inventory"
-	}
-	baseWriter := stderr
-	if folder, ok := baseWriter.(censusFolderDiagnosticWriter); ok {
-		baseWriter = folder.Writer
-	}
-	if _, ok := baseWriter.(censusOperationDiagnosticWriter); ok {
-		if writeCensusCapacityFailure(stderr, err) {
-			return 1
-		}
-		reason := censusresult.RunUnavailable
-		if stage == censusStageConfig {
-			reason = censusConfigReason(err)
-		}
-		return writeCensusOperationFailure(stderr, "start", reason, "")
-	}
 	if machine {
 		diagnostic, _ := buildCensusCLIDiagnostic(stage, nil)
-		if errors.Is(err, errCensusCallerHostUnavailable) || errors.Is(err, errNativeCatalogBoundReached) {
-			detail := errCensusCallerHostUnavailable.Error()
-			if errors.Is(err, errNativeCatalogBoundReached) {
-				detail = errNativeCatalogBoundReached.Error()
-			}
-			if locator != "" {
-				detail += "\n" + locator
-			}
-			diagnostic = diagnostic.WithDetail(detail)
-		} else if locator != "" {
-			diagnostic = diagnostic.WithDetail(locator)
+		if errors.Is(err, errNativeCatalogBoundReached) {
+			diagnostic = diagnostic.WithDetail(errNativeCatalogBoundReached.Error())
 		}
 		raw, _ := marshalCensusCLIDiagnostic(diagnostic)
 		_, _ = stderr.Write(raw)
 	} else {
 		fmt.Fprintln(stderr, err)
-		if locator != "" {
-			fmt.Fprintln(stderr, locator)
-		}
 	}
 	return 1
 }

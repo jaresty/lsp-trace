@@ -1,16 +1,17 @@
-# Durable inventory from an ordinary folder invocation
+# Durable census inventory — retained task operations
 
-On Darwin, `lsp-trace census [FOLDER]` now prepares the bounded originals,
-issues a durable task and exits. No store environment variable, caller daemon,
-model credentials, Pi, Node or Python is required. FOLDER defaults to the current
-directory; existing server/profile selection rules still apply. It does not author
-semantic answers: the calling agent reads evidence and submits judgments.
+Ordinary/folder creation is retired, including the fallback producer and
+`--durable-describe`. Snapshot-native inventory uses the separate
+`inventory source-start` workflow; no old syntax is redirected.
+
+The independently dispatched durable task/read/submit/result, prepare and
+start-retained routes remain pending cleanup batch 3. The stored contracts and
+historical accounting below concern those old stores, not new ordinary creation.
 
 ## Successive processes
 
 ```sh
-lsp-trace census /absolute/source-folder
-# Save RunID and TaskID from the returned lsp-trace.durable-inventory-task.v1.
+# Use identifiers and operations from an already retained durable task.
 lsp-trace census durable task RUN_ID
 lsp-trace census durable read RUN_ID TASK_ID input 0 32768
 lsp-trace census durable submit RUN_ID TASK_ID interpreter < answer.jsonl
@@ -77,7 +78,11 @@ deadline, joins cancellation, restores shared descriptor flags and closes its
 owned duplicate. It does not accept arbitrary blocking readers or abandon a read
 goroutine.
 
-## Store, authority and roles
+## Historical producer storage and retained authority
+
+The following creation/role declarations describe previously issued records.
+The ordinary creator, caller-declaration environment and acquisition run-directory
+allocation are removed; they are not current setup instructions.
 
 The default store is `lsp-trace/census/durable` under the OS per-user configuration
 or application-support directory. Existing checked ancestor/private-directory
@@ -103,7 +108,7 @@ discover arbitrary stores; there is no global mapping, artifact import or manual
 manifest registration. Moving to a different context does not relocate a run.
 
 ```sh
-lsp-trace census /absolute/source-folder --publication-root /absolute/private-store
+# Existing task observation; no folder creation is available.
 lsp-trace census durable task RUN_ID --publication-root /absolute/private-store
 ```
 
@@ -130,7 +135,10 @@ same-user whole-store replacement or rollback is outside the guarantee. Do not
 copy/edit records as a supported continuation procedure. No external issuer,
 registry, signing service or renewed approval is required.
 
-## Deadlines and conserved accounting
+## Stored deadlines and conserved accounting
+
+Creation defaults below are historical. This retirement does not renew or change
+any deadline or allowance in an existing task.
 
 - Native work remains bounded by its original <=15-second lifetime.
 - Application deadline is fixed at initial invocation: `min(--timeout,180s)`.
