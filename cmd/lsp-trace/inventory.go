@@ -15,7 +15,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | browse SNAPSHOT RUN [list] [--size N] [--after TOKEN] | browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
 
 // runInventory is the production dispatcher. Caller input is parsed before
 // admission. The exclusive guard then spans state opening, validation, commit
@@ -24,9 +24,18 @@ const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-s
 func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, "usage: lsp-trace "+inventoryUsage)
+		fmt.Fprintln(out, "browse: list defaults to 20 rows (explicit --size 0 means one); show binds an exact last-approved authored revision. Presentation only; use read for lossless JSON.")
 		return 0
 	}
-	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	browse := len(args) > 0 && args[0] == "browse"
+	fail := func(err error) int {
+		if browse {
+			fmt.Fprintln(stderr, inventoryBrowseQuote(err.Error()))
+		} else {
+			fmt.Fprintln(stderr, err)
+		}
+		return 1
+	}
 	if len(args) < 2 {
 		return fail(fmt.Errorf("usage: lsp-trace %s", inventoryUsage))
 	}
@@ -69,6 +78,11 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	// No state is opened and no admission held while waiting on an answer file or
 	// stdin. Source configuration parsing does not read the destination state.
 	switch args[0] {
+	case "browse":
+		run, selection, err = parseInventoryBrowse(args)
+		if err != nil {
+			return fail(err)
+		}
 	case "retained-start":
 		if len(args) != 3 {
 			return fail(inv.ErrInvalid)
@@ -156,7 +170,11 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	}
 	defer func() {
 		if e := release(); e != nil {
-			fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %v\n", e)
+			if browse {
+				fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %s\n", inventoryBrowseQuote(e.Error()))
+			} else {
+				fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %v\n", e)
+			}
 			code = 1
 		}
 	}()
@@ -223,6 +241,12 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	v, err := o.Read(run, selection)
 	if err != nil {
 		return fail(err)
+	}
+	if browse {
+		if err = renderInventoryBrowse(out, args[1], selection, v); err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")

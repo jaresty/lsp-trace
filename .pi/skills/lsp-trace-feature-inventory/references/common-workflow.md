@@ -213,7 +213,17 @@ mutable assertion that review is pending or no groups/history exist. When histor
 workflow context is necessary, explicitly label it "state when authored" and bind
 it to the proposal task/revision. Do not predict the current state after submission.
 
-For compact discovery, request `{"GroupIndex":{"Size":4}}` and follow native
+For human-readable consumption, use `inventory browse SNAPSHOT RUN` for one
+20-row discovery page, or `list --size N --after TOKEN` for explicit navigation.
+Use the displayed exact binding with `inventory browse SNAPSHOT RUN show EVIDENCE
+CANDIDATE REV`. Show decodes the complete description for terminal-safe display;
+original byte length/digest refer to stored bytes, not escaped presentation.
+Metadata is quoted, ranges remain retained coordinates without editor conversion,
+and displayed argument values are not executable shell snippets. Browse never
+fetches another page, historical feedback or source evidence automatically. It
+retains writer admission and does not provide strictly no-write access.
+
+For machine-oriented compact discovery, request `{"GroupIndex":{"Size":4}}` and follow native
 `Page.Next` using `GroupIndex.After` until the needed rows are read. Size counts
 rows: group headers and members can span pages. Retain each header's GroupID/Label;
 every member repeats GroupID and supplies an exact `Reviewed` request binding.

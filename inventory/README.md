@@ -112,7 +112,7 @@ Nine exclusive Selection modes return detached data:
 | GroupIndex | Row-paginated current group headers, member Reviewed bindings, then unassigned Reviewed bindings; no descriptions, proposals, feedback or history. |
 | Structure | Original structural nominations/carrier and source payload when present, not semantic acceptance; not paginated. |
 
-The CLI default without a selection file is **Grouping**, not `{}`. Page size zero
+The generic `inventory read` default without a selection file is **Grouping**, not `{}`. Page size zero
 means one entry/range/part/row; positive sizes are navigation choices, not quotas.
 `Page.Next` is an opaque string continuation. Index/coverage/group-index cursors bind state
 and mode; packet cursors also bind exact task and selection. Changed state returns
@@ -127,6 +127,61 @@ is reviewed, nonstale and without pending
 correction; it does not establish complete source coverage or product acceptance.
 All-unassigned grouping is valid. Failed/interrupted/canceled states retain partial
 outcomes and issue no work. Original missing accounting is not observed empty.
+
+## Human-readable browse
+
+```text
+lsp-trace inventory browse SNAPSHOT RUN [list] [--size N] [--after TOKEN]
+lsp-trace inventory browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV
+```
+
+`browse` is an explicit presentation command, not a new API selection mode. Omitted
+`list` defaults to one **20-row** GroupIndex page; `--size 0` preserves the API's
+one-row meaning. Negative or overflowing sizes, unknown/repeated flags, malformed
+arguments and empty/invalid UTF-8 bindings are rejected before snapshot admission.
+`show` requires the exact evidence reference, approved candidate ID and nonzero
+uint64 **authored** revision; it does not use a row number, label, current task
+revision or description digest. Arguments are never read from stdin. API validation
+still determines whether a cursor/binding is valid or stale for the opened run.
+
+List shows run/status/failure, last-approved grouping identity (or null), stale and
+pending flags, the exact qualification/delivery disclosures, page revision, global
+row total, fetched row count and next token. Each row retains its kind and GroupID;
+only headers have labels. Duplicate labels are not identities. Member-only pages
+are not enriched by fetching another page. Member/unassigned rows include complete
+Reviewed bindings and explicit show argument values. A continuation is displayed as
+next-list argument values, **not an executable shell command**. There is no automatic
+continuation, group filter, whole-group scan, fallback, history/deep read or source
+resolution. Run a separate explicit command to continue or show a binding.
+
+Show presents one complete last-approved UTF-8 description without schema inference,
+JSON normalization or trimming. Its original byte length and SHA256 label refer to
+stored bytes, **not the display**. All body-free Source locator fields, evidence and
+candidate identity, authored revision, current Task/Pending/Next, run status/failure,
+disposition and exact qualification/delivery are displayed. It is not current group
+membership; separate discovery/show commands do not form an atomic snapshot. Pending
+or rejected corrections retain the old approval; replacement approval makes the old
+binding stale. Canceled runs remain readable without issuing work.
+
+This is **presentation, not exact transport**. Metadata is single-line ASCII-quoted,
+including Unicode format/control characters and line separators. Description blocks
+preserve original LF/TAB and whitespace, double literal backslashes first, then
+escape other controls, format characters and U+2028/U+2029. The newline separating
+the closing marker is explicitly not original content. Use unchanged `inventory read`
+JSON with an explicit Reviewed selection for lossless bytes (base64 Description).
+Browse diagnostics apply the same safe single-line quoting to arbitrary error/path
+text; other CLI commands retain their existing error/JSON contracts.
+
+Browse performs one selected read under the shared writer guard, held through all
+output, including output failure cleanup. Reopen may persist interrupted acquisition:
+this is **not strict no-write access**. Row pagination does not bound snapshot
+loading, replay, hashing or memory, and show has no description byte cap. Review is
+not semantic acceptance, and no aggregate inventory completeness is claimed.
+
+`TestInventoryBrowse*` provides synthetic parser/presentation, separate-process
+paging/correction/cancellation, writer/output-error and ordinary production-binary
+checks using the supplied retained carrier. These are controlled mechanics tests,
+not semantic approval or qualification of private snapshots.
 
 ## Flat current-group discovery
 
@@ -299,8 +354,8 @@ external CLI read/cancel may be busy; caller context cancellation is the active
 path, with provider retirement before admission release.
 
 A human-readable aggregate common consumer view and strict no-write reading remain
-unresolved product decisions; compact Reviewed selection only delivers one exact
-last-approved description and its qualifications. GroupIndex supplies paginated
+unresolved product decisions; explicit browse presents a GroupIndex page or one
+compact Reviewed description, not a combined aggregate. GroupIndex supplies paginated
 membership metadata and bindings, not a hard-bounded aggregate description view.
 Common retained-start supports only the carrier documented above;
 legacy bounded aggregate reading remains separate with its existing limits and
