@@ -15,6 +15,7 @@ import (
 	"lsp-trace/internal/programc"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	rc "lsp-trace/internal/retainedcontext"
 	"lsp-trace/internal/sourceposition"
 	tp "lsp-trace/internal/targetpacket"
 )
@@ -40,10 +41,7 @@ type retainedWorkspaceStageDocument struct {
 	Unit                                                          tp.PrivateSourceUnit
 	Packet                                                        json.RawMessage
 }
-type RetainedWorkspaceMemberContext struct {
-	NodeID, Status, DocumentSymbolExecution string
-	Unit                                    tp.PrivateSourceUnit
-}
+type RetainedWorkspaceMemberContext = rc.RetainedWorkspaceMemberContext
 type RetainedWorkspacePacket struct {
 	Version, PolicyStatus, SourceCeiling, Completeness, Absence string
 	Authority                                                   int
@@ -111,6 +109,12 @@ func StageRetainedWorkspaceInputsForVersion(ctx context.Context, root *publicati
 		out = append(out, RetainedWorkspaceStage{lead, r.Projection.Root, ref, status})
 	}
 	return out, ctx.Err()
+}
+
+// RetainedInventoryMember exposes the existing pure source-selection algorithm
+// without staging, publication ownership, budgets or provider execution.
+func RetainedInventoryMember(c census.MixedCollection, n census.MixedGroupingNode, correspondence census.RetainedSelectedRootCorrespondence) RetainedWorkspaceMemberContext {
+	return retainedMemberWithCorrespondence(c, n, correspondence)
 }
 
 func retainedMember(c census.MixedCollection, n census.MixedGroupingNode) RetainedWorkspaceMemberContext {

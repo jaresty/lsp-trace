@@ -14,6 +14,18 @@ type Client struct {
 }
 
 func NewClient(conn *jsonrpc.Conn) *Client { return &Client{conn: conn} }
+
+// RequestResult returns the original JSON result token on this client's existing
+// transport. It does not retain framing, response envelopes, or transport IDs.
+func (c *Client) RequestResult(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	err := c.conn.Call(ctx, method, params, &result)
+	return result, err
+}
+
 func (c *Client) Initialize(ctx context.Context, rootURI string) error {
 	params := InitializeParams{ProcessID: os.Getpid(), ClientInfo: ClientInfo{Name: "lsp-trace"}, RootURI: rootURI, Capabilities: map[string]interface{}{"textDocument": map[string]interface{}{"callHierarchy": map[string]interface{}{"dynamicRegistration": false}, "typeHierarchy": map[string]interface{}{"dynamicRegistration": false}, "documentSymbol": map[string]interface{}{"hierarchicalDocumentSymbolSupport": true}}}}
 	if err := c.conn.Call(ctx, "initialize", params, &c.InitializeResult); err != nil {

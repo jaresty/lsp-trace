@@ -163,66 +163,15 @@ func ConsumeMixedOccurrences(ctx context.Context, seal MixedSeal) (MixedOccurren
 		return out, err
 	}
 	out.SealDigest = seal.digest
-	for _, e := range c.Executions {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		if !relationMethod(e.Query.Method) {
-			continue
-		}
-		facet := MixedFacet{ExecutionID: e.ID, Method: e.Query.Method, State: "UNAVAILABLE"}
-		if e.Result.Outcome != "SUCCESS" {
-			out.Facets = append(out.Facets, facet)
-			continue
-		}
-		entries, err := nativeEntries(e.Pair.Result)
-		if err != nil {
-			return out, err
-		}
-		n, sites := len(entries), 0
-		sitesKnown := true
-		facet.EntryCount = &n
-		facet.State = "OBSERVED_EMPTY"
-		if n > 0 {
-			facet.State = "OBSERVED_NONEMPTY"
-		}
-		direction := callDirection(e.Query.Method)
-		for i, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return out, err
-			}
-			key := MixedOccurrenceKey{e.ID, e.Query.Method, direction, i, -1}
-			out.Occurrences = append(out.Occurrences, MixedOccurrence{key, occurrenceUnit(key), 1, bytes.Clone(entry)})
-			if direction != "" {
-				fields, err := directionalraw.Fields(entry)
-				if err != nil {
-					return out, err
-				}
-				if token := bytes.TrimSpace(fields["fromRanges"]); len(token) == 0 || bytes.Equal(token, []byte("null")) {
-					sitesKnown = false
-					continue
-				}
-				ranges, err := nativeEntries(fields["fromRanges"])
-				if err != nil {
-					return out, err
-				}
-				for j, site := range ranges {
-					if sites == math.MaxInt {
-						return out, errors.New("site counter overflow")
-					}
-					sites++
-					k := key
-					k.SiteOrdinal = j
-					out.Occurrences = append(out.Occurrences, MixedOccurrence{k, "CALL_SITE", 1, bytes.Clone(site)})
-				}
-			}
-		}
-		if direction != "" && sitesKnown {
-			facet.SiteCount = &sites
-		}
-		out.Facets = append(out.Facets, facet)
+	facts, err := nativeGroupingFacts(c)
+	if err != nil {
+		return out, err
 	}
-	sort.Slice(out.Occurrences, func(i, j int) bool { return occurrenceLess(out.Occurrences[i].Key, out.Occurrences[j].Key) })
+	parsed, err := groupingOccurrences(ctx, facts.Executions)
+	if err != nil {
+		return out, err
+	}
+	out.Occurrences, out.Facets = parsed.Occurrences, parsed.Facets
 	// Independent ordinal/count/raw-token verifier catches dropped equal-location
 	// occurrences, use-as-weight, body deduplication and invented empty-call sites.
 	if err := verifyMixedOccurrences(ctx, c, out.Occurrences); err != nil {

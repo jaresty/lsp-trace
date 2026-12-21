@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 )
 
 var descriptionFixtureOutput = flag.String("description-fixture-output", "", "explicit synthetic fixture output path (required)")
+var descriptionFixtureCalls = flag.Bool("description-fixture-calls", false, "include controlled cross-file calls, definitions and unavailable references")
 
 func fixtureJSON(v any) []byte {
 	b, err := json.Marshal(v)
@@ -98,6 +100,23 @@ func (p *descriptionFixtureProducer) Reserve(ctx context.Context, op ac.Schedule
 			case "textDocument/prepareCallHierarchy":
 				result = fixtureJSON([]lsp.CallHierarchyItem{item})
 			case "textDocument/definition", "textDocument/references", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls":
+				if *descriptionFixtureCalls {
+					peer := item
+					peer.URI = strings.Replace(uri, "a.go", "b.go", 1)
+					switch op.Method {
+					case "textDocument/definition":
+						result = fixtureJSON([]lsp.Location{{URI: uri, Range: &item.SelectionRange}})
+					case "callHierarchy/outgoingCalls":
+						if strings.HasSuffix(uri, "a.go") {
+							result = fixtureJSON([]lsp.CallHierarchyOutgoingCall{{To: peer, FromRanges: []lsp.Range{item.SelectionRange}}})
+						}
+					case "callHierarchy/incomingCalls":
+						if strings.HasSuffix(uri, "b.go") {
+							peer.URI = strings.Replace(uri, "b.go", "a.go", 1)
+							result = fixtureJSON([]lsp.CallHierarchyIncomingCall{{From: peer, FromRanges: []lsp.Range{peer.SelectionRange}}})
+						}
+					}
+				}
 			default:
 				return ac.OperationAdmission{}, fmt.Errorf("unexpected synthetic method %s", op.Method)
 			}
@@ -115,6 +134,14 @@ func (p *descriptionFixtureProducer) Reserve(ctx context.Context, op ac.Schedule
 			e.Result = MixedResultMeta{Outcome: "SUCCESS", CaptureComplete: true, ResponseBytes: len(result), EvidenceBytes: len(native.Params) + len(result), TransportBytes: int64(len(responseFrame)), ResponseMessages: 1, NativeAttempt: "WRITTEN"}
 			p.c.Attempts.KnownWrites++
 			p.c.Attempts.OwnerCharged++
+			if *descriptionFixtureCalls && op.Method == "textDocument/references" && strings.HasSuffix(uri, "b.go") {
+				e.Pair = nil
+				e.Proof = nil
+				e.Result = MixedResultMeta{Outcome: "UNSUPPORTED", Reason: "controlled unavailable reference facet", NativeAttempt: "NO_WRITE"}
+				p.c.Attempts.KnownWrites--
+				p.c.Attempts.OwnerCharged--
+				p.c.Attempts.KnownNoWrite++
+			}
 		}
 		p.replay.executions[id] = e
 	}
@@ -213,7 +240,11 @@ func TestGenerateDescriptionReviewFixture(t *testing.T) {
 		p.c.Discovery.Sources = append(p.c.Discovery.Sources, s)
 		p.c.Discovery.Files = append(p.c.Discovery.Files, SourceFile{Path: name, URI: uri, LanguageID: "go"})
 	}
-	d, err := (DiscoveryAdapter{Workspace: "/synthetic/description-review", Files: StaticFiles(p.c.Discovery.Files), Supplier: p, Client: p}).Discover(ctx, SessionIdentity{n.SessionID, n.Generation})
+	if *descriptionFixtureCalls {
+		p.c.Discovery.Files = append(p.c.Discovery.Files, SourceFile{Path: "excluded.go", URI: "file:///synthetic/description-review/excluded.go", LanguageID: "go"})
+		p.c.Discovery.Filters = Filters{Excludes: []string{"excluded.go"}}
+	}
+	d, err := (DiscoveryAdapter{Workspace: "/synthetic/description-review", Files: StaticFiles(p.c.Discovery.Files), Filters: p.c.Discovery.Filters, Supplier: p, Client: p}).Discover(ctx, SessionIdentity{n.SessionID, n.Generation})
 	if err != nil {
 		t.Fatal(err)
 	}

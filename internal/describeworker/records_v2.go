@@ -105,9 +105,17 @@ var (
 	errInternalValidateV2 = errors.New("semantic response v2 internal validation")
 )
 
+// ParseSemanticResponseV2Unbounded retains semantic validation without resource quotas.
+func ParseSemanticResponseV2Unbounded(raw []byte) (SemanticResponseV2, []byte, error) {
+	return parseSemanticResponseV2(raw, false)
+}
+
 func ParseSemanticResponseV2(raw []byte) (SemanticResponseV2, []byte, error) {
+	return parseSemanticResponseV2(raw, true)
+}
+func parseSemanticResponseV2(raw []byte, bounded bool) (SemanticResponseV2, []byte, error) {
 	var semantic SemanticResponseV2
-	if len(raw) == 0 || len(raw) > 64*1024 || bytes.HasPrefix(raw, []byte{0xef, 0xbb, 0xbf}) || !json.Valid(raw) || rejectDuplicateJSON(raw) != nil {
+	if len(raw) == 0 || bounded && len(raw) > 64*1024 || bytes.HasPrefix(raw, []byte{0xef, 0xbb, 0xbf}) || !json.Valid(raw) || rejectDuplicateJSON(raw) != nil {
 		return semantic, nil, errSemanticSyntaxV2
 	}
 	var members map[string]json.RawMessage
@@ -140,7 +148,7 @@ func ParseSemanticResponseV2(raw []byte) (SemanticResponseV2, []byte, error) {
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return semantic, nil, errSemanticSyntaxV2
 	}
-	if err := validateSemanticV2(semantic); err != nil {
+	if err := validateSemanticV2Kind(semantic, bounded); err != nil {
 		return semantic, nil, errSemanticValueV2
 	}
 	canonical, err := json.Marshal(semantic)
@@ -150,27 +158,29 @@ func ParseSemanticResponseV2(raw []byte) (SemanticResponseV2, []byte, error) {
 	return cloneSemanticV2(semantic), canonical, nil
 }
 
-func validateSemanticV2(s SemanticResponseV2) error {
+func validateSemanticV2(s SemanticResponseV2) error { return validateSemanticV2Kind(s, true) }
+func validateSemanticV2Kind(s SemanticResponseV2, bounded bool) error {
+	textValid := func(s string) bool { return s != "" && (!bounded || len(s) <= 4096) }
 	if s.Verdict != "COMPLETE" && s.Verdict != "ABSTAINED" {
 		return errors.New("invalid semantic response v2 verdict")
 	}
-	if !boundedV2(s.TargetRole, false) || !boundedV2(s.ProvidedBehavior.Value, false) || !boundedV2(s.BoundaryContribution, false) || s.Limitations == nil || len(s.Limitations) > 8 {
+	if !textValid(s.TargetRole) || !textValid(s.ProvidedBehavior.Value) || !textValid(s.BoundaryContribution) || s.Limitations == nil || bounded && len(s.Limitations) > 8 {
 		return errors.New("invalid semantic response v2 bounds")
 	}
 	if s.ConsumerNeed.Status != ConsumerResolvedV2 && s.ConsumerNeed.Status != ConsumerUnresolvedV2 {
 		return errors.New("invalid semantic response v2 consumer status")
 	}
-	if s.ConsumerNeed.Status == ConsumerResolvedV2 && !boundedV2(s.ConsumerNeed.Value, false) || s.ConsumerNeed.Status == ConsumerUnresolvedV2 && s.ConsumerNeed.Value != "" {
+	if s.ConsumerNeed.Status == ConsumerResolvedV2 && !textValid(s.ConsumerNeed.Value) || s.ConsumerNeed.Status == ConsumerUnresolvedV2 && s.ConsumerNeed.Value != "" {
 		return errors.New("invalid semantic response v2 consumer need")
 	}
 	for _, limitation := range s.Limitations {
-		if !boundedV2(limitation, false) {
+		if !textValid(limitation) {
 			return errors.New("invalid semantic response v2 limitation")
 		}
 	}
 	if s.CitationSuggestions != nil {
 		for _, ids := range [][]string{s.CitationSuggestions.TargetRole, s.CitationSuggestions.ConsumerNeed, s.CitationSuggestions.ProvidedBehavior, s.CitationSuggestions.BoundaryContribution, s.CitationSuggestions.Limitations} {
-			if len(ids) > 8 {
+			if bounded && len(ids) > 8 {
 				return errors.New("invalid semantic response v2 citation suggestions")
 			}
 			seen := map[string]bool{}

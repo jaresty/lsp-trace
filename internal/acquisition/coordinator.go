@@ -125,6 +125,12 @@ func (r Result) FolderDeliveryCheckPrivate() (string, error) {
 }
 
 func validateRequest(r Request, grouped bool) error {
+	return validateRequestKind(r, grouped, false)
+}
+
+// logicalScope removes only the legacy grouped target/node quota. The typed
+// executor owns the full target set and accounts nodes without budget admission.
+func validateRequestKind(r Request, grouped, logicalScope bool) error {
 	if r.SelfResolutionPolicy != "" && (r.SelfResolutionPolicy != IdentityOnlySelfResolutionV2 || r.Mode != Slice) {
 		return errors.New("unsupported self-resolution policy")
 	}
@@ -140,13 +146,16 @@ func validateRequest(r Request, grouped bool) error {
 		return errors.New("unsupported position encoding")
 	}
 	l := r.Limits
-	if l.MaxNodes < 0 || l.MaxNodes > 10000 || (l.MaxRequests != nil && *l.MaxRequests < 0) || l.MaxEvidenceBytes < 0 || l.MaxEvidenceBytes > 64<<20 || l.MaxPathWork < 0 || l.MaxPathWork > 100000000 || l.Timeout < 0 || l.RequestTimeout < 0 || l.MaxResponseBytes < 1 || l.MaxResponseBytes > 16<<20 || l.MaxMessages < 1 || l.MaxMessages > 4096 {
+	if l.MaxNodes < 0 || l.MaxEvidenceBytes < 0 || l.MaxPathWork < 0 || l.MaxResponseBytes < 0 || l.MaxMessages < 0 || l.Timeout < 0 || l.RequestTimeout < 0 || l.MaxRequests != nil && *l.MaxRequests < 0 {
+		return errors.New("negative acquisition accounting or timeout")
+	}
+	if !logicalScope && (l.MaxNodes < 0 || l.MaxNodes > 10000 || (l.MaxRequests != nil && *l.MaxRequests < 0) || l.MaxEvidenceBytes < 0 || l.MaxEvidenceBytes > 64<<20 || l.MaxPathWork < 0 || l.MaxPathWork > 100000000 || l.Timeout < 0 || l.RequestTimeout < 0 || l.MaxResponseBytes < 1 || l.MaxResponseBytes > 16<<20 || l.MaxMessages < 1 || l.MaxMessages > 4096) {
 		return errors.New("invalid acquisition limits")
 	}
 	if r.Root.ID != "root" {
 		return errors.New("primary ID must be root")
 	}
-	if grouped && (r.Mode != Slice || r.folderGroupWidth < 1 || r.folderGroupWidth > 64 || len(r.RequiredTargets) >= r.Limits.MaxNodes) {
+	if grouped && (r.Mode != Slice || r.folderGroupWidth < 1 || r.folderGroupWidth > 64 || !logicalScope && len(r.RequiredTargets) >= r.Limits.MaxNodes) {
 		return errors.New("invalid grouped folder partition")
 	}
 	if !grouped && len(r.RequiredTargets) > 63 {
@@ -165,7 +174,7 @@ func validateRequest(r Request, grouped bool) error {
 		if (p.Line == nil) != (p.Character == nil) || (p.Line != nil) == (p.Symbol != "") {
 			return errors.New("exclusive symbol or complete zero-based position required")
 		}
-		if t.DownDepth < 0 || t.DownDepth > 64 || t.UpDepth < 0 || t.UpDepth > 64 {
+		if t.DownDepth < 0 || t.UpDepth < 0 || !logicalScope && (t.DownDepth > 64 || t.UpDepth > 64) {
 			return errors.New("depth must be between zero and 64")
 		}
 	}
@@ -191,6 +200,7 @@ type retainedSupply struct {
 	record string
 }
 type runner struct {
+	accountingOnly        bool
 	sourceBoundaries      []SourceBoundaryEvent
 	boundary              ExecutionBoundary
 	boundaryErr           error
@@ -1158,6 +1168,10 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 }
 func requestStatus(rec *OperationResult) ExpansionStatus {
 	switch rec.Outcome {
+	case "CANCELED":
+		return Canceled
+	case "TIMED_OUT":
+		return TimedOut
 	case "BUDGET_BLOCKED", "CAPTURE_INCOMPLETE":
 		return BudgetBlocked
 	case "SCOPE_BOUNDARY":
@@ -1179,7 +1193,14 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 	key := string(d) + ":" + id
 	if q, ok := c.queries[key]; ok {
 		if err := c.ctx.Err(); err != nil {
-			return queryResult{status: BudgetBlocked, reason: err.Error(), requestID: q.requestID}, true
+			status := BudgetBlocked
+			if c.boundary != nil {
+				status = Canceled
+				if errors.Is(err, context.DeadlineExceeded) {
+					status = TimedOut
+				}
+			}
+			return queryResult{status: status, reason: err.Error(), requestID: q.requestID}, true
 		}
 		if err := c.recordLocalUses(target, id, "query", q.executionIDs); err != nil {
 			return queryResult{status: Failed, reason: err.Error(), requestID: q.requestID}, true

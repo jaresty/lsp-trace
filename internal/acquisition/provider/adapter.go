@@ -1,0 +1,519 @@
+// Package provider connects source discovery and the mixed acquisition scheduler
+// to an already initialized ordinary LSP client. It owns neither server startup
+// nor transport lifetime. Its evidence is result-payload evidence, NOT a native
+// wire-frame carrier and NOT permission to enter a native-carrier-only consumer.
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/jsonrpc"
+	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/source"
+)
+
+// Scope selects source files and finite relation depths. Context is a caller
+// label, not a managed-session grant. Limits and Traversal are existing executor
+// settings, not product-scope declarations or inventory quotas. Reaching them
+// never authorizes dropping source members or claiming whole-root completion.
+// Resolution grouping is owned internally by the acquisition executor; callers
+// submit the entire logical scope and never split its discovered denominator.
+type Scope struct {
+	Workspace          string
+	Roots              []string
+	Filters            censusacquisition.Filters
+	Context            acquisition.AcquisitionContext
+	DownDepth, UpDepth int
+	Limits             acquisition.Limits
+	Traversal          source.Limits
+}
+
+type Source struct {
+	Path, URI, LanguageID, Digest string
+	Content                       []byte
+}
+
+// Observation records the exact result token returned by RequestResult (without
+// re-marshaling). Params are the submitted JSON parameters, not original wire
+// bytes. ID is a run-local evidence link, never a JSON-RPC transport request ID.
+// Error is a client-observed error, not an original error-envelope observation.
+type Observation struct {
+	ID, Phase, Method string
+	Params, Result    json.RawMessage
+	Digest, Error     string
+	ErrorCode         *int
+	ContextStop       acquisition.ContextStopCause `json:",omitempty"`
+}
+
+// Evidence is an in-memory result. Its private invocation snapshot binds the
+// actual enumerator inputs/output and scheduler request, including settings.
+// It is not an authenticated or portable carrier; JSON copies cannot recreate
+// this binding. Validate does not re-enumerate a possibly changed filesystem.
+type Evidence struct {
+	invocation   *invocationBinding
+	Scope        Scope
+	Files        []censusacquisition.SourceFile
+	Discovery    censusacquisition.Discovery
+	Sources      []Source
+	Observations []Observation
+	Execution    acquisition.MixedExecutionResult
+	Failure      string // terminal acquisition error; partial observations remain available
+}
+
+// Complete is bounded to the selected source scope and requested relation depths.
+func (e Evidence) Complete() bool {
+	return e.Failure == "" && e.Discovery.Complete && e.Execution.AcquisitionComplete && e.Validate() == nil
+}
+
+func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
+
+// Acquire does not start, initialize, close or concurrently use client. The
+// caller must exclusively own its document lifecycle for this run and arrange
+// transport shutdown if a write fails or blocks. No goroutines are created here.
+// Successful returns have passed Validate; provider failures remain evidence,
+// while cancellation returns partial evidence AND the caller's context error.
+func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence, err error) {
+	scope = cloneScope(scope)
+	out = Evidence{Scope: cloneScope(scope), invocation: &invocationBinding{}}
+	defer func() {
+		if err != nil {
+			out.Failure = err.Error()
+		}
+	}()
+	if ctx == nil || client == nil {
+		return out, errors.New("context and initialized client required")
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	if scope.DownDepth < 0 || scope.UpDepth < 0 {
+		return out, errors.New("depth must be nonnegative")
+	}
+	// Capture the exact inputs used below, not reconstructed claims at return.
+	input, err := json.Marshal(scope)
+	if err != nil {
+		return out, err
+	}
+	out.invocation.scope = string(input)
+	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters)
+	if err != nil {
+		return out, err
+	}
+	output, err := json.Marshal(files)
+	if err != nil {
+		return out, err
+	}
+	out.invocation.files = string(output) // only a successfully returned enumeration
+	out.Files = files
+	selected, err := censusacquisition.SelectedSourceFiles(scope.Workspace, files, out.Scope.Filters)
+	if err != nil {
+		return out, err
+	}
+	owner := &owner{client: client, out: &out, files: map[string]censusacquisition.SourceFile{}, sources: map[string]Source{}, slots: map[string]*slot{}}
+	for _, f := range selected {
+		owner.files[f.URI] = f
+	}
+	dc := &discoveryClient{owner: owner}
+	out.Discovery, err = (censusacquisition.DiscoveryAdapter{Workspace: scope.Workspace, Filters: out.Scope.Filters, Files: censusacquisition.StaticFiles(files), Supplier: owner, Client: dc}).DiscoverUnbounded(ctx, censusacquisition.SessionIdentity{SessionID: scope.Context.SessionID, Generation: scope.Context.Generation})
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	if err != nil {
+		return out, err
+	}
+	if len(out.Discovery.Targets) == 0 {
+		return out, errors.New("provider acquisition requires discovered targets")
+	}
+	request := acquisition.Request{Mode: acquisition.Slice, Context: scope.Context, Limits: scope.Limits}
+	for i, t := range out.Discovery.Targets {
+		line, col := t.SelectionRange.Start.Line, t.SelectionRange.Start.Character
+		target := acquisition.Target{ID: fmt.Sprintf("selected-%d", t.CensusOrdinal), Locator: acquisition.Locator{URI: t.URI, LanguageID: t.LanguageID, Line: &line, Character: &col}, DownDepth: scope.DownDepth, UpDepth: scope.UpDepth}
+		if i == 0 {
+			target.ID = "root"
+			request.Root = target
+		} else {
+			request.RequiredTargets = append(request.RequiredTargets, target)
+		}
+	}
+	actualRequest, err := json.Marshal(request)
+	if err != nil {
+		return out, err
+	}
+	out.invocation.request = string(actualRequest)
+	out.Execution, err = acquisition.AcquireMixedScopeWithBoundary(ctx, request, owner)
+	if ctx.Err() != nil {
+		return out, errors.Join(err, ctx.Err())
+	}
+	if err != nil {
+		return out, err
+	}
+	if err = out.Validate(); err != nil {
+		return out, fmt.Errorf("provider evidence: %w", err)
+	}
+	return out, nil
+}
+
+type owner struct {
+	client  *lsp.Client
+	out     *Evidence
+	files   map[string]censusacquisition.SourceFile
+	sources map[string]Source
+	slots   map[string]*slot
+	next    int
+}
+type slot struct {
+	op      acquisition.ScheduledOperation
+	binding acquisition.OperationBinding
+	result  *acquisition.OperationResult
+}
+type native func(context.Context) acquisition.OperationResult
+
+func (f native) Execute(ctx context.Context) acquisition.OperationResult { return f(ctx) }
+
+func (o *owner) Supply(ctx context.Context, f censusacquisition.SourceFile) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := o.sources[f.URI]; ok {
+		return nil
+	}
+	if _, ok := o.files[f.URI]; !ok {
+		return errors.New("OUTSIDE_SOURCE_SCOPE")
+	}
+	path := filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(f.Path))
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	workspace, err := filepath.EvalSymlinks(o.out.Scope.Workspace)
+	if err != nil {
+		return err
+	}
+	if resolved != filepath.Join(workspace, filepath.FromSlash(f.Path)) {
+		return errors.New("source symlink changed")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = o.client.DidOpen(f.URI, f.LanguageID, string(content)); err != nil {
+		return err
+	}
+	s := Source{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID, Digest: digest(content), Content: content}
+	o.sources[f.URI] = s
+	o.out.Sources = append(o.out.Sources, s)
+	return ctx.Err()
+}
+func (o *owner) query(ctx context.Context, phase, id, method string, params json.RawMessage) (acquisition.OperationValue, error) {
+	raw, err := o.client.RequestResult(ctx, method, params)
+	ob := Observation{ID: id, Phase: phase, Method: method, Params: append(json.RawMessage(nil), params...), Result: append(json.RawMessage(nil), raw...), Digest: digest(raw)}
+	var value acquisition.OperationValue
+	if err == nil {
+		value, err = acquisition.DecodeOperationPayload(method, raw)
+	}
+	if err != nil {
+		ob.Error = err.Error()
+		_, ob.ContextStop = acquisition.ContextStop(err)
+		var server *jsonrpc.Error
+		if errors.As(err, &server) {
+			code := server.Code
+			ob.ErrorCode = &code
+		}
+	}
+	o.out.Observations = append(o.out.Observations, ob)
+	return value, err
+}
+
+type discoveryClient struct{ owner *owner }
+
+func (d *discoveryClient) SupportsDocumentSymbols() bool {
+	return d.owner.client.SupportsDocumentSymbols()
+}
+func (d *discoveryClient) SupportsCallHierarchy() bool { return d.owner.client.SupportsCallHierarchy() }
+func (d *discoveryClient) query(ctx context.Context, m string, p any) (acquisition.OperationValue, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return acquisition.OperationValue{}, err
+	}
+	return d.owner.query(ctx, "discovery", fmt.Sprintf("discovery-%d", len(d.owner.out.Observations)), m, raw)
+}
+func (d *discoveryClient) DocumentSymbols(ctx context.Context, p lsp.DocumentSymbolParams) ([]lsp.DocumentSymbol, error) {
+	v, e := d.query(ctx, "textDocument/documentSymbol", p)
+	if e != nil {
+		return nil, e
+	}
+	return *v.Symbols, nil
+}
+func (d *discoveryClient) PrepareCallHierarchy(ctx context.Context, p lsp.PrepareCallHierarchyParams) ([]lsp.CallHierarchyItem, error) {
+	v, e := d.query(ctx, "textDocument/prepareCallHierarchy", p)
+	if e != nil {
+		return nil, e
+	}
+	return *v.Prepared, nil
+}
+
+func (o *owner) Reserve(ctx context.Context, op acquisition.ScheduledOperation) (acquisition.OperationAdmission, error) {
+	if err := ctx.Err(); err != nil {
+		return acquisition.OperationAdmission{}, err
+	}
+	o.next++
+	use := fmt.Sprintf("use-%d", o.next)
+	key := op.Method + "\x00" + string(op.Params)
+	if s := o.slots[key]; s != nil {
+		if s.result == nil {
+			return acquisition.OperationAdmission{}, errors.New("operation already in flight")
+		}
+		r := *s.result
+		b := s.binding
+		b.UseID = use
+		b.Disposition = acquisition.OperationReused
+		if r.Outcome != "SUCCESS" {
+			b.Disposition = acquisition.OperationSpent
+		}
+		return acquisition.OperationAdmission{Binding: b, Completed: &r}, nil
+	}
+	b := acquisition.OperationBinding{ExecutionID: fmt.Sprintf("execution-%d", o.next), UseID: use, Disposition: acquisition.OperationIssued}
+	s := &slot{op: op, binding: b}
+	o.slots[key] = s
+	return acquisition.OperationAdmission{Binding: b, Native: native(func(ctx context.Context) acquisition.OperationResult {
+		if s.result != nil {
+			return acquisition.OperationResult{Outcome: "FAILED", Reason: "operation already executed"}
+		}
+		r := o.execute(ctx, op, b.ExecutionID)
+		s.result = &r
+		return r
+	})}, nil
+}
+func (o *owner) execute(ctx context.Context, op acquisition.ScheduledOperation, id string) acquisition.OperationResult {
+	r := acquisition.OperationResult{Outcome: "SUCCESS", CaptureComplete: true}
+	var address struct {
+		URI          string                     `json:"uri"`
+		TextDocument lsp.TextDocumentIdentifier `json:"textDocument"`
+		Item         *lsp.CallHierarchyItem     `json:"item"`
+	}
+	err := json.Unmarshal(op.Params, &address)
+	uri := address.URI
+	if address.TextDocument.URI != "" {
+		uri = address.TextDocument.URI
+	}
+	if address.Item != nil {
+		uri = address.Item.URI
+	}
+	ob := Observation{ID: id, Phase: "execution", Method: op.Method, Params: append(json.RawMessage(nil), op.Params...)}
+	if err == nil {
+		if _, ok := o.files[uri]; !ok {
+			err = errors.New("OUTSIDE_SOURCE_SCOPE")
+		}
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && op.Method == "source/prepareDocument" {
+		err = o.Supply(ctx, o.files[uri])
+		if err == nil {
+			s := o.sources[uri]
+			current, e := os.ReadFile(filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(s.Path)))
+			if e != nil {
+				err = e
+			} else if digest(current) != s.Digest {
+				err = errors.New("source changed since discovery")
+			}
+			if err == nil {
+				raw, _ := json.Marshal(s)
+				r.Value.Supply = &acquisition.Supply{URI: uri, LanguageID: s.LanguageID, Observation: raw}
+				ob.Result = raw
+			}
+		}
+	} else if err == nil {
+		r.Value, err = o.query(ctx, "execution", id, op.Method, op.Params)
+		ob = o.out.Observations[len(o.out.Observations)-1]
+		o.out.Observations = o.out.Observations[:len(o.out.Observations)-1]
+	}
+	if err != nil {
+		r.Outcome = "FAILED"
+		if outcome, cause := acquisition.ContextStop(err); cause != "" {
+			r.Outcome = outcome
+			r.ContextStop = cause
+			ob.ContextStop = cause
+		}
+		r.Reason = err.Error()
+		r.CaptureComplete = false
+		r.Value = acquisition.OperationValue{}
+		ob.Error = err.Error()
+	}
+	ob.Digest = digest(ob.Result)
+	o.out.Observations = append(o.out.Observations, ob)
+	r.ResponseBytes = len(ob.Result)
+	r.EvidenceBytes = len(op.Params) + len(ob.Result)
+	return r
+}
+
+// Validate checks source identity/digests and exact payload-to-operation binding,
+// then replays existing discovery and scheduling without a provider and compares
+// their results. This is functional correspondence, not authenticated origin or
+// validation of any native frame carrier. Discovery remains provider-reported.
+func (e Evidence) Validate() error {
+	if err := e.validateInvocation(); err != nil {
+		return err
+	}
+	return e.validateContents()
+}
+
+func (e Evidence) validateContents() error {
+	if !reflect.DeepEqual(e.Scope.Limits, e.Execution.Request.Limits) || e.Discovery.Session.SessionID != e.Scope.Context.SessionID || e.Discovery.Session.Generation != e.Scope.Context.Generation {
+		return errors.New("recorded scope settings mismatch")
+	}
+	if err := e.Discovery.Accounting.Validate(); err != nil {
+		return err
+	}
+	selected, err := censusacquisition.SelectedSourceFiles(e.Scope.Workspace, e.Files, e.Scope.Filters)
+	if err != nil {
+		return err
+	}
+	allowed := map[string]censusacquisition.SourceFile{}
+	for _, f := range selected {
+		allowed[f.URI] = f
+	}
+	if e.Execution.Request.Context != e.Scope.Context {
+		return errors.New("context mismatch")
+	}
+	sources := map[string]Source{}
+	for _, s := range e.Sources {
+		f, ok := allowed[s.URI]
+		if !ok || f.Path != s.Path || f.LanguageID != s.LanguageID {
+			return errors.New("source identity mismatch")
+		}
+		if s.Digest != digest(s.Content) || sources[s.URI].URI != "" {
+			return errors.New("source digest or duplicate")
+		}
+		sources[s.URI] = s
+	}
+	if len(e.Discovery.Targets) != len(e.Execution.Targets) {
+		return errors.New("selected target count")
+	}
+	for i, t := range e.Discovery.Targets {
+		if sources[t.URI].URI == "" {
+			return errors.New("selected source absent")
+		}
+		a := e.Execution.Targets[i].Requested
+		id := fmt.Sprintf("selected-%d", t.CensusOrdinal)
+		if i == 0 {
+			id = "root"
+		}
+		if a.ID != id || a.Locator.URI != t.URI || a.Locator.Line == nil || *a.Locator.Line != t.SelectionRange.Start.Line || a.Locator.Character == nil || *a.Locator.Character != t.SelectionRange.Start.Character || a.DownDepth != e.Scope.DownDepth || a.UpDepth != e.Scope.UpDepth {
+			return errors.New("selected target mismatch")
+		}
+	}
+	observations := map[string]Observation{}
+	for _, o := range e.Observations {
+		if o.Digest != digest(o.Result) || observations[o.ID].ID != "" {
+			return errors.New("payload digest or duplicate")
+		}
+		if o.Error == "" && o.Method != "source/prepareDocument" {
+			if _, err := acquisition.DecodeOperationPayload(o.Method, o.Result); err != nil {
+				return err
+			}
+		}
+		observations[o.ID] = o
+	}
+	used := map[string]bool{}
+	events := append([]acquisition.OperationEvent(nil), e.Execution.Operations...)
+	for index, event := range events {
+		used[event.Result.Binding.ExecutionID] = true
+		o, ok := observations[event.Result.Binding.ExecutionID]
+		if !ok {
+			return errors.New("operation observation missing")
+		}
+		if o.Phase != "execution" || o.Method != event.Scheduled.Method || string(o.Params) != string(event.Scheduled.Params) {
+			return errors.New("operation payload binding")
+		}
+		if event.Result.Outcome == "SUCCESS" {
+			var v acquisition.OperationValue
+			if o.Method == "source/prepareDocument" {
+				var s Source
+				if json.Unmarshal(o.Result, &s) != nil || !reflect.DeepEqual(s, sources[s.URI]) {
+					return errors.New("supply mismatch")
+				}
+				v.Supply = &acquisition.Supply{URI: s.URI, LanguageID: s.LanguageID, Observation: append(json.RawMessage(nil), o.Result...)}
+			} else {
+				var err error
+				v, err = acquisition.DecodeOperationPayload(o.Method, o.Result)
+				if err != nil {
+					return err
+				}
+			}
+			if o.Error != "" || !equalJSON(v, event.Result.Value) {
+				return errors.New("typed result mismatch")
+			}
+			// Re-derive nonserialized parser state from the original payload, not
+			// from a private execution capability or a caller-authored graph.
+			events[index].Result.Value = v
+		} else if o.Error == "" || o.Error != event.Result.Reason || o.ContextStop != event.Result.ContextStop {
+			return errors.New("failure mismatch")
+		}
+	}
+	discovery := &discoveryReplay{sources: sources}
+	for _, o := range e.Observations {
+		if o.Phase == "discovery" {
+			discovery.observations = append(discovery.observations, o)
+		} else if o.Phase != "execution" || !used[o.ID] {
+			return errors.New("unbound observation")
+		}
+	}
+	d, err := (censusacquisition.DiscoveryAdapter{Workspace: e.Scope.Workspace, Filters: e.Scope.Filters, Files: censusacquisition.StaticFiles(e.Files), Supplier: discovery, Client: discovery}).DiscoverUnbounded(context.Background(), e.Discovery.Session)
+	if err != nil {
+		return err
+	}
+	if discovery.err != nil {
+		return discovery.err
+	}
+	if discovery.next != len(discovery.observations) || !reflect.DeepEqual(d, e.Discovery) {
+		return errors.New("discovery replay mismatch")
+	}
+	replay := &replay{events: events}
+	got, err := acquisition.AcquireMixedScopeWithBoundary(context.Background(), e.Execution.Request, replay)
+	if err != nil {
+		return err
+	}
+	actual, marshalErr := marshalExecution(got)
+	expected, expectedErr := marshalExecution(e.Execution)
+	if marshalErr != nil || expectedErr != nil || replay.next != len(replay.events) || string(actual) != string(expected) {
+		return errors.New("scheduler replay mismatch")
+	}
+	return nil
+}
+
+type replay struct {
+	events []acquisition.OperationEvent
+	next   int
+}
+
+func (r *replay) Reserve(_ context.Context, op acquisition.ScheduledOperation) (acquisition.OperationAdmission, error) {
+	if r.next >= len(r.events) {
+		return acquisition.OperationAdmission{}, errors.New("replay exhausted")
+	}
+	event := r.events[r.next]
+	r.next++
+	if !equalJSON(op, event.Scheduled) {
+		return acquisition.OperationAdmission{}, errors.New("replay scheduled operation mismatch")
+	}
+	a := acquisition.OperationAdmission{Binding: event.Result.Binding}
+	if a.Binding.Disposition == acquisition.OperationIssued {
+		a.Native = native(func(context.Context) acquisition.OperationResult { return event.Result })
+	} else {
+		a.Completed = &event.Result
+	}
+	return a, nil
+}

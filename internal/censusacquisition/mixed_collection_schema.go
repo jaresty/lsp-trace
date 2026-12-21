@@ -117,6 +117,14 @@ func mixedTypeSchemaVersion(t reflect.Type, identity bool, reached ...bool) (any
 			if f.PkgPath != "" {
 				continue
 			}
+			// All existing portable carriers froze this field as a required
+			// integer. The live coordinator's later optional pointer must not
+			// silently change those schemas or their admission policy.
+			if t == reflect.TypeOf(ac.Limits{}) && f.Name == "MaxRequests" {
+				props["max_requests"] = map[string]any{"type": "integer"}
+				required = append(required, "max_requests")
+				continue
+			}
 			tag := strings.Split(f.Tag.Get("json"), ",")
 			name := tag[0]
 			if name == "-" {

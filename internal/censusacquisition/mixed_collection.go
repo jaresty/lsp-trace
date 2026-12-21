@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	ac "lsp-trace/internal/acquisition"
 	"lsp-trace/internal/graph"
@@ -136,6 +137,12 @@ func (MixedSeal) MarshalJSON() ([]byte, error) {
 
 func scheduledDTO(op ac.ScheduledOperation) MixedScheduled {
 	d := MixedScheduled{Context: op.Context, Sequence: op.Sequence, TargetID: op.TargetID, NodeID: op.NodeID, Method: op.Method, Direction: op.Direction, Depth: op.Depth, Params: bytes.Clone(op.Params), Dependencies: append([]ac.OperationDependency(nil), op.Dependencies...), Limits: op.Limits, Before: op.Before}
+	// Discovery records carry observation metadata, not coordinator attempt
+	// budgets. Preserve the frozen integer-zero representation after the live
+	// Limits field became optional; never normalize a traversal request.
+	if strings.HasPrefix(op.Context.ID, "discovery:") && d.Limits.MaxRequests == nil {
+		d.Limits.MaxRequests = new(int)
+	}
 	if op.Source != nil {
 		d.Source = &MixedSupply{op.Source.URI, op.Source.LanguageID, bytes.Clone(op.Source.Observation)}
 	}

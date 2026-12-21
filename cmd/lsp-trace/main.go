@@ -109,6 +109,7 @@ func writeStructuredIncompleteStatus(w io.Writer, published bool) {
 }
 
 const usageText = `usage:
+  lsp-trace inventory --help  (supplied-native grouped inventory; no live provider)
   ` + censusInvocationUsage + `
     Start a job in FOLDER (default: current directory) with private storage outside it.
     Supported Linux/amd64: enumeration and bounded Go/gopls acquisition only;
@@ -197,6 +198,11 @@ func main() {
 	os.Exit(code)
 }
 func run(args []string) int {
+	if len(args) > 0 && args[0] == "inventory" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return runInventory(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
 	if len(args) > 0 && args[0] == "experimental-handoff" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()

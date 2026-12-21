@@ -3,17 +3,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strconv"
 	"unicode/utf8"
 
 	ai "lsp-trace/internal/applicationinventory"
-	census "lsp-trace/internal/censusacquisition"
+	reading "lsp-trace/internal/inventoryreading"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/inventoryview"
 	"lsp-trace/internal/publication"
@@ -51,16 +49,7 @@ type censusRecordViewDocument struct {
 
 // Validate selection before any backing access; kept pure for refusal guards.
 func censusRecordViewSelection(section, member string) error {
-	switch section {
-	case "root", "manifest", "members", "facets", "partition", "all-relations", "dependencies":
-		if member != "-" {
-			return ai.ErrDurableInventory
-		}
-	case "member", "member-info", "relations":
-		if member == "" {
-			return ai.ErrDurableInventory
-		}
-	default:
+	if reading.RetainedSelection(section, member) != nil {
 		return ai.ErrDurableInventory
 	}
 	return nil
@@ -176,134 +165,22 @@ func censusReadViewProfile(ctx context.Context, store censusViewReader, director
 }
 
 func censusViewShared(raw []byte, m sc.RetainedWorkspaceRootManifestV3) (sc.RetainedWorkspaceSharedContextV3, error) {
-	var s sc.RetainedWorkspaceSharedContextV3
-	bad := func() (sc.RetainedWorkspaceSharedContextV3, error) {
-		return sc.RetainedWorkspaceSharedContextV3{}, ai.ErrDurableInventory
-	}
-	if len(raw) != m.SharedContext.Bytes || fmt.Sprintf("%x", sha256.Sum256(raw)) != m.SharedContext.ID || json.Unmarshal(raw, &s) != nil {
-		return bad()
-	}
-	canonical, err := json.Marshal(s)
-	if err != nil || !bytes.Equal(canonical, raw) || s.Version != sc.RetainedWorkspaceSharedVersionV3 || s.SourceVersion != m.SourceVersion || s.SealDigest != m.SealDigest || s.GroupingDigest != m.GroupingDigest || s.GlobalPartition != m.GlobalPartition || s.PolicyStatus != m.PolicyStatus || s.SourceCeiling != m.SourceCeiling || s.Completeness != m.Completeness || s.Absence != m.Absence || s.Authority != m.Authority || s.Accepted != m.Accepted {
-		return bad()
-	}
-	found := false
-	seen := map[string]bool{}
-	for _, member := range s.Members {
-		if member.NodeID == "" || seen[member.NodeID] {
-			return bad()
-		}
-		seen[member.NodeID] = true
-		if member.NodeID == m.Root.NodeID {
-			if !reflect.DeepEqual(member.Unit, m.RootUnit) {
-				return bad()
-			}
-			found = true
-		}
-	}
-	if !found {
-		return bad()
+	s, err := reading.VerifyShared(raw, m)
+	if err != nil {
+		return s, ai.ErrDurableInventory
 	}
 	return s, nil
 }
-
-// Body removal is presentation-only and explicitly mapped in Coverage. No empty
-// Body is substituted for an omitted body; the key is absent from the view.
 func censusViewWithoutBody(value any, unitKey string) (string, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return "", err
-	}
-	var object map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &object); err != nil {
-		return "", err
-	}
-	var unit map[string]json.RawMessage
-	if err = json.Unmarshal(object[unitKey], &unit); err != nil {
-		return "", err
-	}
-	delete(unit, "Body")
-	object[unitKey], err = json.Marshal(unit)
-	if err != nil {
-		return "", err
-	}
-	return censusViewJSON(object)
+	return reading.WithoutBody(value, unitKey)
 }
-func censusViewJSON(value any) (string, error) {
-	raw, err := json.MarshalIndent(value, "", "  ")
-	return string(raw), err
-}
-
-func censusViewContent(m sc.RetainedWorkspaceRootManifestV3, s sc.RetainedWorkspaceSharedContextV3, section, member string) (content, path, status, id string, err error) {
-	id = member
-	if member == "-" {
-		id = m.Root.NodeID
-	}
-	var selected *sc.RetainedWorkspaceMemberContext
-	for i := range s.Members {
-		if s.Members[i].NodeID == id {
-			if selected != nil {
-				err = ai.ErrDurableInventory
-				return
-			}
-			selected = &s.Members[i]
-		}
-	}
-	if selected == nil {
-		err = ai.ErrDurableInventory
-		return
-	}
-	status = selected.Status
-	switch section {
-	case "root":
-		content, path = m.RootUnit.Body, "Evidence.Trace.RootUnit.Body"
-	case "manifest":
-		content, err = censusViewWithoutBody(m, "RootUnit")
-		path = "Evidence.Trace (RootUnit.Body omitted; root section)"
-	case "member":
-		content, path = selected.Unit.Body, "shared-context.Members[NodeID="+id+"].Unit.Body"
-	case "member-info":
-		content, err = censusViewWithoutBody(*selected, "Unit")
-		path = "shared-context.Members[NodeID=" + id + "] (Unit.Body omitted; member section)"
-	case "members":
-		type entry struct{ NodeID, Status, DocumentSymbolExecution, URI, SymbolID string }
-		rows := make([]entry, len(s.Members))
-		for i, v := range s.Members {
-			rows[i] = entry{v.NodeID, v.Status, v.DocumentSymbolExecution, v.Unit.URI, v.Unit.SymbolID}
-		}
-		content, err = censusViewJSON(rows)
-		path = "shared-context.Members[*].{NodeID,Status,DocumentSymbolExecution,Unit.URI,Unit.SymbolID}"
-	case "relations":
-		var rows []census.MixedGroupingDisposition
-		if s.Relations != nil {
-			rows = make([]census.MixedGroupingDisposition, 0)
-		}
-		executions := map[string]bool{}
-		if id == m.Root.NodeID {
-			for _, e := range m.Root.Projection.ExecutionIDs {
-				executions[e] = true
-			}
-		}
-		for _, r := range s.Relations {
-			if r.From == id || r.To == id || executions[r.Key.ExecutionID] {
-				rows = append(rows, r)
-			}
-		}
-		content, err = censusViewJSON(rows)
-		path = "shared-context.Relations filtered by From/To NodeID or selected-root ExecutionIDs; no inferred absence"
-	case "all-relations":
-		content, err = censusViewJSON(s.Relations)
-		path = "shared-context.Relations"
-	case "facets":
-		content, err = censusViewJSON(s.Facets)
-		path = "shared-context.Facets (global; preserve ExecutionID and nullable counts)"
-	case "partition":
-		content, err = censusViewJSON(s.Partition)
-		path = "shared-context.Partition (numerical candidates, not feature boundaries)"
-	default:
+func censusViewJSON(value any) (string, error) { return reading.JSON(value) }
+func censusViewContent(m sc.RetainedWorkspaceRootManifestV3, s sc.RetainedWorkspaceSharedContextV3, section, member string) (string, string, string, string, error) {
+	content, path, status, id, err := reading.RetainedContent(m, s, section, member)
+	if err == reading.ErrInvalid {
 		err = ai.ErrDurableInventory
 	}
-	return
+	return content, path, status, id, err
 }
 
 // Bound the final encoding, including assignment, pinned argv, continuation,

@@ -1,0 +1,283 @@
+package inventory
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"lsp-trace/internal/acquisition/provider"
+	pa "lsp-trace/internal/partitionaccounting"
+)
+
+// Selection has seven exclusive modes. Zero value discovers one metadata entry;
+// it never returns item bodies. Evidence explicitly selects original records.
+// Index pages record/task metadata; Coverage pages original run-level ranges.
+// There is no inferred relationship between a record and an accounting range.
+type Selection struct {
+	Structure bool // Explicit original native carrier and structural nominations.
+	Grouping  bool // Explicit readable semantic grouping, current task and revision history.
+	Evidence  []EvidenceRef
+	// Rejection explicitly reads the latest rejected candidate and exact feedback
+	// for one evidence record, without source, approved results or older history.
+	// A known record with no rejection returns nil. Valid after cancellation.
+	Rejection *EvidenceRef
+	Index     *PageRequest
+	Coverage  *PageRequest
+	Packet    *PacketRequest
+}
+
+// Size is a navigation page size, not a quota. Zero means one entry/range.
+// After is the previous Page.Next, and is bound to unchanged state and mode.
+type PageRequest struct {
+	Size  int
+	After string
+}
+type PageInfo struct {
+	Revision string
+	Total    int
+	Next     string
+}
+
+// IndexEntry identifies an existing evidence record and its current protocol
+// task, not a feature, grouping, or assembled semantic assignment packet.
+type IndexEntry struct {
+	Evidence         EvidenceRef
+	Task             Task
+	CandidateID      string
+	ReviewedRevision Revision
+	Pending          bool
+}
+type CoverageRange = pa.Range
+
+// SourceSummary contains only run-wide accounting identities and observation
+// counts. Counts of partial/unknown ranges preserve qualifications; none of
+// these counts asserts complete source or semantic coverage. Full unchanged
+// range detail remains available through the separate Coverage selection.
+type SourceSummary struct {
+	Run, Plan, Denominator                                                                string
+	PlanMembers, EligibleSources                                                          int
+	Ranges, Members, Selections, Calls, ObservedQueries, Unavailable                      int
+	CandidateRows, UnknownCandidateRanges, PartialCandidateRanges, PartialSelectionRanges int
+}
+type Coverage struct {
+	Source                             SourceSummary
+	EvidenceRecords, Reviewed, Pending int // Run-wide, not the selected page.
+}
+type View struct {
+	Source          *provider.Record    `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
+	Grouping        *GroupingView       `json:",omitempty"`
+	Structure       *StructuralEvidence `json:",omitempty"`
+	Run             RunID
+	Scope           Scope
+	Status          string // acquiring, ready, reviewed, failed, interrupted, canceled
+	Failure         string
+	Items           []Item          `json:",omitempty"`
+	Index           []IndexEntry    `json:",omitempty"`
+	CoverageDetails []CoverageRange `json:",omitempty"` // Explicit run-range pages only.
+	Packet          *Packet         `json:",omitempty"`
+	Rejection       *Rejection      `json:",omitempty"`
+	Page            *PageInfo       `json:",omitempty"`
+	Next            *Task           // Pending task within this selected content or index page only.
+	Coverage        Coverage
+}
+
+func sourceSummary(c SourceCoverage) SourceSummary {
+	s := SourceSummary{Run: c.Run, Plan: c.Plan, Denominator: c.Denominator, PlanMembers: c.PlanMembers, EligibleSources: c.EligibleSources, Ranges: len(c.Ranges)}
+	for _, r := range c.Ranges {
+		s.Members += len(r.Members)
+		s.Selections += len(r.Selections)
+		s.Calls += len(r.Calls)
+		s.ObservedQueries += len(r.ObservedQueries)
+		s.Unavailable += len(r.Unavailable)
+		if r.SelectionPartial {
+			s.PartialSelectionRanges++
+		}
+		if r.Candidates == nil {
+			s.UnknownCandidateRanges++
+		} else {
+			s.CandidateRows += len(r.Candidates.Rows)
+			if r.Candidates.Partial {
+				s.PartialCandidateRanges++
+			}
+		}
+	}
+	return s
+}
+func pending(it Item) bool {
+	return it.Candidate != nil || it.Reviewed == nil || it.Feedback != nil && !it.Feedback.Approve
+}
+
+// pageWindow rejects changed snapshots instead of silently skipping or repeating
+// entries. Tokens are navigation positions, not signed execution capabilities.
+// Changing page size is allowed: the next offset still starts after the last row.
+func pageWindow(p PageRequest, kind, revision string, total int) (int, int, *PageInfo, error) {
+	if p.Size < 0 {
+		return 0, 0, nil, ErrInvalid
+	}
+	if p.Size == 0 {
+		p.Size = 1
+	}
+	start := 0
+	if p.After != "" {
+		parts := strings.Split(p.After, "/")
+		if len(parts) != 3 || parts[0] != kind || !validDigest(parts[1]) {
+			return 0, 0, nil, ErrInvalid
+		}
+		if parts[1] != revision {
+			return 0, 0, nil, ErrStale
+		}
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || n > total || strconv.Itoa(n) != parts[2] {
+			return 0, 0, nil, ErrInvalid
+		}
+		start = n
+	}
+	count := min(p.Size, total-start)
+	end := start + count
+	page := &PageInfo{Revision: revision, Total: total}
+	if end < total {
+		page.Next = kind + "/" + revision + "/" + strconv.Itoa(end)
+	}
+	return start, end, page, nil
+}
+
+func (o *Owner) Read(run RunID, selection Selection) (View, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if run == "" || run != o.state.Run {
+		return View{}, ErrInvalid
+	}
+	modes := 0
+	if selection.Structure {
+		modes++
+	}
+	if selection.Grouping {
+		modes++
+	}
+	if selection.Rejection != nil {
+		modes++
+	}
+	if len(selection.Evidence) > 0 {
+		modes++
+	}
+	if selection.Index != nil {
+		modes++
+	}
+	if selection.Coverage != nil {
+		modes++
+	}
+	if selection.Packet != nil {
+		modes++
+	}
+	if modes > 1 {
+		return View{}, ErrInvalid
+	}
+	items, groups, err := replayWithGroups(o.state)
+	if err != nil {
+		return View{}, err
+	}
+	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
+	for _, it := range items {
+		if it.Reviewed != nil {
+			v.Coverage.Reviewed++
+		}
+		if pending(it) {
+			v.Coverage.Pending++
+		}
+	}
+	if v.Status == "ready" && len(items) > 0 && v.Coverage.Pending == 0 && !groupPending(groups) {
+		v.Status = "reviewed"
+	}
+	next := func(it Item) {
+		if v.Status == "ready" && pending(it) && v.Next == nil {
+			t := it.Task
+			v.Next = &t
+		}
+	}
+	if selection.Structure {
+		v.Structure = o.state.Batch.Structure
+		v.Source = o.state.Batch.Source
+	} else if selection.Grouping {
+		v.Grouping = &groups
+		if o.state.Status == "ready" && groupPending(groups) {
+			t := groups.Task
+			v.Next = &t
+		}
+	} else if selection.Rejection != nil {
+		found := false
+		for _, it := range items {
+			if it.Evidence.Ref == *selection.Rejection {
+				found = true
+				v.Rejection = it.lastRejection
+				break
+			}
+		}
+		if !found {
+			return View{}, ErrInvalid
+		}
+	} else if selection.Packet != nil {
+		p, page, err := packetView(o.state, items, *selection.Packet)
+		if err != nil {
+			return View{}, err
+		}
+		v.Packet, v.Page = p, page
+		if v.Status == "ready" {
+			t := p.Task
+			v.Next = &t
+		}
+	} else if len(selection.Evidence) > 0 {
+		wanted := map[EvidenceRef]bool{}
+		for _, ref := range selection.Evidence {
+			wanted[ref] = true
+		}
+		for _, it := range items {
+			if wanted[it.Evidence.Ref] {
+				delete(wanted, it.Evidence.Ref)
+				v.Items = append(v.Items, it)
+				next(it)
+			}
+		}
+		if len(wanted) > 0 {
+			return View{}, ErrInvalid
+		}
+	} else {
+		// The revision includes acquisition, accepted submissions, and terminal state.
+		// Reopen of unchanged ready state and duplicate acknowledgements preserve it.
+		raw, err := json.Marshal(o.state)
+		if err != nil {
+			return View{}, err
+		}
+		revision := digest(raw)
+		p := PageRequest{}
+		kind := "index"
+		total := len(items)
+		if selection.Coverage != nil {
+			p = *selection.Coverage
+			kind = "coverage"
+			total = len(o.state.Batch.Coverage.Ranges)
+		} else if selection.Index != nil {
+			p = *selection.Index
+		}
+		start, end, page, err := pageWindow(p, kind, revision, total)
+		if err != nil {
+			return View{}, err
+		}
+		v.Page = page
+		if kind == "coverage" {
+			v.CoverageDetails = o.state.Batch.Coverage.Ranges[start:end]
+		} else {
+			for _, it := range items[start:end] {
+				entry := IndexEntry{Evidence: it.Evidence.Ref, Task: it.Task, Pending: pending(it)}
+				if it.Candidate != nil {
+					entry.CandidateID = it.Candidate.ID
+				}
+				if it.Reviewed != nil {
+					entry.ReviewedRevision = it.Reviewed.Revision
+				}
+				v.Index = append(v.Index, entry)
+				next(it)
+			}
+		}
+	}
+	return clone(v), nil
+}

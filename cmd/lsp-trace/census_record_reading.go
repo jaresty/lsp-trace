@@ -22,11 +22,12 @@ import (
 
 	ai "lsp-trace/internal/applicationinventory"
 	dr "lsp-trace/internal/describerequest"
+	reading "lsp-trace/internal/inventoryreading"
 	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	"lsp-trace/internal/publication"
 )
 
-type censusReadingSelection struct{ Section, MemberID string }
+type censusReadingSelection = reading.Selection
 type censusReadingRequest struct {
 	TaskID                                              string
 	Binding                                             ai.RecordBinding
@@ -373,37 +374,9 @@ func censusReadingRejected(ctx context.Context, s censusReadingReader, t ai.Dura
 // Split only at line boundaries, except an overlong line may be split at a UTF-8
 // boundary. Parts concatenate exactly; no separator or final newline is added.
 func censusReadingSplit(raw []byte, q censusReadingRequest) ([][]byte, error) {
-	if !utf8.Valid(raw) {
+	parts, err := reading.Split(raw, q.MaxFileBytes, q.MaxFileLines)
+	if err != nil {
 		return nil, ai.ErrDurableInventory
-	}
-	if len(raw) == 0 {
-		return [][]byte{{}}, nil
-	}
-	var parts [][]byte
-	for len(raw) > 0 {
-		end := min(len(raw), q.MaxFileBytes)
-		for end > 0 && end < len(raw) && !utf8.RuneStart(raw[end]) {
-			end--
-		}
-		if end == 0 {
-			return nil, ai.ErrDurableInventory
-		}
-		lines, last := 0, 0
-		for i, c := range raw[:end] {
-			if c == '\n' {
-				lines++
-				last = i + 1
-				if lines == q.MaxFileLines {
-					end = last
-					break
-				}
-			}
-		}
-		if end < len(raw) && last > 0 {
-			end = last
-		}
-		parts = append(parts, raw[:end])
-		raw = raw[end:]
 	}
 	return parts, nil
 }
@@ -555,22 +528,20 @@ func censusRecordReading(ctx context.Context, s censusReadingReader, store, pare
 			}
 		}
 	}
-	selections := []censusReadingSelection{{"root", "-"}, {"manifest", "-"}, {"dependencies", "-"}}
-	for _, member := range q.Members {
-		selections = append(selections, censusReadingSelection{"member", member}, censusReadingSelection{"member-info", member})
-	}
-	selections = append(selections, q.Sections...)
-	for _, sel := range selections {
+	sections, e := reading.Assemble(q.Members, q.Sections, func(sel reading.Selection) (reading.Section, error) {
 		var content, path, status, id string
 		if sel.Section == "dependencies" {
 			content, path, status, id, e = censusViewDependencies(m, shared, q.Binding, q.TaskID, store, "json")
 		} else {
 			content, path, status, id, e = censusViewContent(m, shared, sel.Section, sel.MemberID)
 		}
-		if e != nil {
-			return receipt, e
-		}
-		if e = add(sel.Section, id, path, status, []byte(content)); e != nil {
+		return reading.Section{Section: sel.Section, MemberID: id, ContentPath: path, Status: status, Content: []byte(content)}, e
+	})
+	if e != nil {
+		return receipt, e
+	}
+	for _, section := range sections {
+		if e = add(section.Section, section.MemberID, section.ContentPath, section.Status, section.Content); e != nil {
 			return receipt, e
 		}
 	}

@@ -80,6 +80,51 @@ func Discover(request Request) ([]Record, error) {
 	return discoverContext(context.Background(), request, Limits{}, filepath.WalkDir)
 }
 
+// DiscoverUnboundedContext is cancellation-aware traversal without resource quotas.
+func DiscoverUnboundedContext(ctx context.Context, request Request) ([]Record, error) {
+	return discoverContext(ctx, request, Limits{}, walkDirIterative)
+}
+
+// walkDirIterative preserves WalkDir's preorder and symlink behavior without a
+// recursive call stack proportional to filesystem depth.
+func walkDirIterative(root string, fn fs.WalkDirFunc) error {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return fn(root, nil, err)
+	}
+	type entry struct {
+		path string
+		info fs.DirEntry
+	}
+	stack := []entry{{root, fs.FileInfoToDirEntry(info)}}
+	for len(stack) > 0 {
+		i := len(stack) - 1
+		e := stack[i]
+		stack = stack[:i]
+		err := fn(e.path, e.info, nil)
+		if err == filepath.SkipDir && e.info.IsDir() {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !e.info.IsDir() {
+			continue
+		}
+		children, err := os.ReadDir(e.path)
+		if err != nil {
+			if err = fn(e.path, e.info, err); err != nil && err != filepath.SkipDir {
+				return err
+			}
+			continue
+		}
+		for i := len(children) - 1; i >= 0; i-- {
+			stack = append(stack, entry{filepath.Join(e.path, children[i].Name()), children[i]})
+		}
+	}
+	return nil
+}
+
 // DiscoverContext enumerates with cancellation and explicit finite traversal
 // limits. Limit failures intentionally carry neither roots nor paths.
 func DiscoverContext(ctx context.Context, request Request, limits Limits) ([]Record, error) {
@@ -200,7 +245,9 @@ func discoverContext(ctx context.Context, request Request, limits Limits, walk w
 				if walkErr == nil && dirEntry != nil && dirEntry.IsDir() && prunedDirectory(request.PrunedDirectories, childRel) {
 					return filepath.SkipDir
 				}
-				work++
+				if bounded {
+					work++
+				}
 				if bounded && work > limits.MaxWork {
 					return limitError("MAX_WORK", work, limits.MaxWork)
 				}

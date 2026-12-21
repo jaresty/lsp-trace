@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"reflect"
 
 	census "lsp-trace/internal/censusacquisition"
@@ -14,6 +13,7 @@ import (
 	dw "lsp-trace/internal/describeworker"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	rc "lsp-trace/internal/retainedcontext"
 	tp "lsp-trace/internal/targetpacket"
 )
 
@@ -28,38 +28,15 @@ func retainedReferenceQuoteAddV3(total *uint64, bytes int, factor uint64) bool {
 }
 
 func ValidateRetainedWorkspaceManifestV3(raw []byte, unit tp.PrivateSourceUnit, run, lead string) (RetainedWorkspaceRootManifestV3, error) {
-	var m RetainedWorkspaceRootManifestV3
-	if durableStrict(raw, &m) != nil || m.Version != RetainedWorkspaceManifestVersionV3 || m.SourceVersion != RetainedWorkspaceStageVersionV3 || !durableID(run) || m.RunID != run || m.LeadID != lead || m.RootIndex < 0 || lead != fmt.Sprintf("retained-root-%06d", m.RootIndex) || m.Root.NodeID != unit.InputID || !m.Seal.Valid() || !m.GlobalPartition.Valid() || !m.SharedContext.Valid() || !m.SharedIndex.Valid() || m.SealDigest != "sha256:"+m.Seal.ID || m.GroupingDigest != "sha256:"+m.GlobalPartition.ID || m.PolicyStatus != "CANDIDATE_UNQUALIFIED" || m.SourceCeiling != "ANALYZED_VERSION_UNVERIFIED" || m.Completeness != "UNKNOWN" || m.Absence != "PROHIBITED" || m.Authority != 0 || m.Accepted || unit.ID != cat.NativeDigestV3(raw) {
-		return m, ErrSelectedConsumerV3
-	}
-	canonical, err := json.Marshal(m)
-	if err != nil || !bytes.Equal(canonical, raw) {
-		return m, ErrSelectedConsumerV3
-	}
-	unit.ID = m.RootUnit.ID
-	if !reflect.DeepEqual(unit, m.RootUnit) {
+	m, err := rc.ValidateRetainedWorkspaceManifestV3(raw, unit, run, lead)
+	if err != nil {
 		return m, ErrSelectedConsumerV3
 	}
 	return m, nil
 }
-
-// ValidateRetainedWorkspaceIndexV3 validates policy, identity, order cardinality,
-// and exact chunk lengths without opening the full shared object.
 func ValidateRetainedWorkspaceIndexV3(raw []byte, m RetainedWorkspaceRootManifestV3) (RetainedWorkspaceSharedIndexV3, error) {
-	var index RetainedWorkspaceSharedIndexV3
-	if !m.SharedIndex.Valid() || len(raw) != m.SharedIndex.Bytes || cat.NativeDigestV3(raw) != "sha256:"+m.SharedIndex.ID {
-		return index, ErrSelectedConsumerV3
-	}
-	if durableStrict(raw, &index) != nil || index.Version != RetainedWorkspaceIndexVersionV3 || index.SourceVersion != m.SourceVersion || index.SealDigest != m.SealDigest || index.GroupingDigest != m.GroupingDigest || index.GlobalPartition != m.GlobalPartition || index.Original != m.SharedContext || index.ChunkBytes != RetainedWorkspaceChunkBytesV3 || !index.Original.Valid() || len(index.Chunks) != (index.Original.Bytes-1)/RetainedWorkspaceChunkBytesV3+1 {
-		return index, ErrSelectedConsumerV3
-	}
-	for i, r := range index.Chunks {
-		if !r.Valid() || r.Bytes != min(RetainedWorkspaceChunkBytesV3, index.Original.Bytes-i*RetainedWorkspaceChunkBytesV3) {
-			return index, ErrSelectedConsumerV3
-		}
-	}
-	canonical, err := json.Marshal(index)
-	if err != nil || !bytes.Equal(canonical, raw) {
+	index, err := rc.ValidateRetainedWorkspaceIndexV3(raw, m)
+	if err != nil {
 		return index, ErrSelectedConsumerV3
 	}
 	return index, nil

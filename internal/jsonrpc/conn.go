@@ -12,8 +12,6 @@ import (
 	"sync"
 )
 
-const maxMessageBytes = 16 << 20
-
 type Error struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
@@ -76,6 +74,12 @@ func (c *Conn) Call(ctx context.Context, method string, params, result interface
 	case m := <-ch:
 		if m.Error != nil {
 			return m.Error
+		}
+		// Raw-result callers retain the original result token, including null.
+		// This is a JSON payload observation, not a reconstructed wire frame.
+		if raw, ok := result.(*json.RawMessage); ok && raw != nil {
+			*raw = append((*raw)[:0], m.Result...)
+			return nil
 		}
 		if result != nil && len(m.Result) > 0 && string(m.Result) != "null" {
 			return json.Unmarshal(m.Result, result)
@@ -201,12 +205,14 @@ func readMessageBody(r *bufio.Reader) (message, []byte, error) {
 	if length < 0 {
 		return message{}, nil, errors.New("missing Content-Length")
 	}
-	if length > maxMessageBytes {
-		return message{}, nil, fmt.Errorf("Content-Length %d exceeds limit %d", length, maxMessageBytes)
-	}
-	body := make([]byte, length)
-	if _, err := io.ReadFull(r, body); err != nil {
+	// Grow with bytes actually received rather than allocating an untrusted
+	// declared length up front. The limit is framing, not a resource quota.
+	body, err := io.ReadAll(io.LimitReader(r, int64(length)))
+	if err != nil {
 		return message{}, nil, err
+	}
+	if len(body) != length {
+		return message{}, nil, io.ErrUnexpectedEOF
 	}
 	var m message
 	if err := json.Unmarshal(body, &m); err != nil {

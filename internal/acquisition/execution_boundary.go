@@ -73,7 +73,28 @@ type OperationValue struct {
 // legacy adapter supplies LegacyRecord, and it points to an actual appended
 // native record. Reuse never fabricates one. EvidenceID is the execution link
 // for the typed path, and the actual request ID for the legacy path.
+// ContextStopCause distinguishes context termination from resource refusal.
+// It records an observed context error, not a provider response or quota policy.
+type ContextStopCause string
+
+const (
+	ContextCanceled ContextStopCause = "CONTEXT_CANCELED"
+	ContextDeadline ContextStopCause = "CONTEXT_DEADLINE"
+)
+
+func ContextStop(err error) (string, ContextStopCause) {
+	if errors.Is(err, context.Canceled) {
+		return "CANCELED", ContextCanceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "TIMED_OUT", ContextDeadline
+	}
+	return "", ""
+}
+
 type OperationResult struct {
+	ContextStop                  ContextStopCause `json:",omitempty"`
+	BoundaryFailure              bool             `json:",omitempty"` // local executor inability, never an observed provider response
 	Binding                      OperationBinding
 	Value                        OperationValue
 	Outcome, Reason              string
@@ -164,11 +185,26 @@ type MixedExecutionResult struct {
 	SourceBoundaries       []SourceBoundaryEvent
 }
 
+// AcquireMixedScopeWithBoundary owns internal resolution grouping for one logical
+// source scope. It preserves the same runner, caches, graph and target identities
+// across groups; callers neither split targets nor manage batch cursors. Existing
+// operation sizes are accounting only; malformed results and overflow still fail.
+func AcquireMixedScopeWithBoundary(ctx context.Context, request Request, boundary ExecutionBoundary) (MixedExecutionResult, error) {
+	if len(request.RequiredTargets) > 63 {
+		request.folderGroupWidth = 64
+	}
+	return acquireMixedBoundary(ctx, request, boundary, true)
+}
+
 // AcquireMixedWithBoundary runs the SAME coordinator as AcquireMixed, with an
 // explicit internal execution owner. It neither calls a legacy Client nor runs
 // legacy V3 validation on invented request records. The future retained carrier
 // must independently validate its execution ledger and replay these uses.
 func AcquireMixedWithBoundary(parent context.Context, request Request, boundary ExecutionBoundary) (MixedExecutionResult, error) {
+	return acquireMixedBoundary(parent, request, boundary, false)
+}
+
+func acquireMixedBoundary(parent context.Context, request Request, boundary ExecutionBoundary, logicalScope bool) (MixedExecutionResult, error) {
 	if parent == nil || boundary == nil {
 		return MixedExecutionResult{}, errors.New("context and execution boundary required")
 	}
@@ -176,15 +212,20 @@ func AcquireMixedWithBoundary(parent context.Context, request Request, boundary 
 		return MixedExecutionResult{}, errors.New("mixed execution boundary requires Slice")
 	}
 	request.frozenFolderOwner = false
-	if err := validateRequest(request, request.folderGroupWidth != 0); err != nil {
+	if err := validateRequestKind(request, request.folderGroupWidth != 0, logicalScope); err != nil {
 		return MixedExecutionResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(parent, request.Limits.Timeout)
+	ctx, cancel := acquisitionOperationContext(parent, request.Limits.Timeout)
 	defer cancel()
 	c := newRunner(ctx, nil, request)
 	c.boundary = boundary
+	c.accountingOnly = logicalScope
 	c.result.Policy = MixedRelationPolicy
 	err := c.runSchedule()
+	if ctx.Err() != nil {
+		c.result.AcquisitionComplete = false
+		err = errors.Join(err, ctx.Err())
+	}
 	if c.boundaryErr != nil {
 		err = errors.Join(err, c.boundaryErr)
 	}
@@ -319,10 +360,11 @@ func (c *runner) invokeOperation(target, method, id string, params any, legacyCa
 	if c.boundaryErr != nil {
 		return c.boundaryFailure(op, c.boundaryErr)
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, op.Limits.RequestTimeout)
+	ctx, cancel := acquisitionOperationContext(c.ctx, op.Limits.RequestTimeout)
 	defer cancel()
 	if err = ctx.Err(); err != nil {
-		r := OperationResult{Outcome: "BUDGET_BLOCKED", Reason: err.Error(), Binding: OperationBinding{Disposition: OperationRefused}}
+		outcome, cause := ContextStop(err)
+		r := OperationResult{Outcome: outcome, ContextStop: cause, Reason: err.Error(), Binding: OperationBinding{Disposition: OperationRefused}}
 		c.operations = append(c.operations, OperationEvent{op, r})
 		return r.Value, &r
 	}
@@ -340,6 +382,11 @@ func (c *runner) invokeOperation(target, method, id string, params any, legacyCa
 	}
 	admission, err := c.boundary.Reserve(ctx, op)
 	if err != nil {
+		if outcome, cause := ContextStop(err); cause != "" {
+			r := OperationResult{Outcome: outcome, ContextStop: cause, Reason: err.Error(), Binding: OperationBinding{Disposition: OperationRefused}}
+			c.operations = append(c.operations, OperationEvent{op, r})
+			return r.Value, &r
+		}
 		return c.boundaryFailure(op, err)
 	}
 	binding := admission.Binding
@@ -378,10 +425,20 @@ func (c *runner) invokeOperation(target, method, id string, params any, legacyCa
 	if result.LegacyRecord != nil {
 		return c.boundaryFailure(op, errors.New("typed operation cannot carry a legacy request record"))
 	}
-	if result.TransportBytes < 0 || result.TransportBytes > int64(op.Limits.MaxResponseBytes) || result.ResponseMessages < 0 || result.ResponseMessages > op.Limits.MaxMessages || result.EvidenceBytes < 0 || result.EvidenceBytes > op.Limits.MaxEvidenceBytes || result.ResponseBytes < 0 || result.ResponseBytes > op.Limits.MaxResponseBytes || result.EvidenceBytes < result.ResponseBytes {
+	if result.BoundaryFailure {
+		return c.boundaryFailure(op, errors.New("provider result cannot claim local boundary failure"))
+	}
+	if result.TransportBytes < 0 || result.ResponseMessages < 0 || result.EvidenceBytes < 0 || result.ResponseBytes < 0 || result.EvidenceBytes < result.ResponseBytes || !c.accountingOnly && (result.TransportBytes > int64(op.Limits.MaxResponseBytes) || result.ResponseMessages > op.Limits.MaxMessages || result.EvidenceBytes > op.Limits.MaxEvidenceBytes || result.ResponseBytes > op.Limits.MaxResponseBytes) {
 		return c.boundaryFailure(op, errors.New("operation capture outside declared bounds"))
 	}
+	if result.ContextStop != "" && !(result.Outcome == "CANCELED" && result.ContextStop == ContextCanceled || result.Outcome == "TIMED_OUT" && result.ContextStop == ContextDeadline) {
+		return c.boundaryFailure(op, errors.New("context stop outcome mismatch"))
+	}
 	switch result.Outcome {
+	case "CANCELED", "TIMED_OUT":
+		if result.ContextStop == "" || result.Reason == "" || result.CaptureComplete || binding.Disposition == OperationReused {
+			return c.boundaryFailure(op, errors.New("invalid context-stopped operation"))
+		}
 	case "SUCCESS":
 		if (binding.Disposition != OperationIssued && binding.Disposition != OperationReused) || !result.CaptureComplete || result.Reason != "" || !result.Value.validFor(method) {
 			return c.boundaryFailure(op, errors.New("invalid successful typed operation"))
@@ -445,7 +502,7 @@ func (c *runner) boundaryFailure(op ScheduledOperation, err error) (OperationVal
 	if c.boundaryErr == nil {
 		c.boundaryErr = err
 	}
-	r := OperationResult{Outcome: "FAILED", Reason: "EXECUTION_BOUNDARY: " + err.Error(), Binding: OperationBinding{Disposition: OperationRefused}}
+	r := OperationResult{BoundaryFailure: true, Outcome: "FAILED", Reason: "EXECUTION_BOUNDARY: " + err.Error(), Binding: OperationBinding{Disposition: OperationRefused}}
 	c.operations = append(c.operations, OperationEvent{op, r})
 	return r.Value, &r
 }

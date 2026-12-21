@@ -55,25 +55,7 @@ func GroupRetainedWorkspaceMixedForVersion(ctx context.Context, seal MixedSeal, 
 	if err != nil {
 		return RetainedWorkspaceGrouping{}, err
 	}
-	var nodes []string
-	for _, n := range in.Nodes {
-		nodes = append(nodes, n.ID)
-	}
-	var units []programc.RetainedWorkspaceUnit
-	for _, d := range in.Dispositions {
-		if d.Disposition != "INCLUDED_UNIT" {
-			continue
-		}
-		if d.WeightNumerator != 1 || d.WeightDenominator != 1 {
-			return RetainedWorkspaceGrouping{}, errors.New("candidate unit policy mismatch")
-		}
-		key, err := json.Marshal(d.Key)
-		if err != nil {
-			return RetainedWorkspaceGrouping{}, err
-		}
-		units = append(units, programc.RetainedWorkspaceUnit{Identity: string(key), From: d.From, To: d.To})
-	}
-	math, err := programc.PartitionRetainedWorkspaceCandidate(ctx, nodes, units)
+	math, err := PartitionGroupingInput(ctx, in)
 	if err != nil {
 		return RetainedWorkspaceGrouping{}, err
 	}
@@ -87,6 +69,30 @@ func GroupRetainedWorkspaceMixedForVersion(ctx context.Context, seal MixedSeal, 
 		return RetainedWorkspaceGrouping{}, err
 	}
 	return RetainedWorkspaceGrouping{raw, rawDigest(raw)}, nil
+}
+
+// PartitionGroupingInput is the common exact-unit-to-Leiden projection. It does
+// not confer custody, policy qualification or semantic feature acceptance.
+func PartitionGroupingInput(ctx context.Context, in MixedGroupingInput) (programc.RetainedWorkspaceMath, error) {
+	var nodes []string
+	for _, n := range in.Nodes {
+		nodes = append(nodes, n.ID)
+	}
+	var units []programc.RetainedWorkspaceUnit
+	for _, d := range in.Dispositions {
+		if d.Disposition != "INCLUDED_UNIT" {
+			continue
+		}
+		if d.WeightNumerator != 1 || d.WeightDenominator != 1 {
+			return programc.RetainedWorkspaceMath{}, errors.New("candidate unit policy mismatch")
+		}
+		key, err := json.Marshal(d.Key)
+		if err != nil {
+			return programc.RetainedWorkspaceMath{}, err
+		}
+		units = append(units, programc.RetainedWorkspaceUnit{Identity: string(key), From: d.From, To: d.To})
+	}
+	return programc.PartitionRetainedWorkspaceCandidate(ctx, nodes, units)
 }
 
 // Opening checks exact replay, including the root/source/policy joins, raw

@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"lsp-trace/internal/strictjson"
+	inv "lsp-trace/inventory"
+)
+
+const inventoryUsage = "inventory start SNAPSHOT MIXED_COLLECTION | source-start SNAPSHOT SOURCE_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+
+// runInventory is the production dispatcher. Caller input is parsed before
+// admission. The exclusive guard then spans state opening, validation, commit
+// and receipt output. Reads participate too: Reopen may persist interruption of
+// an acquiring snapshot. No owner loaded before admission is reused afterward.
+func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(out, "usage: lsp-trace "+inventoryUsage)
+		return 0
+	}
+	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	if len(args) < 2 {
+		return fail(fmt.Errorf("usage: lsp-trace %s", inventoryUsage))
+	}
+	path := args[1]
+	var o *inv.Owner
+	var run inv.RunID
+	var task inv.TaskID
+	var revision inv.Revision
+	var answer inv.Answer
+	var scope inv.Scope
+	var batch inv.Batch
+	var sourceConfig inventorySourceConfig
+	var acquire inv.Acquire
+	var receipt *inv.Receipt
+	var err error
+	selection := inv.Selection{Grouping: true}
+	decode := func(path string, v any) error {
+		r := in
+		if path != "" {
+			f, e := os.Open(path)
+			if e != nil {
+				return e
+			}
+			defer f.Close()
+			r = f
+		}
+		raw, e := io.ReadAll(r)
+		if e != nil {
+			return e
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return io.EOF
+		}
+		if !utf8.Valid(raw) || !json.Valid(raw) || strictjson.RejectDuplicates(raw) != nil {
+			return inv.ErrInvalid
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		return d.Decode(v)
+	}
+	// No state is opened and no admission held while waiting on an answer file or
+	// stdin. Native evidence preflight likewise does not read the destination state.
+	switch args[0] {
+	case "source-start":
+		if len(args) != 3 {
+			return fail(inv.ErrInvalid)
+		}
+		if err = decode(args[2], &sourceConfig); err != nil {
+			return fail(err)
+		}
+		if err = sourceConfig.validate(); err != nil {
+			return fail(err)
+		}
+		scope = inv.Scope{Roots: sourceConfig.Roots}
+		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
+			return inventorySourceAcquire(ctx, sourceConfig)
+		}
+	case "start":
+		if len(args) != 3 {
+			return fail(inv.ErrInvalid)
+		}
+		raw, e := os.ReadFile(args[2])
+		if e != nil {
+			return fail(e)
+		}
+		scope, batch, err = inventoryNativeAcquire(ctx, raw)
+		if err != nil {
+			return fail(err)
+		}
+	case "read":
+		if len(args) < 3 || len(args) > 4 {
+			return fail(inv.ErrInvalid)
+		}
+		run = inv.RunID(args[2])
+		if len(args) == 4 {
+			file := args[3]
+			if file == "-" {
+				file = ""
+			}
+			selection = inv.Selection{}
+			if e := decode(file, &selection); e != nil {
+				return fail(e)
+			}
+		}
+	case "submit":
+		if len(args) != 6 && len(args) != 7 {
+			return fail(inv.ErrInvalid)
+		}
+		run, task = inv.RunID(args[2]), inv.TaskID(args[3])
+		rev, e := strconv.ParseUint(args[4], 10, 64)
+		if e != nil {
+			return fail(e)
+		}
+		revision = inv.Revision(rev)
+		file := ""
+		if len(args) == 7 {
+			file = args[6]
+		}
+		if e = decode(file, &answer); e != nil {
+			return fail(e)
+		}
+		if answer.Actor != "" && answer.Actor != args[5] {
+			return fail(inv.ErrInvalid)
+		}
+		answer.Actor = args[5]
+	case "cancel":
+		if len(args) != 3 {
+			return fail(inv.ErrInvalid)
+		}
+		run = inv.RunID(args[2])
+	default:
+		return fail(inv.ErrInvalid)
+	}
+	if err = ctx.Err(); err != nil {
+		return fail(err)
+	}
+	var release func() error
+	path, release, err = inventoryAdmit(path)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if e := release(); e != nil {
+			fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %v\n", e)
+			code = 1
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return fail(err)
+	}
+	if args[0] == "start" || args[0] == "source-start" {
+		if acquire == nil {
+			acquire = func(context.Context, inv.Scope) (inv.Batch, error) { return batch, nil }
+		}
+		o, err = inv.New(path, acquire)
+		if err != nil {
+			return fail(err)
+		}
+		run, err = o.Start(ctx, scope)
+		if err != nil {
+			return fail(err)
+		}
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			v, e := o.Read(run, inv.Selection{})
+			if e != nil {
+				_ = o.Cancel(run)
+				return fail(e)
+			}
+			if v.Status != "acquiring" {
+				if v.Status == "failed" || v.Status == "canceled" {
+					return fail(fmt.Errorf("%s", v.Failure))
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				// Retire asynchronous acquisition before dropping process admission. Cancel
+				// sets terminal in-memory state even if persistence fails; the worker cannot
+				// subsequently write a completion over another invocation's state.
+				// Caller cancellation already reaches the worker. Retain admission
+				// until it has reaped the provider and persisted its terminal result.
+				<-ticker.C
+				continue
+			case <-ticker.C:
+			}
+		}
+	} else {
+		o, err = inv.Reopen(path)
+		if err != nil {
+			return fail(err)
+		}
+		switch args[0] {
+		case "submit":
+			r, e := o.Submit(ctx, run, task, revision, answer)
+			if e != nil {
+				return fail(e)
+			}
+			receipt = &r
+		case "cancel":
+			if err = o.Cancel(run); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	v, err := o.Read(run, selection)
+	if err != nil {
+		return fail(err)
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	if err = encoder.Encode(struct {
+		inv.View
+		Receipt *inv.Receipt `json:",omitempty"`
+	}{v, receipt}); err != nil {
+		return fail(err)
+	}
+	return 0
+}

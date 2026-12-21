@@ -87,6 +87,7 @@ const (
 // DiscoveryAdapter performs only private census discovery in one existing
 // session. Inputs are copied before use and are never mutated.
 type DiscoveryAdapter struct {
+	unbounded bool
 	Workspace string
 	Filters   Filters
 	Files     FileEnumerator
@@ -105,6 +106,16 @@ type DiscoveryAdapter struct {
 	// PartitionCandidateGroups treats MaxPrepareCandidates as a group width
 	// under the caller's existing partition context, not as a resume point.
 	PartitionCandidateGroups bool
+}
+
+// DiscoverUnbounded applies the same identity and selection rules without resource
+// admission limits. Cancellation and provider failures remain ledger outcomes.
+func (a DiscoveryAdapter) DiscoverUnbounded(ctx context.Context, session SessionIdentity) (Discovery, error) {
+	if a.Limits != (DiscoveryLimits{}) || a.ClaimCandidates != nil || a.ClaimOverflow != nil || a.RequireBoundInterval || a.PartitionCandidateGroups {
+		return Discovery{}, errors.New("unbounded discovery does not accept budget controls")
+	}
+	a.unbounded = true
+	return a.Discover(ctx, session)
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
@@ -268,6 +279,9 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 		maxStrings := defaultMaxStringBytes
 		if a.Limits.MaxStringBytes > 0 {
 			maxStrings = a.Limits.MaxStringBytes
+		}
+		if a.unbounded {
+			maxNodes, maxDepth, maxStrings = 0, 0, 0
 		}
 		flat, boundary := flattenDocumentSymbolsBounded(symbols, maxNodes, maxDepth, maxStrings)
 		if boundary != "" {
@@ -496,7 +510,7 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 						appendSymbolIncompleteCause(&out, "DISCOVERY", "COORDINATE_OVERFLOW", ordinal)
 						fileComplete, complete = false, false
 						sourceOmissions++
-					case len(out.Targets) >= captureset.MaxTargets:
+					case !a.unbounded && len(out.Targets) >= captureset.MaxTargets:
 						disposition = census.SymbolIncomplete
 						appendSymbolIncompleteCause(&out, "DISCOVERY", "TARGET_LIMIT", ordinal)
 						fileComplete, complete = false, false
@@ -537,8 +551,8 @@ func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity)
 		timeoutBoundary = timeoutBoundary || errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	accountingErr := out.Accounting.Validate()
-	discoveryErr := validateDiscovery(out)
-	_, _, canonicalErr := canonicalTargets(out)
+	discoveryErr := validateDiscoveryKind(out, a.unbounded)
+	_, _, canonicalErr := canonicalTargetsKind(out, a.unbounded)
 	out.Complete = complete && len(out.Targets) > 0 && accountingErr == nil && discoveryErr == nil && canonicalErr == nil
 	if complete && len(out.ProviderFailures) == 0 && len(out.IncompleteCauses) == 0 && accountingErr == nil && discoveryErr == nil && canonicalErr == nil {
 		out.Closure = DiscoveryClosureSuccessful
@@ -763,7 +777,7 @@ func flattenDocumentSymbolsBounded(in []lsp.DocumentSymbol, maxNodes, maxDepth, 
 		symbols []lsp.DocumentSymbol
 		depth   int
 	}
-	if len(in) > maxNodes {
+	if maxNodes > 0 && len(in) > maxNodes {
 		return nil, "nodes"
 	}
 	stack := []frame{{symbols: in, depth: 1}}
@@ -773,25 +787,29 @@ func flattenDocumentSymbolsBounded(in []lsp.DocumentSymbol, maxNodes, maxDepth, 
 		last := len(stack) - 1
 		f := stack[last]
 		stack = stack[:last]
-		if f.depth > maxDepth {
+		if maxDepth > 0 && f.depth > maxDepth {
 			return nil, "depth"
 		}
-		if len(f.symbols) > maxNodes-len(out) {
+		if maxNodes > 0 && len(f.symbols) > maxNodes-len(out) {
 			return nil, "nodes"
 		}
 		for i := len(f.symbols) - 1; i >= 0; i-- {
 			s := f.symbols[i]
-			if len(s.Name) > maxStringBytes-stringsSeen {
+			if maxStringBytes > 0 && len(s.Name) > maxStringBytes-stringsSeen {
 				return nil, "bytes"
 			}
-			stringsSeen += len(s.Name)
-			if len(s.Detail) > maxStringBytes-stringsSeen {
+			if maxStringBytes > 0 {
+				stringsSeen += len(s.Name)
+			}
+			if maxStringBytes > 0 && len(s.Detail) > maxStringBytes-stringsSeen {
 				return nil, "bytes"
 			}
-			if len(out) >= maxNodes {
+			if maxNodes > 0 && len(out) >= maxNodes {
 				return nil, "nodes"
 			}
-			stringsSeen += len(s.Detail)
+			if maxStringBytes > 0 {
+				stringsSeen += len(s.Detail)
+			}
 			children := s.Children
 			s.Children = nil
 			out = append(out, s)
@@ -967,6 +985,15 @@ func EnumerateWorkspaceContext(ctx context.Context, workspace string, roots []st
 		return record.Kind == source.SourceRegularFile && record.Inclusion == source.Included && selectPath(filters.Includes, filters.Excludes, record.Name)
 	}
 	records, err := source.DiscoverContext(ctx, request, limits)
+	if err != nil {
+		return nil, err
+	}
+	return workspaceSourceFiles(workspace, records, language), nil
+}
+
+// EnumerateWorkspaceUnbounded enumerates the selected roots until done or canceled.
+func EnumerateWorkspaceUnbounded(ctx context.Context, workspace string, roots []string, language func(string) string, filters Filters) ([]SourceFile, error) {
+	records, err := source.DiscoverUnboundedContext(ctx, source.Request{Base: workspace, Inputs: append([]string(nil), roots...), AllowDot: true})
 	if err != nil {
 		return nil, err
 	}

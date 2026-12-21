@@ -7,20 +7,20 @@ import (
 	"fmt"
 
 	census "lsp-trace/internal/censusacquisition"
-	"lsp-trace/internal/programc"
 	cat "lsp-trace/internal/provisionalfeaturecatalog"
 	"lsp-trace/internal/publication"
+	rc "lsp-trace/internal/retainedcontext"
 	tp "lsp-trace/internal/targetpacket"
 )
 
-const RetainedWorkspaceStageVersionV3 = "lsp-trace.retained-workspace-preparation-source.v3"
-const RetainedWorkspaceManifestVersionV3 = "lsp-trace.retained-workspace-root-manifest.v3"
-const RetainedWorkspaceSharedVersionV3 = "lsp-trace.retained-workspace-shared-context.v3"
-const RetainedWorkspaceIndexVersionV3 = "lsp-trace.retained-workspace-shared-index.v3"
+const RetainedWorkspaceStageVersionV3 = rc.RetainedWorkspaceStageVersionV3
+const RetainedWorkspaceManifestVersionV3 = rc.RetainedWorkspaceManifestVersionV3
+const RetainedWorkspaceSharedVersionV3 = rc.RetainedWorkspaceSharedVersionV3
+const RetainedWorkspaceIndexVersionV3 = rc.RetainedWorkspaceIndexVersionV3
 const RetainedWorkspaceSharedPrefixV3 = "retained-workspace-shared-v3-"
 const RetainedWorkspaceIndexPrefixV3 = "retained-workspace-shared-index-v3-"
 const RetainedWorkspaceChunkPrefixV3 = "retained-workspace-shared-chunk-v3-"
-const RetainedWorkspaceChunkBytesV3 = 32768
+const RetainedWorkspaceChunkBytesV3 = rc.RetainedWorkspaceChunkBytesV3
 
 func retainedReferenceRootUnitV3(units map[string]tp.PrivateSourceUnit, nodeID string) (tp.PrivateSourceUnit, error) {
 	// An unresolved original root still owns a census slot. It must not
@@ -35,39 +35,10 @@ func retainedReferenceRootUnitV3(units map[string]tp.PrivateSourceUnit, nodeID s
 	return unit, nil
 }
 
-// This is immutable evidence indexing, not an inventory task-delivery cursor.
-// The manifest binds the ordered index and original shared object transitively.
-type RetainedWorkspaceSharedIndexV3 struct {
-	Version, SourceVersion, SealDigest, GroupingDigest string
-	GlobalPartition                                    publication.StoredObject
-	Original                                           publication.StoredObject
-	ChunkBytes                                         int
-	Chunks                                             []publication.StoredObject
-}
-
-type RetainedWorkspaceSharedContextV3 struct {
-	Version, SourceVersion, PolicyStatus, SourceCeiling, Completeness, Absence string
-	Authority                                                                  int
-	Accepted                                                                   bool
-	SealDigest, GroupingDigest                                                 string
-	GlobalPartition                                                            publication.StoredObject
-	Partition                                                                  programc.PartitionMathPrivate
-	Members                                                                    []RetainedWorkspaceMemberContext
-	Relations                                                                  []census.MixedGroupingDisposition
-	Facets                                                                     []census.MixedFacet
-}
-
-type RetainedWorkspaceRootManifestV3 struct {
-	Version, SourceVersion, RunID, LeadID              string
-	RootIndex                                          int
-	Root                                               census.MixedGroupingRoot
-	RootUnit                                           tp.PrivateSourceUnit
-	SealDigest, GroupingDigest                         string
-	Seal, GlobalPartition, SharedContext, SharedIndex  publication.StoredObject
-	PolicyStatus, SourceCeiling, Completeness, Absence string
-	Authority                                          int
-	Accepted                                           bool
-}
+// Wire types live below the platform-specific lifecycle layer.
+type RetainedWorkspaceSharedIndexV3 = rc.RetainedWorkspaceSharedIndexV3
+type RetainedWorkspaceSharedContextV3 = rc.RetainedWorkspaceSharedContextV3
+type RetainedWorkspaceRootManifestV3 = rc.RetainedWorkspaceRootManifestV3
 
 // stageRetainedWorkspaceReferenceV3 computes all member contexts exactly once.
 // No existing V1/V2 stage builder or default source matcher is changed.

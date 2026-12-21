@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -134,14 +136,13 @@ func TestReadMessageRejectsInvalidContentLength(t *testing.T) {
 	}
 }
 
-func TestReadMessageRejectsOversizedBodyBeforeReading(t *testing.T) {
+func TestReadMessageRejectsTruncatedLargeBody(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader("Content-Length: 16777217\r\n\r\nbody-prefix"))
 	_, err := readMessage(reader)
-	if err == nil || !strings.Contains(err.Error(), "exceeds limit") {
-		t.Fatalf("ASSERT_OVERSIZED_FRAME_LIMIT: error = %v", err)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated declared body: error = %v", err)
 	}
-	remaining, _ := reader.Peek(len("body-prefix"))
-	if string(remaining) != "body-prefix" {
-		t.Fatalf("ASSERT_OVERSIZED_FRAME_UNREAD: remaining = %q", remaining)
+	if _, err := reader.Peek(1); !errors.Is(err, io.EOF) {
+		t.Fatalf("declared body not consumed: %v", err)
 	}
 }

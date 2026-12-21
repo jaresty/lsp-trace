@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/discoveryfilter"
+	"lsp-trace/internal/jsonrpc"
+	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/server"
+	inv "lsp-trace/inventory"
+)
+
+// Source start uses ordinary explicit command/args/env provider configuration.
+// There is no installer, background service, batch cursor or automatic replay.
+type inventorySourceConfig struct {
+	Workspace          string
+	Roots              []string
+	Filters            censusacquisition.Filters
+	DownDepth, UpDepth int
+	Command            string
+	Args, Env          []string
+}
+
+func (c *inventorySourceConfig) validate() error {
+	if c.Workspace == "" || len(c.Roots) == 0 || c.Command == "" || c.DownDepth < 0 || c.UpDepth < 0 {
+		return inv.ErrInvalid
+	}
+	for _, root := range c.Roots {
+		if strings.TrimSpace(root) == "" {
+			return inv.ErrInvalid
+		}
+	}
+	if err := discoveryfilter.ValidatePatterns(c.Filters.Includes, c.Filters.Excludes); err != nil {
+		return err
+	}
+	workspace, err := filepath.Abs(c.Workspace)
+	if err != nil {
+		return err
+	}
+	workspace, err = filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return err
+	}
+	c.Workspace = workspace
+	return nil
+}
+func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (b inv.Batch, err error) {
+	active, cancel := context.WithCancel(ctx)
+	defer cancel()
+	proc, err := server.Start(active, c.Command, c.Args, c.Env)
+	if err != nil {
+		return b, err
+	}
+	// Process cancellation unblocks writes as well as reads. Always reap before
+	// returning to the owner and releasing the CLI's mutation admission.
+	defer func() { cancel(); _ = proc.Stop(0) }()
+	client := lsp.NewClient(jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, nil))
+	if err = client.Initialize(active, (&url.URL{Scheme: "file", Path: c.Workspace}).String()); err != nil {
+		return b, err
+	}
+	scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
+		Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
+	evidence, acquireErr := provider.Acquire(active, client, scope)
+	record, recordErr := evidence.Record()
+	if recordErr == nil {
+		b, err = inv.SourceBatch(active, record)
+	}
+	if active.Err() == nil {
+		err = errors.Join(err, client.Shutdown(active))
+	}
+	return b, errors.Join(acquireErr, recordErr, err)
+}

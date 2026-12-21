@@ -508,13 +508,14 @@ func validateCompleteProviderFailures(d Discovery) error {
 	return nil
 }
 
-func validateDiscovery(d Discovery) error {
+func validateDiscovery(d Discovery) error { return validateDiscoveryKind(d, false) }
+func validateDiscoveryKind(d Discovery, unbounded bool) error {
 	for _, failure := range d.ProviderFailures {
 		if err := failure.Validate(); err != nil {
 			return err
 		}
 	}
-	if d.Accounting.FileDenominator < 0 || d.Accounting.FileDenominator > captureset.MaxResources || d.Accounting.SymbolDenominator < 0 || d.Accounting.SymbolDenominator > censusenumerationprojection.MaxSymbols || len(d.Targets) > captureset.MaxTargets {
+	if d.Accounting.FileDenominator < 0 || d.Accounting.SymbolDenominator < 0 || !unbounded && (d.Accounting.FileDenominator > captureset.MaxResources || d.Accounting.SymbolDenominator > censusenumerationprojection.MaxSymbols || len(d.Targets) > captureset.MaxTargets) {
 		return errors.New("discovery bounds exceeded")
 	}
 	if d.FileLedger.Denominator != d.Accounting.FileDenominator || d.SymbolLedger.Denominator != d.Accounting.SymbolDenominator || len(d.FileLedger.Entries) != d.FileLedger.Denominator || len(d.SymbolLedger.Entries) != d.SymbolLedger.Denominator {
@@ -603,7 +604,10 @@ func validDiscoveryCause(c IncompleteCause) bool {
 }
 
 func canonicalTargets(d Discovery) ([]captureset.Target, map[int]PreparedTarget, error) {
-	if len(d.Targets) > captureset.MaxTargets {
+	return canonicalTargetsKind(d, false)
+}
+func canonicalTargetsKind(d Discovery, unbounded bool) ([]captureset.Target, map[int]PreparedTarget, error) {
+	if !unbounded && len(d.Targets) > captureset.MaxTargets {
 		return nil, nil, errors.New("target bound exceeded")
 	}
 	out := make([]captureset.Target, len(d.Targets))

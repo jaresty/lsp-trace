@@ -301,6 +301,12 @@ func validateWireShape(method string, raw []byte) error {
 	return validateWireShapeReaders(method, func() io.Reader { return bytes.NewReader(raw) })
 }
 func validateWireShapeReaders(method string, reader func() io.Reader) error {
+	return validateWireShapeKind(method, reader, true)
+}
+func validateWireShapeUnbounded(method string, raw []byte) error {
+	return validateWireShapeKind(method, func() io.Reader { return bytes.NewReader(raw) }, false)
+}
+func validateWireShapeKind(method string, reader func() io.Reader, bounded bool) error {
 	decoder := json.NewDecoder(reader())
 	depth := 0
 	for {
@@ -315,7 +321,7 @@ func validateWireShapeReaders(method string, reader func() io.Reader) error {
 			switch d {
 			case '[', '{':
 				depth++
-				if depth > 128 {
+				if bounded && depth > 128 {
 					return errors.New("WIRE_NESTING_LIMIT")
 				}
 			case ']', '}':

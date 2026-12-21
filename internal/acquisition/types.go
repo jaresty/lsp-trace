@@ -53,6 +53,8 @@ const (
 	Frontier               ExpansionStatus = "FRONTIER"
 	Unavailable            ExpansionStatus = "UNAVAILABLE"
 	Failed                 ExpansionStatus = "FAILED"
+	Canceled               ExpansionStatus = "CANCELED"
+	TimedOut               ExpansionStatus = "TIMED_OUT"
 	Unsupported            ExpansionStatus = "UNSUPPORTED"
 	BudgetBlocked          ExpansionStatus = "BUDGET_BLOCKED"
 	ExpansionNotApplicable ExpansionStatus = "NOT_APPLICABLE"

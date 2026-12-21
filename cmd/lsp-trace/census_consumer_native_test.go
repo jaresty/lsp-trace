@@ -27,6 +27,7 @@ type consumerNativeFixture struct {
 	packet      ai.RecordEvidencePacket
 	manifest    sc.RetainedWorkspaceRootManifestV3
 	backing     []byte
+	sharedIndex []byte
 	reads       int
 	corruptPage bool
 }
@@ -52,6 +53,10 @@ func (f *consumerNativeFixture) RecordRead(_ context.Context, task string, b ai.
 func consumerNative(t *testing.T, schema string, source ...string) *consumerNativeFixture {
 	t.Helper()
 	body := "func root() {}"
+	root := "root"
+	if len(source) > 1 {
+		root = source[1]
+	}
 	if len(source) > 0 {
 		body = source[0]
 	}
@@ -60,10 +65,20 @@ func consumerNative(t *testing.T, schema string, source ...string) *consumerNati
 	run := strings.Repeat("b", 64)
 	lead := "retained-root-000000"
 	unit := tp.PrivateSourceUnit{Version: tp.PrivateSourceVersion, ID: "sha256:" + strings.Repeat("c", 64), InputID: "root", URI: "file:///synthetic.go", Body: body, SourceDigest: "sha256:" + digest([]byte(body)), ClaimCeiling: tp.PrivateSourceCeiling, SessionID: "synthetic", Workspace: "file:///synthetic", SymbolID: "root", PositionEncoding: "utf-16"}
-	m := sc.RetainedWorkspaceRootManifestV3{Version: sc.RetainedWorkspaceManifestVersionV3, SourceVersion: sc.RetainedWorkspaceStageVersionV3, RunID: run, LeadID: lead, Root: census.MixedGroupingRoot{NodeID: "root"}, RootUnit: unit, Seal: ref, GlobalPartition: ref, SharedIndex: ref, SealDigest: "sha256:" + ref.ID, GroupingDigest: "sha256:" + ref.ID, PolicyStatus: "CANDIDATE_UNQUALIFIED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Completeness: "UNKNOWN", Absence: "PROHIBITED"}
-	s := sc.RetainedWorkspaceSharedContextV3{Version: sc.RetainedWorkspaceSharedVersionV3, SourceVersion: m.SourceVersion, SealDigest: m.SealDigest, GroupingDigest: m.GroupingDigest, GlobalPartition: m.GlobalPartition, PolicyStatus: m.PolicyStatus, SourceCeiling: m.SourceCeiling, Completeness: m.Completeness, Absence: m.Absence, Members: []sc.RetainedWorkspaceMemberContext{{NodeID: "root", Status: "RETAINED", Unit: unit}}}
+	if root != "root" {
+		unit.InputID, unit.SymbolID, unit.URI = root, root, "file:///"+root+".go"
+	}
+	m := sc.RetainedWorkspaceRootManifestV3{Version: sc.RetainedWorkspaceManifestVersionV3, SourceVersion: sc.RetainedWorkspaceStageVersionV3, RunID: run, LeadID: lead, Root: census.MixedGroupingRoot{NodeID: root}, RootUnit: unit, Seal: ref, GlobalPartition: ref, SharedIndex: ref, SealDigest: "sha256:" + ref.ID, GroupingDigest: "sha256:" + ref.ID, PolicyStatus: "CANDIDATE_UNQUALIFIED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Completeness: "UNKNOWN", Absence: "PROHIBITED"}
+	s := sc.RetainedWorkspaceSharedContextV3{Version: sc.RetainedWorkspaceSharedVersionV3, SourceVersion: m.SourceVersion, SealDigest: m.SealDigest, GroupingDigest: m.GroupingDigest, GlobalPartition: m.GlobalPartition, PolicyStatus: m.PolicyStatus, SourceCeiling: m.SourceCeiling, Completeness: m.Completeness, Absence: m.Absence, Members: []sc.RetainedWorkspaceMemberContext{{NodeID: root, Status: "RETAINED", Unit: unit}}}
 	backing, _ := json.Marshal(s)
 	m.SharedContext = publication.StoredObject{ID: digest(backing), Bytes: len(backing)}
+	index := sc.RetainedWorkspaceSharedIndexV3{Version: sc.RetainedWorkspaceIndexVersionV3, SourceVersion: m.SourceVersion, SealDigest: m.SealDigest, GroupingDigest: m.GroupingDigest, GlobalPartition: m.GlobalPartition, Original: m.SharedContext, ChunkBytes: sc.RetainedWorkspaceChunkBytesV3}
+	for at := 0; at < len(backing); at += index.ChunkBytes {
+		chunk := backing[at:min(at+index.ChunkBytes, len(backing))]
+		index.Chunks = append(index.Chunks, publication.StoredObject{ID: digest(chunk), Bytes: len(chunk)})
+	}
+	sharedIndex, _ := json.Marshal(index)
+	m.SharedIndex = publication.StoredObject{ID: digest(sharedIndex), Bytes: len(sharedIndex)}
 	manifest, _ := json.Marshal(m)
 	unit.ID = "sha256:" + digest(manifest)
 	format := dr.FormatRetainedWorkspaceReferenceRequestV4
@@ -89,7 +104,7 @@ func consumerNative(t *testing.T, schema string, source ...string) *consumerNati
 	}
 	b := ai.RecordBinding{Version: ai.RecordsVersionV1, RunID: run, LeadID: lead, SHA256: "sha256:" + digest(raw), Bytes: len(raw)}
 	task := ai.DurableTask{RunID: run, TaskID: "task", Phase: "Published", Status: "PUBLISHED"}
-	return &consumerNativeFixture{work: ai.WorkManifest{Task: task, Records: []ai.RecordWork{{Index: 0, LeadID: lead, Binding: b}}}, current: task, packet: ai.RecordEvidencePacket{Binding: b, Evidence: raw}, manifest: m, backing: backing}
+	return &consumerNativeFixture{work: ai.WorkManifest{Task: task, Records: []ai.RecordWork{{Index: 0, LeadID: lead, Binding: b}}}, current: task, packet: ai.RecordEvidencePacket{Binding: b, Evidence: raw}, manifest: m, backing: backing, sharedIndex: sharedIndex}
 }
 func TestConsumerNativeChain(t *testing.T) {
 	for _, tc := range []string{"v4", "v3", "unpublished", "wrong-binding", "packet-binding", "cross-page", "corrupt-backing", "changed-task", "changed-status", "changed-run"} {

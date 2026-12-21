@@ -319,16 +319,12 @@ func applyNativeDecisionWithSeal(ctx context.Context, c NativeCatalogV3, raw []b
 	for _, e := range s.wire.Evidence {
 		eligible[e.ID] = true
 	}
-	ids, members := map[string]bool{}, map[string]bool{}
+	if ValidateGroupMembership(d.Groups, eligible) != nil {
+		return NativeCatalogV3{}, ErrNativeCatalogV3
+	}
+	members := map[string]bool{}
 	for _, g := range d.Groups {
-		if len(g.ID) == 0 || len(g.ID) > 256 || ids[g.ID] || len(g.Label) == 0 || len(g.Label) > 4096 || len(g.Reason) == 0 || len(g.Reason) > 4096 || len(g.Members) == 0 || len(g.Members) > 100 {
-			return NativeCatalogV3{}, ErrNativeCatalogV3
-		}
-		ids[g.ID] = true
 		for _, m := range g.Members {
-			if !eligible[m] || members[m] {
-				return NativeCatalogV3{}, ErrNativeCatalogV3
-			}
 			members[m] = true
 		}
 		sort.Strings(g.Members)

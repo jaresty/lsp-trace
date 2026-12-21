@@ -177,12 +177,17 @@ func commonHandoffSmallOwner(t *testing.T, requirement string) {
 		if err != nil || !bytes.Equal(before, after) || invoked != 0 {
 			t.Fatal("unbound consumer changed owner", err)
 		}
-		if requirement == "" {
+		if requirement == "" || requirement == "api" {
 			var response bytes.Buffer
 			if err := partitionController(ctx, o, s, st.RunID, p, done, &response, &commonTask); err != nil {
 				t.Fatal("runtime common handoff", err)
 			}
-			originals := commonHandoffCapturedProjection(t, ctx, captureRoot, st.RunID, files)
+			var coverage pa.Coverage
+			originals := commonHandoffCapturedProjection(t, ctx, captureRoot, st.RunID, files, &coverage)
+			if requirement == "api" {
+				commonAPICapturedLifecycle(t, ctx, ws, originals, coverage)
+				return 0
+			}
 			commonHandoffDescribe(t, ctx, dir, st.RunID, commonTask, originals)
 			if response.Len() != 0 {
 				t.Fatal("PrepareInputs leaked before finishing linked preparation")
@@ -365,7 +370,7 @@ type commonHandoffOriginal struct {
 	Trace   json.RawMessage
 }
 
-func commonHandoffCapturedProjection(t *testing.T, ctx context.Context, root *publication.Root, run string, files map[string]string) map[string]commonHandoffOriginal {
+func commonHandoffCapturedProjection(t *testing.T, ctx context.Context, root *publication.Root, run string, files map[string]string, coverage ...*pa.Coverage) map[string]commonHandoffOriginal {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(root.Path(), "inventory-accepted-"+run+"-"+"*"))
 	if err != nil {
@@ -463,6 +468,9 @@ func commonHandoffCapturedProjection(t *testing.T, ctx context.Context, root *pu
 	a := state.Report.PartitionAccounting
 	if a.Run != run || a.Plan != receipt.Plan || a.Denominator == "" || a.PlanMembers != 3 || a.EligibleSources != 2 || len(a.Ranges) != 1 || a.Ranges[0].Ordinal != 0 || len(a.Ranges[0].Selections) != 2 {
 		t.Fatalf("coverage binding: %+v", a)
+	}
+	for _, out := range coverage {
+		*out = *a
 	}
 	t.Logf("GREEN_COVERAGE run=%s plan=%s denominator=%s completion=%s members=%d eligible=%d selections=%d", a.Run, a.Plan, a.Denominator, h.DiscoveryCompletion, a.PlanMembers, a.EligibleSources, len(a.Ranges[0].Selections))
 	return originals
