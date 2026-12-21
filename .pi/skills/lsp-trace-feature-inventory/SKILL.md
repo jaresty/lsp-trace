@@ -1,6 +1,6 @@
 ---
 name: lsp-trace-feature-inventory
-description: Route source-acquisition inventory work to common snapshots and retained evidence to the supported retained-only workflow. Start authorized source or pinned-retained runs, inspect results, and prepare correction-safe provisional inventories with exact selected reading, independent review, correction and content delivery. Identify route-specific gaps; never accept feature identity from structural evidence alone.
+description: Use common inventory snapshots for authorized source acquisition or supplied canonical retained evidence. Inspect results and prepare correction-safe provisional inventories with exact selected reading, independent review, correction and content delivery. Legacy census durable startup and existing-store operations are discontinued, not migrated or equivalently replaced. Never accept feature identity from structural evidence alone.
 ---
 
 # lsp-trace feature inventory
@@ -10,8 +10,8 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 Load references progressively:
 
 - For a new snapshot-native `inventory` run from source or supplied canonical mixed-collection bytes, or an existing common snapshot, read [Common inventory workflow](references/common-workflow.md). Public `retained-start` uses the common lifecycle without a provider. Source-packet member selectivity and bounded aggregate grouping remain gaps.
-- For the legacy pinned-input startup contract or an existing census semantic run, read [Retained-only workflow](references/retained-workflow.md). It covers `census durable start-retained`, task/work, selective V4 record-packet, bounded aggregate-view and exact-candidate review under their actual contracts.
-- Both references preserve complete-reading, interruption, single-submitter and author/reviewer/parent handoffs, immediate reviewed-item delivery and exception-driven parent semantic rereview. Do not mix their schemas, encodings or retry rules.
+- For an existing legacy census semantic store or pinned-input wrapper, read the [retirement notice](references/retained-workflow.md). All `census durable` operations are discontinued, including observation, continuation and recovery. Do not execute historical advertised argv.
+- The common reference preserves complete-reading, interruption, single-submitter and author/reviewer/parent handoffs, immediate reviewed-item delivery and exception-driven parent semantic rereview. Legacy schemas, encodings and retry rules are not common contracts.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
 - For structural command details or authority ceilings, also load the `lsp-trace` skill and its relevant reference.
@@ -24,7 +24,7 @@ CALLS remains server-reported only. Capture sets preserve constituents without i
 
 ## Workflow
 
-Choose by task and format: source acquisition and supplied canonical mixed-collection bytes can use the common snapshot workflow; legacy pinned startup and existing census semantic runs use the retained-only reference. Common source provider records are not native mixed seals; do not invent conversion. For an existing run, inspect its actual task/status rather than restarting preparation. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
+Source acquisition and supplied canonical mixed-collection bytes can use the common snapshot workflow. Legacy pinned startup and existing census semantic store operations are discontinued; no store deletion, migration or equivalent replacement is provided. Common source provider records are not native mixed seals; do not invent conversion. For an existing common snapshot, inspect its actual task/status rather than restarting preparation. Do not try legacy task observation, continuation or recovery. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
 
 1. Retain a transport-neutral technical evidence packet and reconcile all seeds and counts.
 2. Prepare external `PROVISIONAL` candidate records with exact typed evidence references, alternatives, rejection conditions, authority ceilings, and correction lineage.

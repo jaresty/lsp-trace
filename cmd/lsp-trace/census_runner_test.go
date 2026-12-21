@@ -71,7 +71,7 @@ func TestRunCensusHelpGrammarIsValidatedWithoutSideEffects(t *testing.T) {
 }
 
 func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
-	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--server", "--server-arg", "--source", "--stop-after", "--store", "--timeout", "--up-depth", "--workspace"}
+	want := []string{"--batch-targets", "--catalog", "--catalog-config", "--config", "--down-depth", "--enumeration-preflight", "--exclude", "--include", "--machine", "--max-nodes", "--profile", "--prune-dir", "--publication-root", "--request-timeout", "--resume", "--server", "--server-arg", "--source", "--stop-after", "--timeout", "--up-depth", "--workspace"}
 	flags := func(text string) []string {
 		t.Helper()
 		seen := map[string]bool{}
@@ -92,7 +92,7 @@ func TestCensusHelpSurfacesHaveExactSupportedFlagParity(t *testing.T) {
 	if got := flags(censusUsage); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ASSERT_CENSUS_COMMAND_HELP_SUPPORTED_FLAGS got=%v want=%v", got, want)
 	}
-	// Inventory is the primary entry; census must still advertise its retained mode exactly once.
+	// Inventory is the primary entry; ordinary census acquisition remains advertised exactly once.
 	if strings.Count(usageText, censusInvocationUsage) != 1 || !strings.HasPrefix(usageText, "usage:\n  lsp-trace inventory") {
 		t.Fatalf("ASSERT_CENSUS_TOP_LEVEL_ENTRY missing retained census or primary inventory entry: %s", usageText)
 	}

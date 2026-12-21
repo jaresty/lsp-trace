@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -13,26 +12,13 @@ import (
 	"testing"
 	"time"
 
-	sc "lsp-trace/internal/inventorysuccessor/sourcecontinuation"
 	inv "lsp-trace/inventory"
 )
 
 // Two separately produced native assignments, each manifest/context/index-bound
 // BEFORE creation. Neither filename nor cursor position defines an assignment.
 func TestCommonAPISelectedNativeApproval(t *testing.T) {
-	var evidence []inv.Evidence
-	for _, root := range []string{"first", "second"} {
-		f := consumerNative(t, sc.RetainedWorkspaceEvidenceVersionV4, "func "+root+"() {}", root)
-		var original struct {
-			Unit    inv.SourceUnit
-			Request inv.Request
-			Trace   json.RawMessage
-		}
-		if err := json.Unmarshal(f.packet.Evidence, &original); err != nil {
-			t.Fatal(err)
-		}
-		evidence = append(evidence, inv.Evidence{Ref: inv.EvidenceRef(original.Unit.ID), Unit: original.Unit, Request: original.Request, Trace: original.Trace, Retained: &inv.RetainedInput{Manifest: original.Trace, SharedContext: f.backing, SharedIndex: f.sharedIndex}})
-	}
+	evidence := []inv.Evidence{commonRetainedEvidence(t, 0, false), commonRetainedEvidence(t, 1, false)}
 	path := filepath.Join(t.TempDir(), "run.json")
 	o, err := inv.New(path, func(context.Context, inv.Scope) (inv.Batch, error) {
 		return inv.Batch{Evidence: evidence, Coverage: inv.SourceCoverage{Run: "two-native", Plan: "native-selected-roots", Denominator: "two-original-assignments", PlanMembers: 2, EligibleSources: 2}}, nil

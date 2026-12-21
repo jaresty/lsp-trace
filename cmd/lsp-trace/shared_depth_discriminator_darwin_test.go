@@ -172,9 +172,6 @@ func TestSharedDepthActualCallers(t *testing.T) {
 					t.Setenv("HOME", home)
 					bin, ws := sliceDepthTemp(t), sliceDepthTemp(t)
 					t.Setenv("PATH", bin)
-					for _, k := range []string{censusDurableStoreEnv} {
-						t.Setenv(k, "")
-					}
 					exe, e := os.Executable()
 					if e != nil {
 						t.Fatal(e)

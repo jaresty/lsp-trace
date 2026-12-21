@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
@@ -33,7 +34,12 @@ func TestRetiredInventoryReadingRoutes(t *testing.T) {
 			// Nil dependencies deliberately make legacy setup impossible. Retirement
 			// must be classified before any owner factory, store or input dispatch.
 			code := runCensusWithDependencies(args, &out, &diagnostic, censusRunnerDependencies{})
-			if code == 0 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "unknown census command") {
+			retired := strings.Contains(diagnostic.String(), "unknown census command")
+			if args[0] == "durable" {
+				var d censusCLIDiagnostic
+				retired = json.Unmarshal(diagnostic.Bytes(), &d) == nil && d.Stage == censusStageSyntax
+			}
+			if code == 0 || out.Len() != 0 || !retired {
 				t.Fatalf("retired route reached old dispatch: code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 			}
 		})

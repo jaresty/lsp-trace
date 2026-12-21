@@ -1,4 +1,44 @@
-# Inventory skill/product reconciliation — retained-start checkpoint
+# Inventory skill/product reconciliation — STEP1 legacy semantic CLI retirement
+
+## Current boundary: CLI retirement at baseline 7dccfeeb460161b91bb174baea38981c6d741f2a
+
+All `census durable` operations are explicitly discontinued: pinned retained startup;
+existing-store task/work observation and continuation; preparation; artifact, result,
+local-result and packet/record/consumer/aggregate reading; submit/answer; proposal,
+grouping and review; exact-candidate correction; recovery-binding and recover-review.
+The environment-selected legacy Describe fallback is also removed. Rejection is at
+syntax before store access, stdin consumption or provider effects.
+
+Existing stores are not deleted or migrated. Common inventory is not asserted to
+be an equivalent replacement, nor can it resume a legacy semantic store. Common
+API/lifecycle, source-start, retained-start, review, grouping and browse survive,
+as do ordinary census acquisition, enumeration, diagnostics and OS primitives.
+
+This STEP1 deletes the 19 authorized CLI production files, their exclusive tests,
+and the redundant retired-owner classifier. Common bridge/selected-approval tests
+retain exact original-byte, reopen and untouched-sibling assertions using common
+retained fixtures and parsers rather than legacy owner fixtures. All internal
+packages, including privatehostproductv3, remain untouched for STEP2. No package
+set or shard policy changes are part of STEP1.
+
+CI removes only the CLI durable-input postcheck command. Successor Describe,
+sourcecontinuation mutation deadline, shared publication deadline witnesses and
+historical owner capture remain; their presence does not imply CLI availability.
+
+Local STEP1 verification: normal and controlled-Describe-fixture CLI/common-package
+compilation passed; 244 focused CLI cases (common lifecycle/source/retained/review/
+group/browse, retirement and ordinary census controls) and 138 common inventory/
+retained-parser cases passed offline. The new durable rejection guard failed on the
+baseline and passed after removal. All 103 offline CI Python tests, shard accounting,
+workflow topology and release wiring passed. Linux amd64 CLI cross-build passed.
+Windows cross-build remains blocked in untouched inventorysuccessor platform code;
+combined CLI/inventory vet reports unkeyed literals in unchanged inventory tests.
+These broader findings are reported, not repaired in STEP1. No live-provider or
+historical-store qualification, package deletion or migration is claimed.
+
+The sections below record earlier checkpoints. Their references to active legacy
+routes, deletion holds and surviving commands describe those checkpoints only;
+they are superseded by this current boundary and are not execution instructions.
 
 The initial documentation checkpoint used `7f8ea06cc3be25330060b55dbab02f4fb995b50f`
 plus batch2 cleanup and changed no product mechanics or tests. The later bounded
@@ -6,8 +46,8 @@ retained-start implementation checkpoint is recorded below. Neither rewrites
 historical stores or cleanup evidence, accepts consumer completeness, or delivers
 an inventory. The original replacement-completeness hold is historical: the parent
 has since authorized explicit retirement, not equivalence, in bounded batches.
-**The current writer scope removes only the 63-file private CLI owner; retained
-semantic removal is a subsequent separate batch.** See the separately maintained
+**At that earlier checkpoint, the writer scope removed only the 63-file private
+CLI owner; retained semantic removal was deferred to the STEP1 batch above.** See the separately maintained
 [cleanup checkpoint](qualification/inventory-cleanup-checkpoint.md); its historical
 claims are not rewritten here.
 
@@ -113,27 +153,15 @@ chain before the workflow/checker update and passed afterward. The exact diff co
 only the 63 deletions, the new guard, CI workflow/checker/tests, README, and this file.
 This is local bounded verification, not hosted native CI or semantic qualification.
 
-## Two active routes, not one capability set
+## Current supported route and remaining gaps
 
-- **New common snapshot route:** `lsp-trace inventory source-start/retained-start/read/submit/cancel`.
-  Source-start invokes the configured provider. Retained-start accepts exact canonical
-  native mixed-collection bytes without source/provider/model execution, using the
-  same common Owner. Selective source-packet delivery and bounded aggregate grouping
-  remain gaps **in this route**.
-- **Supported limited legacy retained route:** `census durable start-retained`,
-  task/work, selective V4 record-packet, aggregate-view, exact-candidate review,
-  record-answer/answer and result survive batch2. They retain their own contracts.
-  This is temporary support pending replacement, not common snapshot functionality
-  or automatic historical-artifact conversion. Ordinary acquisition-owner creation,
-  acquire/seal/range operations remain unavailable. The old standalone published
-  inventory reader and attachment surface are retired, not the retained semantic route.
+Use the common snapshot lifecycle for separately authorized source acquisition or
+supplied canonical mixed-collection bytes. Source-packet selectivity and bounded
+complete aggregate grouping remain common-route gaps; retirement does not resolve
+them. Do not offer the retired census semantic route as a fallback. No silent
+switching, replay, conversion, protected-store access or acquisition is authorized.
 
-For suitable pinned input, explicitly offer the legacy route instead of declaring
-all retained-only CLI startup unavailable. Do not silently switch an existing run,
-reacquire, migrate, or open protected stores. Source and semantic authority ceilings
-remain unchanged.
-
-## Evidence scope
+## Historical evidence scope
 
 Initial documentation-checkpoint source inspection: `cmd/lsp-trace/inventory.go`, `inventory_source.go`,
 `census_start_retained.go` (direct retained V4 initialization),
@@ -152,7 +180,7 @@ mapping, not a fresh runtime pass. Existing test names below were located in cur
 source; none was run in that initial documentation pass. Proposed names are
 scenarios unless marked delivered by the later retained-start checkpoint.
 
-## Capability and acceptance matrix
+## Historical capability and acceptance matrix (before STEP1)
 
 | Capability | New common snapshot support / gap | Legacy survival / removed boundary | Acceptance evidence still needed |
 |---|---|---|---|
@@ -184,19 +212,8 @@ a candidate-bound decision. Submit without filename consumes stdin; `-` is speci
 only for read. Source-start requires separate acquisition authorization. See
 [common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md).
 
-Legacy retained, only with appropriate authorized input/store:
-
-```text
-lsp-trace census durable start-retained --store NEW_PRIVATE_STORE --timeout 30s
-lsp-trace census durable task RUN --store EXACT_STORE
-lsp-trace census durable work RUN --store EXACT_STORE
-```
-
-Startup consumes the strict pinned-input JSON on stdin. After startup, prefer actual
-advertised record_packet/aggregate_view/record_answer/answer/result argv. The
-[active retained workflow](../.pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md)
-contains exact request examples, complete-reading obligations and distinct legacy
-review/retry rules. A common gap can justify offering that route, not silent switching.
+Legacy retained recipes are withdrawn. Do not execute historical task argv to
+observe, continue or recover an existing store. See the [retirement notice](../.pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md).
 
 ## Retained-start checkpoint evidence and limits
 
@@ -272,8 +289,8 @@ Preserve exact bytes, independent semantic review, correction lineage, unassigne
 items and uncertainty. Structural nominations never accept identity. Stop an action
 when its selected route cannot supply complete claim-critical input; report the
 specific gap and available alternative without pretending it is a common replacement.
-Legacy lifecycle obligations remain binding while running legacy; they do not
-become new-product authority. Explicit later retirement authorization does not assert
+Historical legacy lifecycle obligations do not authorize execution after STEP1
+retirement and do not become new-product authority. Explicit later retirement authorization does not assert
 replacement completeness or semantic equivalence. The initial documentation-only
 checkpoint above did not execute tests; the retained-start implementation checkpoint adds the named
 controlled witnesses, not whole-product acceptance. Parent checks and

@@ -32,13 +32,3 @@ func TestRetiredCensusOwnerOperationsBeforeEffects(t *testing.T) {
 		}
 	}
 }
-
-func TestRetiredCensusOwnerOperationDoesNotMatchOperands(t *testing.T) {
-	for _, op := range []string{"task", "read", "submit", "start-retained", "prepare", "result", "record-read"} {
-		for _, args := range [][]string{{op, "acquire", "seal"}, {"--store", "acquire", op, "status"}, {"--publication-root=seal", op, "status"}} {
-			if retiredCensusOwnerOperation(args) {
-				t.Errorf("retained operation/operand misclassified: %q", args)
-			}
-		}
-	}
-}

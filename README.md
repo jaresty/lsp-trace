@@ -19,12 +19,16 @@ Bare `census FOLDER` inventory creation is retired. Metadata-only scope jobs
 (`--scope-job-candidate`, `--scope-job-budget`, and `census job-status`) are
 discontinued, not redirected or equivalently replaced by source-start.
 Explicit-workspace census acquisition and provider-free enumeration-preflight
-remain available, as does the limited legacy retained semantic route. The compiled
-private-source/private-host CLI orchestration and its controller-only tests have
-also been removed, without a replacement controller or migration. This CLI-only
-retirement leaves retained semantic internals and ordinary acquisition diagnostics,
-provider probes, and enumeration flags intact; common source-start is not claimed
-to reproduce the old host contract. See the
+remain available. All `census durable` operations are discontinued, including
+pinned retained startup and existing-store observation, continuation, reading,
+submission, review and recovery. `LSP_TRACE_CENSUS_STORE` no longer activates a
+legacy Describe fallback. Existing stores are not deleted, opened or migrated;
+common inventory is not an equivalent replacement for these retired contracts.
+The compiled private-source/private-host CLI orchestration was already removed.
+This STEP1 CLI-only retirement preserves all internal packages and ordinary
+acquisition diagnostics, provider probes, enumeration flags and OS primitives.
+Common source-start, retained-start, lifecycle, review, grouping and browse remain.
+See the
 [retirement boundary and remaining gaps](docs/inventory-skill-reconciliation.md).
 
 ## Other common tasks

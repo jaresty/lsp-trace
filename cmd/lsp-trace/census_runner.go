@@ -32,7 +32,7 @@ import (
 
 const censusInvocationUsage = "lsp-trace census --workspace PATH [acquisition or enumeration options]"
 const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--server COMMAND | --profile NAME [--config PATH]) --publication-root ABSOLUTE_PATH [--catalog --catalog-config HOST_JSON] [--stop-after describe-requests] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] [--max-nodes N] [--batch-targets N] [--timeout DURATION] [--request-timeout DURATION]) | (--workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine)) | (--resume SELECTOR --catalog-config HOST_JSON --publication-root ABSOLUTE_PATH [--workspace PATH] [--stop-after describe-requests])) [--machine]"
-const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nSeparately dispatched census durable task/read/submit/start-retained operations remain available with --store ABSOLUTE_PATH; these are not snapshot-native operations.\nMetadata-only scope jobs and job-status are discontinued, not redirected to source-start."
+const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nAll census durable operations are discontinued, including existing-store observation, continuation and recovery. No store deletion, migration or equivalent replacement is provided.\nMetadata-only scope jobs and job-status are discontinued, not redirected to source-start."
 
 type censusRunnerDependencies struct {
 	openRoot                 func(string) (*publication.Root, error)
@@ -92,7 +92,7 @@ func runCensus(args []string, stdout, stderr io.Writer) int {
 func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps censusRunnerDependencies) int {
 	// Retired published-file inventory routes must not fall through to folder
 	// admission or durable store setup. Snapshot-native reads use inventory read.
-	if len(args) > 0 && (args[0] == "inventory" || len(args) > 1 && args[0] == "durable" && (args[1] == "inventory-context" || args[1] == "inventory-consumer")) {
+	if len(args) > 0 && args[0] == "inventory" {
 		fmt.Fprintln(stderr, "unknown census command; use inventory read")
 		return 1
 	}
@@ -102,18 +102,9 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("metadata-only scope jobs are discontinued"))
 	}
 	if len(args) > 0 && args[0] == "durable" {
-		for _, arg := range args[1:] {
-			name, _, _ := strings.Cut(arg, "=")
-			if name == "-acquisition-byte-limit" || name == "--acquisition-byte-limit" || strings.TrimLeft(name, "-") == "scope-job-candidate" || strings.TrimLeft(name, "-") == "scope-job-budget" {
-				return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("unknown census flag"))
-			}
-		}
-	}
-	if len(args) > 0 && args[0] == "durable" {
-		if retiredCensusOwnerOperation(args[1:]) {
-			return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("ordinary inventory owner operation is retired"))
-		}
-		return runCensusDurable(args[1:], os.Stdin, stdout, stderr)
+		// Reject every legacy operation before parsing operands, reading stdin,
+		// selecting a store (including the environment), or reaching a provider.
+		return writeCensusFailure(stderr, censusStageSyntax, true, errors.New("census durable operations are discontinued"))
 	}
 	options, err := parseCensusCLIOptions(append([]string{"census"}, args...))
 	if err != nil {
