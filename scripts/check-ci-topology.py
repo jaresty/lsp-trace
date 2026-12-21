@@ -97,8 +97,7 @@ INDEPENDENT_POSTCHECK_CONDITION = (
     " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
     " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
 SHARD_CONDITION = "success()"
-PREREQUISITE_IDS = {'Check controlled inventory source identity': 'source_identity',
-                    'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
+PREREQUISITE_IDS = {'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
                     'Validate Linux supervision normal witness': 'linux_normal',
                     'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
@@ -181,11 +180,11 @@ POSTCHECKS = {
     'Check Linux supervision race witness': (
         LINUX_RACE_CONDITION, LINUX_RACE_POSTCHECK,
         {'NORMAL_WITNESS': '${{ steps.linux_normal.outputs.evidence }}'}),
-    'Check controlled inventory source identity': (
-        "(success() && matrix.shard.id == 'linux-1') || (!cancelled() && matrix.shard.id == 'darwin-1' && steps.shard_run.outcome == 'success')",
-        "go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m", {}),
     'Check durable inventory and legacy Describe across process exit': (
-        "(!cancelled() && matrix.shard.id == 'darwin-1' && steps.source_identity.outcome == 'success')",
+        "!cancelled() && env.PLATFORM == 'darwin' && matrix.shard.id == 'darwin-1'"
+        " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
+        " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'"
+        " && steps.shard_run.outcome == 'success'",
         "go test -race ./internal/inventorysuccessor -run '^TestDurableDescribe(ProcessBoundary|CompetingProcesses|KilledClaim)$' -count=1 -timeout=2m\n"
         "go test -race ./internal/inventorysuccessor/sourcecontinuation -run '^TestDurableMutationDeadline$' -count=1 -timeout=1m\n"
         "go test -race ./cmd/lsp-trace -run '^TestCensusDurable(HeldOpenInput|InputComplete|InputDeadlineNotification)$' -count=1 -timeout=1m\n"

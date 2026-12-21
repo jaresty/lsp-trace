@@ -4,8 +4,10 @@ The initial documentation checkpoint used `7f8ea06cc3be25330060b55dbab02f4fb995b
 plus batch2 cleanup and changed no product mechanics or tests. The later bounded
 retained-start implementation checkpoint is recorded below. Neither rewrites
 historical stores or cleanup evidence, accepts consumer completeness, or delivers
-an inventory. **Hold batch3 removal of surviving capabilities until their
-replacement is consumer-complete and parent-checked.** See the separately maintained
+an inventory. The original replacement-completeness hold is historical: the parent
+has since authorized explicit retirement, not equivalence, in bounded batches.
+**The current writer scope removes only the 63-file private CLI owner; retained
+semantic removal is a subsequent separate batch.** See the separately maintained
 [cleanup checkpoint](qualification/inventory-cleanup-checkpoint.md); its historical
 claims are not rewritten here.
 
@@ -26,13 +28,15 @@ stores, providers or stdin. Old scope-job stores are not migrated or deleted.
 Preserved: ordinary enumeration-preflight, explicit-workspace acquisition,
 common inventory, legacy retained semantic startup/read/submit/review, and
 shared `applicationinventory`/`inventorysuccessor` owners. Remaining shared
-durable helpers and private-host source-identity ownership are outside this batch.
+durable helpers and private-host source-identity ownership were outside batch3a;
+the subsequent CLI-only batch below retires the private-host CLI owner.
 
 CI removes invocations of absent ordinary-reviewed, hosted-retained,
 normal-folder caller and durable normal-folder producer tests. The surviving
-durable checks follow source identity directly, without a retired folder-caller
-prerequisite. Historical owner publication/refusal capture, Linux managedprocess
-normal/race witnesses, Darwin execution joins, complete platform package
+durable checks at the batch3a checkpoint followed source identity directly, without
+a retired folder-caller prerequisite; the CLI-only batch below removes that remaining
+source-identity prerequisite. Historical owner publication/refusal capture, Linux
+managedprocess normal/race witnesses, Darwin execution joins, complete platform package
 accounting, Unix/Windows build/vet and generic qualification remain.
 Generic capture integrity and zero-test rejection use injected-launcher synthetic
 fixtures; they do not claim native producer qualification. The shard manifest is
@@ -62,6 +66,52 @@ new provider execution or release acceptance.
 No installed binary, private snapshot, evidence store or historical receipt is
 changed. Source/consumer qualification gaps below remain; deleting this owner is
 an explicit discontinuation, not consumer-complete acceptance.
+
+## CLI-only private-source/private-host retirement
+
+Baseline: `3bd24718e43e3012e593e0d0e894809e4a95c981`. Explicit authorization removes
+exactly 63 CLI files: 21 private source/READY files, 33 private application/controller
+files (including the connected-controller retirement test), seven private product/path
+wrappers, and `census_review_mode_finalize_test.go` plus
+`census_review_mode_nonempty_test.go`. The latter two exercised the retired controller,
+not the supported retained semantic route. The exact manifest and production-entry
+AST absence guard live in `cmd/lsp-trace/private_cli_retirement_test.go`; public
+unknown-command and census syntax rejection remain, without replacement dispatch.
+
+These compiled helpers had no outside production dispatch; this is deliberate owner
+removal, not migration, restored standalone finalization, or common-host equivalence.
+Internal `privatehostproductv3`, `inventorysuccessor` (including `sourceoperator` and
+`sourcecontinuation`), `privatedescribeprep`, and `applicationinventory` are unchanged.
+In particular, retained `census_start_retained.go` still uses the exact
+`InventoryRolePromptV3` bytes. Ordinary acquisition diagnostics/control-flow/provider
+probes/enumeration, `validate-private-request-diagnostics`, provider acquisition and
+definition/reference parsing, and shared publication/no-follow/process utilities remain.
+Common lifecycle, review, grouping, read, and browse also remain unchanged.
+
+CI removes only `Check controlled inventory source identity`, whose
+`TestCensusFreshIdentityCaptureV3` belonged to the deleted controller test. The four
+surviving durable/legacy-Describe process-exit commands now require an uncancelled
+Darwin `darwin-1` run with successful checkout, Go setup, package resolution, pinned
+gopls setup, and shard execution. Historical-owner capture stays independent of
+unrelated test failures. Canonical Linux ownership/provider resolution, Darwin2/3
+joins, package/shard policy, and internal package tests are not removed or reallocated.
+
+The parent-reported real-gopls common source probe at `63dda70` produced one file,
+four symbols, four tasks, and a first complete approximately 7 KB packet. That supports
+basic source entry only, not semantic acceptance or equivalence to the deleted host
+permit/handshake/publication contract. Retained semantic route/dependency removal is
+separately authorized subsequent work, not part of this patch. No private stores,
+trial snapshots, installed binaries, or historical evidence are changed.
+
+Local verification: ordinary and `lsp_trace_controlled_describe_fixture` CLI
+compilation with `-run '^$'` passed; focused retirement/public syntax, ordinary
+acquisition/probe/enumeration/control-flow parsing, and private-request-diagnostic
+validation tests passed. Offline `scripts/check-ci.sh` passed all 103 Python tests,
+shard accounting, topology, and release wiring. File/entry absence guards failed
+before deletion and passed afterward; topology tests rejected the old source-identity
+chain before the workflow/checker update and passed afterward. The exact diff contains
+only the 63 deletions, the new guard, CI workflow/checker/tests, README, and this file.
+This is local bounded verification, not hosted native CI or semantic qualification.
 
 ## Two active routes, not one capability set
 
@@ -107,7 +157,7 @@ scenarios unless marked delivered by the later retained-start checkpoint.
 | Capability | New common snapshot support / gap | Legacy survival / removed boundary | Acceptance evidence still needed |
 |---|---|---|---|
 | Source startup | source-start connects provider and SourceBatch. | Removed ordinary acquisition-owner startup/acquire/seal/range routes are not restored. | Separately authorized source qualification; no live run here. |
-| Retained-only startup | **Delivered bounded checkpoint:** `RetainedBatch(ctx, raw)` and `inventory retained-start SNAPSHOT RETAINED_JSON` validate canonical mixed-collection bytes, derive native-backed Batch and use common Owner. Not arbitrary Batch/provider.Record/pinned wrapper input; no conversion or store migration. | **Active** `census durable start-retained` keeps its existing pinned-input and lifecycle contracts. No deletion authorized. | `TestInventoryRetainedOnlyConsumerLifecycle`: ordinary binary, original source unavailable/provider sentinels forbidden, unchanged carrier → selected exact source/candidate → separate controlled rejection/correction/approval → reopen/grouping. `TestRetainedBatch*`, `TestInventoryRetainedStartRejectsInvalid` and admission tests cover correspondence/refusals. Mechanics only, not semantic-quality or all-variant acceptance. |
+| Retained-only startup | **Delivered bounded checkpoint:** `RetainedBatch(ctx, raw)` and `inventory retained-start SNAPSHOT RETAINED_JSON` validate canonical mixed-collection bytes, derive native-backed Batch and use common Owner. Not arbitrary Batch/provider.Record/pinned wrapper input; no conversion or store migration. | **Active** `census durable start-retained` keeps its existing pinned-input and lifecycle contracts. Removal is outside this CLI-only batch. | `TestInventoryRetainedOnlyConsumerLifecycle`: ordinary binary, original source unavailable/provider sentinels forbidden, unchanged carrier → selected exact source/candidate → separate controlled rejection/correction/approval → reopen/grouping. `TestRetainedBatch*`, `TestInventoryRetainedStartRejectsInvalid` and admission tests cover correspondence/refusals. Mechanics only, not semantic-quality or all-variant acceptance. |
 | Discovery/accounting | Revision-bound index/coverage pages; API default one index entry, CLI default Grouping. Existing `TestReadIndexPaginationReopen`, `TestReadCoverageSummaryAndExplicitPages`. | **Active** task/work and exact Binding navigation, under existing task contracts. | Distinguish page exhaustion, pending descriptions, grouping, unavailable records and coverage. |
 | Exact selected packet | Task-bound parts; source MIXED_FOLDER assembles all members and rejects nonempty Members/Sections. Retained fixture supports selection. Existing `TestPacketNativeAssignment`, `TestRetainedPacketAdapter`, `TestReviewerSelectedEvidenceWitness`. | **Active** selective V4 record-packet materialization for eligible Describe/DescriptionReview, with exact bytes/manifest and native limits. No raw fallback; V3 is not eligible for this delivery. | **Proposed `SourcePacketSelectiveConsumer`** for common source path: many members, select one, exclude unrelated bodies, preserve exact selected bytes/qualifiers/full membership and empty/unavailable states; stale continuation rejects. Do not generalize fixture support to production. |
 | Complete bounded grouping | Grouping returns current/unassigned/descriptions/proposal/feedback/history together; no aggregate pagination. | **Active** aggregate-view on pending GroupDecision/Reviewer with bounded encoded pages and pinned complete representation. It cannot read common snapshots. | **Proposed `GroupingCompleteBoundedContinuation`** for common replacement: several pages cover exact current proposal/descriptions/qualifications/history, complete reconstruction, correction rejects stale continuation. Index paging is not this witness. |
@@ -223,7 +273,10 @@ items and uncertainty. Structural nominations never accept identity. Stop an act
 when its selected route cannot supply complete claim-critical input; report the
 specific gap and available alternative without pretending it is a common replacement.
 Legacy lifecycle obligations remain binding while running legacy; they do not
-become new-product authority. The initial documentation-only checkpoint above did
-not execute tests; the retained-start implementation checkpoint adds the named
+become new-product authority. Explicit later retirement authorization does not assert
+replacement completeness or semantic equivalence. The initial documentation-only
+checkpoint above did not execute tests; the retained-start implementation checkpoint adds the named
 controlled witnesses, not whole-product acceptance. Parent checks and
-consumer-complete replacement evidence remain necessary before further removal.
+consumer-complete replacement evidence remain necessary for an equivalence claim;
+explicitly authorized discontinuation must instead state its lost capabilities and
+preserve dependencies of all surviving routes.

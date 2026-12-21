@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Original topology guards, migrated from pipeline statuses to checked-plan exit."""
 import itertools
+import json
 import re
 import subprocess
 import copy
@@ -250,15 +251,14 @@ class ExecutionEnvelopeTest(unittest.TestCase):
     def test_surviving_darwin_chain_has_no_retired_prerequisites(self):
         job = self.workflow['jobs']['test-darwin']
         setup = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
-        labels = ('Run shard once and summarize', 'Check controlled inventory source identity',
+        labels = ('Run shard once and summarize',
                   'Check durable inventory and legacy Describe across process exit')
-        for bits in itertools.product((False, True), repeat=4):
-            shard, source, setup_ok, cancelled = bits
+        for bits in itertools.product((False, True), repeat=3):
+            shard, setup_ok, cancelled = bits
             outcomes = dict(setup, gopls='success' if setup_ok else 'failure')
             prior = setup_ok and not cancelled
             expected = prior
-            for label, result, step_id in zip(labels, (shard, source, True),
-                                              ('shard_run', 'source_identity', 'durable')):
+            for label, result, step_id in zip(labels, (shard, True), ('shard_run', 'durable')):
                 expression = self.checker['step_by_name'](job, label)['if']
                 actual = eligible(expression, 'darwin-1', outcomes, prior, cancelled)
                 self.assertEqual(actual, expected, (bits, label))
@@ -266,9 +266,39 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                 prior = prior and (not actual or result)
                 expected = expected and result
 
+    def test_private_cli_source_identity_postcheck_is_retired(self):
+        for platform in ('linux', 'darwin'):
+            job = self.workflow['jobs']['test-' + platform]
+            text = json.dumps(job)
+            for retired in ('Check controlled inventory source identity',
+                            'TestCensusFreshIdentityCaptureV3', 'source_identity'):
+                self.assertNotIn(retired, text)
+        def reintroduce(job):
+            job['steps'].insert(-1, {'name': 'Check controlled inventory source identity',
+                                    'id': 'source_identity', 'run': 'true'})
+        self.assertTrue(self.changed(reintroduce))
+
+    def test_durable_postcheck_requires_successful_native_prerequisites(self):
+        name = 'Check durable inventory and legacy Describe across process exit'
+        step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
+        good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls', 'shard_run'), 'success')
+        self.assertTrue(eligible(step['if'], 'darwin-1', good, prior_success=False))
+        self.assertFalse(eligible(step['if'], 'darwin-1', good, cancelled=True))
+        for shard in ('linux-1', 'linux-4', 'darwin-2', 'darwin-3', 'darwin-4'):
+            self.assertFalse(eligible(step['if'], shard, good))
+        for prerequisite in good:
+            for outcome in ('failure', 'skipped', 'cancelled'):
+                self.assertFalse(eligible(step['if'], 'darwin-1', dict(good, **{prerequisite: outcome})))
+        for clause in ("env.PLATFORM == 'darwin'", "matrix.shard.id == 'darwin-1'",
+                       *("steps.%s.outcome == 'success'" % key for key in good)):
+            def mutate(job):
+                target = self.checker['step_by_name'](job, name)
+                self.assertIn(' && ' + clause, target['if'])
+                target['if'] = target['if'].replace(' && ' + clause, '')
+            self.assertTrue(self.changed(mutate))
+
     def test_early_path_regressions_rejected(self):
         for label in ('Check historical inventory owner',
-                      'Check controlled inventory source identity',
                       'Check durable inventory and legacy Describe across process exit'):
             for mode in ('omit', 'duplicate', 'late', 'mask', 'implicit-success', 'always'):
                 with self.subTest(label=label, mode=mode):
@@ -434,12 +464,9 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         self.assertTrue(self.changed(wrong_output))
 
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
-        names = ['Check controlled inventory source identity',
-                 'Check durable inventory and legacy Describe across process exit']
+        names = ['Check durable inventory and legacy Describe across process exit']
         for name in names:
-            for mode in ('delete', 'selector', 'deadline', 'condition', 'status', 'env', 'tag', 'count', 'always'):
-                if mode == 'tag' and name != 'Check controlled inventory source identity':
-                    continue  # Surviving durable checks are untagged.
+            for mode in ('delete', 'selector', 'deadline', 'condition', 'status', 'env', 'count', 'always'):
                 with self.subTest(name=name, mode=mode):
                     def mutate(job):
                         step = self.checker['step_by_name'](job, name)
@@ -450,7 +477,6 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                         elif mode == 'always': step['if'] = 'always() && (' + step['if'] + ')'
                         elif mode == 'status': step['continue-on-error'] = True
                         elif mode == 'env': step['env'] = {'GOPROXY': 'on'}
-                        elif mode == 'tag': step['run'] = step['run'].replace('-tags lsp_trace_controlled_describe_fixture ', '')
                         elif mode == 'count': step['run'] = step['run'].replace('-count=1', '-count=0')
                     self.assertTrue(self.changed(mutate))
 

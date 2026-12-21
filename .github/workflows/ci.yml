@@ -181,12 +181,8 @@ jobs:
           print('Linux race witness:', result['status'], result['errors'])
           raise SystemExit(0 if result['status'] == 'success' else 1)
           PY
-      - name: Check controlled inventory source identity
-        id: source_identity
-        if: ${{ (success() && matrix.shard.id == 'linux-1') || (!cancelled() && matrix.shard.id == 'darwin-1' && steps.shard_run.outcome == 'success') }}
-        run: go test -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestCensusFreshIdentityCaptureV3$' -count=1 -timeout=2m
       - name: Check durable inventory and legacy Describe across process exit
-        if: ${{ (!cancelled() && matrix.shard.id == 'darwin-1' && steps.source_identity.outcome == 'success') }}
+        if: ${{ !cancelled() && env.PLATFORM == 'darwin' && matrix.shard.id == 'darwin-1' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success' && steps.shard_run.outcome == 'success' }}
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'
