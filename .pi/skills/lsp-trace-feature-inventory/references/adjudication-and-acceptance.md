@@ -20,7 +20,7 @@ Check for:
 Preserve supported disagreement. A challenge can narrow, split, withdraw, or leave a hypothesis unresolved; it cannot manufacture missing authority.
 
 For common tasks, the reviewer returns an exact-candidate Decision (Approve and
-nonempty Reason), not a replacement grouping. Follow [common workflow](native-pi-workflow.md)
+nonempty Reason), not a replacement grouping. Follow [common workflow](common-workflow.md)
 for encoding and revision bindings. Read exact candidate and complete selected
 claim-critical evidence in a separate execution, without the author report or
 private reasoning. Stop if grouping/selected input cannot be consumed completely.

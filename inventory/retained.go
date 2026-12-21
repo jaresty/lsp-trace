@@ -47,6 +47,9 @@ func retainedInput(e Evidence) (m rc.RetainedWorkspaceRootManifestV3, s rc.Retai
 		return fail(err)
 	}
 	original, err := format(e.Unit, in.Manifest, e.Request.Envelope.DeadlineMS, 1<<20)
+	if e.Request.Lineage.AlternativeID == dr.RetainedDescribeContractV4 && e.Request.Envelope.DeadlineMS == 0 {
+		original, err = dr.FormatRetainedWorkspaceReferenceRequestV4Unbounded(e.Unit, in.Manifest)
+	}
 	if err != nil || !reflect.DeepEqual(original, e.Request) {
 		return fail(ErrInvalid)
 	}

@@ -1,9 +1,17 @@
 # Retained-only inventory workflow
 
+This is the **active legacy reference**, retained until independent replacement
+review and an explicit later deletion decision. Common `inventory retained-start`
+now accepts supplied canonical mixed-collection file bytes using a common snapshot;
+it does not accept this route's pinned startup wrapper, open its store, migrate an
+existing run, or replace bounded aggregate reading. See the
+[common input contract](common-workflow.md#retained-startup-input-and-producer).
+Do not mix lifecycle or retry rules. Batch3 deletion remains on HOLD.
+
 Use this route for explicitly pinned retained mixed-seal bytes or an existing
 census semantic run. It supplies retained-only startup, selective V4 record delivery,
 bounded aggregate reading, independent review and correction. For source acquisition
-use the [common snapshot workflow](native-pi-workflow.md). Choose the route explicitly;
+use the [common snapshot workflow](common-workflow.md). Choose the route explicitly;
 do not silently switch an existing run. No instruction here authorizes opening
 protected stores, acquiring source or running a provider.
 

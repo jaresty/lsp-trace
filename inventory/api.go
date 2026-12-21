@@ -120,8 +120,15 @@ type submission struct {
 	Revision Revision
 	Answer   Answer
 }
+type runOrigin string
+
+// The zero value is the existing generic/source route; omit it to preserve
+// canonical bytes and digests of existing snapshots.
+const retainedStartOrigin runOrigin = "retained-start"
+
 type snapshot struct {
 	Version         int
+	Origin          runOrigin `json:",omitempty"`
 	Run             RunID
 	Scope           Scope
 	Status, Failure string
@@ -145,6 +152,16 @@ type Owner struct {
 }
 
 func New(path string, acquire Acquire) (*Owner, error) {
+	return newOwner(path, acquire, "")
+}
+
+// NewRetained creates an Owner for a retained-start run. Acquisition must
+// return the native carrier and its RetainedBatch projection for the run scope.
+func NewRetained(path string, acquire Acquire) (*Owner, error) {
+	return newOwner(path, acquire, retainedStartOrigin)
+}
+
+func newOwner(path string, acquire Acquire, origin runOrigin) (*Owner, error) {
 	if path == "" || acquire == nil {
 		return nil, ErrInvalid
 	}
@@ -157,7 +174,7 @@ func New(path string, acquire Acquire) (*Owner, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return &Owner{path: path, acquire: acquire}, nil
+	return &Owner{path: path, acquire: acquire, state: snapshot{Origin: origin}}, nil
 }
 func digest(b []byte) string { s := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(s[:]) }
 func clone[T any](v T) T     { b, _ := json.Marshal(v); var out T; _ = json.Unmarshal(b, &out); return out }
@@ -188,7 +205,7 @@ func (o *Owner) Start(ctx context.Context, scope Scope) (RunID, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
-	s := snapshot{Version: 1, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
+	s := snapshot{Version: 1, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
 	if err := o.save(ctx, s); err != nil {
 		return "", err
 	}
@@ -208,7 +225,7 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	}
 	s := clone(o.state)
 	// Retain validated partial observations even when the work context ended.
-	if e := validateBatch(b); e != nil {
+	if e := s.validateBatch(ctx, b); e != nil {
 		err = errors.Join(err, e)
 	} else {
 		s.Batch = clone(b)
@@ -235,6 +252,26 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	o.state = s
 }
 func validateBatch(b Batch) error {
+	return validateBatchContext(context.Background(), b, nil)
+}
+
+func (s snapshot) validateBatch(ctx context.Context, b Batch) error {
+	if s.Origin == retainedStartOrigin && (b.Structure == nil || len(b.Structure.Native) == 0) {
+		return ErrInvalid
+	}
+	return validateBatchContext(ctx, b, &s.Scope)
+}
+
+func validateBatchContext(ctx context.Context, b Batch, scope *Scope) error {
+	if b.Structure != nil && len(b.Structure.Native) != 0 {
+		wantScope, want, err := RetainedBatch(ctx, b.Structure.Native)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(clone(want), clone(b)) || scope != nil && !reflect.DeepEqual(wantScope, *scope) {
+			return ErrInvalid
+		}
+	}
 	if b.Source != nil {
 		if err := b.Source.Validate(); err != nil {
 			return err
@@ -459,17 +496,20 @@ func Reopen(path string) (*Owner, error) {
 	if e.Digest != digest(body) || s.Version != 1 || idErr != nil || len(id) != 16 || RunID(hex.EncodeToString(id)) != s.Run || !validScope(s.Scope) {
 		return nil, ErrInvalid
 	}
+	if s.Origin != "" && s.Origin != retainedStartOrigin {
+		return nil, ErrInvalid
+	}
 	switch s.Status {
 	case "acquiring":
 		if len(s.Batch.Evidence) != 0 || len(s.Submissions) != 0 || !reflect.DeepEqual(s.Batch, Batch{}) {
 			return nil, ErrInvalid
 		}
 	case "ready":
-		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" || validateBatch(s.Batch) != nil {
+		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" || s.validateBatch(context.Background(), s.Batch) != nil {
 			return nil, ErrInvalid
 		}
 	case "failed", "canceled", "interrupted":
-		if !reflect.DeepEqual(s.Batch, Batch{}) && validateBatch(s.Batch) != nil {
+		if !reflect.DeepEqual(s.Batch, Batch{}) && s.validateBatch(context.Background(), s.Batch) != nil {
 			return nil, ErrInvalid
 		}
 	default:

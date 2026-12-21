@@ -2,7 +2,7 @@
 
 ## Current product boundary
 
-For source acquisition choose the [common snapshot workflow](native-pi-workflow.md);
+For source acquisition choose the [common snapshot workflow](common-workflow.md);
 for supplied retained evidence choose the [retained-only workflow](retained-workflow.md).
 The steps below are evidence discipline, not authority to acquire or open protected
 stores. Common source MIXED_FOLDER packets assemble all members and common grouping

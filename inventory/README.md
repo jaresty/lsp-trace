@@ -1,22 +1,67 @@
 # Canonical inventory API — common new-run core
 
-`lsp-trace/inventory` owns persisted common-run mechanics. The public CLI connects
-**source acquisition** through `inventory source-start SNAPSHOT SOURCE_JSON`, then
-read/submit/cancel. It launches the configured provider; it is not retained-only
-startup. MCP is not integrated. Retained-only startup remains a required gap in
-this **new snapshot-native `inventory` CLI**, despite API support for
-acquisition-supplied `Batch` and explicit `RetainedInput` fixtures. The separate
-legacy `census durable start-retained` route remains supported with task/work,
-selective V4 record-packet, bounded aggregate-view and exact-candidate review; see
+`lsp-trace/inventory` owns persisted common-run mechanics. The public CLI supports
+**source acquisition** with `inventory source-start SNAPSHOT SOURCE_JSON` and
+**supplied retained evidence** with `inventory retained-start SNAPSHOT RETAINED_JSON`,
+followed by the same read/submit/cancel lifecycle. Only source-start launches a
+provider. MCP is not integrated. The separate legacy `census durable start-retained`
+route remains supported with its own task/work, selective V4 record-packet, bounded
+aggregate-view and exact-candidate review contracts; see the
 [active retained workflow](../.pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md).
-Choose it explicitly for appropriate pinned input; its task contracts are separate
-from common snapshot support. Replacement tracking belongs to the reconciliation matrix.
+Do not silently switch runs or migrate stores. Batch3 deletion remains on HOLD
+pending independent replacement review and an explicit later removal decision.
 
 For current commands, exact JSON selections/encodings, author/reviewer handoffs and
-stop conditions see [common workflow](../.pi/skills/lsp-trace-feature-inventory/references/native-pi-workflow.md).
+stop conditions see [common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md).
 For support levels and proposed acceptance witnesses see
 [reconciliation matrix](../docs/inventory-skill-reconciliation.md). These documents
 are a first reconciliation checkpoint, not a delivered inventory or product acceptance.
+
+## Supplied retained input contract
+
+```sh
+lsp-trace inventory retained-start /existing/parent/new-snapshot.json /supplied/mixed-collection.json
+```
+
+`RETAINED_JSON` is the **exact canonical mixed-collection carrier**, including its
+trailing newline: the versioned `censusacquisition.MixedCollection` encoding accepted
+by `OpenMixedSeal` (v1–v4 schema dispatch), then the existing V2 grouping policy and
+selected-root correspondence validators. The producer/export is an existing native
+mixed-seal producer's `MixedSeal.Bytes()` / exported `mixed-collection.json` (including
+a previously supplied file used by legacy pinned startup). This command does not
+restore retired acquisition/export commands or open a legacy store. The checked-in
+synthetic example is `cmd/lsp-trace/testdata/inventory-grouped-native.json`.
+
+No wrapper is added: legacy `{pinned_seal: ...}` requests, publication receipts,
+arbitrary `Batch` JSON and provider-record JSON are **not** accepted. Current common
+source-start retains `provider.Record` through Structure/Source reading; it does not
+export a native mixed seal. These result-payload records cannot be converted into
+original native wire proof. No automatic source-record conversion or legacy-run
+migration is implemented. Structural support for schema versions is not qualification
+of every historical producer or variant.
+
+API: `scope, batch, err := inventory.RetainedBatch(ctx, raw)`, then
+`inventory.NewRetained(path, func(ctx context.Context, _ inventory.Scope) (inventory.Batch, error) {
+return batch, ctx.Err()
+})` and `owner.Start(ctx, scope)`. Keep one live owner, honor context cancellation,
+and observe readiness before use. The adapter itself has no lifecycle or filesystem
+access. It validates strict UTF-8/canonical JSON, duplicate/unknown fields, version,
+source identity/content, native payload/result/discovery/scheduler correspondence,
+and structural policy via existing pure methods. Coverage, root assignments, V4
+untimed requests and shared context/index are derived, never trusted as input.
+The common owner persists the retained-start origin separately from the batch. On
+reopen a ready retained-start run must still have its native carrier and matching
+scope and derived batch. This checks consistency, not authenticity: a writer able
+to replace the snapshot can also rewrite the origin and digest. Input validation
+precedes CLI admission; malformed inputs create no run.
+
+Original carrier bytes remain in `Structure.Native`; exact selected source and raw
+candidate bytes survive snapshots. Original sources may be absent. There is no
+source lookup, provider/model execution, custody owner, authenticated producer claim,
+new byte admission quota, private-path policy, lease or persisted deadline. Historical
+limits in supplied evidence remain observations, not new-run execution authority.
+The destination parent must exist and the snapshot must be new; ordinary CLI writer
+admission applies. Retained-only is not no-write or semantic acceptance.
 
 ## Owner and lifecycle
 
@@ -93,8 +138,8 @@ It supports Members and Sections selectors, while preserving full membership
 metadata. Root/manifest/dependencies precede selected body/info pairs. Dependency
 operations are section/member pairs, not CLI commands. Historical V3 input requires
 whole shared context; V4 requires claim-critical context. These are limited
-compatibility fixtures in this checkout, not future format obligations, a public
-startup route or production-store qualification.
+compatibility contracts, now also populated by public retained-start; they are not
+future format obligations or production-store qualification.
 
 Review packets bind exact candidate ID/author/revision/digest/length and original
 evidence. They omit author instructions/reports/rejection feedback. Author packets
@@ -142,14 +187,32 @@ external CLI read/cancel may be busy; caller context cancellation is the active
 path, with provider retirement before admission release.
 
 A human-readable common consumer view and strict no-write reading remain unresolved
-product decisions. Common bounded aggregate grouping and retained-only `inventory`
-CLI startup are not supplied by index pagination or API fixtures. Retained
-startup and bounded readable/selective surfaces are available separately with their
-existing limits and single-submit rules. No large-run performance,
+product decisions. Common bounded aggregate grouping is not supplied by index
+pagination. Common retained-start supports only the carrier documented above;
+legacy bounded aggregate reading remains separate with its existing limits and
+single-submit rules. No large-run performance,
 production selectivity, independent model judgment or whole-inventory acceptance
 is claimed here.
 
-## Existing witnesses, not a new run report
+## Controlled retained-start witnesses
+
+`TestInventoryRetainedOnlyConsumerLifecycle` builds and executes the ordinary CLI
+in separate processes with the synthetic carrier's source workspace unavailable,
+provider/model executable sentinels on PATH and no startup injection. It checks
+unchanged input digest, fixture projection correspondence, paged exact selected
+root/member bytes, separate-process exact-candidate rejection/correction/approval,
+reopen, retry and grouping. This is controlled review mechanics, not semantic quality.
+`TestInventoryRetainedStartRejectsInvalid`, `TestInventoryRetainedAdmissionCancellation`,
+`TestRetainedBatchValidation`, `TestRetainedBatchRejectsCarrierCorrespondence`,
+`TestRetainedBatchOwnerReopenScope` and `TestRetainedUnboundedFormatter` cover strict
+input refusals, recomputed scope/coverage/payload/source/policy correspondence,
+writer conflict/no overwrite, cancellation, checksum-recomputed snapshot tampering
+and the unchanged legacy formatter bound versus the unbounded common formatter.
+`TestInventoryProductionDependencyBoundary` excludes displaced owners, worker and
+catalog from the new route's import closure. Existing targetpacket/publication/runtime
+chains remain extraction debt. None of these tests accepts feature meaning.
+
+## Earlier witnesses and qualifications
 
 Current source contains `TestLifecycle`, `TestReadIndexPaginationReopen`,
 `TestReadCoverageSummaryAndExplicitPages`, `TestPacketNativeAssignment`,

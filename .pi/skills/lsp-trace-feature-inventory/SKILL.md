@@ -9,8 +9,8 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 
 Load references progressively:
 
-- For a new snapshot-native `inventory` run or an existing common snapshot, read [Common Pi workflow](references/native-pi-workflow.md). Retained-only startup, source-packet member selectivity and bounded aggregate grouping are gaps in that route, not in every CLI route.
-- For explicitly pinned retained input or an existing census semantic run, read [Retained-only workflow](references/retained-workflow.md). It covers `census durable start-retained`, task/work, selective V4 record-packet, bounded aggregate-view and exact-candidate review under their actual contracts.
+- For a new snapshot-native `inventory` run from source or supplied canonical mixed-collection bytes, or an existing common snapshot, read [Common inventory workflow](references/common-workflow.md). Public `retained-start` uses the common lifecycle without a provider. Source-packet member selectivity and bounded aggregate grouping remain gaps.
+- For the legacy pinned-input startup contract or an existing census semantic run, read [Retained-only workflow](references/retained-workflow.md). It covers `census durable start-retained`, task/work, selective V4 record-packet, bounded aggregate-view and exact-candidate review under their actual contracts.
 - Both references preserve complete-reading, interruption, single-submitter and author/reviewer/parent handoffs, immediate reviewed-item delivery and exception-driven parent semantic rereview. Do not mix their schemas, encodings or retry rules.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
@@ -24,7 +24,7 @@ CALLS remains server-reported only. Capture sets preserve constituents without i
 
 ## Workflow
 
-Choose by task: source acquisition uses the common snapshot workflow; supplied retained evidence uses the retained-only workflow. For an existing run, inspect its actual task/status rather than restarting preparation. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
+Choose by task and format: source acquisition and supplied canonical mixed-collection bytes can use the common snapshot workflow; legacy pinned startup and existing census semantic runs use the retained-only reference. Common source provider records are not native mixed seals; do not invent conversion. For an existing run, inspect its actual task/status rather than restarting preparation. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
 
 1. Retain a transport-neutral technical evidence packet and reconcile all seeds and counts.
 2. Prepare external `PROVISIONAL` candidate records with exact typed evidence references, alternatives, rejection conditions, authority ceilings, and correction lineage.

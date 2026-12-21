@@ -1,8 +1,13 @@
-# Common inventory workflow in Pi
+# Common inventory workflow
+
+This procedure is agent-harness independent. Use the calling environment's actual
+output and context limits for readable delivery; no Pi-specific limits or commands
+are required by this workflow.
 
 This reference covers only the new snapshot-native `lsp-trace inventory` CLI and
-common API for source-acquisition tasks. Supplied retained evidence uses the
-[retained workflow](retained-workflow.md), with its own capabilities and contracts. Neither reference authorizes acquisition or
+common API for source acquisition and supplied canonical mixed-collection evidence.
+Legacy pinned startup and existing census semantic runs use the
+[retained workflow](retained-workflow.md), with their own capabilities and contracts. Neither reference authorizes acquisition or
 protected-store access, controls execution, or promises consumer completeness. See
 [capability and acceptance matrix](../../../../docs/inventory-skill-reconciliation.md).
 
@@ -10,7 +15,7 @@ protected-store access, controls execution, or promises consumer completeness. S
 
 | Intent | Current action or explicit gap |
 |---|---|
-| Start from retained evidence, with provider forbidden | Use the [retained `census durable start-retained` workflow](retained-workflow.md) for suitable pinned input and an authorized destination. The snapshot-native `inventory` CLI has no retained-only start; do not substitute `source-start` or an API fixture. |
+| Start from retained evidence, with provider forbidden | `lsp-trace inventory retained-start SNAPSHOT RETAINED_JSON` accepts exact canonical native mixed-collection bytes, not a Batch, provider.Record, receipt or legacy pinned_seal wrapper. It creates a new common snapshot without source/provider/model access. The [legacy retained workflow](retained-workflow.md) remains separately supported. |
 | Start from source | Only with separate acquisition authorization: `lsp-trace inventory source-start SNAPSHOT SOURCE_JSON`. This launches the configured provider and persists a new common snapshot. |
 | Continue/inspect a common snapshot | `read` first; use exact current run/task/revision and explicit selection. No acquisition replay. |
 | Consume reviewed content | Read grouping and selected evidence in the common snapshot; deliver actual content with qualifications. `reviewed` is not domain acceptance or complete software coverage. |
@@ -30,6 +35,37 @@ through startup, including acquisition. Another process's read/cancel can return
 busy during that interval. Caller-context cancellation reaches the provider;
 startup retains admission until the worker finishes. Do not assume a second CLI
 cancel can interrupt a guarded startup, or remove a guard based on age.
+
+### Retained startup input and producer
+
+```sh
+lsp-trace inventory retained-start /existing/parent/new-snapshot.json /supplied/mixed-collection.json
+```
+
+Use the unchanged canonical `MixedSeal.Bytes()` export (`mixed-collection.json`)
+from an existing native producer, including its trailing newline. The strict existing
+mixed-collection schemas (v1–v4 dispatch), replay/correspondence, selected-root and V2
+graph-policy validators define acceptance. Do not construct a Batch claiming coverage.
+The API adapter is `inventory.RetainedBatch(ctx, raw)`; it derives Scope/Batch for
+ordinary `New`/`Start`, without another lifecycle. Exact carrier, retained context and
+source bytes persist. Common startup/reopen rederive coverage and correspondence.
+Original source files may be absent. Validation does not authenticate the producer,
+prove the analyzed version, or accept semantics.
+
+The legacy pinned startup **wrapper** is not accepted; the separately supplied file
+it names may be accepted if it satisfies these pure validators. No store is opened
+and no historical run is migrated. Common `source-start` currently exports
+result-payload `provider.Record` evidence via Structure/Source reads, **not** a native
+mixed seal; there is no automatic conversion and no fabricated original wire proof.
+No new admission byte quota, private-path requirement, deadline or lease is introduced.
+The same writer guard/new destination rule applies. Startup may write a failed or
+canceled snapshot after valid input admission; observe rather than blindly replay.
+
+Controlled witness: `TestInventoryRetainedOnlyConsumerLifecycle` executes the ordinary
+binary against the checked-in synthetic carrier with original source unavailable and
+forbidden-provider sentinels, then exact selected reading, independent controlled
+rejection/correction/approval and grouping across process reopen. It is not a live
+provider or independent semantic-quality acceptance. Batch3 deletion remains on HOLD.
 
 ## Read explicitly
 
@@ -85,7 +121,23 @@ read every decoded part; a digest, summary or receipt is not comprehension.
 Preserve statuses, null/empty distinctions, unavailable source and unread scope.
 Parts are at most 16384 content bytes/1000 lines; metadata and total encoded
 response are not capped, and snapshot verification/assembly are not bounded by
-page size. Use size 1 initially; do not equate pagination with bounded memory.
+page size. Use four-part packet fetches as a starting point, adjusted to actual
+caller bounds; this is not an admission quota or memory guarantee. The size-one
+examples above and below illustrate syntax, not a required fetch size.
+
+Save complete native responses before display; do not dump encoded JSON/base64 to
+the model. Decode saved parts and group adjacent displays by actual UTF-8 byte and
+line counts, leaving headroom below tool output limits. Preserve every content
+byte, order, section/offset headers and qualifiers. Split oversized parts safely;
+do not require a separate tool turn for each tiny part. Fetch size and display
+size are independent. Follow continuations until complete.
+
+Selections add to the mandatory root, complete manifest and dependencies, with
+review instructions/candidate where applicable. When expanding context, verify
+bindings and exact equality of repeated base parts. A worker that already read
+those unchanged bytes need not read them twice. Another worker cannot inherit
+comprehension from receipts: reviewers independently read evidence and select
+additional claim-critical context.
 
 **Production selectivity gap:** source-acquired MIXED_FOLDER packets assemble all
 members. Nonempty `Members` or `Sections` are rejected. Their paged delivery is
@@ -93,14 +145,14 @@ not claim-critical selection. If that input cannot be completely consumed within
 the actual reading bounds, stop with this gap; do not silently dump the whole
 input through another interface or claim selected reading succeeded.
 
-Only the retained-input adapter supports selective context, for example:
+The retained-input adapter used by `retained-start` supports selective context, for example:
 
 ```json
 {"Packet":{"Task":{"ID":"EXACT_TASK_ID","Kind":"describe","Revision":1,"Evidence":"EXACT_EVIDENCE_REF"},"Page":{"Size":1,"After":""},"Members":["EXACT_MEMBER_ID"],"Sections":[{"Section":"facets","MemberID":"EXACT_MEMBER_ID"}]}}
 ```
 
-This example applies only to a common snapshot already containing RetainedInput;
-it is not a retained-only startup recipe. Preserve complete membership metadata; nil members
+This example applies to a common snapshot containing RetainedInput, including one
+created by `retained-start`. Preserve complete membership metadata; nil members
 selects no context bodies. Pass returned dependency `[Section, MemberID]` pairs
 as Sections, not executable commands. V3 input requires whole shared
 context (`{"Section":"shared-context","MemberID":"-"}`); V4 requires
@@ -198,9 +250,14 @@ and removes a guard and may persist interruption. A strictly no-write reader and
 human-readable presentation remain unresolved product decisions, not accepted
 requirements already implemented. Do not run reads where that mutation is forbidden.
 
-If truncation, compaction, lost context, cancellation or an actual caller bound
-prevents complete reading, record exact last-read section/offset and unread scope;
-stop without a semantic answer. On authorized continuation, verify unchanged
+If a display truncates but the complete native response was saved, recover within
+the same task: display unread saved bytes in smaller groups, verify coverage and
+continue without refetching unchanged evidence. Manifest byte size alone does not
+establish context exhaustion.
+
+If unrecoverable truncation, compaction, lost context, cancellation or an actual
+caller bound prevents complete reading, record exact last-read section/offset and
+unread scope; stop without a semantic answer. On authorized continuation, verify unchanged
 state/selection and retained earlier context. Otherwise obtain a new bounded
 reading strategy; a fresh agent cannot inherit comprehension from receipts.
 Byte counts are not token/context capacity estimates. Do not impose arbitrary
@@ -216,7 +273,12 @@ Reviewer handoff: independently judge only the exact candidate against original
 selected evidence. Return the exact decision file, actual coverage and exceptions;
 default is no submission. Do not inherit author interpretation.
 
-Compact return (no separate report required):
+Compact return: retain native receipts, but do not create a duplicate handoff
+report, per-file coverage narrative or worker-written timing analysis. Do not delay
+a verified answer to analyze performance. Required semantic reasoning belongs in
+the candidate or review decision.
+
+Return only:
 
 ```text
 Outcome: prepared | APPROVE | REJECT | incomplete
@@ -236,7 +298,7 @@ predecessors, all attempts and external acceptance boundaries.
 
 ## Keep task contracts separate
 
-For retained evidence use [the retained workflow](retained-workflow.md), including
+For legacy pinned startup or an existing census run use [the retained workflow](retained-workflow.md), including
 its native selected reading, aggregate reading, full-replacement final group review
 and single-submit rules. Do not apply common Decision/idempotent-retry contracts to
 those tasks. Follow the chosen task's actual limits and obligations; they do not

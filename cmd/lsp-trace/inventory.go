@@ -15,7 +15,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
 
 // runInventory is the production dispatcher. Caller input is parsed before
 // admission. The exclusive guard then spans state opening, validation, commit
@@ -69,6 +69,25 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	// No state is opened and no admission held while waiting on an answer file or
 	// stdin. Source configuration parsing does not read the destination state.
 	switch args[0] {
+	case "retained-start":
+		if len(args) != 3 {
+			return fail(inv.ErrInvalid)
+		}
+		if err = ctx.Err(); err != nil {
+			return fail(err)
+		}
+		raw, e := os.ReadFile(args[2])
+		if e != nil {
+			return fail(e)
+		}
+		var batch inv.Batch
+		scope, batch, err = inv.RetainedBatch(ctx, raw)
+		if err != nil {
+			return fail(err)
+		}
+		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
+			return batch, ctx.Err()
+		}
 	case "source-start":
 		if len(args) != 3 {
 			return fail(inv.ErrInvalid)
@@ -144,8 +163,12 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if args[0] == "source-start" {
-		o, err = inv.New(path, acquire)
+	if args[0] == "source-start" || args[0] == "retained-start" {
+		if args[0] == "retained-start" {
+			o, err = inv.NewRetained(path, acquire)
+		} else {
+			o, err = inv.New(path, acquire)
+		}
 		if err != nil {
 			return fail(err)
 		}

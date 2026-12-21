@@ -1,18 +1,21 @@
-# Inventory skill/product reconciliation — first checkpoint, corrected route map
+# Inventory skill/product reconciliation — retained-start checkpoint
 
-Baseline: `7f8ea06cc3be25330060b55dbab02f4fb995b50f` plus existing uncommitted
-batch2 cleanup. This documentation checkpoint changes no product mechanics, tests,
-historical stores or cleanup evidence. It is not consumer-complete acceptance or
-a delivered inventory. **Hold batch3 removal of surviving capabilities until their
+The initial documentation checkpoint used `7f8ea06cc3be25330060b55dbab02f4fb995b50f`
+plus batch2 cleanup and changed no product mechanics or tests. The later bounded
+retained-start implementation checkpoint is recorded below. Neither rewrites
+historical stores or cleanup evidence, accepts consumer completeness, or delivers
+an inventory. **Hold batch3 removal of surviving capabilities until their
 replacement is consumer-complete and parent-checked.** See the separately maintained
 [cleanup checkpoint](qualification/inventory-cleanup-checkpoint.md); its historical
 claims are not rewritten here.
 
 ## Two active routes, not one capability set
 
-- **New common snapshot route:** `lsp-trace inventory source-start/read/submit/cancel`.
-  Source-start invokes the configured provider. Retained-only startup, selective
-  source-packet delivery and bounded aggregate grouping are gaps **in this route**.
+- **New common snapshot route:** `lsp-trace inventory source-start/retained-start/read/submit/cancel`.
+  Source-start invokes the configured provider. Retained-start accepts exact canonical
+  native mixed-collection bytes without source/provider/model execution, using the
+  same common Owner. Selective source-packet delivery and bounded aggregate grouping
+  remain gaps **in this route**.
 - **Supported limited legacy retained route:** `census durable start-retained`,
   task/work, selective V4 record-packet, aggregate-view, exact-candidate review,
   record-answer/answer and result survive batch2. They retain their own contracts.
@@ -28,7 +31,7 @@ remain unchanged.
 
 ## Evidence scope
 
-Current source inspected: `cmd/lsp-trace/inventory.go`, `inventory_source.go`,
+Initial documentation-checkpoint source inspection: `cmd/lsp-trace/inventory.go`, `inventory_source.go`,
 `census_start_retained.go` (direct retained V4 initialization),
 `census_durable_inventory.go` (surviving dispatch), `census_retired_owner.go`,
 `inventory/{api,read,packet,grouping}.go`, and legacy `task_contract.go`/task decoration.
@@ -42,14 +45,15 @@ This is **parent-reported independent controlled evidence**, not a test run or
 transcript adjudication by this documentation writer, not real-provider qualification,
 and not coverage of every legacy variant. Source inspection here establishes route
 mapping, not a fresh runtime pass. Existing test names below were located in current
-source; none was run here. Proposed names are scenarios, not implemented tests.
+source; none was run in that initial documentation pass. Proposed names are
+scenarios unless marked delivered by the later retained-start checkpoint.
 
 ## Capability and acceptance matrix
 
 | Capability | New common snapshot support / gap | Legacy survival / removed boundary | Acceptance evidence still needed |
 |---|---|---|---|
 | Source startup | source-start connects provider and SourceBatch. | Removed ordinary acquisition-owner startup/acquire/seal/range routes are not restored. | Separately authorized source qualification; no live run here. |
-| Retained-only startup | Batch/RetainedInput API/fixture support; no retained-only **inventory** CLI start. | **Active** `census durable start-retained` validates one exact pinned mixed seal and creates fresh V4 semantic work without provider execution. | **Proposed `RetainedOnlyConsumerLifecycle`** for common replacement: source unavailable/provider forbidden → unchanged supplied input → snapshot → independent review → reopen. Preserve working legacy route until replacement. |
+| Retained-only startup | **Delivered bounded checkpoint:** `RetainedBatch(ctx, raw)` and `inventory retained-start SNAPSHOT RETAINED_JSON` validate canonical mixed-collection bytes, derive native-backed Batch and use common Owner. Not arbitrary Batch/provider.Record/pinned wrapper input; no conversion or store migration. | **Active** `census durable start-retained` keeps its existing pinned-input and lifecycle contracts. No deletion authorized. | `TestInventoryRetainedOnlyConsumerLifecycle`: ordinary binary, original source unavailable/provider sentinels forbidden, unchanged carrier → selected exact source/candidate → separate controlled rejection/correction/approval → reopen/grouping. `TestRetainedBatch*`, `TestInventoryRetainedStartRejectsInvalid` and admission tests cover correspondence/refusals. Mechanics only, not semantic-quality or all-variant acceptance. |
 | Discovery/accounting | Revision-bound index/coverage pages; API default one index entry, CLI default Grouping. Existing `TestReadIndexPaginationReopen`, `TestReadCoverageSummaryAndExplicitPages`. | **Active** task/work and exact Binding navigation, under existing task contracts. | Distinguish page exhaustion, pending descriptions, grouping, unavailable records and coverage. |
 | Exact selected packet | Task-bound parts; source MIXED_FOLDER assembles all members and rejects nonempty Members/Sections. Retained fixture supports selection. Existing `TestPacketNativeAssignment`, `TestRetainedPacketAdapter`, `TestReviewerSelectedEvidenceWitness`. | **Active** selective V4 record-packet materialization for eligible Describe/DescriptionReview, with exact bytes/manifest and native limits. No raw fallback; V3 is not eligible for this delivery. | **Proposed `SourcePacketSelectiveConsumer`** for common source path: many members, select one, exclude unrelated bodies, preserve exact selected bytes/qualifiers/full membership and empty/unavailable states; stale continuation rejects. Do not generalize fixture support to production. |
 | Complete bounded grouping | Grouping returns current/unassigned/descriptions/proposal/feedback/history together; no aggregate pagination. | **Active** aggregate-view on pending GroupDecision/Reviewer with bounded encoded pages and pinned complete representation. It cannot read common snapshots. | **Proposed `GroupingCompleteBoundedContinuation`** for common replacement: several pages cover exact current proposal/descriptions/qualifications/history, complete reconstruction, correction rejects stale continuation. Index paging is not this witness. |
@@ -59,12 +63,13 @@ source; none was run here. Proposed names are scenarios, not implemented tests.
 | Human-readable / no-write | Human-readable common consumer presentation and strict no-write contract remain unresolved decisions; common read uses sidecar and may persist interruption. | Bounded readable record-view/aggregate-view survive; reads may persist accounting and record-packet writes private files. Retained-only ≠ no-write. | **Proposed `ReadMutationDecision`**: explicitly decide mutation contract; if strict no-write is adopted, witness no snapshot/guard/accounting writes. Do not assert user acceptance of an unmade decision. |
 | MCP / conversion | Common workflow not MCP-integrated; no automatic migration. | Legacy support is limited compatibility, not conversion authority or all-variant qualification. | Separate integration decisions; preserve protected stores and historical bytes. |
 
-## Current recipes (not executed here)
+## Current recipes
 
 Common:
 
 ```text
 lsp-trace inventory source-start SNAPSHOT SOURCE_JSON
+lsp-trace inventory retained-start SNAPSHOT RETAINED_JSON
 lsp-trace inventory read SNAPSHOT RUN selection.json
 lsp-trace inventory submit SNAPSHOT RUN TASK REV ACTOR answer.json
 lsp-trace inventory cancel SNAPSHOT RUN
@@ -73,7 +78,7 @@ lsp-trace inventory cancel SNAPSHOT RUN
 Common Description/Grouping fields are base64 exact JSON bytes; common Review is
 a candidate-bound decision. Submit without filename consumes stdin; `-` is special
 only for read. Source-start requires separate acquisition authorization. See
-[common workflow](../.pi/skills/lsp-trace-feature-inventory/references/native-pi-workflow.md).
+[common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md).
 
 Legacy retained, only with appropriate authorized input/store:
 
@@ -89,6 +94,66 @@ advertised record_packet/aggregate_view/record_answer/answer/result argv. The
 contains exact request examples, complete-reading obligations and distinct legacy
 review/retry rules. A common gap can justify offering that route, not silent switching.
 
+## Retained-start checkpoint evidence and limits
+
+Implementation baseline: `9d32cbe95731ec565a0e11fb9451a3337bbb9864`. This checkpoint
+adds `inventory/retained_batch.go`, common native batch/scope revalidation and a thin
+CLI dispatcher branch; it does not restore `inventory start` or the displaced owner.
+The input is existing `MixedSeal.Bytes()` / exported `mixed-collection.json`, including
+canonical trailing newline. Pure `OpenMixedSeal`, V2 grouping and selected-root
+correspondence determine acceptance. The synthetic checked-in fixture is
+`cmd/lsp-trace/testdata/inventory-grouped-native.json`. Its test-only bridge remains
+an independent comparison fixture, not a production startup dependency.
+
+Current common source-start records result payloads, not native wire evidence;
+`provider.Record` exported through Structure/Source is not accepted by retained-start.
+Legacy pinned wrappers/receipts/stores are not accepted or automatically converted.
+A previously supplied mixed-seal file can be read directly only if its actual bytes
+pass the pure validators. Input bytes are unchanged; source availability is irrelevant.
+Recomputed coverage, source/body/request/structural correspondence and scope are
+checked on common startup and reopen. No custody claim, new quota, permission policy,
+lease, grant or deadline is inferred from historical fields. The untimed V4 formatter
+has no byte admission quota; legacy bounded formatting remains unchanged.
+
+Focused controlled tests cover the new API/CLI and include an ordinary-binary
+subprocess lifecycle. Existing architecture guard now also excludes worker/catalog
+alongside inventorysuccessor/applicationinventory. Existing targetpacket/publication/
+runtime import debt is unchanged; portable core/new-route compilation is distinct
+from known legacy whole-CLI Windows failures. No live provider, historical store,
+MCP integration, production semantic qualification or consumer-complete acceptance
+is claimed. Selective SOURCE members, bounded complete grouping, consumer presentation
+and the strict no-write decision remain open. Active legacy reference and batch3
+hold remain until independent replacement review and explicit later removal.
+
+## Bounded semantic and fresh-consumer exercise
+
+The subsequent eight-record retained-input exercise completed eight independently
+reviewed descriptions and five independently reviewed provisional groups through
+the common CLI, with submission bindings checked and persisted results reopened.
+All eight descriptions were assigned; the observed grouping was not stale. This
+is a bounded result, not full-repository coverage or accepted feature identity.
+
+A fresh consumer navigated the loading group to its exact reviewed descriptions,
+then through supported Evidence selections to retained root bodies and source
+locators without opening the source checkout or parsing the snapshot directly.
+Large unpaginated responses required local display recovery. One description
+review also required parent intervention to resume incomplete reading; unattended
+operation is not qualified. Four-part fetching improved retrieval in a controlled
+selection experiment, not demonstrated whole-inventory latency.
+
+Consumer feedback identified proposal-time lifecycle statements embedded in the
+approved grouping as ambiguous beside current state. Explicit author-time labeling
+is a pending presentation correction; no correction was performed in this exercise.
+The controlled rejection/correction tests above remain distinct from this semantic
+run. Source selectivity, bounded aggregate pagination, no-write consumption, fresh
+public producer qualification and larger-scale usability remain open. Legacy
+retirement remains held. Private snapshots and worker artifacts are not committed.
+
+Checkpoint verification: offline focused `go test ./inventory
+./internal/describerequest ./cmd/lsp-trace -run 'Test(Retained|Inventory)' -count=1`
+passed with network module resolution disabled and the local toolchain selected.
+This is not an exhaustive suite, Windows qualification or a live provider run.
+
 ## Acceptance discipline
 
 Preserve exact bytes, independent semantic review, correction lineage, unassigned
@@ -96,6 +161,7 @@ items and uncertainty. Structural nominations never accept identity. Stop an act
 when its selected route cannot supply complete claim-critical input; report the
 specific gap and available alternative without pretending it is a common replacement.
 Legacy lifecycle obligations remain binding while running legacy; they do not
-become new-product authority. No tests, provider runs, implementation changes,
-staging, commits or pushes were performed in this documentation pass. Parent checks
-and consumer-complete replacement evidence remain necessary before further removal.
+become new-product authority. The initial documentation-only checkpoint above did
+not execute tests; the retained-start implementation checkpoint adds the named
+controlled witnesses, not whole-product acceptance. Parent checks and
+consumer-complete replacement evidence remain necessary before further removal.

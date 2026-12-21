@@ -264,7 +264,7 @@ stop and report inability without submitting; structured inability is not added.
 ## Pi workflow entry point
 
 Use `/skill:lsp-trace-feature-inventory` in Pi for start, continue, progress or
-result requests. Its [native workflow reference](../.pi/skills/lsp-trace-feature-inventory/references/native-pi-workflow.md)
+result requests. Its [common workflow reference](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md)
 provides complete-reading, interruption and single-submitter guidance. This is
 agent guidance over the operations below, not a scheduler or acquisition permit.
 After editing an installed project skill, use Pi's `/reload` to refresh discovery.

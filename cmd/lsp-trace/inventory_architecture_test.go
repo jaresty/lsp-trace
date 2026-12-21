@@ -57,7 +57,7 @@ func TestInventoryProductionDependencyBoundary(t *testing.T) {
 		if err := d.Decode(&p); err != nil {
 			t.Fatal(err)
 		}
-		for _, forbidden := range []string{"lsp-trace/internal/inventorysuccessor", "lsp-trace/internal/applicationinventory"} {
+		for _, forbidden := range []string{"lsp-trace/internal/inventorysuccessor", "lsp-trace/internal/applicationinventory", "lsp-trace/internal/describeworker", "lsp-trace/internal/provisionalfeaturecatalog"} {
 			if p.ImportPath == forbidden || strings.HasPrefix(p.ImportPath, forbidden+"/") {
 				t.Errorf("new inventory route imports displaced owner %s", p.ImportPath)
 			}

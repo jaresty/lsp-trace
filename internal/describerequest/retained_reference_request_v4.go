@@ -14,6 +14,16 @@ const RetainedReferenceInstructionsV4 = "Describe only the selected root. The lo
 // transport's deadlines, charges, record_read or ownership capabilities.
 const RetainedReferenceInstructionsUntimed = "Describe only the selected root using its complete manifest and claim-critical retained source/context. Use the common Read packet selections for this exact Task and Revision. Disclose actual reading coverage and unread limitations. Missing critical evidence must narrow the claim or stop completion. Referenced members are context, not additional assignments. Communities are structural nominations, not features. Consumer need remains UNRESOLVED; provided behavior is non-consumer-relative. Source is ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. Submit the exact description through the common API for separate independent review.\nRoot manifest:\n"
 
+// FormatRetainedWorkspaceReferenceRequestV4Unbounded is the common untimed
+// formatter. It preserves the V4 identity contract without a byte admission quota.
+// Legacy callers retain the bounded formatter below.
+func FormatRetainedWorkspaceReferenceRequestV4Unbounded(u targetpacket.PrivateSourceUnit, manifest []byte) (Record, error) {
+	if len(manifest) == 0 || manifest[0] != '{' || !json.Valid(manifest) || u.Version != targetpacket.PrivateSourceVersion || u.ClaimCeiling != targetpacket.PrivateSourceCeiling || u.Body == "" || u.ID == "" || u.SourceDigest == "" {
+		return Record{}, ErrRetainedReferenceBound
+	}
+	return privatePacketRecord(u, 0, 0, VariantEPromptPrefix+RetainedReferenceInstructionsUntimed+string(manifest), "UNRESOLVED", RetainedDescribeContractV4)
+}
+
 func FormatRetainedWorkspaceReferenceRequestV4(u targetpacket.PrivateSourceUnit, manifest []byte, deadlineMS, maxBytes int) (Record, error) {
 	prefix := VariantEPromptPrefix + RetainedReferenceInstructionsV4
 	if deadlineMS == 0 {
