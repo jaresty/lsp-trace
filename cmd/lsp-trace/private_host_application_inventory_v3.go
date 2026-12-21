@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -25,11 +26,11 @@ func isApplicationInventoryV3(raw []byte) bool {
 
 // Typed inputs are invocation-local. A nil embedding map selects the production
 // lazy owner route after readiness; declarations never serialize native custody.
-func runApplicationInventoryControllerV3(args []string, raw []byte, stdin io.Reader, out, errout io.Writer, inputs product.InventoryNativeInputsV3, startup *applicationStartupNotifier, setupPermit ...*censusInventorySetupPermit) int {
-	return runApplicationInventoryControllerContextV3(context.Background(), args, raw, stdin, out, errout, inputs, startup, setupPermit...)
+func runApplicationInventoryControllerV3(args []string, raw []byte, stdin io.Reader, out, errout io.Writer, inputs product.InventoryNativeInputsV3, startup *applicationStartupNotifier) int {
+	return runApplicationInventoryControllerContextV3(context.Background(), args, raw, stdin, out, errout, inputs, startup)
 }
 
-func runApplicationInventoryControllerContextV3(parent context.Context, args []string, raw []byte, stdin io.Reader, out, errout io.Writer, inputs product.InventoryNativeInputsV3, startup *applicationStartupNotifier, setupPermit ...*censusInventorySetupPermit) int {
+func runApplicationInventoryControllerContextV3(parent context.Context, args []string, raw []byte, stdin io.Reader, out, errout io.Writer, inputs product.InventoryNativeInputsV3, startup *applicationStartupNotifier) int {
 	fail := func(s string) int { fmt.Fprintln(errout, "private application inventory V3:", s); return 1 }
 	q, e := product.DecodeInventoryRequestV3(raw)
 	if e != nil {
@@ -41,16 +42,16 @@ func runApplicationInventoryControllerContextV3(parent context.Context, args []s
 	if len(args) == 0 {
 		return fail("INVALID_INVOCATION")
 	}
-	runIDForClaim := ""
-	if len(args) > 2 {
-		runIDForClaim = args[2]
+	// Connected custody is retired, not optional admission. Ordinary folder
+	// requests remain a separate ledger family; never reinterpret a connected
+	// request as ordinary merely because its cursor implementation is gone.
+	if strings.HasPrefix(q.Inventory.Manifest.Provenance, "connected-inventory-v1:") {
+		return fail("CONNECTED_INVENTORY_RETIRED")
 	}
-	connectedClaim, claimErr := claimCensusInventoryConnectedQ(q, args[0], runIDForClaim, setupPermit...)
-	if claimErr != nil {
-		return fail("CONNECTED_CURSOR_CLAIM_REFUSED_NO_REPLAY")
-	}
-	if connectedClaim != nil {
-		defer connectedClaim.finish()
+	for _, owner := range q.Inventory.NativeOwners {
+		if owner.ExpectedSourceAuthorization != "" {
+			return fail("CONNECTED_INVENTORY_RETIRED")
+		}
 	}
 	if args[0] == "register" || args[0] == "wait" || args[0] == "respond" {
 		return applicationInventoryHostV3(args, q, stdin, out, errout)
@@ -174,21 +175,7 @@ func runApplicationInventoryControllerContextV3(parent context.Context, args []s
 	runErr = errors.Join(runErr, transport.ReconcilePhysicalReturnsV3())
 	status, code := "PROVISIONAL", 0
 	if runErr == nil && report.Published {
-		var publicationID string
-		publicationID, e = a.PublishInventoryRunV3(q, runID, destination, report)
-		if e == nil && connectedClaim != nil {
-			// The original journal owns an exclusive writer lock. Read back only after
-			// physical returns are reconciled and that original handle is closed.
-			transport.Close()
-			if e = a.Close(); e != nil {
-				return fail("CONNECTED_PUBLICATION_CLOSE_UNKNOWN_NO_REPLAY")
-			}
-			a, e = product.OpenApplication(q.Configuration, time.Now())
-			if e != nil {
-				return fail("CONNECTED_PUBLICATION_READBACK_REFUSED_NO_REPLAY")
-			}
-			e = connectedClaim.complete(a, publicationID)
-		}
+		_, e = a.PublishInventoryRunV3(q, runID, destination, report)
 		runErr = errors.Join(runErr, e)
 	}
 	if runErr != nil || !report.Published {

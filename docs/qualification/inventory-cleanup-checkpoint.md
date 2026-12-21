@@ -89,7 +89,7 @@ capability tests; never restore an obsolete success contract to make tests green
 
 | Batch / intended disposition | Current roots and dependency sites | Exit condition / remaining blocked capability |
 | --- | --- | --- |
-| 1. Caller-HOST connected bridge — DELETE | `census_runner.go:167–177`; `census_command.go:139–146`; `census_caller_host_settings.go:155–220` calls `runCensusInventoryBridgeConfig`. Exclusive bridge/cursor/diagnostic family: `census_inventory_bridge_private.go`, `census_inventory_cursor_private.go`, `census_inventory_discovery_diagnostic.go`, `census_inventory_stopped_diagnostic.go`. Connected claim `claimCensusInventoryConnectedQ` is called by `private_host_application_inventory_v3.go:48`; also account for qualified-preparation root `census_application_qualified_cli_private.go`, explicit private-config dispatch at `census_runner.go:310` / `census_inventory_private.go`, `census_application_*_private.go` plan/IO/progression/terminal/verify dependencies, `census_inventory_qualified_admission_private.go`, `census_inventory_cohort_private.go`, and unavailable-platform branches. | Retire flags, dispatch, settings export/rebind, connected claims, cursor custody and exclusive diagnostics together. Account for `census_caller_host*_test.go`, bridge/cursor/stopped-diagnostic tests and `census_inventory_qualified_claim_private_test.go`. No connected entry or dangling claim helper; ordinary enumeration must remain independently usable. Shared helper decisions remain UNRESOLVED until this batch. |
+| 1. Caller-HOST connected bridge — DELETE (implemented in working tree; see addendum below) | `census_runner.go:167–177`; `census_command.go:139–146`; `census_caller_host_settings.go:155–220` calls `runCensusInventoryBridgeConfig`. Exclusive bridge/cursor/diagnostic family: `census_inventory_bridge_private.go`, `census_inventory_cursor_private.go`, `census_inventory_discovery_diagnostic.go`, `census_inventory_stopped_diagnostic.go`. Connected claim `claimCensusInventoryConnectedQ` is called by `private_host_application_inventory_v3.go:48`; also account for qualified-preparation root `census_application_qualified_cli_private.go`, explicit private-config dispatch at `census_runner.go:310` / `census_inventory_private.go`, `census_application_*_private.go` plan/IO/progression/terminal/verify dependencies, `census_inventory_qualified_admission_private.go`, `census_inventory_cohort_private.go`, and unavailable-platform branches. | Retire flags, dispatch, settings export/rebind, connected claims, cursor custody and exclusive diagnostics together. Account for `census_caller_host*_test.go`, bridge/cursor/stopped-diagnostic tests and `census_inventory_qualified_claim_private_test.go`. No connected entry or dangling claim helper; ordinary enumeration must remain independently usable. Shared helper decisions remain UNRESOLVED until this batch. |
 | 2. Ordinary/folder inventory owner — DELETE; plain acquisition/enumeration RETAIN | Direct successor imports: `census_owned_inventory.go`, `census_ordinary_linux_v1.go`, `census_first_folder_darwin.go`, `census_folder_acquisition.go`, `census_folder_preparation.go`, `census_folder_selected.go`, `census_folder_controller.go`, `census_partition_controller_darwin.go`, `census_prepared_terminal_darwin.go`, `census_candidate_seal_darwin.go`, `census_capacity_diagnostic.go`. | Remove legacy owner creation/acquire/seal/controller/partition/preparation/terminal/capacity contract and owner-exclusive tests, including folder inventory and ordinary Linux tests. Preserve new `inventory_source.go` provider route and plain enumeration/acquisition by their own tests, not by keeping the old inventory controller. Darwin/Linux siblings must agree on retirement. |
 | 3. Durable describe/read/assignment workflow — DELETE | Direct successor imports: `census_durable_describe.go`, `census_durable_inventory_start.go`, `census_start_retained.go`, `census_semantic_io.go`, `census_record_reading.go`, `census_record_view.go`, `census_record_dependencies.go`, `census_record_assignment.go`, `census_consumer_view.go`. Supporting application-owner roots include `census_durable_inventory.go`, `census_durable_arguments.go`, aggregate/packet views, reviewer recovery, trusted routes, configured environment, scope-job and `application_inventory_v3.go`. | Retire start-retained/task/read/submit/assignment and old store budgets/custody together, accounting for record/semantic/consumer/packet tests. Preserve snapshot-native read, exact content and display escaping where a retained command still requires them. Local display helper does not justify retaining durable lifecycle. |
 | 4. Private source/host owner — DELETE | Direct successor imports: `private_source_start.go`, `private_source_prepare_describe.go`, `private_source_complete_describe.go`, `private_source_rd_prepare.go`, `private_source_host_application.go`, `private_source_failure_diagnostic_v1.go`, `private_ready_provisioning.go`, `private_host_application_inventory_v3_owner.go`. Additional host startup/finalization/publication/IO/transport imports remain in `private_host_application*.go` and `private_host_product*.go`. | Retire old prepare/complete/ready/host/failure transports and exclusive pipe fixtures/tests. Do not confuse these with the retained new SOURCE route. Close `internal/privatehostproductv3/application_inventory_v3*.go` dependencies; exact reusable values remain UNRESOLVED. |
@@ -104,6 +104,108 @@ separately. The packet's `retirement-import-sites.txt` retains exact current cod
 reference lines, including the catalog reflection edge; `dependencies.txt`
 records the native production package closure. This is a finite family ledger,
 not an assertion that every symbol has already been classified.
+
+## Batch 1 working-tree addendum (baseline `409ad038f219f3daa8565b6c3f7debcfc14ba2ea`)
+
+This is a subsequent implementation disposition, not a revision of the historical
+checkpoint results above. Batch 1 was explicitly authorized. No staging, commit,
+push, network, installation, live provider/server, MCP service, or historical-store
+operation was performed. Batches 2–7 remain open.
+
+### Accomplished scope
+
+- Removed parser registration, option fields and dispatch for `--caller-host`,
+  `--caller-host-attempt-config`, `--save-caller-host-settings`,
+  `--private-inventory-bridge-config`, `--private-inventory-config`,
+  `--private-inventory-qualified-prepare-config`, and
+  `--private-inventory-scope-preview`. All now fail at syntax, before dependencies.
+- Deleted these 17 production files: `census_caller_host_settings.go`;
+  `census_inventory_{bridge_private,cursor_private,discovery_diagnostic,stopped_diagnostic,private,cohort_private,qualified_admission_private,unavailable}.go`;
+  `census_application_{fullplan,io,plan,progression,qualified_cli,qualified_plan,terminal,verify}_private.go`.
+  Removed their exclusive success/failure fixtures and tests, including the
+  private fixture-admission test; no obsolete success assertion was restored.
+- Removed private fresh-runner construction and the exclusive
+  `runCensusPrivateInventoryPartition` adapter. Removed settings export/rebind,
+  discover/setup/register/wait/respond/run/fail/finalize bridge dispatch,
+  connected claims, cursor storage, qualified preparation/admission/cohort,
+  private plan/IO/progression/terminal/verification, and unsupported-platform
+  implementations as one family.
+- The ordinary folder controller is a separate batch-2 caller of
+  `private_host_application_inventory_v3.go`. Its connected claim/permit and
+  completion hooks are gone. Connected provenance and source authorization are
+  explicitly rejected before journal/owner access, including the shared
+  finalizer's locator boundary. Ordinary controller behavior is not replaced
+  with synthetic admission; its existing round-trip/disabled/owner-route tests
+  pass. Shared host finalization otherwise remains in batch 4.
+- Direct CLI imports of `internal/censussourcecontinuation`,
+  `internal/inventoryscope`, and `internal/retainedpartialprogramc` are gone and
+  guarded. This is a **direct CLI source boundary**, not absence from transitive
+  executable dependencies. `inventorysuccessor` and other ledger families remain.
+- Updated current CLI help and census command documentation. The internal
+  terminal-discovery document explicitly marks its CLI contract retired without
+  rewriting its old account as a new observation.
+
+### Shared-symbol decisions
+
+- `censusInventoryRelatedPathsPrivate` was a filesystem observation, not a pure
+  algorithm. Its surviving `private_host_product_v3.go` preflight is preserved as
+  `hostProductRootsRelated` in `private_host_root_separation.go`: no-follow
+  identity/ancestry checks, fail-closed unavailable roots and close errors.
+  Dedicated tests cover siblings, equality, both ancestry directions, symlinks,
+  and missing roots. No bridge, cursor or lifecycle helper was relocated.
+- `censusInventoryDigest`, `censusInventoryMarshal`,
+  `censusInventorySourceRevision`, and `censusPrivateDiscoveryLimits` remain in
+  place for the still-open ordinary/folder/durable families (not a final retention
+  decision). The bounded marshal/limit test remains. Unused connected decode,
+  hash-validation and context helpers were removed.
+- Two ordinary-owner tests shared an in-memory pipe child and starter type with
+  the deleted private-inventory fixture. Only those minimal neutral test types
+  remain in `census_paid_pipe_darwin_test.go`; the private configuration, source
+  fixture, server implementation and semantic workflow do not. The unrelated
+  private-host test now declares its own policy/preparation values instead of
+  constructing a retired private-inventory config.
+
+### Bounded evidence and remaining exceptions
+
+Command scripts, command lines, logs and cross-build output are outside the repo
+at `/tmp/lsp-batch1-evidence/` (`verify.sh`, `final-verify.sh`, `*.command`,
+`*.log`). All Go invocations use the offline environment specified above.
+
+- `red.log`: new retirement guards failed against the original registered flags
+  and connected symbols. `import-counterexample.log`: deliberately reintroduced
+  imports failed the source guard; the temporary file was removed.
+  `controller-counterexample.log`: disabling provenance rejection failed all
+  seven controller/finalizer action checks; rejection was restored.
+- `guards-final.log`, `cli-final.log`: retirement, SOURCE, grouped inventory,
+  writer/process collision, cancel/submit, ordinary core acquisition,
+  enumeration/preflight, and retained controller checks pass. Subprocess helper
+  tests skip only in their parent process. These are synthetic/offline checks,
+  not real-provider or semantic qualification.
+- `core.log`: inventory, describe-request, retained-context and provider packages
+  pass. `enumeration.log`: preflight, enumeration-projection and request packages
+  pass. `race-final.log` and `core-race.log`: focused CLI SOURCE/grouped/writer,
+  retirement, cancellation, inventory and provider race checks pass.
+- `native-final.log`: native CLI and MCP compilation pass.
+  `linux-final.log`: whole Linux amd64 CLI cross-build passes.
+  `windows-final.log`: whole Windows amd64 CLI still fails in
+  `internal/inventorysuccessor/private_discovery_operation_v2.go:103`
+  (`inventoryNativePermitV1`), `prepared_peer_head.go:91` (`NativePrepCursor`),
+  `prepared_price.go:7,19,55` (`PrepPeak`, `NativePrepCursor`), and
+  `first_pending_partition.go:202` (`publication.CommitBoundFile`). No stubs or
+  build tags were introduced to conceal this remaining ledger-family closure.
+- The original broader `cli.log` is **not green**: `TestBareOwnerFirstRetainedUnit`
+  and `TestRetainedPaidCompletionFailure` stop with
+  `PROVIDER_CONFIGURATION_REQUIRED` before invoking their controlled providers;
+  `TestCensusHelpSurfacesHaveExactSupportedFlagParity` expects census first while
+  top-level help currently starts with inventory. Those unrelated tests were not
+  deleted or weakened. Their baseline status was not re-established in this run;
+  final focused selection excludes them and does not supersede their failures.
+- `gofmt` and `git diff --check` pass. No full-repository suite was run.
+
+Batch-1 implementation and its focused guards are complete for parent diff review;
+this is not blanket CLI-suite acceptance or whole-executable lifecycle retirement.
+The three broader test exceptions and Windows closure remain explicit, alongside
+all open work in batches 2–7.
 
 ## Completion gate and stop
 

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -35,11 +34,9 @@ import (
 
 const censusInvocationUsage = "lsp-trace census [FOLDER]"
 const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--server COMMAND | --profile NAME [--config PATH]) --publication-root ABSOLUTE_PATH [--catalog --catalog-config HOST_JSON] [--stop-after describe-requests] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] [--max-nodes N] [--batch-targets N] [--timeout DURATION] [--request-timeout DURATION]) | (--workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine)) | (--resume SELECTOR --catalog-config HOST_JSON --publication-root ABSOLUTE_PATH [--workspace PATH] [--stop-after describe-requests])) [--machine]"
-const censusUsage = "usage: lsp-trace census [FOLDER] [--publication-root ABSOLUTE_PRIVATE_PARENT] [--interpreter ID] [--reviewer DISTINCT_ID] [--semantic-window DURATION] [--storage-bytes BYTES] [scope flags]\nInventory reading uses the snapshot-native inventory read command. The old published-file reader and attachment bridges are retired.\nNormal entry creates/enumerates one consolidated-owner job and returns exact public Operations; it does not return a completed inventory. Default eligibility requires an unambiguous root Go project; project file associations and unknown/excluded counts remain visible.\nCurrent acquisition capability: exactly 17 eligible Go/gopls members in one closed enumeration segment, 16+1 bounded native batches and two query-side original-R admissions. Other scopes/profiles return honest unsupported/partial capability without silently narrowing population. Real-provider/general repository qualification is not implied.\nReturned argv carries actual --store identity, run and exact head/task IDs. Follow acquire (one process owns native through admission), clean READY pause, second acquire, seal, task/read/submit/result. No private capability or hidden workflow script is required. Existing --publication-root follow-up semantics remain a parent directory; --store is the actual owned durable store.\nNew jobs default to 10m/task, four stages and 40m cumulative reserved response windows, no overall expiry. Native/source windows remain <=15s; no renewal or replay. InputSHA256 and task Contract define exact input paging, role/actor, lease and stdin response encoding. Examples are syntax, not judgments. Publication stays PROVISIONAL, Authority 0, Accepted false, completeness UNKNOWN.\n--source --include --exclude --prune-dir retain scope meaning; --machine is a compatibility alias. Legacy native limit/depth/timeout overrides are not silently applied to this frozen profile. Explicit caller-HOST, --workspace and one-item compatibility routes remain separate. Darwin native command lane. See docs/census-owned-command.md.\nGated --scope-job-candidate [--scope-job-budget BUDGET_JSON] remains a separate metadata-only compatibility path.\nLegacy explicit compatibility grammar:\n" + censusLegacyInvocationUsage
+const censusUsage = "usage: lsp-trace census [FOLDER] [--publication-root ABSOLUTE_PRIVATE_PARENT] [--interpreter ID] [--reviewer DISTINCT_ID] [--semantic-window DURATION] [--storage-bytes BYTES] [scope flags]\nInventory reading uses the snapshot-native inventory read command. The old published-file reader and attachment bridges are retired.\nNormal entry creates/enumerates one consolidated-owner job and returns exact public Operations; it does not return a completed inventory. Default eligibility requires an unambiguous root Go project; project file associations and unknown/excluded counts remain visible.\nCurrent acquisition capability: exactly 17 eligible Go/gopls members in one closed enumeration segment, 16+1 bounded native batches and two query-side original-R admissions. Other scopes/profiles return honest unsupported/partial capability without silently narrowing population. Real-provider/general repository qualification is not implied.\nReturned argv carries actual --store identity, run and exact head/task IDs. Follow acquire (one process owns native through admission), clean READY pause, second acquire, seal, task/read/submit/result. No private capability or hidden workflow script is required. Existing --publication-root follow-up semantics remain a parent directory; --store is the actual owned durable store.\nNew jobs default to 10m/task, four stages and 40m cumulative reserved response windows, no overall expiry. Native/source windows remain <=15s; no renewal or replay. InputSHA256 and task Contract define exact input paging, role/actor, lease and stdin response encoding. Examples are syntax, not judgments. Publication stays PROVISIONAL, Authority 0, Accepted false, completeness UNKNOWN.\n--source --include --exclude --prune-dir retain scope meaning; --machine is a compatibility alias. Legacy native limit/depth/timeout overrides are not silently applied to this frozen profile. Explicit --workspace and one-item compatibility routes remain separate. Connected caller-HOST and private-inventory routes are retired. Darwin native command lane. See docs/census-owned-command.md.\nGated --scope-job-candidate [--scope-job-budget BUDGET_JSON] remains a separate metadata-only compatibility path.\nLegacy explicit compatibility grammar:\n" + censusLegacyInvocationUsage
 
 type censusRunnerDependencies struct {
-	privateInventoryCLIUnsupported bool // outer legacy CLI only, not embedded host runners
-
 	runOwnedInventory        func(censusCLIOptions, io.Writer, io.Writer) int
 	runOwnedOperation        func([]string, io.Reader, io.Writer, io.Writer) int
 	resolveFolder            func(censusCLIOptions) (censusCLIOptions, error)
@@ -51,7 +48,6 @@ type censusRunnerDependencies struct {
 	newStarter               func() (sessionruntime.Starter, error)
 	runCore                  func(censusCLIOptions, censusCoreConfig, censusCoreDependencies) censusPublicationOutcome
 	runNativeCatalog         func(censusCLIOptions, censusCoreConfig, io.Writer, io.Writer) int
-	runPrivateInventory      func(censusCLIOptions, censusCoreConfig, io.Writer, io.Writer) int
 	openCatalogHost          func(string, string) (*continuationhost.Bundle, error)
 	runCatalog               func(context.Context, censuscontinuation.Request) censuscontinuation.Result
 	resumeCatalog            func(context.Context, censuscontinuation.ResumeRequest) censuscontinuation.Result
@@ -85,7 +81,6 @@ func productionCensusRunnerDependencies() censusRunnerDependencies {
 		},
 		runCore:                  runCensusCore,
 		runNativeCatalog:         runCensusNativeCatalog,
-		runPrivateInventory:      runCensusInventoryPrivate,
 		openCatalogHost:          openCensusCatalogHost,
 		runCatalog:               censuscontinuation.Run,
 		resumeCatalog:            censuscontinuation.Resume,
@@ -99,11 +94,8 @@ func productionCensusRunnerDependencies() censusRunnerDependencies {
 
 func runCensus(args []string, stdout, stderr io.Writer) int {
 	deps := productionCensusRunnerDependencies()
-	deps.privateInventoryCLIUnsupported = runtime.GOOS != "darwin"
 	return runCensusWithDependencies(args, stdout, stderr, deps)
 }
-
-var errPrivateInventoryPlatform = errors.New("PRIVATE_INVENTORY_UNSUPPORTED_PLATFORM: private inventory execution and scope preview require Darwin")
 
 func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps censusRunnerDependencies) int {
 	// Retired published-file inventory routes must not fall through to folder
@@ -164,29 +156,11 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 			return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
 		}
 	}
-	if options.CallerHost {
-		// Use the existing connected partition/target lifecycle, including its
-		// funding, custody and publication readback checks. Do not construct a
-		// legacy catalog worker or reconstruct native authority from discovery.
-		return runCensusCallerHost(options, stdout, stderr, deps)
-	}
-	if options.PrivateInventoryQualifiedPrepareConfigPath != "" {
-		return runCensusApplicationQualifiedCLIPrivate(options, stdout, stderr)
-	}
-	if options.PrivateInventoryBridgeConfigPath != "" {
-		return runCensusInventoryBridgePrivate(options, stdout, stderr, deps)
-	}
 	if options.EnumerationPreflight {
 		return runCensusEnumerationPreflight(options, stdout, stderr, deps.enumeratePreflight)
 	}
 	if options.Resume != "" {
 		return runCensusCatalogResume(options, stdout, stderr, deps)
-	}
-
-	// Only the remaining explicit legacy inventory route owns this contract.
-	// Refuse before opening roots, constructing a starter, or creating an attempt.
-	if !options.FolderInvocation && options.PrivateInventoryConfigPath != "" && deps.privateInventoryCLIUnsupported {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, errPrivateInventoryPlatform)
 	}
 
 	var folderPreparation *censusFolderPreparation
@@ -307,25 +281,7 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 		shutdown = func(manager *sessionruntime.Manager) error { return manager.Shutdown(context.Background()) }
 	}
 	code := 0
-	if options.PrivateInventoryConfigPath != "" {
-		// Only the private route may construct a subsequent original owner. Each
-		// factory call uses the same admitted process/profile, never a saved DTO.
-		cfg.privateFreshRunner = func() (initializedAcquisitionRunnerConfig, error) {
-			s, err := deps.newStarter()
-			if err != nil {
-				return initializedAcquisitionRunnerConfig{}, err
-			}
-			m, err := deps.newManager(sessionruntime.Config{Limits: sessionruntime.Limits{MaxSessions: 1, MaxRequests: 128, MaxChildren: 2, MaxCancels: 2, MaxTombstones: 128, MaxObservations: 64}, Starter: s})
-			if err != nil {
-				return initializedAcquisitionRunnerConfig{}, err
-			}
-			next := cfg.runner
-			next.manager = m
-			return next, nil
-		}
-		// The private route owns every join, including the unused first owner.
-		return deps.runPrivateInventory(options, cfg, stdout, stderr)
-	} else if options.Catalog {
+	if options.Catalog {
 		code = deps.runNativeCatalog(options, cfg, stdout, stderr)
 	} else {
 		outcome := deps.runCore(options, cfg, productionCensusCoreDependencies())
@@ -701,8 +657,6 @@ func writeCensusFailure(stderr io.Writer, stage censusFailureStage, machine bool
 				detail += "\n" + locator
 			}
 			diagnostic = diagnostic.WithDetail(detail)
-		} else if errors.Is(err, errPrivateInventoryPlatform) {
-			diagnostic = diagnostic.WithDetail(errPrivateInventoryPlatform.Error())
 		} else if locator != "" {
 			diagnostic = diagnostic.WithDetail(locator)
 		}

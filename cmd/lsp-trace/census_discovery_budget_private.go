@@ -1,32 +1,22 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"lsp-trace/sessionruntime"
 	"reflect"
 	"time"
 )
 
-var errCensusInventoryPrivate = errors.New("private connected inventory refused")
+var errCensusInventoryEncoding = errors.New("bounded inventory serialization refused")
 
 const censusInventorySourceRevision = "e1b9c3b13ace77cd015ebe0f6c4bfe63d970ba73"
 
 func censusInventoryDigest(raw []byte) string {
 	h := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(h[:])
-}
-func censusInventoryHash(s string) bool {
-	if len(s) != 71 || s[:7] != "sha256:" {
-		return false
-	}
-	_, e := hex.DecodeString(s[7:])
-	return e == nil && s == "sha256:"+string(bytes.ToLower([]byte(s[7:])))
 }
 
 // Quote every typed field before JSON allocation, including direct Go callers.
@@ -84,35 +74,14 @@ func censusInventoryMarshal(v any, limit int) ([]byte, error) {
 		return left >= 0
 	}
 	if limit <= 0 || !quote(reflect.ValueOf(v), 0) {
-		return nil, errCensusInventoryPrivate
+		return nil, errCensusInventoryEncoding
 	}
 	raw, e := json.Marshal(v)
 	if e != nil || len(raw) > limit {
-		return nil, errCensusInventoryPrivate
+		return nil, errCensusInventoryEncoding
 	}
 	return raw, nil
 }
-func censusInventoryDecode(raw []byte, v any, limit int) error {
-	if len(raw) == 0 || len(raw) > limit {
-		return errCensusInventoryPrivate
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(v) != nil || d.Decode(&struct{}{}) != io.EOF {
-		return errCensusInventoryPrivate
-	}
-	canonical, e := json.Marshal(v)
-	if e != nil || !bytes.Equal(canonical, raw) {
-		return errCensusInventoryPrivate
-	}
-	return nil
-}
 func censusPrivateDiscoveryLimits() sessionruntime.PrivateDiscoveryLimits {
 	return sessionruntime.PrivateDiscoveryLimits{SourceBytes: 16 * (1<<20 + 1), RequestBytes: 32 << 20, ResponseBytes: 16 << 20, WireBytes: 48 << 20, RetainedBytes: 512 << 20, Work: 1 << 32, Messages: 256, Requests: 128, FrameBytes: 1 << 20, HeaderBytes: 8192}
-}
-func censusInventoryCheckContext(ctx context.Context) error {
-	if ctx == nil || ctx.Err() != nil {
-		return errCensusInventoryPrivate
-	}
-	return nil
 }

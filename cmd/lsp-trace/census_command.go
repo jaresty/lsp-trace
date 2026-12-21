@@ -76,10 +76,6 @@ type censusCLIOptions struct {
 	Workspace, Server, Profile, ConfigPath, CatalogConfigPath, PublicationRoot       string
 	PrivateAcquisitionDiagnosticPath, PrivateControlFlowDiagnosticPath               string
 	PrivateProviderProbePath, PrivateProviderProbeVersion                            string
-	PrivateInventoryConfigPath                                                       string
-	PrivateInventoryQualifiedPrepareConfigPath                                       string
-	PrivateInventoryBridgeConfigPath                                                 string
-	PrivateInventoryScopePreview                                                     bool `json:",omitempty"`
 	PrivateProviderProbeByteTimeNotifications                                        bool
 	ServerArgs                                                                       []string
 	DownDepth, UpDepth, MaxNodes, MaxBatchTargets                                    int
@@ -87,12 +83,10 @@ type censusCLIOptions struct {
 	TimeoutExplicit                                                                  bool // syntax presence, not comparison with the shared default
 	Resume, StopAfter                                                                string
 	Machine, Help, Catalog, PrivateEnumerationProjection, EnumerationPreflight       bool
-	CallerHost                                                                       bool
 	DurableInventory                                                                 bool // default normal-folder continuation; legacy routes remain explicit
 	DurableDescribe                                                                  bool
 	durableStorePath, durablePublicRoot                                              string
 	durableDeadline                                                                  time.Time // invocation wall bound, never renewed by preparation
-	CallerHostAttemptConfigPath, SaveCallerHostSettingsPath                          string
 }
 type censusStringFlags []string
 
@@ -136,14 +130,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 	fs.StringVar(&o.PrivateProviderProbePath, "private-provider-probe-path", "", "")
 	fs.StringVar(&o.PrivateProviderProbeVersion, "private-provider-probe-version", "v1", "")
 	fs.BoolVar(&o.PrivateProviderProbeByteTimeNotifications, "private-provider-probe-byte-time-notifications", false, "")
-	fs.StringVar(&o.PrivateInventoryBridgeConfigPath, "private-inventory-bridge-config", "", "")
-	fs.StringVar(&o.PrivateInventoryConfigPath, "private-inventory-config", "", "")
-	fs.StringVar(&o.PrivateInventoryQualifiedPrepareConfigPath, "private-inventory-qualified-prepare-config", "", "absolute caller-authored qualified preparation envelope; offline only")
-	fs.BoolVar(&o.PrivateInventoryScopePreview, "private-inventory-scope-preview", false, "")
 	fs.BoolVar(&o.Catalog, "catalog", false, "continue to the provisional feature catalog")
-	fs.BoolVar(&o.CallerHost, "caller-host", false, "use the connected caller-HOST lifecycle from catalog-config")
-	fs.StringVar(&o.CallerHostAttemptConfigPath, "caller-host-attempt-config", "", "fresh connected execution configuration for saved settings")
-	fs.StringVar(&o.SaveCallerHostSettingsPath, "save-caller-host-settings", "", "export non-expiring settings to a new private file; no execution")
 	fs.StringVar(&o.Resume, "resume", "", "resume an opaque catalog continuation selector")
 	fs.StringVar(&o.StopAfter, "stop-after", "", "stop catalog continuation after describe-requests")
 	fs.IntVar(&o.DownDepth, "down-depth", o.DownDepth, "")
@@ -245,7 +232,7 @@ func parseCensusCLIOptions(args []string) (censusCLIOptions, error) {
 		if f.Name == "timeout" {
 			o.TimeoutExplicit = true
 		}
-		if f.Name == "workspace" || f.Name == "catalog" || f.Name == "catalog-config" || f.Name == "caller-host" || f.Name == "caller-host-attempt-config" || f.Name == "save-caller-host-settings" || f.Name == "resume" || f.Name == "stop-after" || f.Name == "enumeration-preflight" || strings.HasPrefix(f.Name, "private-") {
+		if f.Name == "workspace" || f.Name == "catalog" || f.Name == "catalog-config" || f.Name == "resume" || f.Name == "stop-after" || f.Name == "enumeration-preflight" || strings.HasPrefix(f.Name, "private-") {
 			legacy = true
 		}
 	})
@@ -331,95 +318,7 @@ func validateCensusCLIOptions(o censusCLIOptions, args []string) error {
 	if !o.Help && censusNamedFlagCount(args, "storage-bytes") > 0 && (o.ScopeJobCandidate || o.DurableDescribe) {
 		return errors.New("storage policy requires a new ordinary owner job")
 	}
-	callerHostCount := 0
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--server-arg" || arg == "-server-arg" {
-			i++
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			name := strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-")
-			if name == "caller-host" {
-				callerHostCount++
-			}
-			if !o.Help && (name == "caller-host-attempt-config" || name == "save-caller-host-settings") {
-				if !o.CallerHost || name == "caller-host-attempt-config" && o.CallerHostAttemptConfigPath == "" || name == "save-caller-host-settings" && o.SaveCallerHostSettingsPath == "" {
-					return errors.New("caller-host settings controls require caller-host and a nonempty path")
-				}
-			}
-		}
-	}
-	if !o.Help && (o.CallerHost || callerHostCount != 0) {
-		if callerHostCount != 1 || !o.CallerHost || !o.Catalog || !o.Machine || o.Resume != "" || !filepath.IsAbs(o.CatalogConfigPath) || filepath.Clean(o.CatalogConfigPath) != o.CatalogConfigPath {
-			return errors.New("caller-host requires catalog, machine and an absolute catalog config")
-		}
-		if o.CallerHostAttemptConfigPath != "" && o.SaveCallerHostSettingsPath != "" {
-			return errors.New("caller-host save and execution controls are exclusive")
-		}
-		for _, path := range []string{o.CallerHostAttemptConfigPath, o.SaveCallerHostSettingsPath} {
-			if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
-				return errors.New("caller-host settings paths must be absolute and canonical")
-			}
-		}
-		// Source, owner, budgets and lifecycle action come from the one strict
-		// connected envelope. Never silently ignore competing acquisition flags.
-		allowed := map[string]bool{"catalog": true, "caller-host": true, "catalog-config": true, "machine": true, "caller-host-attempt-config": true, "save-caller-host-settings": true}
-		seen := map[string]bool{}
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "-") {
-				name := strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-")
-				if !allowed[name] || seen[name] {
-					return errors.New("caller-host rejects duplicate or ordinary acquisition controls")
-				}
-				seen[name] = true
-			}
-		}
-		return nil
-	}
-	prepareCount, prepareMachineCount := 0, 0
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--server-arg" || arg == "-server-arg" {
-			i++
-			continue
-		}
-		switch strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-") {
-		case "private-inventory-qualified-prepare-config":
-			prepareCount++
-		case "machine":
-			prepareMachineCount++
-		}
-	}
-	if o.PrivateInventoryQualifiedPrepareConfigPath != "" || prepareCount != 0 {
-		if prepareCount != 1 || prepareMachineCount != 1 || !o.Machine || !filepath.IsAbs(o.PrivateInventoryQualifiedPrepareConfigPath) || filepath.Clean(o.PrivateInventoryQualifiedPrepareConfigPath) != o.PrivateInventoryQualifiedPrepareConfigPath {
-			return errors.New("invalid qualified preparation syntax")
-		}
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "-") {
-				name := strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-")
-				if name != "private-inventory-qualified-prepare-config" && name != "machine" {
-					return errors.New("qualified preparation rejects ordinary controls")
-				}
-			}
-		}
-		return nil
-	}
 	if o.Help {
-		return nil
-	}
-	if o.PrivateInventoryBridgeConfigPath != "" {
-		if censusNamedFlagCount(args, "private-inventory-bridge-config") != 1 || !o.Machine || !filepath.IsAbs(o.PrivateInventoryBridgeConfigPath) || filepath.Clean(o.PrivateInventoryBridgeConfigPath) != o.PrivateInventoryBridgeConfigPath {
-			return errors.New("invalid private inventory bridge syntax")
-		}
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "-") {
-				name := strings.TrimLeft(strings.SplitN(arg, "=", 2)[0], "-")
-				if name != "private-inventory-bridge-config" && name != "machine" {
-					return errors.New("private inventory bridge rejects ordinary controls")
-				}
-			}
-		}
 		return nil
 	}
 	if o.EnumerationPreflight {
@@ -441,14 +340,6 @@ func validateCensusCLIOptions(o censusCLIOptions, args []string) error {
 			}
 		}
 		return nil
-	}
-	if censusNamedFlagCount(args, "private-inventory-scope-preview") > 1 || (censusNamedFlagCount(args, "private-inventory-scope-preview") != 0 && o.PrivateInventoryConfigPath == "") {
-		return errors.New("private scope preview requires private inventory")
-	}
-	if o.PrivateInventoryConfigPath != "" {
-		if censusNamedFlagCount(args, "private-inventory-config") != 1 || !o.PrivateEnumerationProjection || !o.Machine || o.Resume != "" || o.Catalog || o.StopAfter != "" || o.PrivateProviderProbePath != "" {
-			return errors.New("private inventory requires fresh private machine census without catalog, resume or probe")
-		}
 	}
 	if o.PrivateEnumerationProjection && (!o.Machine || o.Resume != "" || o.Catalog) {
 		return errors.New("private enumeration projection requires fresh machine census")

@@ -11,9 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"lsp-trace/internal/censusacquisition"
 	pilot "lsp-trace/internal/censuslineagepilot"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/lspwire"
+	prep "lsp-trace/internal/privatedescribeprep"
 	product "lsp-trace/internal/privatehostproductv3"
 )
 
@@ -129,12 +131,10 @@ func hostProductRequestFixtureN(t *testing.T, count int, serverTest string) (hos
 	if e != nil {
 		t.Fatal(e)
 	}
-	old := inventoryConfigPrivate()
-	policy := old.Policy
-	policy.MaxNominationFiles = 1
-	policy.Discovery.MaxFiles = 1
+	policy := pilot.ScopeEffectivePolicyPrivateV2{MaxNominationFiles: 1, MaxContextFiles: 1, MaxMembers: 3, FileBytes: 1 << 20, TotalBytes: 2 << 20, MaxPathDepth: 32, Discovery: censusacquisition.DiscoveryLimits{MaxFiles: 1, MaxSymbols: 256, MaxDepth: 64, MaxStringBytes: 1 << 20}, MaxTargets: 63, Planning: censusacquisition.PlanningConfig{DownDepth: 1, UpDepth: 1, MaxBatchTargets: 1}, MaxNodes: 128, MaxRequests: 256, MaxEvidenceBytes: 4 << 20, MaxPathWork: 100000, TimeoutMS: 30000, RequestTimeoutMS: 5000, MaxResponseBytes: 2 << 20, MaxMessages: 64}
+	preparation := prep.Limits{MaxTargets: 64, MaxPartBytes: 2 << 20, MaxTotalBytes: 8 << 20, MaxParts: 256, MaxSourceBytes: 2 << 20}
 	grant := pilot.PageCostPrivateV3{LogicalBytes: 1 << 40, ReadHashBytes: 1 << 40, WriteBytes: 1 << 34, Work: 1 << 32}
-	c := product.Config{Profile: product.Profile, Application: pilot.Digest([]byte("actual-controlled-cli-twenty")), Store: filepath.Join(base, "application"), Requested: count, Exchange: grant, Preparation: old.Preparation, Seeds: []uint64{3, 7}, MaxCalls: 40, MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 10, MaxTotalBytes: 8 << 20, AllowanceRevision: 1}
+	c := product.Config{Profile: product.Profile, Application: pilot.Digest([]byte("actual-controlled-cli-twenty")), Store: filepath.Join(base, "application"), Requested: count, Exchange: grant, Preparation: preparation, Seeds: []uint64{3, 7}, MaxCalls: 40, MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 10, MaxTotalBytes: 8 << 20, AllowanceRevision: 1}
 	r := hostProductRequestV3{Schema: "private-existing-host-request.v3.1", Configuration: c, CensusArguments: []string{"--workspace", source, "--server", exe, "--server-arg", "-test.run=^" + serverTest + "$", "--publication-root", pub, "--source", ".", "--include", "*.go", "--batch-targets", "1", "--max-nodes", "128", "--down-depth", "1", "--up-depth", "1", "--timeout", "30s", "--request-timeout", "5s", "--machine", "--private-enumeration-projection"}, Policy: policy, RevisionAssertion: strings.Repeat("a", 40), AuxiliaryRoot: filepath.Join(base, "auxiliary"), ServerSHA256: pilot.Digest(server), ApplicationAllowance: grant, BootstrapAllowance: grant, PayloadBytes: 64 << 10, ComputationUnitBytes: 1 << 20, OperationTimeoutMS: 240000, ExchangeTimeoutMS: 10000, FileDenominator: 1}
 	f, e := hostProductPreviewV3(context.Background(), r)
 	if e != nil {

@@ -82,9 +82,26 @@ func applicationFinalizeDispatchWithObservation(args []string, stdin io.Reader, 
 	if e != nil {
 		return fail("FINALIZE_LOCATOR_REFUSED")
 	}
-	var locator struct{ Configuration struct{ Store string } }
+	var locator struct {
+		Schema        string
+		Configuration struct{ Store string }
+		Inventory     struct {
+			Manifest     struct{ Provenance string }
+			NativeOwners []struct{ ExpectedSourceAuthorization string }
+		}
+	}
 	if json.Unmarshal(raw, &locator) != nil {
 		return fail("FINALIZE_LOCATOR_REFUSED")
+	}
+	if locator.Schema == "private-host-application-inventory-request.v3" {
+		if strings.HasPrefix(locator.Inventory.Manifest.Provenance, "connected-inventory-v1:") {
+			return fail("CONNECTED_INVENTORY_RETIRED")
+		}
+		for _, owner := range locator.Inventory.NativeOwners {
+			if owner.ExpectedSourceAuthorization != "" {
+				return fail("CONNECTED_INVENTORY_RETIRED")
+			}
+		}
 	}
 	root, e := applicationFinalizeOpenRoot(locator.Configuration.Store)
 	if e != nil {

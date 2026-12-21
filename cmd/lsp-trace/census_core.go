@@ -34,14 +34,12 @@ type censusCoreDependencies struct {
 type censusCoreConfig struct {
 	folderPreparation *censusFolderPreparation
 	folderStarter     func() (sessionruntime.Starter, error)
-	// Private inventory only: each subsequent frozen origin needs a new original owner.
-	privateFreshRunner func() (initializedAcquisitionRunnerConfig, error)
-	runner             initializedAcquisitionRunnerConfig
-	limits             acquisitionops.Limits
-	callHierarchy      bool
-	diagnostic         *censusdiagnostic.Recorder
-	controlFlow        *censusControlFlowObserver
-	afterCommit        func(context.Context, *initializedAcquisitionRuntime, censusPublicationOutcome) int
+	runner            initializedAcquisitionRunnerConfig
+	limits            acquisitionops.Limits
+	callHierarchy     bool
+	diagnostic        *censusdiagnostic.Recorder
+	controlFlow       *censusControlFlowObserver
+	afterCommit       func(context.Context, *initializedAcquisitionRuntime, censusPublicationOutcome) int
 }
 
 type fixedCensusDiscovery struct{ discovery censusacquisition.Discovery }

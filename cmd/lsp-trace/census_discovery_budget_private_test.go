@@ -22,18 +22,6 @@ func TestCensusDiscoveryPrivateBudgetCanonicalAndQuote(t *testing.T) {
 	if _, e = censusInventoryMarshal(value, 1); e == nil {
 		t.Fatal("ASSERT_CONNECTED_SMALL_QUOTE_REFUSED")
 	}
-	var parsed struct {
-		Text string
-		Rows []string
-	}
-	if e = censusInventoryDecode(raw, &parsed, 4096); e != nil || parsed.Rows == nil {
-		t.Fatal("ASSERT_CONNECTED_EMPTY_REPRESENTATION_PRESERVED", e)
-	}
-	for _, bad := range [][]byte{append(bytes.Clone(raw), ' '), []byte(`{"Text":"x","Rows":[],"unknown":1}`), []byte(`{"Text":"x","Text":"y","Rows":[]}`)} {
-		if censusInventoryDecode(bad, &parsed, 4096) == nil {
-			t.Fatal("ASSERT_CONNECTED_NONCANONICAL_REFUSED")
-		}
-	}
 	if !censusPrivateDiscoveryLimits().Valid() {
 		t.Fatal("ASSERT_CONNECTED_CLOSED_LIMITS_VALID")
 	}

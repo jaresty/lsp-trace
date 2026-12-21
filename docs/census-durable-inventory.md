@@ -365,7 +365,10 @@ The strict Go codec also rejects duplicate fields and trailing JSON. This is not
 an MCP envelope and does not widen MCP schemas. The old census diagnostic DTO,
 validator, schema and legacy retry bytes remain unchanged for legacy routes.
 
-Explicit workspace/catalog/caller-host/resume routes remain available. A configured
+Explicit workspace/catalog/resume routes remain available. The connected
+`--caller-host` and private-inventory CLI family, including saved settings and
+qualified preparation, is retired; snapshot-native inventory uses `inventory
+source-start` with common read/submit/cancel operations. A configured
 legacy `LSP_TRACE_CALLER_FD` keeps its connected route. The opt-in one-item
 `--durable-describe` milestone is hidden compatibility parsing, not a full-inventory
 alias, and still refuses multiple leads;

@@ -1,5 +1,12 @@
 # Private terminal discovery accounting (V2 opt-in)
 
+> Retirement status: the connected private-inventory CLI, qualified preparation,
+> terminal progression, and `--private-inventory-scope-preview` entrypoints were
+> removed in cleanup batch 1. The CLI contracts below describe the retired
+> implementation, not available commands. Internal package lifecycle retirement
+> remains a separate ledger batch; see
+> `docs/qualification/inventory-cleanup-checkpoint.md`.
+
 This is private engineering accounting, not an application inventory qualification.
 Authority remains 0; accepted false; feature identity UNRESOLVED; source
 completeness UNKNOWN; absence inference PROHIBITED. There is no new model,

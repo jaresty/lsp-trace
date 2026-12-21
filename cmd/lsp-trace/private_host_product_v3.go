@@ -65,7 +65,7 @@ func readHostProductRequestV3(path string) (hostProductRequestV3, error) {
 		return r, product.ErrInvalid
 	}
 	o, e := parseCensusCLIOptions(r.CensusArguments)
-	if e != nil || !o.PrivateEnumerationProjection || o.Profile != "" || o.ConfigPath != "" || o.Server == "" || !filepath.IsAbs(o.Server) || o.PrivateInventoryConfigPath != "" || o.PrivateProviderProbePath != "" || o.PrivateAcquisitionDiagnosticPath != "" || o.PrivateControlFlowDiagnosticPath != "" || o.Catalog || o.EnumerationPreflight || o.Resume != "" || hostProductLexicalRelatedV3(o.Workspace, r.AuxiliaryRoot) || hostProductLexicalRelatedV3(o.Workspace, r.Configuration.Store) || hostProductLexicalRelatedV3(r.AuxiliaryRoot, r.Configuration.Store) {
+	if e != nil || !o.PrivateEnumerationProjection || o.Profile != "" || o.ConfigPath != "" || o.Server == "" || !filepath.IsAbs(o.Server) || o.PrivateProviderProbePath != "" || o.PrivateAcquisitionDiagnosticPath != "" || o.PrivateControlFlowDiagnosticPath != "" || o.Catalog || o.EnumerationPreflight || o.Resume != "" || hostProductLexicalRelatedV3(o.Workspace, r.AuxiliaryRoot) || hostProductLexicalRelatedV3(o.Workspace, r.Configuration.Store) || hostProductLexicalRelatedV3(r.AuxiliaryRoot, r.Configuration.Store) {
 		return r, product.ErrInvalid
 	}
 	if r.Policy.Planning.MaxBatchTargets != o.MaxBatchTargets || r.Policy.MaxNodes != o.MaxNodes || r.Policy.TimeoutMS != int(o.Timeout.Milliseconds()) || r.Policy.RequestTimeoutMS != int(o.RequestTimeout.Milliseconds()) || r.Policy.Planning.DownDepth != o.DownDepth || r.Policy.Planning.UpDepth != o.UpDepth {
@@ -99,7 +99,7 @@ func setupHostProductV3(r hostProductRequestV3) error {
 	roots := []string{o.Workspace, r.AuxiliaryRoot, r.Configuration.Store, o.PublicationRoot}
 	for i := range roots {
 		for j := i + 1; j < len(roots); j++ {
-			if censusInventoryRelatedPathsPrivate(roots[i], roots[j]) {
+			if hostProductRootsRelated(roots[i], roots[j]) {
 				return product.ErrInvalid
 			}
 		}
