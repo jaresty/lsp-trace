@@ -9,7 +9,7 @@ import (
 	pa "lsp-trace/internal/partitionaccounting"
 )
 
-// Selection has seven exclusive modes. Zero value discovers one metadata entry;
+// Selection has eight exclusive modes. Zero value discovers one metadata entry;
 // it never returns item bodies. Evidence explicitly selects original records.
 // Index pages record/task metadata; Coverage pages original run-level ranges.
 // There is no inferred relationship between a record and an accounting range.
@@ -24,6 +24,7 @@ type Selection struct {
 	Index     *PageRequest
 	Coverage  *PageRequest
 	Packet    *PacketRequest
+	Reviewed  *ReviewedRequest // Exact last-approved description; no source bodies or history.
 }
 
 // Size is a navigation page size, not a quota. Zero means one entry/range.
@@ -76,6 +77,7 @@ type View struct {
 	CoverageDetails []CoverageRange `json:",omitempty"` // Explicit run-range pages only.
 	Packet          *Packet         `json:",omitempty"`
 	Rejection       *Rejection      `json:",omitempty"`
+	Reviewed        *ReviewedView   `json:",omitempty"`
 	Page            *PageInfo       `json:",omitempty"`
 	Next            *Task           // Pending task within this selected content or index page only.
 	Coverage        Coverage
@@ -169,6 +171,9 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 	if selection.Packet != nil {
 		modes++
 	}
+	if selection.Reviewed != nil {
+		modes++
+	}
 	if modes > 1 {
 		return View{}, ErrInvalid
 	}
@@ -215,6 +220,13 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 		if !found {
 			return View{}, ErrInvalid
 		}
+	} else if selection.Reviewed != nil {
+		r, it, err := reviewedView(items, *selection.Reviewed)
+		if err != nil {
+			return View{}, err
+		}
+		v.Reviewed = r
+		next(it)
 	} else if selection.Packet != nil {
 		p, page, err := packetView(o.state, items, *selection.Packet)
 		if err != nil {

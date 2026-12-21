@@ -98,7 +98,7 @@ an existing run.
 
 ## Read contract
 
-Seven exclusive Selection modes return detached data:
+Eight exclusive Selection modes return detached data:
 
 | Selection | Content and bound |
 |---|---|
@@ -106,6 +106,7 @@ Seven exclusive Selection modes return detached data:
 | Coverage | Pages original run-level accounting ranges, not inferred item-to-range associations. |
 | Evidence | Explicit original source/trace/request, task, current candidate and last reviewed bytes for selected references; not paginated. |
 | Rejection | Latest rejected Candidate plus exact Decision for one record, source-free and separate from approval; nil if known and never rejected. No general item history navigation. |
+| Reviewed | Exact last-approved description bound to evidence/candidate/authored revision, with body-free source locator and current task/pending state; whole description, no pagination or hard byte bound. |
 | Packet | Current task-bound ordered instruction/evidence parts; see adapter distinction below. |
 | Grouping | Current groups, unassigned descriptions, proposed exact bytes/decoded proposal, feedback, superseded proposals, staleness and approved history, **all in one response**. |
 | Structure | Original structural nominations/carrier and source payload when present, not semantic acceptance; not paginated. |
@@ -124,6 +125,59 @@ approved descriptions and grouping is reviewed, nonstale and without pending
 correction; it does not establish complete source coverage or product acceptance.
 All-unassigned grouping is valid. Failed/interrupted/canceled states retain partial
 outcomes and issue no work. Original missing accounting is not observed empty.
+
+## Compact last-approved description
+
+Use an explicit selection file (or `-` for stdin):
+
+```sh
+lsp-trace inventory read SNAPSHOT RUN reviewed-selection.json
+```
+
+```json
+{
+  "Reviewed": {
+    "Evidence": "sha256:<exact-evidence-id>",
+    "Candidate": "sha256:<exact-approved-candidate-id>",
+    "Revision": 1
+  }
+}
+```
+
+These are placeholders for the actual evidence reference, approved candidate ID
+and **authored** revision, not the current task revision or description digest.
+Obtain the binding from an existing exact approval handoff or an explicit Evidence
+read's `Items[].Reviewed`; Index alone does not supply the approved candidate ID.
+The selection cannot be combined with another mode. Empty/malformed bindings,
+unknown evidence and known evidence without an approval return `ErrInvalid`.
+A candidate/revision mismatch on an approved record returns `ErrStale`, including
+an older approval after an approved replacement. There is no approval-history lookup.
+
+`View.Reviewed.Description` is the whole exact submitted `[]byte` value (base64 in
+JSON), preserving whitespace and Unicode. `Candidate`, `Revision`, `Bytes` and
+`SHA256` identify the approval and content separately. `Task` and `Pending` describe
+current work: pending or rejected corrections do not replace the last approval.
+`Disposition` explicitly says last-approved description, **not group membership**.
+The existing run-wide metadata and selected-content `Next` semantics are unchanged.
+Canceled runs retain this read, with no `Next`; unchanged reopen preserves it.
+
+`Source` is an explicit body-free allowlist of source identity/provenance: version,
+IDs, URI, source digest/revision, privacy, workspace, session/generation, document
+version, position encoding, symbol ID, display/selection ranges and claim ceiling.
+It is not an embedded SourceUnit, raw request or open-ended metadata envelope.
+`Qualification` remains provisional, authority=0, accepted=false,
+completeness=UNKNOWN, absence=PROHIBITED and ANALYZED_VERSION_UNVERIFIED; review is
+not semantic acceptance. `Delivery` labels source bodies, request transport,
+trace, shared context, detailed gaps and facet observations **NOT DELIVERED**, not
+absent or unavailable. `AdditionalReading` is exactly an Evidence selection for
+this reference and retrieves the retained originals without acquisition.
+
+Compact here means omission of evidence payloads, **not a hard byte bound**.
+Description and metadata have no new size caps, and this slice has no pagination.
+It does not bound snapshot loading/replay, deliver a readable aggregate inventory,
+change Grouping, relax claim-critical evidence reading, or establish semantic
+sufficiency. CLI reads still take the existing writer guard: this is not strict
+no-write access. The CLI default remains Grouping.
 
 ## Packets and exact bytes
 
@@ -146,8 +200,8 @@ evidence. They omit author instructions/reports/rejection feedback. Author packe
 expose `RejectionReading` explicitly; feedback is not automatically in parts.
 `AdditionalReading` retrieves original retained evidence; `SourceReading` retrieves
 existing source payload. Neither acquires new evidence. Unsupported contracts fail
-without guessed conversion. Canceled runs reject task packets; evidence and latest
-rejection stay readable.
+without guessed conversion. Canceled runs reject task packets; Evidence, latest
+Rejection and compact Reviewed selections stay readable.
 
 Packet parts carry section/member, status, content path, section digest, offset and
 total. Content is `[]byte`, hence base64 in JSON; concatenate decoded section parts
@@ -186,9 +240,10 @@ all owners stopped. Commit may precede output failure. During guarded startup,
 external CLI read/cancel may be busy; caller context cancellation is the active
 path, with provider retirement before admission release.
 
-A human-readable common consumer view and strict no-write reading remain unresolved
-product decisions. Common bounded aggregate grouping is not supplied by index
-pagination. Common retained-start supports only the carrier documented above;
+A human-readable aggregate common consumer view and strict no-write reading remain
+unresolved product decisions; compact Reviewed selection only delivers one exact
+last-approved description and its qualifications. Common bounded aggregate grouping
+is not supplied by index pagination. Common retained-start supports only the carrier documented above;
 legacy bounded aggregate reading remains separate with its existing limits and
 single-submit rules. No large-run performance,
 production selectivity, independent model judgment or whole-inventory acceptance
