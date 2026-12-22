@@ -111,7 +111,7 @@ assert_contains DOC-SKILL-REF-OFFLINE cmd/lsp-trace/references/offline-evidence.
 assert_contains DOC-SKILL-REF-TRANSPORT cmd/lsp-trace/references/transport-routing.md '# Transport and routing'
 assert_contains DOC-SKILL-REF-BOUNDARIES cmd/lsp-trace/references/evidence-boundaries.md '# Evidence boundaries'
 assert_contains DOC-FEATURE-SKILL-NAME .pi/skills/lsp-trace-feature-inventory/SKILL.md 'name: lsp-trace-feature-inventory'
-assert_contains DOC-FEATURE-SKILL-DESCRIPTION .pi/skills/lsp-trace-feature-inventory/SKILL.md 'description: Prepare and review correction-safe feature inventories'
+assert_contains DOC-FEATURE-SKILL-DESCRIPTION .pi/skills/lsp-trace-feature-inventory/SKILL.md 'description: Use common inventory snapshots'
 assert_contains DOC-FEATURE-REF-PREP .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md '# Preparation and reversible grouping'
 assert_contains DOC-FEATURE-REF-ADJUDICATION .pi/skills/lsp-trace-feature-inventory/references/adjudication-and-acceptance.md '# Adjudication and acceptance'
 assert_contains DOC-CALLS-SERVER-ONLY cmd/lsp-trace/references/evidence-boundaries.md 'CALLS records are server-reported Call Hierarchy relations only.'
@@ -119,12 +119,12 @@ assert_contains DOC-CAPTURE-SET-BOUNDARY cmd/lsp-trace/references/evidence-bound
 assert_contains DOC-UNKNOWN-BOUNDARY cmd/lsp-trace/references/evidence-boundaries.md '`source_graph_complete` remains `UNKNOWN`.'
 assert_contains DOC-MECHANICAL-NO-ACCEPT .pi/skills/lsp-trace-feature-inventory/SKILL.md 'Mechanical preparation cannot accept feature identity.'
 assert_contains DOC-COMMUNITY-INSTABILITY .pi/skills/lsp-trace-feature-inventory/SKILL.md 'communities, centrality, instability'
-assert_contains DOC-CENSUS-AVAILABLE-FEATURE-SKILL .pi/skills/lsp-trace-feature-inventory/SKILL.md 'The documented CLI `census` command may be used'
+assert_contains DOC-CENSUS-AVAILABLE-FEATURE-SKILL .pi/skills/lsp-trace-feature-inventory/SKILL.md 'For source acquisition, follow the common snapshot workflow and separately authorized provider configuration.'
 assert_contains DOC-CONTEXT-AVAILABLE-FEATURE-SKILL .pi/skills/lsp-trace-feature-inventory/SKILL.md '`context` is AVAILABLE for bounded transient live structural analysis'
 assert_contains DOC-LEIDEN-HEADLINE .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'a community is a structurally notable set worth examining, never a feature'
 assert_contains DOC-LEIDEN-INDEPENDENT-CENSUS .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'independent entry-point census'
 assert_contains DOC-LEIDEN-INSTABILITY .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'A-08 instability campaigns'
-assert_contains DOC-LEIDEN-RECAPTURE .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'Recapture only bytes that are missing, mismatched, or unavailable'
+assert_contains DOC-LEIDEN-RECAPTURE .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'Propose new acquisition only for missing, mismatched, or unavailable bytes and only with separate authorization; reuse matching retained bytes.'
 assert_contains DOC-LIVE-AUTOMATIC-DERIVE cmd/lsp-trace/references/live-tracing.md 'call `lsp_session_v1_derive_workspace` with only `session_id`, `generation`, and the target'
 assert_contains DOC-SKILL-AUTOMATIC-DERIVE cmd/lsp-trace/SKILL.md 'Before any live semantic code-relationship task, establish session readiness as a prerequisite.'
 assert_contains DOC-LIVE-ORIENTATION cmd/lsp-trace/references/live-tracing.md 'Graph Provenance and source capture are not prerequisites'
@@ -153,6 +153,14 @@ assert_contains DOC-SKILL-EXPORT-NO-DURABILITY cmd/lsp-trace/SKILL.md 'does not 
 assert_same DOC-FEATURE-EMBEDDED-SKILL .pi/skills/lsp-trace-feature-inventory/SKILL.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md
 assert_same DOC-FEATURE-EMBEDDED-PREP .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md
 assert_same DOC-FEATURE-EMBEDDED-ADJUDICATION .pi/skills/lsp-trace-feature-inventory/references/adjudication-and-acceptance.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/adjudication-and-acceptance.md
+assert_same DOC-FEATURE-EMBEDDED-COMMON .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/common-workflow.md
+assert_same DOC-FEATURE-EMBEDDED-RETIRED .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/retained-workflow.md
+assert_contains DOC-FEATURE-LEGACY-RETIRED .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'All `lsp-trace census durable` operations are discontinued.'
+assert_contains DOC-FEATURE-NO-MIGRATION .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'It does not migrate or resume an existing legacy run.'
+assert_not_contains DOC-FEATURE-NO-LEGACY-CONTINUATION .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md 'Use its actual advertised task/work/read/submit contracts'
+assert_not_contains DOC-FEATURE-NO-LEGACY-AGGREGATE .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md 'Retained `aggregate-view` is available'
+assert_contains DOC-FEATURE-ACQUISITION-ESCALATION .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'The common run has no operation to add acquisition to an existing snapshot'
+assert_contains DOC-FEATURE-READABLE-NOT-NOWRITE .pi/skills/lsp-trace-feature-inventory/references/adjudication-and-acceptance.md 'Neither provides hard byte bounds or strictly no-write access'
 assert_contains DOC-EMBEDDED-LSP-CENSUS cmd/lsp-trace/SKILL.md '`census`: use for accountable source-symbol enumeration'
 
 assert_contains DOC-README README.md '## Inspect retained seeds'

@@ -35,8 +35,8 @@ packet selectivity and bounded complete aggregate grouping remain separate commo
 workflow gaps. If a required action lacks a supported route, report the exact gap
 and stop that action; do not silently substitute acquisition or raw store access.
 
-STEP1 removes CLI implementations only. All internal packages remain pending a
-separate dependency-closure decision. Their presence does not restore CLI support.
+The CLI implementations and obsolete internal inventory owners have been retired.
+Surviving shared internals do not restore legacy CLI support.
 Ordinary explicit-workspace census acquisition, enumeration-preflight, diagnostic
 controls and shared OS/publication primitives remain available.
 

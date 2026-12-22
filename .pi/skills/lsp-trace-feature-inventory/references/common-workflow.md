@@ -6,8 +6,8 @@ are required by this workflow.
 
 This reference covers only the new snapshot-native `lsp-trace inventory` CLI and
 common API for source acquisition and supplied canonical mixed-collection evidence.
-Legacy pinned startup and existing census semantic runs use the
-[retained workflow](retained-workflow.md), with their own capabilities and contracts. Neither reference authorizes acquisition or
+Legacy pinned startup and existing census semantic operations are discontinued;
+see the [retirement notice](retained-workflow.md). Neither reference authorizes acquisition or
 protected-store access, controls execution, or promises consumer completeness. See
 [capability and acceptance matrix](../../../../docs/inventory-skill-reconciliation.md).
 
@@ -15,11 +15,11 @@ protected-store access, controls execution, or promises consumer completeness. S
 
 | Intent | Current action or explicit gap |
 |---|---|
-| Start from retained evidence, with provider forbidden | `lsp-trace inventory retained-start SNAPSHOT RETAINED_JSON` accepts exact canonical native mixed-collection bytes, not a Batch, provider.Record, receipt or legacy pinned_seal wrapper. It creates a new common snapshot without source/provider/model access. The [legacy retained workflow](retained-workflow.md) remains separately supported. |
+| Start from retained evidence, with provider forbidden | `lsp-trace inventory retained-start SNAPSHOT RETAINED_JSON` accepts exact canonical native mixed-collection bytes, not a Batch, provider.Record, receipt or legacy pinned_seal wrapper. It creates a new common snapshot without source/provider/model access. The [legacy retained workflow](retained-workflow.md) is discontinued, not migrated. |
 | Start from source | Only with separate acquisition authorization: `lsp-trace inventory source-start SNAPSHOT SOURCE_JSON`. This launches the configured provider and persists a new common snapshot. |
 | Continue/inspect a common snapshot | `read` first; use exact current run/task/revision and explicit selection. No acquisition replay. |
 | Consume reviewed content | Read grouping and selected evidence in the common snapshot; deliver actual content with qualifications. `reviewed` is not domain acceptance or complete software coverage. |
-| Continue a census semantic run | Use its actual advertised task/work/read/submit contracts through the [retained workflow](retained-workflow.md); inspect the current task without restarting. |
+| Continue a census semantic run | Unsupported: legacy task observation, continuation and recovery are discontinued. Do not execute historical advertised argv or open backing stores. |
 
 The snapshot parent must exist; startup uses a new destination. `SOURCE_JSON` is
 a JSON file with `Workspace`, `Roots`, `Filters` (`Includes`/`Excludes`),
@@ -65,7 +65,7 @@ Controlled witness: `TestInventoryRetainedOnlyConsumerLifecycle` executes the or
 binary against the checked-in synthetic carrier with original source unavailable and
 forbidden-provider sentinels, then exact selected reading, independent controlled
 rejection/correction/approval and grouping across process reopen. It is not a live
-provider or independent semantic-quality acceptance. Batch3 deletion remains on HOLD.
+provider or independent semantic-quality acceptance.
 
 ## Read explicitly
 
@@ -112,10 +112,23 @@ rediscover rather than silently rebasing.
 
 ### Exact selected evidence
 
+For readable task delivery, use `inventory assignment SNAPSHOT RUN TASK REV EVIDENCE
+KIND` with `--size N`, explicit `--after TOKEN` continuations, and optional `--member`
+or `--section` selections. KIND is `describe` or `review`. One call renders one native
+page, with no automatic continuation or hard output-byte bound. Independently read
+all required parts; display escaping is not lossless transport. Use `inventory read`
+when exact transport bytes are required. The decoding instructions below apply to
+that JSON interface, not a requirement to script around readable assignment output.
+
+`inventory respond SNAPSHOT RUN TASK REV ACTOR describe CONTENT_FILE|-` submits
+exact description bytes. Review uses `approve|revise CANDIDATE REASON_FILE|-` in
+place of `describe CONTENT_FILE|-`. Host identity and existing revision/candidate
+checks still apply; reason and description bytes are not trimmed. NEEDS_EVIDENCE
+and BLOCKED are host handoffs without semantic submission, not stored Answer states.
+
 Read all parts of the selected packet, including instructions, candidate when
 reviewing, root, dependencies and claim-critical bodies/metadata. JSON transports
-`Packet.Parts[].Content` as **base64** (`[]byte`), unlike the retained workflow's
-aggregate-view string Content. Decode losslessly, concatenate each section in offset
+`Packet.Parts[].Content` as **base64** (`[]byte`). Decode losslessly, concatenate each section in offset
 order without separators, and check section total/digest. Display and actually
 read every decoded part; a digest, summary or receipt is not comprehension.
 Preserve statuses, null/empty distinctions, unavailable source and unread scope.
@@ -170,8 +183,7 @@ escalation and separate authorization, not automatic reacquisition.
 Grouping includes current groups, unassigned reviewed descriptions, proposed
 bytes/decoded proposal, feedback, staleness, superseded proposals and approved
 history. **This common route has no aggregate pagination. Index paging is not group-input
-paging.** Retained `aggregate-view` is available under its separate task contract;
-it is not a reader for common snapshots. Read the complete current semantic input and relevant historical limits;
+paging.** Legacy `aggregate-view` is discontinued; it is not a reader for common snapshots. Read the complete current semantic input and relevant historical limits;
 do not substitute a subset of index entries or a summary. If the response is
 truncated or cannot be consumed, stop with `bounded complete grouping input
 unavailable`; do not prepare or approve a partial-input answer. Exact description
@@ -294,9 +306,9 @@ not prove durable cancellation. API `Reopen(path)` is a single-owner handoff,
 not a CLI subcommand: each non-start CLI command reopens under the guard. Reopen
 validates snapshot and accepted transitions; an acquiring snapshot is persisted
 as interrupted without replay. **Offline is not no-write**: even CLI read creates
-and removes a guard and may persist interruption. A strictly no-write reader and
-human-readable presentation remain unresolved product decisions, not accepted
-requirements already implemented. Do not run reads where that mutation is forbidden.
+and removes a guard and may persist interruption. Readable browse and assignment
+presentation do not supply strictly no-write access or hard byte bounds.
+Do not run reads where that mutation is forbidden.
 
 If a display truncates but the complete native response was saved, recover within
 the same task: display unread saved bytes in smaller groups, verify coverage and
@@ -346,11 +358,11 @@ predecessors, all attempts and external acceptance boundaries.
 
 ## Keep task contracts separate
 
-For legacy pinned startup or an existing census run use [the retained workflow](retained-workflow.md), including
-its native selected reading, aggregate reading, full-replacement final group review
-and single-submit rules. Do not apply common Decision/idempotent-retry contracts to
-those tasks. Follow the chosen task's actual limits and obligations; they do not
-supply authority to extend another workflow. MCP integration is not supplied here.
+Legacy pinned startup and existing census operations are discontinued; see
+[the retirement notice](retained-workflow.md). Common snapshots do not migrate or
+resume those runs. Follow the common task's actual limits and obligations; they
+do not authorize raw-store access or extending another workflow. MCP integration
+is not supplied here.
 All semantic outcomes remain PROVISIONAL,
 authority=0, accepted=false, completeness=UNKNOWN, absence=PROHIBITED and analyzed
 version unverified until separately justified external acceptance. Source is

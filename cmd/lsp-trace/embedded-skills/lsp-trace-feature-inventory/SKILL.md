@@ -1,6 +1,6 @@
 ---
 name: lsp-trace-feature-inventory
-description: Prepare and review correction-safe feature inventories from bounded lsp-trace structural evidence. Use for mechanical inventory preparation, reversible grouping hypotheses, semantic adjudication, stakeholder correction, and accepted-inventory boundaries; never use structural evidence alone to accept feature identity.
+description: Use common inventory snapshots for authorized source acquisition or supplied canonical retained evidence. Inspect results and prepare correction-safe provisional inventories with exact selected reading, independent review, correction and content delivery. Legacy census durable startup and existing-store operations are discontinued, not migrated or equivalently replaced. Never accept feature identity from structural evidence alone.
 ---
 
 # lsp-trace feature inventory
@@ -9,6 +9,9 @@ Use this workflow when bounded technical evidence must inform a feature inventor
 
 Load references progressively:
 
+- For a new snapshot-native `inventory` run from source or supplied canonical mixed-collection bytes, or an existing common snapshot, read [Common inventory workflow](references/common-workflow.md). Public `retained-start` uses the common lifecycle without a provider. Source-packet member selectivity and bounded aggregate grouping remain gaps.
+- For an existing legacy census semantic store or pinned-input wrapper, read the [retirement notice](references/retained-workflow.md). All `census durable` operations are discontinued, including observation, continuation and recovery. Do not execute historical advertised argv.
+- The common reference preserves complete-reading, interruption, single-submitter and author/reviewer/parent handoffs, immediate reviewed-item delivery and exception-driven parent semantic rereview. Legacy schemas, encodings and retry rules are not common contracts.
 - For evidence packet preparation, census inputs, accounting, provisional records, and reversible grouping, read [Preparation and grouping](references/preparation-and-grouping.md).
 - For independent semantic review, stakeholder correction, acceptance, presentation, iteration, and stopping rules, read [Adjudication and acceptance](references/adjudication-and-acceptance.md).
 - For structural command details or authority ceilings, also load the `lsp-trace` skill and its relevant reference.
@@ -21,6 +24,8 @@ CALLS remains server-reported only. Capture sets preserve constituents without i
 
 ## Workflow
 
+Source acquisition and supplied canonical mixed-collection bytes can use the common snapshot workflow. Legacy pinned startup and existing census semantic store operations are discontinued; no store deletion, migration or equivalent replacement is provided. Common source provider records are not native mixed seals; do not invent conversion. For an existing common snapshot, inspect its actual task/status rather than restarting preparation. Do not try legacy task observation, continuation or recovery. This skill grants no acquisition or protected-store access. If the chosen route cannot provide complete selected/group input, disclose that specific limitation and ask before choosing another route. Stop only the unsupported action; never substitute live acquisition, replay or a silent full dump.
+
 1. Retain a transport-neutral technical evidence packet and reconcile all seeds and counts.
 2. Prepare external `PROVISIONAL` candidate records with exact typed evidence references, alternatives, rejection conditions, authority ceilings, and correction lineage.
 3. Treat grouping as a reversible hypothesis. Communities and instability may organize review but do not change candidate identity or status.
@@ -28,4 +33,4 @@ CALLS remains server-reported only. Capture sets preserve constituents without i
 5. Request stakeholder correction for product/domain meaning. Record corrections as revisions with predecessors and finite inventory-state deltas; never rewrite native evidence.
 6. Accept an inventory only under an explicit external authority and acceptance contract. Otherwise stop as provisional, unresolved, externally adjudicated, accepted-boundary, or bounded-review-dry as applicable.
 
-The documented CLI `census` command may be used for accountable source-symbol enumeration and batched acquisition; use only syntax printed by current executable help. Its structural output cannot accept feature identity or upgrade authority, completeness, custody, cross-capture CALLS, or Leiden admission. `context` is AVAILABLE for bounded transient live structural analysis; use only current help or capability syntax and do not treat its output as retained evidence, feature identity, architecture, safety, or authority.
+For source acquisition, follow the common snapshot workflow and separately authorized provider configuration. Any source-symbol census or structural output used as evidence cannot accept feature identity or upgrade authority, completeness, custody, cross-capture CALLS, or Leiden admission. `context` is AVAILABLE for bounded transient live structural analysis; use only current help or capability syntax and do not treat its output as retained evidence, feature identity, architecture, safety, or authority.

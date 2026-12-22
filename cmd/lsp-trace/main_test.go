@@ -397,7 +397,9 @@ func TestSkillExportManifestsAndBytesMatchSourceEmbeddedAndExport(t *testing.T) 
 		{"lsp-trace-feature-inventory", "../../.pi/skills/lsp-trace-feature-inventory", []string{
 			"SKILL.md",
 			"references/adjudication-and-acceptance.md",
+			"references/common-workflow.md",
 			"references/preparation-and-grouping.md",
+			"references/retained-workflow.md",
 		}},
 	}
 	for _, tc := range cases {

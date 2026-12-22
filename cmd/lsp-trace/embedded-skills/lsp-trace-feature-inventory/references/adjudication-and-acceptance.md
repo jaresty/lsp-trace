@@ -19,6 +19,20 @@ Check for:
 
 Preserve supported disagreement. A challenge can narrow, split, withdraw, or leave a hypothesis unresolved; it cannot manufacture missing authority.
 
+For common tasks, the reviewer returns an exact-candidate Decision (Approve and
+nonempty Reason), not a replacement grouping. Follow [common workflow](common-workflow.md)
+for encoding and revision bindings. Read exact candidate and complete selected
+claim-critical evidence in a separate execution, without the author report or
+private reasoning. Stop if grouping/selected input cannot be consumed completely.
+A reviewed status or a controlled protocol test does not establish semantic acceptance.
+
+The [legacy retained route](retained-workflow.md) is discontinued, including
+DescriptionReview, replacement NativeDecisionV3 group review, selective record
+delivery and aggregate views. Do not execute those historical contracts or treat
+common tasks as migration or continuation of an existing legacy run.
+After integration, deliver the actual reviewed item and limits immediately; do not
+substitute a completion receipt for useful content.
+
 ## Stakeholder correction
 
 Product/domain stakeholders may admit semantic propositions under an explicit external authority. Record who/what supplied the correction, its scope, date/revision, affected candidate IDs, predecessors, and finite `inventory_state_delta`. Keep the underlying technical evidence unchanged.
@@ -48,6 +62,13 @@ Acquire more evidence only for a named unresolved question with a proposed metho
 After two consecutive rounds yield no new admissible evidence reference, changed disposition, narrowed alternative, or justified acquisition, the review may stop as `BOUNDED_REVIEW_DRY`. This is a workflow terminal, not complete feature or source coverage.
 
 ## Human review view
+
+Common `inventory browse` supplies readable reviewed descriptions and paged
+metadata discovery; `inventory assignment` supplies readable selected task pages.
+Neither provides hard byte bounds or strictly no-write access: CLI reads retain
+writer admission and may persist interrupted state. Legacy record-view and
+aggregate-view operations are discontinued. Use only supported common operations;
+metadata pagination is not complete aggregate grouping-input pagination.
 
 Prefer one row per candidate:
 

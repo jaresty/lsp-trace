@@ -3,12 +3,13 @@
 ## Current product boundary
 
 For source acquisition choose the [common snapshot workflow](common-workflow.md);
-for supplied retained evidence choose the [retained-only workflow](retained-workflow.md).
+for supplied canonical retained evidence also choose the common snapshot workflow.
+The [legacy retained workflow](retained-workflow.md) is discontinued.
 The steps below are evidence discipline, not authority to acquire or open protected
 stores. Common source MIXED_FOLDER packets assemble all members and common grouping
-reads have no aggregate pagination. The retained route supplies selective V4
-record-packet and bounded aggregate-view under its own contracts. Choose explicitly
-according to the user's input and current run, not by silently switching routes.
+reads have no aggregate pagination. Common retained-start supports selected packet
+reading, not legacy record-packet or aggregate-view operations. Choose according
+to the user's input and current common run, not by silently switching lifecycles.
 If the selected route cannot supply complete evidence/group input within actual
 bounds, stop that action; do not substitute partial input or a silent full dump.
 

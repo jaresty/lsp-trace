@@ -26,11 +26,10 @@ claim-critical evidence in a separate execution, without the author report or
 private reasoning. Stop if grouping/selected input cannot be consumed completely.
 A reviewed status or a controlled protocol test does not establish semantic acceptance.
 
-The [retained route](retained-workflow.md) is different: its optional
-DescriptionReview uses the legacy exact-candidate decision schema, and its final
-Reviewer returns a complete replacement NativeDecisionV3 group view. Do not apply
-common Answer.Review or idempotent retry rules to those tasks. Use retained selective
-record delivery and bounded aggregate reading under their actual contracts.
+The [legacy retained route](retained-workflow.md) is discontinued, including
+DescriptionReview, replacement NativeDecisionV3 group review, selective record
+delivery and aggregate views. Do not execute those historical contracts or treat
+common tasks as migration or continuation of an existing legacy run.
 After integration, deliver the actual reviewed item and limits immediately; do not
 substitute a completion receipt for useful content.
 
@@ -64,13 +63,12 @@ After two consecutive rounds yield no new admissible evidence reference, changed
 
 ## Human review view
 
-The following is presentation guidance, not an implemented bounded CLI reader.
-Human-readable and strictly no-write consumption remain unresolved decisions for
-the new common product; its CLI read may write a guard and persist interrupted
-state. Retained record-view and aggregate-view provide bounded readable surfaces,
-but retain their accounted-read/write obligations. Use only the selected task's
-supported operations for result consumption. Do not describe
-those decisions as user-accepted requirements already satisfied.
+Common `inventory browse` supplies readable reviewed descriptions and paged
+metadata discovery; `inventory assignment` supplies readable selected task pages.
+Neither provides hard byte bounds or strictly no-write access: CLI reads retain
+writer admission and may persist interrupted state. Legacy record-view and
+aggregate-view operations are discontinued. Use only supported common operations;
+metadata pagination is not complete aggregate grouping-input pagination.
 
 Prefer one row per candidate:
 
