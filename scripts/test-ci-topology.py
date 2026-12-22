@@ -217,25 +217,6 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             data = copy.deepcopy(self.workflow); data[key] = value
             self.assertTrue(self.checker['validate'](data))
 
-    def test_historical_postcheck_survives_unrelated_failure_but_requires_setup(self):
-        name = 'Check historical inventory owner'
-        job = self.workflow['jobs']['test-darwin']
-        expression = self.checker['step_by_name'](job, name)['if']
-        good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
-        self.assertTrue(eligible(expression, 'darwin-1', good, prior_success=False))
-        self.assertFalse(eligible(expression, 'darwin-1', good, cancelled=True))
-        for shard in ('linux-1', 'linux-4', 'darwin-2'):
-            self.assertFalse(eligible(expression, shard, good))
-        for prerequisite in good:
-            for outcome in ('failure', 'skipped', 'cancelled'):
-                self.assertFalse(eligible(expression, 'darwin-1', dict(good, **{prerequisite: outcome}), prior_success=False))
-        for bad in ("matrix.shard.id == 'darwin-1'", 'always()',
-                    expression.replace(" && steps.gopls.outcome == 'success'", ''),
-                    expression.replace('!cancelled()', 'always()')):
-            def mutate(job):
-                self.checker['step_by_name'](job, name)['if'] = bad
-            self.assertTrue(self.changed(mutate))
-
     def test_darwin_transport_provenance_is_not_optional(self):
         mutations = [lambda jobs: jobs['test-darwin']['outputs'].pop('darwin3'),
                      lambda jobs: jobs['repository-qualified']['steps'][2]['with'].update(
@@ -252,13 +233,13 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         job = self.workflow['jobs']['test-darwin']
         setup = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls'), 'success')
         labels = ('Run shard once and summarize',
-                  'Check durable inventory and legacy Describe across process exit')
+                  'Check publication completion across process exit')
         for bits in itertools.product((False, True), repeat=3):
             shard, setup_ok, cancelled = bits
             outcomes = dict(setup, gopls='success' if setup_ok else 'failure')
             prior = setup_ok and not cancelled
             expected = prior
-            for label, result, step_id in zip(labels, (shard, True), ('shard_run', 'durable')):
+            for label, result, step_id in zip(labels, (shard, True), ('shard_run', 'publication')):
                 expression = self.checker['step_by_name'](job, label)['if']
                 actual = eligible(expression, 'darwin-1', outcomes, prior, cancelled)
                 self.assertEqual(actual, expected, (bits, label))
@@ -278,8 +259,8 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                                     'id': 'source_identity', 'run': 'true'})
         self.assertTrue(self.changed(reintroduce))
 
-    def test_durable_postcheck_requires_successful_native_prerequisites(self):
-        name = 'Check durable inventory and legacy Describe across process exit'
+    def test_publication_postcheck_requires_successful_native_prerequisites(self):
+        name = 'Check publication completion across process exit'
         step = self.checker['step_by_name'](self.workflow['jobs']['test-darwin'], name)
         good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'gopls', 'shard_run'), 'success')
         self.assertTrue(eligible(step['if'], 'darwin-1', good, prior_success=False))
@@ -298,8 +279,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
             self.assertTrue(self.changed(mutate))
 
     def test_early_path_regressions_rejected(self):
-        for label in ('Check historical inventory owner',
-                      'Check durable inventory and legacy Describe across process exit'):
+        for label in ('Check publication completion across process exit',):
             for mode in ('omit', 'duplicate', 'late', 'mask', 'implicit-success', 'always'):
                 with self.subTest(label=label, mode=mode):
                     def mutate(job):
@@ -326,44 +306,6 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         def fake_manifest(job):
             self.checker['step_by_name'](job, 'Validate manifest and resolve packages')['run'] = 'true'
         self.assertTrue(self.changed(fake_manifest))
-
-    def test_historical_inventory_postcheck_guard_cannot_be_removed_or_masked(self):
-        name = 'Check historical inventory owner'
-        mutations = [
-            ('TestInventoryReferencePublication', 'TestMissing'),
-            ("'roots': ['TestInventoryReferencePublication', 'TestInventorySemanticRefusal']", "'roots': []"),
-            ("'-json', ", ''),
-            ("'-race', ", ''),
-            ("'-timeout=3m'", "'-timeout=30m'"),
-            ("result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)",
-             "result = {'status': 'success', 'errors': []}"),
-            ("raise SystemExit(0 if result['status'] == 'success' else 1)", 'raise SystemExit(0)'),
-            ("python3 - <<'PY'", "python3 - <<'PY' || true"),
-            ("python3 - <<'PY'", "python3 - <<'PY' | tee ignored.log"),
-            ("runner['save'](base / 'manifest.json', invocation)", ''),
-            ("runner['save'](base / 'go-test-summary.json', result)", ''),
-            ("prefix='go-test-historical-inventory-owner-'", "prefix='unuploaded-'"),
-        ]
-        for old, new in mutations:
-            with self.subTest(old=old, new=new):
-                def mutate(job):
-                    step = self.checker['step_by_name'](job, name)
-                    self.assertIn(old, step['run'])
-                    step['run'] = step['run'].replace(old, new)
-                self.assertTrue(self.changed(mutate))
-        def remove_guard(job):
-            step = self.checker['step_by_name'](job, name)
-            prefix = step['run'].split("python3 - <<'PY'", 1)[0]
-            step['run'] = prefix + "go test -race -tags lsp_trace_controlled_describe_fixture ./cmd/lsp-trace -run '^TestInventoryReferencePublication$' -count=1 -timeout=3m"
-        self.assertTrue(self.changed(remove_guard))
-
-    def test_historical_inventory_requires_both_owner_roots(self):
-        for root in ('TestInventoryReferencePublication', 'TestInventorySemanticRefusal'):
-            with self.subTest(root=root):
-                def mutate(job):
-                    step = self.checker['step_by_name'](job, 'Check historical inventory owner')
-                    step['run'] = step['run'].replace(root, 'TestMissing')
-                self.assertTrue(self.changed(mutate))
 
     def test_native_shards_keep_actual_pinned_gopls(self):
         job = self.workflow['jobs']['test-linux']
@@ -464,7 +406,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         self.assertTrue(self.changed(wrong_output))
 
     def test_each_postcheck_delete_selector_deadline_condition_env_rejected(self):
-        names = ['Check durable inventory and legacy Describe across process exit']
+        names = ['Check publication completion across process exit']
         for name in names:
             for mode in ('delete', 'selector', 'deadline', 'condition', 'status', 'env', 'count', 'always'):
                 with self.subTest(name=name, mode=mode):
@@ -472,7 +414,7 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                         step = self.checker['step_by_name'](job, name)
                         if mode == 'delete': job['steps'].remove(step)
                         elif mode == 'selector': step['run'] = step['run'].replace('^Test', '^Different')
-                        elif mode == 'deadline': step['run'] = step['run'].replace('-timeout=2m', '-timeout=20m')
+                        elif mode == 'deadline': step['run'] = step['run'].replace('-timeout=1m', '-timeout=20m')
                         elif mode == 'condition': step['if'] = '${{ false }}'
                         elif mode == 'always': step['if'] = 'always() && (' + step['if'] + ')'
                         elif mode == 'status': step['continue-on-error'] = True

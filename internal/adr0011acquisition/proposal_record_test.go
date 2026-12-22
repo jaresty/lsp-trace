@@ -57,7 +57,7 @@ func proposalRecordFixture(t *testing.T, token string) (*publication.Root, propo
 			t.Fatal(err)
 		}
 	}
-	return root, proposalContextInputs{TargetInputs: r.TargetInputs, ResponseInputs: r, MethodInputs: mi, Method: method, Target: r.Target, ResponseRead: response, RawResult: raw, Scanner: scanner, Events: events, Policies: policies, Payload: []byte(token), Journal: journal, ScannerObservation: observed, Evaluation: evaluation, Git: r.TargetInputs.Git, SourceBytes: r.TargetInputs.Original, SchemaDigest: reviewedSuccessorSchemaDigest, ImplementationDigest: reviewedSyntheticSourceDigest, OccurrenceID: r.Query.OccurrenceID}
+	return root, proposalContextInputs{TargetInputs: r.TargetInputs, ResponseInputs: r, MethodInputs: mi, Method: method, Target: r.Target, ResponseRead: response, RawResult: raw, Scanner: scanner, Events: events, Policies: policies, Payload: []byte(token), Journal: journal, ScannerObservation: observed, Evaluation: evaluation, Git: r.TargetInputs.Git, SourceBytes: r.TargetInputs.Original, SchemaDigest: reviewedSuccessorSchemaDigest, ImplementationDigest: proposalFixtureImplementationDigest(t), OccurrenceID: r.Query.OccurrenceID}
 }
 
 func TestPrivateProposalSynthetic(t *testing.T) {

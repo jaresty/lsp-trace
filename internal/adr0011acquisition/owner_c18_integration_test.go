@@ -18,7 +18,7 @@ func c18AcquireRun(ctx context.Context, owner *Owner) (c18AcquireObservation, er
 	var observed c18AcquireObservation
 	ctx = adr0011c18.WithObserver(ctx, func(point adr0011c18.Point) { observed.coarse = append(observed.coarse, point) })
 	ctx = adr0011c18.WithEventObserver(ctx, func(event adr0011c18.Event) { observed.events = append(observed.events, event) })
-	_, err := owner.acquireManaged(ctx, Query{}, false)
+	_, err := owner.acquireManaged(ctx, Query{})
 	return observed, err
 }
 
@@ -53,7 +53,7 @@ func TestADR0011C18AcquireManagedObserverPanicCannotReplaceTerminalResolution(t 
 		panic("semantic observer fault")
 	})
 	adr0011c18.NotifyEvent(ctx, adr0011c18.Event{Point: adr0011c18.PointTerminalCustody, Transaction: "probe", Outcome: adr0011c18.OutcomePanic})
-	_, err := NewDisabled(nil).acquireManaged(ctx, Query{}, false)
+	_, err := NewDisabled(nil).acquireManaged(ctx, Query{})
 	if !errors.Is(err, ErrDisabled) || coarseCalls != 2 || semanticCalls != 1 {
 		t.Fatalf("C18_ACQUISITION_PANIC_PATH: observer fault changed production result: err=%v coarse=%d semantic=%d", err, coarseCalls, semanticCalls)
 	}
@@ -95,14 +95,14 @@ func TestADR0011C18AcquireManagedRejectsIncompatibleReceiptReuse(t *testing.T) {
 	}
 	var events []adr0011c18.Event
 	ctx = adr0011c18.WithEventObserver(ctx, func(event adr0011c18.Event) { events = append(events, event) })
-	_, err := NewDisabled(nil).acquireManaged(ctx, Query{}, false)
+	_, err := NewDisabled(nil).acquireManaged(ctx, Query{})
 	if !errors.Is(err, ErrAcquisition) || len(events) != 0 {
 		t.Fatalf("C18_INCOMPATIBLE_RECEIPT_REUSE: err=%v events=%v", err, events)
 	}
 }
 
 func TestADR0011C18AcquireManagedObserverDefaultOffPreservesError(t *testing.T) {
-	_, plainErr := NewDisabled(nil).acquireManaged(context.Background(), Query{}, false)
+	_, plainErr := NewDisabled(nil).acquireManaged(context.Background(), Query{})
 	_, observedErr := c18AcquireRun(context.Background(), NewDisabled(nil))
 	if !errors.Is(plainErr, ErrDisabled) || !errors.Is(observedErr, ErrDisabled) {
 		t.Fatalf("C18_ACQUISITION_DEFAULT_OFF: observer changed disabled behavior: plain=%v observed=%v", plainErr, observedErr)

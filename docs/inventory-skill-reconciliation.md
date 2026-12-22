@@ -1,6 +1,68 @@
-# Inventory skill/product reconciliation — STEP1 legacy semantic CLI retirement
+# Inventory skill/product reconciliation — STEP2 internal owner retirement
 
-## Current boundary: CLI retirement at baseline 7dccfeeb460161b91bb174baea38981c6d741f2a
+## Current boundary: STEP2 removal at baseline a9c3052ea
+
+Following explicit owner authorization, the working-tree cleanup removes 660
+legacy owner/facade/exclusive-fixture files across `applicationinventory`,
+`inventorysuccessor` (including `sourceoperator` and `sourcecontinuation`),
+`inventoryworkflow`, `privatehostproductv3`, and their exclusive integration tests.
+That count includes the unused `adr0011methodresult` managed-grouping facade and
+its five tests. This records the authorized removal scope, not an equivalence or
+migration finding. Shared contracts, ordinary acquisition, publication, platform
+primitives, and the common inventory route are preserved.
+
+A separate explicitly authorized disposition retires the default-off ADR0011
+private-final synthetic experiment, adding three acquisition-file deletions and
+bounded owner/fixture/selector changes. See the
+[private-final retirement notice](qualification/adr0011-private-synthetic-final-retirement.md)
+for its exact boundary, preserved guards and historical-evidence limits. The
+source-pin verifier and its independent generic tests remain; no current-checkout
+historical selector, repin or ceiling expansion replaces the retired experiment.
+All historical manifests/reviews remain unchanged. Production acquisition stays
+disabled and its ordinary test-owned path stays fail-closed.
+
+The earlier STEP1 syntax rejection remains: all `census durable` operations and
+the environment-selected legacy Describe fallback are discontinued before store,
+stdin or provider effects. Existing stores are not opened, deleted, converted or
+migrated. Common source-start/retained-start, lifecycle, review, grouping and browse
+survive, but do not acquire the retired contracts' authority or completeness.
+
+### Bounded local STEP2 verification
+
+The following were rerun on the retirement working tree with network module
+resolution disabled and the local toolchain selected:
+
+- Full acquisition suite: 405 passes, no skips. Full methodresult and closure
+  suites pass, with one existing methodresult skip. Scoped vet for those packages
+  passes. New retirement and disabled-constructor guards have observed failing
+  controls and restored passing results; controlled at-limit frame and ordinary
+  fail-closed acquisition assertions remain.
+- Common inventory/describerequest suites: 236 passes. Normal and
+  `lsp_trace_controlled_describe_fixture` compilation of inventory, CLI and MCP
+  passes with `-run '^$'`. These commands use `-vet=off` because the separately
+  reported unchanged inventory-test unkeyed-literal warnings are not repaired.
+- Offline `scripts/check-ci.sh`: all 100 Python tests, shard accounting, workflow
+  topology and release wiring pass. Deliberate negative fixture outputs are not
+  hosted CI failures or evidence of native producer qualification.
+- Two fresh canonical `generate-ci-shards.py` executions each reproduce the
+  existing `scripts/ci-shards.json` bytes. The canonical generator, shard policy,
+  and production Darwin assignment/execution implementation are unchanged. The
+  pending cleanup includes fixture/checker repairs and the regenerated manifest.
+- CLI and MCP compile-only cross-builds pass for Linux amd64/arm64 and Windows
+  amd64. No foreign-platform binary was executed.
+
+These are local bounded results, **not full CI**, full-repository acceptance,
+provider qualification or source-pin byte approval. Earlier publication-race and
+other step2 passes remain parent-reported rather than rerun by the retirement
+writer. Previously reported documentation/embedded-skill consistency, unkeyed
+inventory literals, publication platform-test, Gonum and sessionruntime failures
+remain explicit and outside this repair. No unrelated fix, commit, push, live
+provider run or historical-store replay is included.
+
+The sections below are historical checkpoints unless explicitly labeled current;
+their package-survival and retirement-hold statements do not override STEP2.
+
+## Historical STEP1: CLI retirement at baseline 7dccfeeb460161b91bb174baea38981c6d741f2a
 
 All `census durable` operations are explicitly discontinued: pinned retained startup;
 existing-store task/work observation and continuation; preparation; artifact, result,

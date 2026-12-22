@@ -5,10 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -441,62 +439,6 @@ func TestSyntheticSourcePinAdditionalProductionPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertReject("schema symlink", entries)
-}
-
-func TestSyntheticSourcePinProducerCandidate(t *testing.T) {
-	const manifestHash = "52d64d8e890467eb5204397375db5f8faee94ed656924a9b85563e49777e1d47"
-	const aggregate = "sha256:93f24f604c194961185d87069a60485fa53d9326d980a4c58a3e0ff3b3f67968"
-	const sourceCount = 256
-	const sourceBytes = 2442687
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("producer candidate source location unavailable")
-	}
-	manifestPath := filepath.Join(filepath.Dir(file), "..", "..", "docs", "qualification", "adr0011-synthetic-source-pin.52d64d8e890467eb.manifest.json")
-	b, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestSum := sha256.Sum256(b)
-	if got := hex.EncodeToString(manifestSum[:]); got != manifestHash {
-		t.Fatalf("producer manifest hash: %s", got)
-	}
-	var manifest struct {
-		SchemaVersion string `json:"schema_version"`
-		Digest        string `json:"digest"`
-		Files         []struct {
-			Path       string `json:"path"`
-			ByteLength uint64 `json:"byte_length"`
-			SHA256     string `json:"sha256"`
-		} `json:"files"`
-	}
-	if err := json.Unmarshal(b, &manifest); err != nil || manifest.SchemaVersion != "ADR0011_SYNTHETIC_SOURCE_PIN_V1" || manifest.Digest != aggregate || len(manifest.Files) != sourceCount {
-		t.Fatalf("producer manifest identity: files=%d digest=%q schema=%q err=%v", len(manifest.Files), manifest.Digest, manifest.SchemaVersion, err)
-	}
-	entries := make([]SyntheticSourceEntry, 0, len(manifest.Files))
-	var totalBytes uint64
-	for _, f := range manifest.Files {
-		totalBytes += f.ByteLength
-		raw, err := hex.DecodeString(strings.TrimPrefix(f.SHA256, "sha256:"))
-		if err != nil || len(raw) != sha256.Size || !strings.HasPrefix(f.SHA256, "sha256:") {
-			t.Fatalf("producer entry hash %q: %v", f.Path, err)
-		}
-		var sum [sha256.Size]byte
-		copy(sum[:], raw)
-		entries = append(entries, SyntheticSourceEntry{Path: f.Path, ByteLength: f.ByteLength, SHA256: sum})
-	}
-	if totalBytes != sourceBytes {
-		t.Fatalf("producer manifest source bytes: got %d want %d", totalBytes, sourceBytes)
-	}
-	rawAggregate, err := hex.DecodeString(strings.TrimPrefix(aggregate, "sha256:"))
-	if err != nil || len(rawAggregate) != sha256.Size {
-		t.Fatal("producer aggregate encoding")
-	}
-	var expected [sha256.Size]byte
-	copy(expected[:], rawAggregate)
-	if err := VerifySyntheticSourcePin(entries, expected); err != nil {
-		t.Fatalf("producer candidate: %v", err)
-	}
 }
 
 func TestSyntheticSourcePinCeilingsUnchanged(t *testing.T) {

@@ -13,6 +13,14 @@ import (
 	"lsp-trace/internal/publication"
 )
 
+// proposalFixtureImplementationDigest supplies inert codec test data only.
+// It neither selects checkout source nor authorizes issuance; the private-final
+// experiment and its reviewed-source selector have been retired.
+func proposalFixtureImplementationDigest(t *testing.T) string {
+	t.Helper()
+	return privateDigest([]byte("inert proposal codec fixture: " + t.Name()))
+}
+
 func proposalContextFixture(t *testing.T) (*publication.Root, proposalContextInputs) {
 	t.Helper()
 	root, r := responseReadFixture(t, "[]")
@@ -61,7 +69,7 @@ func proposalContextFixture(t *testing.T) (*publication.Root, proposalContextInp
 		TargetInputs: r.TargetInputs, ResponseInputs: r, MethodInputs: mi, Method: method, Target: r.Target, ResponseRead: response,
 		RawResult: raw, Scanner: scanner, Events: events, Policies: policies, Payload: []byte("[]"), Journal: journal,
 		ScannerObservation: observed, Evaluation: evaluation, Git: r.TargetInputs.Git, SourceBytes: r.TargetInputs.Original,
-		SchemaDigest: reviewedSuccessorSchemaDigest, ImplementationDigest: reviewedSyntheticSourceDigest, OccurrenceID: r.Query.OccurrenceID,
+		SchemaDigest: reviewedSuccessorSchemaDigest, ImplementationDigest: proposalFixtureImplementationDigest(t), OccurrenceID: r.Query.OccurrenceID,
 	}
 }
 

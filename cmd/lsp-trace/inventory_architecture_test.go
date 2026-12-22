@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"go/parser"
 	"go/token"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -57,10 +58,33 @@ func TestInventoryProductionDependencyBoundary(t *testing.T) {
 		if err := d.Decode(&p); err != nil {
 			t.Fatal(err)
 		}
-		for _, forbidden := range []string{"lsp-trace/internal/inventorysuccessor", "lsp-trace/internal/applicationinventory", "lsp-trace/internal/describeworker", "lsp-trace/internal/provisionalfeaturecatalog"} {
+		for _, forbidden := range []string{"lsp-trace/internal/inventorysuccessor", "lsp-trace/internal/applicationinventory", "lsp-trace/internal/privatehostproductv3", "lsp-trace/internal/inventoryworkflow", "lsp-trace/internal/describeworker", "lsp-trace/internal/provisionalfeaturecatalog"} {
 			if p.ImportPath == forbidden || strings.HasPrefix(p.ImportPath, forbidden+"/") {
 				t.Errorf("new inventory route imports displaced owner %s", p.ImportPath)
 			}
+		}
+	}
+}
+
+// This is an explicit retirement manifest, not a ban on private-named primitives.
+func TestRetiredInventoryOwnersAbsent(t *testing.T) {
+	for _, path := range []string{
+		"internal/privatehostproductv3",
+		"internal/applicationinventory",
+		"internal/inventorysuccessor",
+		"internal/inventoryworkflow",
+		"internal/adr0011methodresult/private_managed_grouping_input.go",
+		"internal/adr0011methodresult/private_managed_grouping_input_controls_test.go",
+		"internal/adr0011methodresult/private_managed_grouping_input_external_test.go",
+		"internal/adr0011methodresult/private_managed_grouping_input_mixed_test.go",
+		"internal/adr0011methodresult/private_managed_grouping_input_test.go",
+		"internal/adr0011methodresult/private_managed_grouping_reservation_test.go",
+		"internal/programc/typed_bundle_owner_integration_test.go",
+		"internal/programcrepresentative/multiseed_three_cas_external_v2_test.go",
+		"internal/provisionalfeaturecatalog/native_v3_test.go",
+	} {
+		if _, err := os.Lstat(filepath.Join("../..", path)); !os.IsNotExist(err) {
+			t.Errorf("retired inventory owner remains: %s (stat: %v)", path, err)
 		}
 	}
 }

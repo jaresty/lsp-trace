@@ -13,16 +13,13 @@ import (
 )
 
 func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
-	acceptedImplementationPin := func() (string, error) { return reviewedSyntheticSourceDigest, nil }
-
-	t.Run("successful attached account charges exact retained raw scan", func(t *testing.T) {
+	t.Run("fail-closed acquisition charges exact retained raw scan", func(t *testing.T) {
 		fixture := newOwnerAcquisitionFixture(t)
 		account := adr0011work.New(fixture.Query.OccurrenceID)
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 
-		receipt, err := fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
-		if err != nil || receipt == nil {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_SUCCESS: receipt=%+v err=%v", receipt, err)
+		receipt, err := fixture.Owner.Acquire(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
+		if err != ErrAcquisition || receipt != nil {
+			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_FAIL_CLOSED: receipt=%+v err=%v", receipt, err)
 		}
 		matches, err := filepath.Glob(filepath.Join(fixture.Root.Path(), "adr0011-references-raw-payload-v1-*.bin"))
 		if err != nil || len(matches) != 1 {
@@ -32,38 +29,25 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		const (
-			ownerScannerTraversals      = 5
-			proposalContextTraversals   = 2
-			proposalRecordTraversals    = proposalContextTraversals + 1
-			candidateRecordTraversals   = proposalRecordTraversals + proposalContextTraversals
-			finalRecordTraversals       = candidateRecordTraversals + proposalContextTraversals + candidateRecordTraversals
-			publishReplayOccurrences    = 3
-			productionScannerTraversals = ownerScannerTraversals + proposalContextTraversals +
-				publishReplayOccurrences*proposalRecordTraversals +
-				publishReplayOccurrences*candidateRecordTraversals +
-				publishReplayOccurrences*finalRecordTraversals
-		)
+		// Ordinary acquisition scans the retained payload five times; no proposal,
+		// candidate, or final publication is attempted after its method checkpoint.
+		const productionScannerTraversals = 5
 		perTraversal := uint64(scanRawTopLevel(payload).workUnits)
 		if perTraversal != 199 {
 			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_PER_TRAVERSAL: got=%d want=199", perTraversal)
 		}
-		if productionScannerTraversals != 67 {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_TRAVERSALS: got=%d want=67", productionScannerTraversals)
-		}
 		want := perTraversal * productionScannerTraversals
 		got := account.Snapshot()
-		if got.Identity != fixture.Query.OccurrenceID || got.BytesScanned != 13333 || got.BytesScanned != want {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_EXACT_ACCOUNT: snapshot=%+v want_identity=%q traversal_bytes=%d traversal_occurrences=%d want_bytes=13333", got, fixture.Query.OccurrenceID, perTraversal, productionScannerTraversals)
+		if got.Identity != fixture.Query.OccurrenceID || got.BytesScanned != 995 || got.BytesScanned != want {
+			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_EXACT_ACCOUNT: snapshot=%+v want_identity=%q traversal_bytes=%d traversal_occurrences=%d want_bytes=995", got, fixture.Query.OccurrenceID, perTraversal, productionScannerTraversals)
 		}
 	})
 
 	t.Run("default off preserves acquisition result", func(t *testing.T) {
 		fixture := newOwnerAcquisitionFixture(t)
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 
-		receipt, err := fixture.Owner.acquirePrivateFinal(fixture.Context, fixture.Query)
-		if err != nil || receipt == nil || receipt.T != 1 || receipt.A != 2 || len(receipt.OrdinalRefs) != 2 {
+		receipt, err := fixture.Owner.Acquire(fixture.Context, fixture.Query)
+		if err != ErrAcquisition || receipt != nil {
 			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_DEFAULT_OFF_PARITY: receipt=%+v err=%v", receipt, err)
 		}
 		if _, attached := adr0011work.AccountFromContext(fixture.Context); attached {
@@ -74,9 +58,8 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 	t.Run("identity mismatch refuses before scan", func(t *testing.T) {
 		fixture := newOwnerAcquisitionFixture(t)
 		account := adr0011work.New(fixture.Query.OccurrenceID + "-wrong")
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 
-		receipt, err := fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
+		receipt, err := fixture.Owner.Acquire(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
 		if receipt != nil || !errors.Is(err, adr0011work.ErrIdentityMismatch) {
 			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_IDENTITY_PREFLIGHT: receipt=%+v err=%v", receipt, err)
 		}
@@ -89,11 +72,10 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 	t.Run("account is terminal when acquisition returns", func(t *testing.T) {
 		fixture := newOwnerAcquisitionFixture(t)
 		account := adr0011work.New(fixture.Query.OccurrenceID)
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 
-		receipt, err := fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
-		if err != nil || receipt == nil {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_TERMINAL_SUCCESS: receipt=%+v err=%v", receipt, err)
+		receipt, err := fixture.Owner.Acquire(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
+		if err != ErrAcquisition || receipt != nil {
+			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_TERMINAL_FAIL_CLOSED: receipt=%+v err=%v", receipt, err)
 		}
 		got := account.Snapshot()
 		if !got.Terminal || got.Failure != nil {
@@ -110,9 +92,8 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 		if err := account.ChargeBytesScanned(fixture.Query.OccurrenceID, math.MaxUint64-199); err != nil {
 			t.Fatal(err)
 		}
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 
-		receipt, err := fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
+		receipt, err := fixture.Owner.Acquire(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
 		if receipt != nil || !errors.Is(err, ErrAcquisition) || !errors.Is(err, adr0011work.ErrOverflow) {
 			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_OVERFLOW: receipt=%+v err=%v", receipt, err)
 		}
@@ -122,36 +103,9 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("later proposal context overflow preserves cause and freezes account", func(t *testing.T) {
-		fixture := newOwnerAcquisitionFixture(t)
-		account := adr0011work.New(fixture.Query.OccurrenceID)
-		const (
-			ownerScannerTraversals = 5
-			perTraversal           = 199
-			preAdditionBytes       = math.MaxUint64 - ownerScannerTraversals*perTraversal
-		)
-		if err := account.ChargeBytesScanned(fixture.Query.OccurrenceID, preAdditionBytes); err != nil {
-			t.Fatal(err)
-		}
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
-
-		receipt, err := fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
-		if receipt != nil || !errors.Is(err, ErrAcquisition) || !errors.Is(err, adr0011work.ErrOverflow) {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_LATER_PROPOSAL_CONTEXT_CLASSIFICATION: receipt=%+v err=%v", receipt, err)
-		}
-		got := account.Snapshot()
-		if got.BytesScanned != math.MaxUint64 {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_LATER_PROPOSAL_CONTEXT_PRE_ADDITION: snapshot=%+v", got)
-		}
-		if !got.Terminal || !errors.Is(got.Failure, adr0011work.ErrOverflow) {
-			t.Fatalf("ASSERT_OWNER_BYTES_SCANNED_LATER_PROPOSAL_CONTEXT_TERMINAL: snapshot=%+v", got)
-		}
-	})
-
 	t.Run("later panic seals account", func(t *testing.T) {
 		fixture := newOwnerAcquisitionFixture(t)
 		account := adr0011work.New(fixture.Query.OccurrenceID)
-		fixture.Owner.finalImplementationPin = acceptedImplementationPin
 		fixture.Owner.afterRawPayloadTestHook = func() { panic("late scanner panic") }
 
 		deferred := false
@@ -162,7 +116,7 @@ func TestOwnerBytesScannedCausalBoundary(t *testing.T) {
 				}
 				deferred = true
 			}()
-			_, _ = fixture.Owner.acquirePrivateFinal(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
+			_, _ = fixture.Owner.Acquire(adr0011work.WithAccount(fixture.Context, account), fixture.Query)
 		}()
 		got := account.Snapshot()
 		if !deferred || !got.Terminal {

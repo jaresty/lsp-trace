@@ -140,10 +140,9 @@ func TestOwnerAcquisitionFixtureContract(t *testing.T) {
 		observed, ok := adr0011work.AccountFromContext(ctx)
 		accountObserved = ok && observed == account
 	})
-	fixture.Owner.finalImplementationPin = reviewedSyntheticSourcePin
-	receipt, err := fixture.Owner.acquirePrivateFinal(ctx, fixture.Query)
-	if err != nil || receipt == nil || receipt.T != 1 || receipt.A != 2 || len(receipt.OrdinalRefs) != 2 {
-		t.Fatalf("ASSERT_OWNER_FIXTURE_BASELINE_FINAL_ORDINALS: receipt=%+v err=%v", receipt, err)
+	receipt, err := fixture.Owner.Acquire(ctx, fixture.Query)
+	if err != ErrAcquisition || receipt != nil {
+		t.Fatalf("ASSERT_OWNER_FIXTURE_PUBLIC_FAIL_CLOSED: receipt=%+v err=%v", receipt, err)
 	}
 	if !accountObserved {
 		t.Fatal("ASSERT_OWNER_FIXTURE_CALLER_ACCOUNT_CONTEXT: account was not observable on Owner entry")

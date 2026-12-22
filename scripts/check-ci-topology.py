@@ -90,34 +90,12 @@ def validate_shard_script(script):
 
 
 # Normative postchecks, not derived from the candidate under validation.
-# Preserve ownership and commands. Strict captures are independent of unrelated
-# test failures but require real successful prerequisites and no cancellation.
-INDEPENDENT_POSTCHECK_CONDITION = (
-    "!cancelled() && matrix.shard.id == 'darwin-1'"
-    " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
-    " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'")
+# Preserve ownership, commands, real successful prerequisites and cancellation gates.
 SHARD_CONDITION = "success()"
 PREREQUISITE_IDS = {'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
                     'Validate Linux supervision normal witness': 'linux_normal',
                     'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
-HISTORICAL_INVENTORY_POSTCHECK = """python3 - <<'PY'
-import os, runpy, tempfile
-from pathlib import Path
-runner = runpy.run_path('scripts/run-ci-shard.py')
-base = Path(tempfile.mkdtemp(prefix='go-test-historical-inventory-owner-', dir=os.environ['RUNNER_TEMP']))
-invocation = {'id': 'historical-inventory-owner', 'packages': ['lsp-trace/internal/applicationinventory'],
-              'roots': ['TestInventoryReferencePublication', 'TestInventorySemanticRefusal'], 'selector': '^(TestInventoryReferencePublication|TestInventorySemanticRefusal)$'}
-argv = ['go', 'test', '-json', '-race', '-tags', 'lsp_trace_controlled_describe_fixture',
-        './internal/applicationinventory', '-run', invocation['selector'], '-count=1', '-timeout=3m']
-runner['save'](base / 'manifest.json', dict(invocation, argv=argv, state='pending'))
-invocation.update(runner['capture'](argv, base, 'historical-inventory-owner', runner['launch']))
-runner['save'](base / 'manifest.json', invocation)
-result = runner['SUMMARY'].summarize_postcheck(invocation, base, expected_argv=argv)
-runner['save'](base / 'go-test-summary.json', result)
-print('Historical inventory postcheck:', result['status'], result['errors'])
-raise SystemExit(0 if result['status'] == 'success' else 1)
-PY"""
 GOPLS_INSTALL_CONDITION = "!cancelled() && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.packages.outputs.needs_gopls == 'true'"
 PINNED_GOPLS_INSTALL = r"""go install golang.org/x/tools/gopls@v0.23.0
 GOPLS_INSTALL_PATH="$(go env GOPATH)/bin/gopls" python3 - <<'PY'
@@ -180,17 +158,12 @@ POSTCHECKS = {
     'Check Linux supervision race witness': (
         LINUX_RACE_CONDITION, LINUX_RACE_POSTCHECK,
         {'NORMAL_WITNESS': '${{ steps.linux_normal.outputs.evidence }}'}),
-    'Check durable inventory and legacy Describe across process exit': (
+    'Check publication completion across process exit': (
         "!cancelled() && env.PLATFORM == 'darwin' && matrix.shard.id == 'darwin-1'"
         " && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success'"
         " && steps.packages.outcome == 'success' && steps.gopls.outcome == 'success'"
         " && steps.shard_run.outcome == 'success'",
-        "go test -race ./internal/inventorysuccessor -run '^TestDurableDescribe(ProcessBoundary|CompetingProcesses|KilledClaim)$' -count=1 -timeout=2m\n"
-        "go test -race ./internal/inventorysuccessor/sourcecontinuation -run '^TestDurableMutationDeadline$' -count=1 -timeout=1m\n"
         "go test -race ./internal/publication -run '^TestTimedCompletion(KilledWriter|RejectsLateProof)$' -count=1 -timeout=1m",
-        {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
-    'Check historical inventory owner': (
-        INDEPENDENT_POSTCHECK_CONDITION, HISTORICAL_INVENTORY_POSTCHECK,
         {'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOTOOLCHAIN': 'local', 'GOTELEMETRY': 'off'}),
 }
 

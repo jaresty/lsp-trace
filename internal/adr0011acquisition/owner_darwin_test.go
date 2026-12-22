@@ -85,57 +85,38 @@ func TestADR0011AcquisitionPeer(t *testing.T) {
 	}
 }
 
-func TestADR0011OwnerManagedTwoEqualLocations(t *testing.T) {
-	testADR0011OwnerManagedTwoEqualLocations(t, true)
-}
-
-func TestADR0011OwnerPrivateFinalTwoEqualLocations(t *testing.T) {
-	testADR0011OwnerManagedTwoEqualLocations(t, false)
-}
-
-func TestADR0011OwnerPrivateFinalAtLimitFrame(t *testing.T) {
+// Retain the controlled wire-size boundary without reviving final issuance.
+func TestADR0011OwnerAtLimitFrameFailsClosed(t *testing.T) {
 	t.Setenv("ADR0011_PEER_AT_LIMIT_FRAME", "1")
 	fixture := newOwnerAcquisitionFixture(t)
-	fixture.Owner.finalImplementationPin = reviewedSyntheticSourcePin
-
-	private, privateErr := fixture.Owner.acquirePrivateFinal(fixture.Context, fixture.Query)
-	if privateErr != nil || private == nil || private.T != 1 || private.A != 2 || len(private.OrdinalRefs) != 2 || private.OrdinalRefs[0] == private.OrdinalRefs[1] || private.FinalRef.Selector == "" {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_VERIFIED_ORDINALS: receipt=%+v err=%v", private, privateErr)
+	receipt, err := fixture.Owner.Acquire(fixture.Context, fixture.Query)
+	if err != ErrAcquisition || receipt != nil {
+		t.Fatalf("ASSERT_AT_LIMIT_PUBLIC_FAIL_CLOSED: receipt=%+v err=%v", receipt, err)
 	}
-
+	paths, err := filepath.Glob(filepath.Join(fixture.Root.Path(), "adr0011-references-read-v1-*.bin"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("ASSERT_AT_LIMIT_READ_BODY: paths=%v err=%v", paths, err)
+	}
 	seenFrame := false
-	readPaths, _ := filepath.Glob(filepath.Join(fixture.Root.Path(), "adr0011-references-read-v1-*.bin"))
-	for _, path := range readPaths {
+	for _, path := range paths {
 		body, readErr := publication.ReadVerifiedBoundFile(fixture.Root, filepath.Base(path), 2<<20)
 		if readErr != nil {
-			t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_BODY_READBACK: %v", readErr)
+			t.Fatalf("ASSERT_AT_LIMIT_BODY_READBACK: %v", readErr)
 		}
-		frameBytes := len(body) + len(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(body)))
-		if frameBytes == 2<<20 {
+		if len(body)+len(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(body))) == 2<<20 {
 			seenFrame = true
 		}
 	}
 	if !seenFrame {
-		t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_FRAME_MISSING: read_bodies=%d", len(readPaths))
+		t.Fatalf("ASSERT_AT_LIMIT_EXACT_FRAME: no 2 MiB frame among %d retained bodies", len(paths))
 	}
-	for _, kind := range []string{"proposal", "candidate"} {
-		paths, _ := filepath.Glob(filepath.Join(fixture.Root.Path(), "adr0011-references-issuance-v1-"+kind+"-*.json"))
-		if len(paths) != 1 {
-			t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_%s_COUNT: %d", kind, len(paths))
-		}
-		body, readErr := publication.ReadVerifiedBoundFile(fixture.Root, filepath.Base(paths[0]), sourceRecordLimit)
-		if readErr != nil || len(body) == 0 {
-			t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_%s_READBACK: %v", kind, readErr)
-		}
-	}
-	finalBytes, readErr := publication.ReadVerifiedBoundFile(fixture.Root, private.FinalRef.Selector, sourceRecordLimit)
-	var counts struct{ T, A, P int }
-	if readErr != nil || json.Unmarshal(finalBytes, &counts) != nil || counts.T != 1 || counts.A != 2 || counts.P != 2 {
-		t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_FINAL_READBACK: counts=%+v err=%v", counts, readErr)
+	finals, err := filepath.Glob(filepath.Join(fixture.Root.Path(), "adr0011-references-issuance-v1-final-*.json"))
+	if err != nil || len(finals) != 0 {
+		t.Fatalf("ASSERT_AT_LIMIT_NO_FINAL: paths=%v err=%v", finals, err)
 	}
 }
 
-func testADR0011OwnerManagedTwoEqualLocations(t *testing.T, legacy bool) {
+func TestADR0011OwnerManagedTwoEqualLocations(t *testing.T) {
 	fixture := newOwnerAcquisitionFixture(t)
 	workspace := fixture.Workspace
 	git := fixture.Git
@@ -215,112 +196,6 @@ func testADR0011OwnerManagedTwoEqualLocations(t *testing.T, legacy bool) {
 	}
 	if stale, staleErr := owner.Acquire(context.Background(), Query{SessionID: validQuery.SessionID, Generation: validQuery.Generation + 1, URI: validQuery.URI, Line: validQuery.Line, Character: validQuery.Character, OccurrenceID: occurrenceID, Revision: validQuery.Revision}); stale != nil || staleErr != ErrAcquisition || keyGuardReached || ownerReadReached || rawPayloadReached || targetResultReached || targetRecordReached {
 		t.Fatalf("ASSERT_ADR0011_SOURCE_GENERATION_SUBSTITUTION: receipt=%+v err=%v", stale, staleErr)
-	}
-	// The private path uses the same managed fixture, but its independent pin is
-	// test-only synthetic evidence, explicitly not reviewed implementation source.
-	if private, e := owner.acquirePrivateFinal(context.Background(), validQuery); private != nil || e != ErrAcquisition {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_MISSING_PIN: receipt=%+v err=%v", private, e)
-	}
-	owner.finalImplementationPin = reviewedSyntheticSourcePin
-	private, privateErr := owner.acquirePrivateFinal(context.Background(), validQuery)
-	if privateErr != nil || private == nil || private.T != 1 || private.A != 2 || len(private.OrdinalRefs) != 2 || private.OrdinalRefs[0] == private.OrdinalRefs[1] || private.FinalRef.Selector == "" {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_VERIFIED_ORDINALS: receipt=%+v err=%v", private, privateErr)
-	}
-	if os.Getenv("ADR0011_PEER_AT_LIMIT_FRAME") == "1" {
-		seenFrame := false
-		readPaths, _ := filepath.Glob(filepath.Join(root.Path(), "adr0011-references-read-v1-*.bin"))
-		for _, path := range readPaths {
-			body, readErr := publication.ReadVerifiedBoundFile(root, filepath.Base(path), 2<<20)
-			if readErr != nil {
-				t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_BODY_READBACK: %v", readErr)
-			}
-			frameBytes := len(body) + len(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(body)))
-			if frameBytes == 2<<20 {
-				seenFrame = true
-			}
-		}
-		if !seenFrame {
-			t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_FRAME_MISSING: read_bodies=%d", len(readPaths))
-		}
-		for _, kind := range []string{"proposal", "candidate"} {
-			paths, _ := filepath.Glob(filepath.Join(root.Path(), "adr0011-references-issuance-v1-"+kind+"-*.json"))
-			if len(paths) != 1 {
-				t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_%s_COUNT: %d", kind, len(paths))
-			}
-			body, readErr := publication.ReadVerifiedBoundFile(root, filepath.Base(paths[0]), sourceRecordLimit)
-			if readErr != nil || len(body) == 0 {
-				t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_%s_READBACK: %v", kind, readErr)
-			}
-		}
-		finalBytes, readErr := publication.ReadVerifiedBoundFile(root, private.FinalRef.Selector, sourceRecordLimit)
-		var counts struct{ T, A, P int }
-		if readErr != nil || json.Unmarshal(finalBytes, &counts) != nil || counts.T != 1 || counts.A != 2 || counts.P != 2 {
-			t.Fatalf("ASSERT_PRIVATE_AT_LIMIT_FINAL_READBACK: counts=%+v err=%v", counts, readErr)
-		}
-	}
-	newPrivateOwner := func(t *testing.T) (*Owner, *publication.Root) {
-		t.Helper()
-		dir := filepath.Join(t.TempDir(), "root")
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		r, err := publication.OpenRoot(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { r.Close() })
-		s, d, id, err := publishPreinvokeOccurrence(r, facts)
-		if err != nil || id != occurrenceID {
-			t.Fatalf("private declaration: %v %s", err, id)
-		}
-		o := newTestOwner(manager, r)
-		o.captureFrames = true
-		o.preinvokeSelector, o.preinvokeDigest = s, d
-		return o, r
-	}
-	wrongOwner, _ := newPrivateOwner(t)
-	wrongOwner.finalImplementationPin = func() (string, error) { return "bad", nil }
-	if private, e := wrongOwner.acquirePrivateFinal(context.Background(), validQuery); private != nil || e != ErrAcquisition {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_WRONG_PIN: receipt=%+v err=%v", private, e)
-	}
-	owner.finalImplementationPin = reviewedSyntheticSourcePin
-	changed := validQuery
-	changed.Character++
-	callsBefore := methodCalls
-	if private, e := owner.acquirePrivateFinal(context.Background(), changed); private != nil || e != ErrAcquisition || methodCalls != callsBefore {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_PREINVOKE_SUBSTITUTION: receipt=%+v err=%v calls=%d", private, e, methodCalls-callsBefore)
-	}
-	preOwner, preRoot := newPrivateOwner(t)
-	pinCalls := 0
-	preOwner.finalImplementationPin = func() (string, error) {
-		pinCalls++
-		if pinCalls == 1 {
-			return "sha256:" + strings.Repeat("c", 64), nil
-		}
-		return "sha256:" + strings.Repeat("d", 64), nil
-	}
-	if preReceipt, e := preOwner.acquirePrivateFinal(context.Background(), validQuery); preReceipt != nil || e != ErrAcquisition || pinCalls < 2 {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_PRECOMMIT_PIN_CHANGE: receipt=%+v err=%v calls=%d", preReceipt, e, pinCalls)
-	}
-	if paths, _ := filepath.Glob(filepath.Join(preRoot.Path(), "adr0011-references-issuance-v1-final-*.json")); len(paths) != 0 {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_PRECOMMIT_NO_FINAL: %v", paths)
-	}
-	postOwner, postRoot := newPrivateOwner(t)
-	postOwner.finalImplementationPin = func() (string, error) { return "sha256:" + strings.Repeat("b", 64), nil }
-	removed := false
-	postOwner.finalTraceTestHook = func(event publication.BoundFileTraceEvent) {
-		if !removed && event.Stage == "HARDLINK" && event.Result == "INSTALLED" {
-			paths, _ := filepath.Glob(filepath.Join(postRoot.Path(), "adr0011-references-issuance-v1-final-*.json"))
-			if len(paths) == 1 {
-				removed = os.Remove(paths[0]) == nil
-			}
-		}
-	}
-	if postReceipt, e := postOwner.acquirePrivateFinal(context.Background(), validQuery); postReceipt != nil || e != ErrAcquisition || !removed {
-		t.Fatalf("ASSERT_PRIVATE_FINAL_POSTCOMMIT_NO_ISSUANCE: receipt=%+v err=%v removed=%v", postReceipt, e, removed)
-	}
-	if !legacy {
-		return
 	}
 	receipt, err := owner.Acquire(context.Background(), validQuery)
 	if !rawPayloadReached {

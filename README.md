@@ -25,10 +25,14 @@ submission, review and recovery. `LSP_TRACE_CENSUS_STORE` no longer activates a
 legacy Describe fallback. Existing stores are not deleted, opened or migrated;
 common inventory is not an equivalent replacement for these retired contracts.
 The compiled private-source/private-host CLI orchestration was already removed.
-This STEP1 CLI-only retirement preserves all internal packages and ordinary
-acquisition diagnostics, provider probes, enumeration flags and OS primitives.
-Common source-start, retained-start, lifecycle, review, grouping and browse remain.
-See the
+STEP2 removes the authorized legacy internal owner implementations and their
+exclusive fixtures, following the earlier CLI retirement. Ordinary acquisition
+diagnostics, provider probes, enumeration flags, OS primitives, shared parsing
+and publication contracts remain, as do common source-start, retained-start,
+lifecycle, review, grouping and browse. The separate default-off ADR0011
+[private-final synthetic experiment is discontinued](docs/qualification/adr0011-private-synthetic-final-retirement.md),
+not repinned or promoted to production; historical source-pin manifests and reviews
+remain unchanged. See the
 [retirement boundary and remaining gaps](docs/inventory-skill-reconciliation.md).
 
 ## Other common tasks

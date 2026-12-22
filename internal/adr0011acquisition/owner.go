@@ -29,10 +29,8 @@ var ErrAcquisition = errors.New("ADR0011 managed acquisition not verified")
 type Owner struct {
 	manager                            *sessionruntime.Manager
 	root                               *publication.Root
-	selectedGitPath                    string                 // private test override; empty selects the host git
-	preinvokeSelector, preinvokeDigest string                 // test-only expected receipt; never caller supplied
-	finalImplementationPin             finalImplementationPin // independently selected by owner; nil in production
-	finalTraceTestHook                 publication.BoundFileTrace
+	selectedGitPath                    string // private test override; empty selects the host git
+	preinvokeSelector, preinvokeDigest string // test-only expected receipt; never caller supplied
 	beforeMethodRequestTestHook        func()
 	beforeRevisionTestHook             func(*selectedGitObservation, *hostGitExpectation)
 	afterRevisionTestHook              func(*selectedGitObservation, *hostGitExpectation)
@@ -81,41 +79,14 @@ type Query struct {
 	Revision        string
 }
 
-// PrivateFinalReceipt is a test-only receipt, never a public issuance contract.
-type PrivateFinalReceipt struct {
-	FinalRef    targetResultRef
-	T, A        int
-	OrdinalRefs []string
-}
-
-type managedResult struct {
-	legacy *adr0011methodresult.ChainReceipt
-	final  *PrivateFinalReceipt
-}
-
-// Acquire preserves the legacy fail-closed contract and never returns a private final.
+// Acquire preserves the public fail-closed contract. The former private-final
+// synthetic experiment has been discontinued; this owner cannot issue its receipt.
 func (o *Owner) Acquire(ctx context.Context, q Query) (*adr0011methodresult.ChainReceipt, error) {
-	result, err := o.acquireManaged(ctx, q, false)
-	if err != nil {
-		return nil, err
-	}
-	return result.legacy, nil
-}
-
-// acquirePrivateFinal is default-off and has no transport or public caller.
-func (o *Owner) acquirePrivateFinal(ctx context.Context, q Query) (*PrivateFinalReceipt, error) {
-	if o == nil || o.finalImplementationPin == nil {
-		return nil, ErrAcquisition
-	}
-	result, err := o.acquireManaged(ctx, q, true)
-	if err != nil {
-		return nil, err
-	}
-	return result.final, nil
+	return o.acquireManaged(ctx, q)
 }
 
 // acquireManaged owns exactly one documentSymbol/references managed pair.
-func (o *Owner) acquireManaged(ctx context.Context, q Query, finish bool) (managed *managedResult, err error) {
+func (o *Owner) acquireManaged(ctx context.Context, q Query) (managed *adr0011methodresult.ChainReceipt, err error) {
 	account, hasAccount := adr0011work.AccountFromContext(ctx)
 	if hasAccount {
 		defer account.Seal()
@@ -459,74 +430,6 @@ func (o *Owner) acquireManaged(ctx context.Context, q Query, finish bool) (manag
 	if o.afterMethodRecordTestHook != nil {
 		o.afterMethodRecordTestHook()
 	}
-	if finish {
-		pin := o.finalImplementationPin
-		if pin == nil {
-			return nil, ErrAcquisition
-		}
-		implementationDigest, pinErr := pin()
-		if pinErr != nil || !validPrivateDigest(implementationDigest) {
-			return nil, ErrAcquisition
-		}
-		x := proposalContextInputs{Context: ctx, TargetInputs: targetInputs, ResponseInputs: responseInputs, MethodInputs: methodInputs,
-			Method: methodState, Target: newTarget, ResponseRead: responseRecord, RawResult: rawRecord, Scanner: scannerRecord, Events: eventsState,
-			Policies: policies, Payload: retainedRaw, Journal: journal, ScannerObservation: scannerObserved, Evaluation: evaluation,
-			Git: revisionExpected, SourceBytes: source, SchemaDigest: reviewedSuccessorSchemaDigest,
-			ImplementationDigest: implementationDigest, OccurrenceID: q.OccurrenceID}
-		if _, err := canonicalProposalContext(o.root, x, publication.ReadVerifiedBoundFile); err != nil {
-			return nil, errors.Join(ErrAcquisition, err)
-		}
-		proposal, err := publishProposalRecord(o.root, x, publication.ReadVerifiedBoundFile, nil)
-		if err != nil {
-			return nil, errors.Join(ErrAcquisition, err)
-		}
-		if !replayProposalRecord(o.root, proposal, x, publication.ReadVerifiedBoundFile) {
-			return nil, ErrAcquisition
-		}
-		candidate, err := publishCandidateRecord(o.root, proposal, x, publication.ReadVerifiedBoundFile, nil)
-		if err != nil || !replayCandidateRecord(o.root, candidate, proposal, x, publication.ReadVerifiedBoundFile) {
-			return nil, ErrAcquisition
-		}
-		declaration := finalDeclaration{Selector: o.preinvokeSelector, Digest: o.preinvokeDigest, Facts: preinvoke}
-		final, err := publishFinalRecord(o.root, candidate, proposal, x, declaration, pin, publication.ReadVerifiedBoundFile, o.finalTraceTestHook)
-		if err != nil || !replayFinalRecord(o.root, final, candidate, proposal, x, declaration, pin, publication.ReadVerifiedBoundFile) {
-			return nil, ErrAcquisition
-		}
-		// Fresh retained readback follows replay; the typed receipt is never inferred
-		// from an attempted publication or from an intermediate candidate.
-		body, err := publication.ReadVerifiedBoundFile(o.root, final.selector, sourceRecordLimit)
-		if err != nil || len(body) != final.byteCount || finalRecordDigest(body) != final.digest {
-			return nil, ErrAcquisition
-		}
-		var issued struct {
-			T int `json:"t"`
-			A int `json:"a"`
-		}
-		if json.Unmarshal(body, &issued) != nil || issued.T != 1 || issued.A < 0 || issued.A > 1000 {
-			return nil, ErrAcquisition
-		}
-		candidateBody, err := publication.ReadVerifiedBoundFile(o.root, candidate.selector, sourceRecordLimit)
-		if err != nil {
-			return nil, ErrAcquisition
-		}
-		var ordinals struct {
-			Occurrences []struct {
-				ID      string `json:"occurrence_id"`
-				Ordinal int    `json:"ordinal"`
-			} `json:"occurrences"`
-		}
-		if json.Unmarshal(candidateBody, &ordinals) != nil || len(ordinals.Occurrences) != issued.A {
-			return nil, ErrAcquisition
-		}
-		ids := make([]string, len(ordinals.Occurrences))
-		for i, occurrence := range ordinals.Occurrences {
-			if occurrence.Ordinal != i || occurrence.ID == "" {
-				return nil, ErrAcquisition
-			}
-			ids[i] = occurrence.ID
-		}
-		return &managedResult{final: &PrivateFinalReceipt{FinalRef: targetRecordRef(finalRecordRole, final), T: issued.T, A: issued.A, OrdinalRefs: ids}}, nil
-	}
 	target, err := adr0011methodresult.PublishTarget(o.root, symbolFrames.pair, expected)
 	if err != nil {
 		return nil, ErrAcquisition
@@ -535,5 +438,5 @@ func (o *Owner) acquireManaged(ctx context.Context, q Query, finish bool) (manag
 	if err != nil {
 		return nil, ErrAcquisition
 	}
-	return &managedResult{legacy: receipt}, nil
+	return receipt, nil
 }
