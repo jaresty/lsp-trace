@@ -174,13 +174,32 @@ func TestFR20ManifestFIFOIsBounded(t *testing.T) {
 func TestFR20InvalidManifestNoLaunch(t *testing.T) {
 	cli := buildBinary(t, "lsp-trace", "./cmd/lsp-trace")
 	root := t.TempDir()
-	marker := filepath.Join(root, "launched")
-	script := filepath.Join(root, "server.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
+	newServer := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		marker := filepath.Join(dir, "launched")
+		script := filepath.Join(dir, "server.sh")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return script, marker
+	}
+	assertPreflight := func(t *testing.T, args []string, marker, diagnostic string) {
+		t.Helper()
+		out, err := exec.Command(cli, args...).CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() == 0 {
+			t.Errorf("ASSERT_PREFLIGHT_FAILURE_EXIT: err=%v output=%s", err, out)
+		}
+		if !strings.Contains(string(out), diagnostic) {
+			t.Errorf("ASSERT_PREFLIGHT_DIAGNOSTIC: want=%q output=%s", diagnostic, out)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("ASSERT_PREFLIGHT_NO_LAUNCH: stat=%v", err)
+		}
 	}
 	base := `{"schema_version":"lsp-trace.seed-manifest.v2","coordinate_convention":"zero-based-session","root":{"id":"root","locator":{"uri":"file:///fixture/a.go","line":0,"character":0}},"required_targets":[]}`
-	invalid := []string{`null`, `"/tmp/seeds.json"`, strings.Replace(base, ".v2", ".v99", 1), strings.Replace(base, "zero-based-session", "one-based", 1), strings.Replace(base, `"character":0`, `"symbol":"a"`, 1), strings.Replace(base, `"line":0`, `"line":null`, 1), strings.Replace(base, `"line":0`, `"line":-1`, 1), strings.Replace(base, `"line":0`, `"line":0,"unknown":0`, 1), strings.Replace(base, `"line":0`, `"line":0,"line":1`, 1), strings.Replace(base, `file:///fixture/a.go`, `relative.go`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":null`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":[{"id":"root","locator":{"uri":"file:///fixture/a.go","symbol":"a"}}]`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":[],"limits":{"max_requests":100001}`, 1), strings.Repeat(" ", 256<<10) + base}
+	invalid := []string{`null`, `"/tmp/seeds.json"`, strings.Replace(base, ".v2", ".v99", 1), strings.Replace(base, "zero-based-session", "one-based", 1), strings.Replace(base, `"character":0`, `"symbol":"a"`, 1), strings.Replace(base, `"line":0`, `"line":null`, 1), strings.Replace(base, `"line":0`, `"line":-1`, 1), strings.Replace(base, `"line":0`, `"line":0,"unknown":0`, 1), strings.Replace(base, `"line":0`, `"line":0,"line":1`, 1), strings.Replace(base, `file:///fixture/a.go`, `relative.go`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":null`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":[{"id":"root","locator":{"uri":"file:///fixture/a.go","symbol":"a"}}]`, 1), strings.Replace(base, `"required_targets":[]`, `"required_targets":[],"limits":{"max_requests":-1}`, 1), strings.Repeat(" ", 256<<10) + base}
+	diagnostics := []string{"object required", "object required", "unsupported seed manifest version", "coordinate_convention must be zero-based-session", "exclusive symbol or complete zero-based position required", "null acquisition member", "cannot unmarshal number -1", "unknown field", "duplicate", "URI", "null acquisition member", "target IDs must be unique and nonempty", "negative acquisition accounting or timeout", "exceeds"}
 	for i, raw := range invalid {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "manifest.json")
@@ -188,24 +207,32 @@ func TestFR20InvalidManifestNoLaunch(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, mode := range []string{"slice", "incoming"} {
-				if out, err := exec.Command(cli, mode, "--acquisition-version", "v2", "--workspace", root, "--server", script, "--seed-manifest", p).CombinedOutput(); err == nil {
-					t.Fatalf("ASSERT_INVALID_REJECTED: %s", out)
-				}
-				if _, err := os.Stat(marker); !os.IsNotExist(err) {
-					t.Fatal("ASSERT_INVALID_NO_LAUNCH")
-				}
+				t.Run(mode, func(t *testing.T) {
+					script, marker := newServer(t)
+					assertPreflight(t, []string{mode, "--acquisition-version", "v2", "--workspace", root, "--server", script, "--seed-manifest", p}, marker, diagnostics[i])
+				})
 			}
 		})
 	}
 	p := filepath.Join(t.TempDir(), "manifest.json")
-	_ = os.WriteFile(p, []byte(base), 0600)
-	for _, extra := range [][]string{{"--at", "a.go:1:1"}, {"--max-nodes", "1"}, {"--seed-file", p}, {"--from-file", "a.go"}, {"--acquisition-version", "v1"}} {
-		args := append([]string{"slice", "--acquisition-version", "v2", "--workspace", root, "--server", script, "--seed-manifest", p}, extra...)
-		if _, err := exec.Command(cli, args...).CombinedOutput(); err == nil {
-			t.Fatal("ASSERT_CONFLICT_REJECTED")
-		}
-		if _, err := os.Stat(marker); !os.IsNotExist(err) {
-			t.Fatal("ASSERT_CONFLICT_NO_LAUNCH")
-		}
+	if err := os.WriteFile(p, []byte(base), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		extra      []string
+		diagnostic string
+	}{
+		{"at", []string{"--at", "a.go:1:1"}, "flag provided but not defined: -at"},
+		{"max-nodes", []string{"--max-nodes", "1"}, "flag provided but not defined: -max-nodes"},
+		{"seed-file", []string{"--seed-file", p}, "exactly one of"},
+		{"from-file", []string{"--from-file", "a.go"}, "exactly one of"},
+		{"acquisition-version", []string{"--acquisition-version", "v1"}, "duplicate acquisition-version"},
+	} {
+		t.Run("conflict/"+tc.name, func(t *testing.T) {
+			script, marker := newServer(t)
+			args := append([]string{"slice", "--acquisition-version", "v2", "--workspace", root, "--server", script, "--seed-manifest", p}, tc.extra...)
+			assertPreflight(t, args, marker, tc.diagnostic)
+		})
 	}
 }

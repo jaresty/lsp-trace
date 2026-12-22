@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/lspwire"
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/mcp"
@@ -25,20 +27,22 @@ import (
 )
 
 type parityProcess struct {
-	in      *io.PipeReader
-	stdin   *io.PipeWriter
-	out     *io.PipeWriter
-	stdout  *io.PipeReader
-	uri     string
-	hang    bool
-	mu      sync.Mutex
-	methods []string
+	in                    *io.PipeReader
+	stdin                 *io.PipeWriter
+	out                   *io.PipeWriter
+	stdout                *io.PipeReader
+	uri                   string
+	hang                  bool
+	unsupportedDefinition bool
+	mu                    sync.Mutex
+	methods               []string
 }
 
-func newParityProcess(uri string, hang bool) *parityProcess {
+func newParityProcess(uri string, hang bool, unsupportedDefinition ...bool) *parityProcess {
 	in, stdin := io.Pipe()
 	stdout, out := io.Pipe()
 	p := &parityProcess{in: in, stdin: stdin, out: out, stdout: stdout, uri: uri, hang: hang}
+	p.unsupportedDefinition = len(unsupportedDefinition) > 0 && unsupportedDefinition[0]
 	go p.serve()
 	return p
 }
@@ -60,7 +64,13 @@ func (p *parityProcess) serve() {
 		result := json.RawMessage(`[]`)
 		switch msg.Method {
 		case "initialize":
-			result = json.RawMessage(`{"capabilities":{"callHierarchyProvider":true,"documentSymbolProvider":true,"positionEncoding":"utf-16"}}`)
+			capabilities := map[string]any{"callHierarchyProvider": true, "documentSymbolProvider": true, "positionEncoding": "utf-16"}
+			if !p.unsupportedDefinition {
+				capabilities["definitionProvider"] = true
+			}
+			result, _ = json.Marshal(map[string]any{"capabilities": capabilities})
+		case "textDocument/definition":
+			result = json.RawMessage(`[]`)
 		case "initialized", "textDocument/didOpen", "textDocument/didChange", "$/cancelRequest":
 			continue
 		case "textDocument/prepareCallHierarchy":
@@ -110,13 +120,14 @@ func (p *parityProcess) Close() managedprocess.ResourceObservation {
 }
 
 type parityStarter struct {
-	uri     string
-	hang    bool
-	process *parityProcess
+	uri                   string
+	hang                  bool
+	unsupportedDefinition bool
+	process               *parityProcess
 }
 
 func (s *parityStarter) Start(context.Context, managedprocess.Spec) (sessionruntime.Child, managedprocess.StartObservation) {
-	s.process = newParityProcess(s.uri, s.hang)
+	s.process = newParityProcess(s.uri, s.hang, s.unsupportedDefinition)
 	return s.process, managedprocess.StartObservation{Kind: managedprocess.StartStarted}
 }
 
@@ -143,6 +154,7 @@ type parityObservation struct {
 type parityCase struct {
 	name                              string
 	alias                             bool
+	unsupportedDefinition             bool
 	ready                             bool
 	omitGeneration                    bool
 	stale                             bool
@@ -160,9 +172,10 @@ type parityCase struct {
 var operation33ParityDimensions = []string{"delegated-envelope-bytes", "outcome", "operation-status", "code", "diagnostics", "isError", "executor-calls", "lsp-methods", "lifecycle-state-failure"}
 
 var operation33ParityCases = []parityCase{
-	{name: "alias-resolution", alias: true, ready: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "alias-resolution", alias: true, ready: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "unsupported-definition", ready: true, unsupportedDefinition: true, wantOutcome: "PARTIAL", wantStatus: "PARTIAL", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
 	{name: "non-ready-session", alias: true, omitGeneration: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "SESSION_NOT_READY", wantError: true, wantMethods: []string{}, wantLifecycle: []string{"startup:INITIALIZING:"}},
-	{name: "missing-generation", ready: true, omitGeneration: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "missing-generation", ready: true, omitGeneration: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
 	{name: "stale-generation", ready: true, stale: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "STALE_GENERATION", wantError: true, wantMethods: []string{"initialize", "initialized"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:"}},
 	{name: "final-ready-drift", ready: true, finalDrift: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "LIFECYCLE_CONFLICT", wantError: true, wantMethods: []string{"initialize", "initialized"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "crash:CRASHED:SESSION_CRASHED"}},
 	{name: "request-timeout", ready: true, hang: true, requestTimeout: 5, wantOutcome: "PARTIAL", wantStatus: "PARTIAL", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "$/cancelRequest"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "cancel:READY:REQUEST_CANCELLED", "response:POISONED:REQUEST_TIMEOUT"}},
@@ -177,7 +190,7 @@ func runOperation33ParityRoute(t *testing.T, workspace string, tc parityCase, ga
 	if err != nil {
 		t.Fatal(err)
 	}
-	starter := &parityStarter{uri: uri, hang: tc.hang}
+	starter := &parityStarter{uri: uri, hang: tc.hang, unsupportedDefinition: tc.unsupportedDefinition}
 	var manager *sessionruntime.Manager
 	var started sessionruntime.StartResult
 	config := sessionruntime.Config{Limits: sessionruntime.Limits{MaxSessions: 1, MaxRequests: 8, MaxChildren: 2, MaxCancels: 8, MaxTombstones: 8, MaxObservations: 128, MaxOperations: 8}, Starter: starter}
@@ -302,6 +315,9 @@ func TestOperation33RealRegistryGatewayParity(t *testing.T) {
 				if !reflect.DeepEqual(got.lifecycle, tc.wantLifecycle) {
 					t.Errorf("ASSERT_OPERATION33_LIFECYCLE_SIDE_EFFECTS_%s: got=%v want=%v", route, got.lifecycle, tc.wantLifecycle)
 				}
+				if tc.wantOutcome == "COMPLETE" || tc.unsupportedDefinition {
+					assertOperation33Artifact(t, got.delegated, tc.unsupportedDefinition)
+				}
 				if !reflect.DeepEqual(got.diagnostics, tc.wantDiagnostics) {
 					t.Errorf("ASSERT_OPERATION33_DIAGNOSTICS_%s: got=%v want=%v", route, got.diagnostics, tc.wantDiagnostics)
 				}
@@ -310,8 +326,61 @@ func TestOperation33RealRegistryGatewayParity(t *testing.T) {
 	}
 }
 
+func assertOperation33Artifact(t *testing.T, delegated string, unsupported bool) {
+	t.Helper()
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(delegated), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	raw := inlineArtifactBytes(t, envelope)
+	if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v5"); err != nil {
+		t.Fatalf("ASSERT_OPERATION33_ADMITTED_ARTIFACT: %v", err)
+	}
+	var evidence graphprovenance.EvidenceV5
+	if err := json.Unmarshal(raw, &evidence); err != nil || evidence.MixedAcquisition == nil {
+		t.Fatalf("ASSERT_OPERATION33_MIXED_ARTIFACT: %v", err)
+	}
+	var carrier graphprovenance.EvidenceV2
+	if err := json.Unmarshal(evidence.MixedAcquisition.Bytes, &carrier); err != nil {
+		t.Fatal(err)
+	}
+	a := carrier.Acquisition
+	if a.AcquisitionComplete != !unsupported || a.Graph.Summary.Complete != !unsupported {
+		t.Errorf("ASSERT_OPERATION33_TRAVERSAL_COMPLETENESS: acquisition=%t graph=%t unsupported=%t", a.AcquisitionComplete, a.Graph.Summary.Complete, unsupported)
+	}
+	definition, outgoing := 0, 0
+	for _, target := range a.Targets {
+		for _, expansion := range target.Outgoing.Expansions {
+			for _, facet := range expansion.Methods {
+				switch facet.Method {
+				case "textDocument/definition":
+					definition++
+					status, reason := acquisition.SuccessEmpty, ""
+					if unsupported {
+						status, reason = acquisition.Unsupported, "LOCATION_CAPABILITY_UNAVAILABLE"
+					}
+					if facet.Status != status || facet.Reason != reason {
+						t.Errorf("ASSERT_OPERATION33_DEFINITION_FACET: got=%+v want=%s/%s", facet, status, reason)
+					}
+				case "callHierarchy/outgoingCalls":
+					outgoing++
+					if facet.Status != acquisition.SuccessNonempty {
+						t.Errorf("ASSERT_OPERATION33_OUTGOING_FACET: %+v", facet)
+					}
+				}
+			}
+		}
+	}
+	if definition != 1 || outgoing != 1 {
+		t.Errorf("ASSERT_OPERATION33_FACET_COUNTS: definition=%d outgoing=%d", definition, outgoing)
+	}
+	if len(a.EdgeObservations) == 0 || len(a.Graph.Edges) == 0 || len(carrier.Supplies) == 0 || len(carrier.Captures) == 0 || len(carrier.Bindings) == 0 {
+		t.Error("ASSERT_OPERATION33_RETAINED_RELATION_AND_SOURCE_EVIDENCE")
+	}
+}
+
 func TestOperation33ParityTableCoverage(t *testing.T) {
-	want := []string{"alias-resolution", "non-ready-session", "missing-generation", "stale-generation", "final-ready-drift", "request-timeout", "caller-cancellation"}
+	want := []string{"alias-resolution", "unsupported-definition", "non-ready-session", "missing-generation", "stale-generation", "final-ready-drift", "request-timeout", "caller-cancellation"}
 	wantDimensions := []string{"delegated-envelope-bytes", "outcome", "operation-status", "code", "diagnostics", "isError", "executor-calls", "lsp-methods", "lifecycle-state-failure"}
 	if !reflect.DeepEqual(operation33ParityDimensions, wantDimensions) {
 		t.Fatalf("ASSERT_OPERATION33_PARITY_DIMENSION_COVERAGE: got=%v want=%v", operation33ParityDimensions, wantDimensions)
