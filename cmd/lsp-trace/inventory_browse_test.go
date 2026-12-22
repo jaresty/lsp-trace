@@ -368,7 +368,11 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 	// Force release failure without a production hook. Unix permits unlinking
 	// the open guard; Windows holds a second handle across release so deletion
 	// fails. Both exercise the same escaped release diagnostic.
-	renamed := filepath.Join(t.TempDir(), "run\u202epath")
+	renamedName := "run\x1b\u202e\n\\path"
+	if runtime.GOOS == "windows" {
+		renamedName = "run\u202epath" // Windows forbids control characters in file names.
+	}
+	renamed := filepath.Join(t.TempDir(), renamedName)
 	if err := os.Rename(path, renamed); err != nil {
 		t.Fatal(err)
 	}
