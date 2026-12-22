@@ -2,14 +2,12 @@ package sessionruntime
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"reflect"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"lsp-trace/internal/directionalraw"
@@ -288,48 +286,4 @@ func directionalOriginalItemEqualV3(a, b lsp.CallHierarchyItem) bool {
 	da.UseNumber()
 	db.UseNumber()
 	return da.Decode(&av) == nil && db.Decode(&bv) == nil && reflect.DeepEqual(av, bv)
-}
-
-type PrivateRetainedDirectionalOriginalV3 struct {
-	state *privateRetainedDirectionalOriginalV3
-}
-type privateRetainedDirectionalOriginalV3 struct {
-	used     atomic.Bool
-	frames   PrivateDirectionalOriginalFramesV3
-	deadline time.Time
-}
-
-func (r PrivateRetainedDirectionalOriginalV3) Take(ctx context.Context) (PrivateDirectionalOriginalFramesV3, error) {
-	if r.state == nil || !r.state.used.CompareAndSwap(false, true) || ctx == nil || ctx.Err() != nil || !time.Now().Before(r.state.deadline) {
-		return PrivateDirectionalOriginalFramesV3{}, ErrPrivateDiscovery
-	}
-	return r.state.frames, nil
-}
-
-// TakeNativeCallsForRetentionV3 shares the existing nativeTaken retirement. It
-// checks captured query supply, not endpoint closure, and cannot grant conversion.
-// Its caller prepays copying, derivation and storage BEFORE entering this method.
-func (o PrivateDiscoveryOwnedMethods) TakeNativeCallsForRetentionV3(ctx context.Context, index int) (PrivateRetainedDirectionalOriginalV3, error) {
-	bad := func() (PrivateRetainedDirectionalOriginalV3, error) {
-		return PrivateRetainedDirectionalOriginalV3{}, ErrPrivateDiscovery
-	}
-	if ctx == nil || ctx.Err() != nil || !o.Available() || index < 0 || index >= 128 || index >= len(o.state.calls) {
-		return bad()
-	}
-	s := o.state
-	s.nativeMu.Lock()
-	defer s.nativeMu.Unlock()
-	if s.nativeTaken[index] {
-		return bad()
-	}
-	s.nativeTaken[index] = true
-	v := s.calls[index].view
-	if !time.Now().Before(s.deadline) || !originalSourceBoundV3(v.Supply) || !nativeCallsQueryIntegrityV2(s, v) {
-		return bad()
-	}
-	f, ok := PrivateDirectionalFramesFromCapturedV3(v)
-	if !ok {
-		return bad()
-	}
-	return PrivateRetainedDirectionalOriginalV3{&privateRetainedDirectionalOriginalV3{frames: f, deadline: s.deadline}}, nil
 }

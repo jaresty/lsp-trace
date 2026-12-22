@@ -520,18 +520,6 @@ func (m *Manager) RoundTripDirectionalPrivate(ctx context.Context, req RoundTrip
 	if !ok || r.IdentityPrivate() == "" || !directionalraw.Allowed(req.Method) || req.EnablePrivateC16ObjectAccounting || req.EnablePrivateC17EventAccounting {
 		return RoundTripResult{Failure: session.ToolNotImplemented}, directionalraw.Lease{}
 	}
-	// This entry does not pass through ordinary RoundTrip. Preserve the SAME
-	// discovery request debit and residual caps before entering its transaction.
-	if d := privateDiscoveryFrom(ctx); d != nil {
-		deadline, _ := d.ctx.Deadline()
-		if d.manager != m || !d.ownedDirectionalRequest(ctx, m, req) || !req.Deadline.Equal(deadline) || !d.quoteRequest(len(req.Params)) {
-			return RoundTripResult{Failure: session.ResourceExhausted}, directionalraw.Lease{}
-		}
-		d.mu.Lock()
-		req.MaxBytes = min(req.MaxBytes, int64(d.remaining.ResponseBytes))
-		req.MaxMessages = min(req.MaxMessages, int(d.remaining.Messages))
-		d.mu.Unlock()
-	}
 	req.directionalV5 = &privateDirectionalCallV5{execution: &privateDirectionalV5{reservation: r}}
 	// Ordinary RoundTrip is deliberately not changed. The shared transaction owns
 	// every session/generation/deadline/protocol and pending-key admission check.

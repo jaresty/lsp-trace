@@ -150,17 +150,7 @@ func (s ManagedStarter) Start(ctx context.Context, spec managedprocess.Spec) (Ch
 	if s.Manager == nil {
 		return nil, managedprocess.StartObservation{Kind: managedprocess.StartUnavailable, Reason: "containment unavailable"}
 	}
-	if w := privateDiscoveryFrom(ctx); w != nil {
-		bound, e := w.bindManaged(ctx, s.Manager, spec)
-		if e != nil {
-			return nil, managedprocess.StartObservation{Kind: managedprocess.StartUnavailable, Reason: "private discovery refused"}
-		}
-		child, observation := s.Manager.Start(bound, spec)
-		if child == nil {
-			return nil, observation
-		}
-		return child, observation
-	}
+
 	return s.Manager.Start(ctx, spec)
 }
 
@@ -402,13 +392,11 @@ func ProducedLifecycleSubcauses() []LifecycleSubcause {
 }
 
 type DocumentResult struct {
-	privateDiscoveryDigest          [32]byte
-	privateDiscoveryDigestAvailable bool
-	URI, LanguageID                 string
-	Version                         int
-	Failure                         session.Failure
-	LifecycleSubcause               LifecycleSubcause         `json:"-"`
-	DiagnosticOperation             DiagnosticOperationHandle `json:"-"`
+	URI, LanguageID     string
+	Version             int
+	Failure             session.Failure
+	LifecycleSubcause   LifecycleSubcause         `json:"-"`
+	DiagnosticOperation DiagnosticOperationHandle `json:"-"`
 	// Supply is nil for omitted capture, unchanged/cached documents, and errors.
 	// A cached digest is never promoted to evidence of a new notification.
 	Supply *DocumentSupply `json:",omitempty"`
@@ -532,17 +520,7 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 	if req.PrivateSourceByteLimit != 0 {
 		sourceBound = req.PrivateSourceByteLimit
 	}
-	if d := privateDiscoveryFrom(ctx); d != nil {
-		if d.manager != m || !req.PreparedNoFollow || !req.CaptureSupply || refresh {
-			return DocumentResult{Failure: DocumentSupplyUnavailable}
-		}
-		quoted := d.sourceLimitFor(req.URI)
-		tracePartitionSourceQuote(req.URI, quoted, d.limits.SourceBytes)
-		sourceBound = min(sourceBound, quoted)
-		if sourceBound <= 0 {
-			return DocumentResult{Failure: DocumentSupplyUnavailable}
-		}
-	}
+
 	if failure := contextFailure(ctx); failure != "" {
 		return DocumentResult{Failure: failure}
 	}
@@ -595,7 +573,7 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 		m.mu.Unlock()
 		return DocumentResult{Failure: DocumentSupplyUnavailable}
 	}
-	if req.PrivateSourceByteLimit != 0 && len(retainedSource) > sourceBound || privateDiscoveryFrom(ctx) != nil && retained {
+	if req.PrivateSourceByteLimit != 0 && len(retainedSource) > sourceBound {
 		m.mu.Unlock()
 		return DocumentResult{Failure: DocumentSupplyUnavailable}
 	}
@@ -666,9 +644,7 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 		return DocumentResult{Failure: failure}
 	}
 	digest := sha256.Sum256(text)
-	if w := privateDiscoveryFrom(ctx); w != nil && w.expectedDigests != nil && w.expectedDigests[req.URI] != digest {
-		return DocumentResult{Failure: DocumentSupplyUnavailable}
-	}
+
 	diagnosticHandle, collector := m.newDiagnosticOperation(diagnosticGeneration, identity)
 	m.describeDiagnosticOperation(diagnosticHandle, "textDocument/didOpen", req.URI, SessionMetadata{})
 	finishDocument := func(result DocumentResult, terminal uint16) DocumentResult {
@@ -721,7 +697,6 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 			copy.Params = append(json.RawMessage(nil), previous.supply.Params...)
 			result.Supply = &copy
 		}
-		privateDiscoverySupplyDigest(ctx, &result, digest)
 		m.mu.Unlock()
 		collector.Record(diagnosticEventCacheHit, int64(previous.version), true)
 		return finishDocument(result, diagnosticEventTerminalResponse)
@@ -810,7 +785,6 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 		copy.Params = append(json.RawMessage(nil), retainedSupply.Params...)
 		result.Supply = &copy
 	}
-	privateDiscoverySupplyDigest(ctx, &result, digest)
 	m.mu.Unlock()
 	return finishDocument(result, diagnosticEventTerminalResponse)
 }
@@ -892,8 +866,6 @@ func (m *Manager) AdmitSeedBinding(ctx context.Context, sessionID string, genera
 }
 
 type RoundTripResult struct {
-	// One-based private diagnostic slot; zero means no admitted record.
-	privateDiscoveryRecord            uint16
 	directionalV5                     *privateDirectionalCallV5
 	Key                               lspwire.RequestKey
 	DiagnosticOperation               DiagnosticOperationHandle `json:"-"`
@@ -970,18 +942,7 @@ func (r RoundTripResult) privateCallHierarchyObservationLease() (callHierarchyOb
 // owning the exact generation's stdin/stdout stream. Concurrent transactions
 // and lifecycle operations are rejected rather than queued.
 func (m *Manager) RoundTrip(parent context.Context, req RoundTripRequest) RoundTripResult {
-	if d := privateDiscoveryFrom(parent); d != nil {
-		if d.manager != m || parent.Err() != nil || !d.quoteRequest(len(req.Params)) || !req.Deadline.IsZero() {
-			return RoundTripResult{Failure: session.ResourceExhausted}
-		}
-		d.mu.Lock()
-		req.MaxBytes = min(req.MaxBytes, int64(d.remaining.ResponseBytes))
-		req.MaxMessages = min(req.MaxMessages, int(d.remaining.Messages))
-		d.mu.Unlock()
-		if req.MaxBytes <= 0 || req.MaxMessages <= 0 {
-			return RoundTripResult{Failure: session.ResourceExhausted}
-		}
-	}
+
 	if w := privateProviderWindowFrom(parent); w != nil && !privateProviderWindowInner(parent) {
 		if !w.exactOwner(m, req.SessionID, req.Generation) {
 			return RoundTripResult{Failure: session.LifecycleConflict}
@@ -1184,15 +1145,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		m.mu.Unlock()
 		return RoundTripResult{Failure: session.ToolNotImplemented}
 	}
-	responseFactsIndex := -1
-	if dc, ok := privateDiscoveryBase(child); ok {
-		var admitted bool
-		responseFactsIndex, admitted = dc.window.beginResponseFacts(privateCorrelation(parent, req.Method))
-		if !admitted {
-			m.mu.Unlock()
-			return RoundTripResult{Failure: session.ResourceExhausted}
-		}
-	}
+
 	key := r.pending.Begin(req.Generation)
 	if req.directionalV5 != nil {
 		req.directionalV5.admit(key, req.Method)
@@ -1228,7 +1181,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 	}
 	m.describeDiagnosticOperation(handle, req.Method, documentURI, SessionMetadata{})
 	started := m.now()
-	result := RoundTripResult{privateDiscoveryRecord: uint16(responseFactsIndex + 1), directionalV5: req.directionalV5, Key: key, DiagnosticOperation: handle, ThermalPhase: "WARM", started: started, diagnosticSink: req.DiagnosticObserver, eventCollector: collector, callHierarchyLayer1GenericAttempt: req.callHierarchyLayer1GenericAttempt}
+	result := RoundTripResult{directionalV5: req.directionalV5, Key: key, DiagnosticOperation: handle, ThermalPhase: "WARM", started: started, diagnosticSink: req.DiagnosticObserver, eventCollector: collector, callHierarchyLayer1GenericAttempt: req.callHierarchyLayer1GenericAttempt}
 	result.privateProviderMessages.enabled = window != nil && req.directionalV5 == nil
 	result.providerMessageAccumulator.enabled = req.CaptureProviderMessageCompositionAllMethods || req.CaptureProviderMessageComposition && req.Method == "textDocument/documentSymbol"
 	result.providerTransaction.enabled = req.CaptureProviderTransactionObservationAllMethods || req.CaptureProviderTransactionObservation && req.Method == "textDocument/documentSymbol"
@@ -1368,16 +1321,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			return err
 		}
 	}
-	if dc, ok := privateDiscoveryBase(child); ok {
-		write := writeRequest
-		writeRequest = func() error {
-			err := write()
-			if err == nil {
-				dc.window.sentResponseFacts(responseFactsIndex)
-			}
-			return err
-		}
-	}
+
 	if err := owner.run(ctx, writeRequest); err != nil {
 		if req.directionalV5 != nil && errors.Is(err, directionalraw.ErrReservationRefused) {
 			return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, false)
@@ -1424,7 +1368,6 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		retained            bool
 		responseDisposition lspwire.ResponseDisposition
 		responseLinearized  bool
-		discovery           *privateDiscoveryFrame
 		err                 error
 	}
 	captureCap := int64(0)
@@ -1438,25 +1381,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			captureCap = req.CaptureDocumentSymbolResponseFrameMaxBytes
 		}
 	}
-	var discoverySlots *privateDiscoverySlots
-	if dc, ok := privateDiscoveryBase(child); ok {
-		// The only additional capture path is the actual runtime-created
-		// directional companion. Ordinary/manual capture remains refused.
-		directional := req.directionalV5 != nil && dc.window.ownedDirectionalRequest(parent, m, req) && transaction != nil && transaction.directionalV5 == req.directionalV5 && private == nil
-		if captureCap != 0 || private != nil || req.directionalV5 != nil && !directional || req.callHierarchyLayer1GenericAttempt != nil {
-			return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-		}
-		if !directional {
-			var err error
-			discoverySlots, err = dc.window.consumerSlots()
-			if err != nil {
-				return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-			}
-		} else {
-			wire.MaxHeaderBytes = min(wire.MaxHeaderBytes, int64(dc.window.limits.HeaderBytes))
-			wire.MaxBodyBytes = min(wire.MaxBodyBytes, int64(dc.window.limits.FrameBytes))
-		}
-	}
+
 	reads := make(chan readResult, 1)
 	decodeEntry, retainEntry := m.cDecodeEntry, m.cRetainEntry
 	if private != nil {
@@ -1502,15 +1427,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 		}
 		result.privateProviderMessages.admitted()
 		go func() {
-			if dc, ok := privateDiscoveryBase(child); ok && req.directionalV5 == nil {
-				f, err := dc.window.frameRecord(dc, key.ID)
-				if f == nil {
-					reads <- readResult{err: err}
-					return
-				}
-				reads <- readResult{message: f.message, frame: f.observation, raw: f.raw, retained: err == nil, discovery: f, err: err}
-				return
-			}
+
 			if window != nil && req.directionalV5 == nil {
 				msg, frame, raw, retained, err := lspwire.ReadPrivateBoundedFrameObservedAtDecode(child.Stdout(), wire, int64(window.spec.bounds.FrameBytes), captureCap, m.cWireObserver, decodeEntry, retainEntry)
 				reads <- readResult{message: msg, frame: frame, raw: raw, retained: retained, err: err}
@@ -1533,14 +1450,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			}
 			if req.directionalV5 != nil {
 				bound := maxBytes
-				if dc, ok := privateDiscoveryBase(child); ok {
-					var admitted bool
-					bound, admitted = dc.window.quoteDirectionalFrame(dc, maxBytes)
-					if !admitted {
-						reads <- readResult{err: ErrPrivateDiscovery}
-						return
-					}
-				}
+
 				msg, frame, raw, err := reader.ReadDirectionalReserved(bound, req.directionalV5.lease)
 				read := readResult{message: msg, frame: frame, raw: raw, bodyBytes: int64(len(raw)), retained: raw != nil, err: err}
 				if err == nil && msg.Kind() != lspwire.KindNotification && msg.Kind() != lspwire.KindRequest {
@@ -1617,9 +1527,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			} else {
 				owner.retire()
 				joined := <-reads // Close/teardown interrupted the outstanding read; join it.
-				if joined.discovery != nil {
-					joined.discovery.owner.observeResponseFacts(responseFactsIndex, joined.discovery, PrivateResponseJoined)
-				}
+
 				result.privateProviderMessages.joined(joined.message, joined.frame.FrameBytes, joined.err != nil)
 			}
 			if state == lspwire.CancelWritten {
@@ -1635,13 +1543,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 			return m.finishRoundTrip(req.SessionID, owner, result, failure, req.directionalV5 == nil)
 		case read := <-reads:
 			stopDirectionalCancel()
-			if read.discovery != nil {
-				disposition := PrivateResponseBoundary
-				if read.err != nil {
-					disposition = PrivateResponseDecodeRejected
-				}
-				read.discovery.owner.observeResponseFacts(responseFactsIndex, read.discovery, disposition)
-			}
+
 			if len(read.raw) == 0 && read.err != nil && genericResponseCapture != nil {
 				read.raw, _ = genericResponseCapture.retainedFrame()
 				read.frame.FrameBytes = int64(len(read.raw))
@@ -1678,9 +1580,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 				}
 			}
 			bodyBytes := read.bodyBytes
-			if read.discovery != nil {
-				bodyBytes = int64(read.discovery.canonical)
-			} else if privateReader == nil && req.directionalV5 == nil {
+			if privateReader == nil && req.directionalV5 == nil {
 				body, _ := json.Marshal(read.message)
 				bodyBytes = int64(len(body))
 			}
@@ -1743,43 +1643,21 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 				result.privateProviderMessages.dispatched(false)
 				if req.ADR0011PrivateNotificationLeaseV1 && private != nil && !private.nonCustodial && read.message.Kind() == lspwire.KindNotification {
 					privateRetainedNotifications = append(privateRetainedNotifications, read.message)
-				} else if discoverySlots != nil {
-					var err error
-					result.Notifications, err = discoverySlots.store(read.discovery, true)
-					if err != nil {
-						return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-					}
 				} else {
 					result.Notifications = append(result.Notifications, read.message)
 				}
 				releaseUnselectedFrame()
 				continue
 			}
-			var responseID uint64
-			var err error
-			if read.discovery != nil {
-				var valid bool
-				responseID, valid = privateDiscoveryID(read.message.ID)
-				if !valid {
-					err = ErrPrivateDiscovery
-				}
-			} else {
-				responseID, err = strconv.ParseUint(string(read.message.ID), 10, 64)
-			}
+			responseID, err := strconv.ParseUint(string(read.message.ID), 10, 64)
+
 			if err != nil || responseID != key.ID {
-				if read.discovery != nil {
-					read.discovery.owner.observeResponseFacts(responseFactsIndex, read.discovery, PrivateResponseUnmatched)
-				}
+
 				result.providerMessageAccumulator.dispatch(read.message, false)
 				result.privateProviderMessages.dispatched(false)
 				collector.Record(diagnosticEventUnmatched, int64(responseID), false)
 				if req.ADR0011PrivateResponseLeaseV1 && private != nil && !private.nonCustodial {
 					privateRetainedResponses = append(privateRetainedResponses, read.message)
-				} else if discoverySlots != nil {
-					result.Responses, err = discoverySlots.store(read.discovery, false)
-					if err != nil {
-						return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-					}
 				} else {
 					result.Responses = append(result.Responses, read.message)
 				}
@@ -1791,28 +1669,19 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 				disposition = r.pending.Accept(lspwire.ResponseKey{Generation: req.Generation, ID: responseID})
 			}
 			if disposition != lspwire.ResponseAccepted {
-				if read.discovery != nil {
-					read.discovery.owner.observeResponseFacts(responseFactsIndex, read.discovery, PrivateResponseLate)
-				}
+
 				result.providerMessageAccumulator.dispatch(read.message, false)
 				result.privateProviderMessages.dispatched(false)
 				collector.Record(diagnosticEventLate, int64(responseID), false)
 				if req.ADR0011PrivateResponseLeaseV1 && private != nil && !private.nonCustodial {
 					privateRetainedResponses = append(privateRetainedResponses, read.message)
-				} else if discoverySlots != nil {
-					result.Responses, err = discoverySlots.store(read.discovery, false)
-					if err != nil {
-						return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-					}
 				} else {
 					result.Responses = append(result.Responses, read.message)
 				}
 				releaseUnselectedFrame()
 				continue
 			}
-			if read.discovery != nil {
-				read.discovery.owner.observeResponseFacts(responseFactsIndex, read.discovery, PrivateResponseSelected)
-			}
+
 			result.providerMessageAccumulator.dispatchDisposition(read.message, disposition)
 			result.providerTransaction.selectedResponseObserved = true
 			result.privateProviderMessages.dispatched(true)
@@ -1888,11 +1757,6 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 					return m.finishRoundTrip(req.SessionID, owner, result, session.SessionPoisoned, true)
 				}
 				result.Result = nil
-			} else if discoverySlots != nil {
-				result.Result, err = discoverySlots.owner.selectedResult(read.discovery)
-				if err != nil {
-					return m.finishRoundTrip(req.SessionID, owner, result, session.ResourceExhausted, true)
-				}
 			} else {
 				result.Result = append(json.RawMessage(nil), read.message.Result...)
 				if private != nil && read.message.Kind() == lspwire.KindSuccessResponse {
@@ -2143,8 +2007,7 @@ type runtimeSession struct {
 	attemptID              manageddiagnostic.StartupAttemptID
 	attemptStarted         time.Time
 	process                Child
-	discoveryGrant         *privateDiscoveryGrantedChild // original publication binding
-	retired                *ownedTransport               // joined exact-child retirement, never a replacement lookup
+	retired                *ownedTransport // joined exact-child retirement, never a replacement lookup
 	reap                   *reapReconciliation
 	spec                   managedprocess.Spec
 	pending                *lspwire.Pending
@@ -2751,7 +2614,6 @@ func (m *Manager) start(ctx context.Context, req StartRequest) (result StartResu
 	// observable through the runtime map, diagnostics, or startup observation.
 	r.transientIdentity = transientIdentity
 	r.diagnosticGeneration = m.newDiagnosticGeneration(attemptID, id, 1)
-	m.bindDiscoveryGrantLocked(id, r)
 	m.sessions[id] = r
 	if w := privateProviderWindowFrom(ctx); w != nil {
 		w.mu.Lock()
@@ -2824,9 +2686,6 @@ func (m *Manager) failTransientIdentityStartLocked(id string, r *runtimeSession,
 		result.transientFailure.Cleanup = session.SessionReapIncomplete
 	}
 	r.record.State = session.Poisoned
-	// A failed-start record can also reach reconciliation. Bind before visibility,
-	// without manufacturing a successful transient identity or renewing funding.
-	m.bindDiscoveryGrantLocked(id, r)
 	m.sessions[id] = r
 	m.observe(id, 1, "startup-failed", session.Poisoned, result.transientFailure.Cleanup)
 	result.Generation, result.State = 1, session.Poisoned
@@ -2975,10 +2834,7 @@ func (m *Manager) runReadiness(parent context.Context, deadline time.Time, child
 	}{{URI: workspaceURI, Name: "workspace"}}}
 	initializeParams.Capabilities.TextDocument.DocumentSymbol.HierarchicalDocumentSymbolSupport = true
 	initializeParams.Capabilities.Workspace.Symbol.DynamicRegistration = false
-	if dc, ok := privateDiscoveryBase(child); ok && (!dc.window.quoteRequest(16384) || len(workspace) > 4096) {
-		m.abortReadiness(child, opID, session.ResourceExhausted)
-		return
-	}
+
 	params, _ := json.Marshal(initializeParams)
 	initializeMessage := lspwire.Message{JSONRPC: lspwire.Version, ID: json.RawMessage(id), Method: "initialize", Params: params}
 	initializeBody, _ := json.Marshal(initializeMessage)
@@ -3003,48 +2859,30 @@ func (m *Manager) runReadiness(parent context.Context, deadline time.Time, child
 	go func() {
 		reader := lspwire.NewReader(child.Stdout(), m.wire)
 		for messages := 0; messages < m.limits.MaxObservations; messages++ {
-			var message lspwire.Message
-			var exactFrame []byte
-			var canonicalBytes int64
-			var discovery *privateDiscoveryFrame
-			var err error
-			if dc, ok := privateDiscoveryBase(child); ok {
-				discovery, err = dc.window.frameRecord(dc)
-				if err == nil {
-					message, exactFrame, canonicalBytes = discovery.message, discovery.raw, int64(discovery.canonical)
-				}
-			} else {
-				message, _, exactFrame, err = reader.ReadWithExactFrame(int64(privateHistoryMaxBytes))
-			}
+			message, _, exactFrame, err := reader.ReadWithExactFrame(int64(privateHistoryMaxBytes))
+
 			if err != nil {
 				response <- readinessResult{err: err}
 				return
 			}
-			if discovery == nil {
-				body, _ := json.Marshal(message)
-				canonicalBytes = int64(len(body))
-			}
+
+			body, _ := json.Marshal(message)
+			canonicalBytes := int64(len(body))
+
 			m.recordReadinessResponse(opID, canonicalBytes)
 			m.recordReadinessEvent(opID, diagnosticEventReadComplete, canonicalBytes, true)
 			if message.Kind() == lspwire.KindNotification {
 				continue
 			}
-			idMatches := false
-			if discovery != nil {
-				idMatches = privateDiscoveryIDEqual(message.ID, id)
-			} else {
-				idMatches = string(message.ID) == id
-			}
+			idMatches := string(message.ID) == id
+
 			if message.Kind() != lspwire.KindSuccessResponse || !idMatches || message.Error != nil || len(message.Result) == 0 {
 				response <- readinessResult{err: errors.New("sessionruntime: invalid readiness response")}
 				return
 			}
 			metadata := SessionMetadata{}
-			var initializationWindow *privateDiscoveryWindow
-			if discovery != nil {
-				initializationWindow = discovery.owner
-			}
-			initialized, decodeErr := decodePrivateInitialization(message.Result, initializationWindow)
+
+			initialized, decodeErr := decodeInitialization(message.Result)
 			if decodeErr != nil {
 				response <- readinessResult{err: errors.New("sessionruntime: malformed initialize result")}
 				return
@@ -3521,14 +3359,6 @@ func (m *Manager) reconcileFailedReap(ctx context.Context, id string) session.Fa
 		return ""
 	}
 	state := r.reap
-	if granted, ok := state.child.(*privateDiscoveryGrantedChild); ok && r.discoveryGrant != granted {
-		m.mu.Unlock()
-		return session.SessionReapIncomplete
-	}
-	if r.discoveryGrant != nil && !r.discoveryGrant.exactOwnerLocked(m, r, id) {
-		m.mu.Unlock()
-		return session.SessionReapIncomplete
-	}
 	if state.generation != r.record.Generation || state.child != r.process {
 		m.mu.Unlock()
 		return session.SessionReapIncomplete
@@ -3798,11 +3628,7 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 	shutdownComplete := shutdown.acknowledged && (shutdown.exitNotified || cleanExit)
 	observed := session.LifecycleCompletion{ShutdownComplete: shutdownComplete, UnsafeIOAbsent: resources.Kind == managedprocess.ResourcesClosed, TerminateSucceeded: death, DeathObserved: death, NoContainedSurvivors: death, StderrDrainComplete: true, Reaped: death, InitializationPending: true}
 	privateJoined := true
-	if discovery, ok := privateDiscoveryBase(child); ok && discovery.preparedDirect != nil {
-		observed.NoContainedSurvivors = false
-		observed.PreparedDirectStop = !operation.Restart && discovery.cleanupJoined()
-		observed.StderrDrainComplete = teardown.Death.StderrDelivery.Err == nil
-	}
+
 	privateChild, privateWindow := child.(*privateProviderWindowChild)
 	if privateWindow {
 		privateJoined = privateChild.cleanupJoined()
@@ -3916,8 +3742,6 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 		return
 	}
 	r.process, r.record.Generation, r.record.State = next, completed.Generation, session.Initializing
-	// This is a new child/generation publication, never reconciliation-time repair.
-	m.bindDiscoveryGrantLocked(operation.SessionID, r)
 	r.readinessHistory = nextHistory
 	r.attemptID = attemptID
 	r.attemptStarted = attemptStarted
@@ -3950,7 +3774,6 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 }
 
 type shutdownObservation struct {
-	earlyClose   CleanupStepPrivateV2
 	acknowledged bool
 	exitNotified bool
 	facts        LifecycleCleanupObservationPrivateV2
@@ -3965,35 +3788,11 @@ func (m *Manager) gracefulShutdown(child wireChild, pending *lspwire.Pending, ge
 }
 
 func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending *lspwire.Pending, generation uint64, budget *acceptedShutdownResponsePrivateV2) (observed shutdownObservation) {
-	var deadlineSnapshot bool
-	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
-		defer func() {
-			s := IndexedShutdownDiagnostic{ShutdownRead: observed.facts.ShutdownRead, ExitWrite: observed.facts.ExitWrite, EarlyStdinClose: observed.earlyClose}
-			if s.ShutdownRead == "" {
-				s.ShutdownRead = notAttempted
-			}
-			if s.ExitWrite == "" {
-				s.ExitWrite = notAttempted
-			}
-			if s.EarlyStdinClose == "" {
-				s.EarlyStdinClose = notAttempted
-			}
-			dc.observationMu.Lock()
-			dc.shutdown = s
-			dc.shutdownDeadlineBytes = nil
-			if deadlineSnapshot {
-				n := observed.facts.RawReadBytesAtDeadline
-				dc.shutdownDeadlineBytes = &n
-			}
-			dc.observationMu.Unlock()
-		}()
-	}
+
 	if private, ok := child.(*privateProviderWindowChild); ok {
 		return m.privateProviderWindowShutdown(private, pending, generation)
 	}
-	if dc, ok := privateDiscoveryBase(child); ok && !dc.window.quoteRequest(1024) {
-		return shutdownObservation{}
-	}
+
 	key := pending.Begin(generation)
 	id := strconv.FormatUint(key.ID, 10)
 	writeCounter := &shutdownCountingWriterPrivateV2{source: child.Stdin()}
@@ -4010,10 +3809,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	})
 	rawIO := &shutdownRawIOPrivateV2{}
 	observed = shutdownObservation{raw: rawIO, facts: LifecycleCleanupObservationPrivateV2{ShutdownRequestID: id, ProcessIOPrivateV2Availability: "UNAVAILABLE", ShutdownWrite: CleanupFailedPrivateV2, ResponseBudgetSource: "ORDINARY_FIXED", DeclaredResponseBudget: 250 * time.Millisecond}}
-	if dc, ok := privateDiscoveryBase(child); ok && dc.preparedDirect != nil && dc.window.indexedOrdinaryAckWait && budget == nil {
-		observed.facts.ResponseBudgetSource = "CALLER_CONTEXT"
-		observed.facts.DeclaredResponseBudget = 0
-	}
+
 	if budget != nil {
 		observed.facts.ResponseBudgetSource = "PRIVATE_V2"
 		observed.facts.DeclaredResponseBudget = budget.budget.duration
@@ -4027,8 +3823,6 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	observed.facts.ShutdownWrite = CleanupSucceededPrivateV2
 	const ordinaryAckWait = 250 * time.Millisecond
 	remaining := ordinaryAckWait
-	var callerBoundAck bool
-	var indexedDirect *managedprocess.Process
 	var cancelled <-chan struct{}
 	if budget != nil {
 		remaining = time.Until(budget.deadline)
@@ -4037,18 +3831,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		}
 		cancelled = budget.ctx.Done()
 	}
-	if dc, ok := privateDiscoveryBase(child); ok && budget == nil {
-		// The original caller owns cancellation, including any external timer.
-		// Absence is not an immediate timeout or a newly manufactured lease.
-		callerBoundAck = true
-		remaining = 0
-		cancelled = dc.window.ctx.Done()
-		observed.facts.ResponseBudgetSource = "CALLER_CONTEXT"
-		observed.facts.DeclaredResponseBudget = 0
-		if dc.window.indexedOrdinaryAckWait {
-			indexedDirect = dc.preparedDirect
-		}
-	}
+
 	observed.facts.EffectiveResponseReadBudget = remaining
 	if budget != nil {
 		if ended := budget.ended(); ended != "" {
@@ -4072,18 +3855,8 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		reader.LimitOriginalFrameBytes(maxBytes)
 		reader.LimitCumulativeOriginalFrameBytes(maxBytes)
 		for n := 0; n < m.limits.MaxObservations; n++ {
-			var message lspwire.Message
-			var frame lspwire.ReadFrameObservation
-			var err error
-			if dc, ok := privateDiscoveryBase(child); ok {
-				var f *privateDiscoveryFrame
-				f, err = dc.window.frameRecordMeasured(dc, rawIO)
-				if err == nil {
-					message, frame = f.message, f.observation
-				}
-			} else {
-				message, frame, err = reader.ReadWithFrame()
-			}
+			message, frame, err := reader.ReadWithFrame()
+
 			if err != nil {
 				facts.ShutdownRead = ShutdownReadFailedPrivateV2
 				if errors.Is(err, lspwire.ErrOriginalFrameTooLarge) || errors.Is(err, lspwire.ErrCumulativeOriginalFramesTooLarge) {
@@ -4102,12 +3875,8 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 				// JSON-RPC params, when present, must be structured.
 			}
 			facts.ShutdownRead = ShutdownUnexpectedPrivateV2
-			idMatches := false
-			if _, private := privateDiscoveryBase(child); private {
-				idMatches = privateDiscoveryIDEqual(message.ID, id)
-			} else {
-				idMatches = string(message.ID) == id
-			}
+			idMatches := string(message.ID) == id
+
 			if message.Kind() == lspwire.KindSuccessResponse && idMatches && pending.Accept(key) == lspwire.ResponseAccepted {
 				facts.ShutdownRead = ShutdownMatchedPrivateV2
 			}
@@ -4121,12 +3890,10 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	if budget != nil {
 		timerDuration = time.Until(budget.deadline)
 	}
-	var timeout <-chan time.Time
-	if !callerBoundAck {
-		timer := time.NewTimer(timerDuration)
-		defer timer.Stop()
-		timeout = timer.C
-	}
+	timer := time.NewTimer(timerDuration)
+	defer timer.Stop()
+	timeout := timer.C
+
 	select {
 	case facts := <-response:
 		<-response // Join even the non-timeout reader before exit or teardown.
@@ -4145,8 +3912,6 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		rawIO.snapshot(&observed.facts, false)
 		if budget != nil {
 			observed.facts.ShutdownRead = budget.ended()
-		} else if dc, ok := privateDiscoveryBase(child); ok && dc.window.ctx.Err() == context.Canceled {
-			observed.facts.ShutdownRead = ShutdownCancelledPrivateV2
 		} else {
 			observed.facts.ShutdownRead = ShutdownTimeoutPrivateV2
 		}
@@ -4154,7 +3919,6 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 		return observed
 	case <-timeout:
 		rawIO.snapshot(&observed.facts, false)
-		deadlineSnapshot = true
 		observed.facts.ShutdownRead = ShutdownTimeoutPrivateV2
 		observed.readJoin = response
 		return observed
@@ -4164,14 +3928,7 @@ func (m *Manager) gracefulShutdownWithResponsePrivateV2(child wireChild, pending
 	observed.exitNotified = writer.Write(lspwire.Message{JSONRPC: lspwire.Version, Method: "exit"}) == nil
 	if observed.exitNotified {
 		observed.facts.ExitWrite = CleanupSucceededPrivateV2
-		if indexedDirect != nil {
-			if attempted, ok := indexedDirect.ClosePreparedDirectStdin(); attempted {
-				observed.earlyClose = CleanupFailedPrivateV2
-				if ok {
-					observed.earlyClose = CleanupSucceededPrivateV2
-				}
-			}
-		}
+
 	}
 	return observed
 }

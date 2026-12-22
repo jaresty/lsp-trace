@@ -8,20 +8,15 @@ import (
 // PrivateGroupingSourceEvidence retains original producer observations, not a
 // borrowed view. It establishes neither provider authentication, feature identity,
 // source-universe completeness, nor permission to invoke a semantic worker.
-// Live custody is issued by TakePrivateGroupingSourceEvidence. Detached
-// discovery custody is issued only by ConsumeDiscoveryGroupingOwned from the
-// runtime's retained originals, never from a borrowed view or reconstructed lease.
+// Live custody is issued by TakePrivateGroupingSourceEvidence, never from a
+// borrowed view or reconstructed lease.
 type PrivateGroupingSourceEvidence struct {
-	capture   *privateGroupingCapture
-	discovery *privateDiscoveryGroupingOriginal
+	capture *privateGroupingCapture
 }
 
 func (e PrivateGroupingSourceEvidence) originalView() (PrivateGroupingOwnedView, bool) {
-	if e.capture != nil && e.discovery == nil {
+	if e.capture != nil {
 		return e.capture.view, true
-	}
-	if e.capture == nil && e.discovery != nil {
-		return e.discovery.view, true
 	}
 	return PrivateGroupingOwnedView{}, false
 }

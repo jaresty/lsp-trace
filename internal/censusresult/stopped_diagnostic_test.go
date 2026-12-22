@@ -2,7 +2,6 @@ package censusresult
 
 import (
 	"bytes"
-	"lsp-trace/sessionruntime"
 	"testing"
 )
 
@@ -29,28 +28,15 @@ func TestStopped66DTO(t *testing.T) {
 					t.Fatal("INVALID_STOP_REJECTED")
 				}
 			}
-			for _, ref := range []sessionruntime.PrivateDiscoveryRefusal{
-				{Stage: sessionruntime.PrivateDiscoveryRead, Currency: sessionruntime.PrivateDiscoveryResponseBytes, Requested: 1, Remaining: 0, AmountsAvailable: true, CleanupUncertain: true},
-				{Stage: sessionruntime.PrivateDiscoveryUnknownStage},
+			for _, bad := range [][]byte{
+				bytes.Replace(raw, []byte(`"stage":"`), []byte(`"unknown":1,"stage":"`), 1),
+				bytes.Replace(raw, []byte(`"retry":false`), []byte(`"retry":false,"retry":false`), 1),
+				append(append([]byte(nil), raw...), []byte(`{}`)...),
+				bytes.Replace(raw, []byte(`"stage":"`), []byte(`"private_discovery_refusal":{},"stage":"`), 1),
+				bytes.Replace(raw, []byte(`"stage":"`), []byte(`"private_discovery_responses":{},"stage":"`), 1),
 			} {
-				d.PrivateDiscoveryRefusal = &ref
-				raw, e = MarshalDiagnostic(d)
-				if e != nil {
-					t.Fatal(e)
-				}
-				got, e = DecodeDiagnostic(raw)
-				if e != nil || got.PrivateDiscoveryRefusal == nil || *got.PrivateDiscoveryRefusal != ref || got.Code != code {
-					t.Fatal("STOP_AND_FIRST_REFUSAL", e)
-				}
-				for _, bad := range [][]byte{
-					bytes.Replace(raw, []byte(`"stage":"`), []byte(`"unknown":1,"stage":"`), 1),
-					bytes.Replace(raw, []byte(`"amounts_available":`), []byte(`"amounts_available":false,"amounts_available":`), 1),
-					append(append([]byte(nil), raw...), []byte(`{}`)...),
-					bytes.Replace(raw, []byte(`"currency":"`), []byte(`"currency":"future`), 1),
-				} {
-					if _, e := DecodeDiagnostic(bad); e == nil {
-						t.Fatal("STRICT_STOP_JSON")
-					}
+				if _, e := DecodeDiagnostic(bad); e == nil {
+					t.Fatal("STRICT_STOP_JSON")
 				}
 			}
 		})

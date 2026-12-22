@@ -58,9 +58,6 @@ func (m *Manager) CaptureDirectionalEvidencePrivateV2(ctx context.Context, s Ses
 	if m == nil || ctx == nil || m.CheckActiveSessionLeasePrivateV2(ctx, s) != "" || q.SessionID != s.SessionID || q.Generation != s.Generation || q.Symbol != "" || q.Line == nil || q.Character == nil || q.MaxBytes < 1 || q.MaxBytes > PrivateDirectionalEvidenceMaxBytesV2 || q.MaxMessages < 1 || q.MaxMessages > 32 || q.Deadline.IsZero() || !time.Now().Before(q.Deadline) || len(q.URI) > 4096 {
 		return PrivateDirectionalEvidenceV2{}, ErrPrivateDirectionalEvidenceV2
 	}
-	if w := privateDiscoveryFrom(ctx); w != nil && !w.beginOwnedDirectional(ctx, q) {
-		return PrivateDirectionalEvidenceV2{}, ErrPrivateDirectionalEvidenceV2
-	}
 	meta, f := m.Metadata(s.SessionID, s.Generation)
 	if f != "" || !meta.CallHierarchySupport || len(meta.PositionEncoding) > 32 || len(meta.ServerCommand) > 4096 || len(meta.ProviderName) > 4096 || len(meta.ProviderVersion) > 4096 || len(s.SessionID) > 4096 || len(s.Workspace) > 4096 || len(q.LanguageID) > 4096 {
 		return PrivateDirectionalEvidenceV2{}, ErrPrivateDirectionalEvidenceV2

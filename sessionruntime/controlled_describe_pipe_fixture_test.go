@@ -41,6 +41,27 @@ func controlledDescribeFixtureTest(t *testing.T) *ControlledDescribePipeFixture 
 	return f
 }
 
+// The fixture has no OS processes. Its zero-member census is justified only
+// after its sole protocol goroutine has joined and all four pipe ends closed.
+func TestControlledDescribeDiscoveryCleanupCensus(t *testing.T) {
+	f := controlledDescribeFixtureTest(t)
+	got := f.child.Teardown(context.Background())
+	select {
+	case <-f.child.done:
+	default:
+		t.Fatal("ASSERT_FIXTURE_JOIN_BEFORE_CENSUS: FAIL")
+	}
+	if got.Death.Reap.Kind != managedprocess.ReapComplete || !got.Census.Bounded || got.Census.Truncated || got.Census.Members != 0 || got.Census.Err != nil || got.Census.Limit != 1 || got.Census.Evidence != "controlled io.Pipe joined; no OS process created" {
+		t.Fatalf("ASSERT_FIXTURE_JOINED_ZERO_CENSUS: FAIL: %+v", got)
+	}
+	t.Log("ASSERT_FIXTURE_JOINED_ZERO_CENSUS: PASS")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := f.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type controlledDescribeUnmarked struct {
 	child  Child
 	starts int

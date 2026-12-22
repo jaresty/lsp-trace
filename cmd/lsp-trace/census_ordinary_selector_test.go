@@ -6,14 +6,13 @@ import (
 
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/prepareselector"
-	"lsp-trace/sessionruntime"
 )
 
 func TestOrdinaryDiscoveryDoesNotExposeDirectRootSelector(t *testing.T) {
 	type selector interface {
 		PrepareSelectorDecision(context.Context, lsp.PrepareCallHierarchyParams, func(lsp.CallHierarchyItem) bool) (prepareselector.Decision, error)
 	}
-	if _, ok := any((*sessionruntime.PrivateDiscoverySession)(nil)).(selector); ok {
+	if _, ok := any((*productionDiscoveryClient)(nil)).(selector); ok {
 		t.Fatal("ordinary discovery opted into direct-root selection")
 	}
 }
