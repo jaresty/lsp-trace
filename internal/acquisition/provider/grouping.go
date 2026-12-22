@@ -31,11 +31,19 @@ func (r Record) GroupingInput(ctx context.Context) (ca.MixedGroupingInput, error
 	return ca.ProjectGroupingFactsV2(ctx, f)
 }
 func (r Record) groupingFacts(execution ac.MixedExecutionResult) (ca.GroupingFacts, error) {
-	ns := wa.Namespace{SessionID: r.Scope.Context.SessionID, Generation: r.Scope.Context.Generation, PositionEncoding: r.Scope.Context.PositionEncoding, CollectionEpoch: r.Scope.Context.ID}
+	observations := make([]Observation, 0, len(r.Observations))
+	for _, o := range r.Observations {
+		observations = append(observations, Observation{o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
+	}
+	return groupingFacts(r.Scope, observations, execution, func(o Observation) (Source, error) { var s Source; err := json.Unmarshal(o.Result, &s); return s, err })
+}
+
+func groupingFacts(scope Scope, observations []Observation, execution ac.MixedExecutionResult, supply func(Observation) (Source, error)) (ca.GroupingFacts, error) {
+	ns := wa.Namespace{SessionID: scope.Context.SessionID, Generation: scope.Context.Generation, PositionEncoding: scope.Context.PositionEncoding, CollectionEpoch: scope.Context.ID}
 	f := ca.GroupingFacts{Namespace: ns}
 	bindings := map[string]string{}
 	identities := map[string]wa.SourceIdentity{}
-	for i, o := range r.Observations {
+	for i, o := range observations {
 		if o.Phase != "execution" {
 			continue
 		}
@@ -59,8 +67,8 @@ func (r Record) groupingFacts(execution ac.MixedExecutionResult) (ca.GroupingFac
 			outcome = "FAILED"
 		}
 		if o.Method == "source/prepareDocument" && outcome == "SUCCESS" {
-			var s Source
-			if err := json.Unmarshal(o.Result, &s); err != nil {
+			s, err := supply(o)
+			if err != nil {
 				return f, err
 			}
 			id := wa.SourceIdentity{URI: s.URI, LanguageID: s.LanguageID, ContentSHA256: s.Digest}

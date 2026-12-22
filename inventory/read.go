@@ -2,20 +2,23 @@ package inventory
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 
 	"lsp-trace/internal/acquisition/provider"
 	pa "lsp-trace/internal/partitionaccounting"
+	"lsp-trace/internal/sourceobject"
 )
 
-// Selection has nine exclusive modes. Zero value discovers one metadata entry;
+// Selection has mutually exclusive modes. Zero value discovers one metadata entry;
 // it never returns item bodies. Evidence explicitly selects original records.
 // Index pages record/task metadata; Coverage pages original run-level ranges.
 // There is no inferred relationship between a record and an accounting range.
 type Selection struct {
-	Structure bool // Explicit original native carrier and structural nominations.
-	Grouping  bool // Explicit readable semantic grouping, current task and revision history.
+	Export    *ReferenceExportRequest `json:",omitempty"` // Global semantic validation; source content remains deferred.
+	Structure bool                    // Explicit original native carrier and structural nominations.
+	Grouping  bool                    // Explicit readable semantic grouping, current task and revision history.
 	Evidence  []EvidenceRef
 	// Rejection explicitly reads the latest rejected candidate and exact feedback
 	// for one evidence record, without source, approved results or older history.
@@ -66,23 +69,29 @@ type Coverage struct {
 	EvidenceRecords, Reviewed, Pending int // Run-wide, not the selected page.
 }
 type View struct {
-	Source          *provider.Record    `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
-	Grouping        *GroupingView       `json:",omitempty"`
-	GroupIndex      *GroupIndexView     `json:",omitempty"`
-	Structure       *StructuralEvidence `json:",omitempty"`
-	Run             RunID
-	Scope           Scope
-	Status          string // acquiring, ready, reviewed, failed, interrupted, canceled
-	Failure         string
-	Items           []Item          `json:",omitempty"`
-	Index           []IndexEntry    `json:",omitempty"`
-	CoverageDetails []CoverageRange `json:",omitempty"` // Explicit run-range pages only.
-	Packet          *Packet         `json:",omitempty"`
-	Rejection       *Rejection      `json:",omitempty"`
-	Reviewed        *ReviewedView   `json:",omitempty"`
-	Page            *PageInfo       `json:",omitempty"`
-	Next            *Task           // Pending task within this selected content or index page only.
-	Coverage        Coverage
+	ReferencePolicies           *ReferenceBytePolicies  `json:",omitempty"`
+	ReferenceValidation         string                  `json:",omitempty"`
+	ReferenceGlobalDependencies []sourceobject.Identity `json:",omitempty"`
+	ReferenceContentVerified    []string                `json:",omitempty"`
+	ReferenceEvidence           *provider.ReferenceView `json:",omitempty"`
+	References                  *ReferenceExport        `json:",omitempty"`
+	Source                      *provider.Record        `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
+	Grouping                    *GroupingView           `json:",omitempty"`
+	GroupIndex                  *GroupIndexView         `json:",omitempty"`
+	Structure                   *StructuralEvidence     `json:",omitempty"`
+	Run                         RunID
+	Scope                       Scope
+	Status                      string // acquiring, ready, reviewed, failed, interrupted, canceled
+	Failure                     string
+	Items                       []Item          `json:",omitempty"`
+	Index                       []IndexEntry    `json:",omitempty"`
+	CoverageDetails             []CoverageRange `json:",omitempty"` // Explicit run-range pages only.
+	Packet                      *Packet         `json:",omitempty"`
+	Rejection                   *Rejection      `json:",omitempty"`
+	Reviewed                    *ReviewedView   `json:",omitempty"`
+	Page                        *PageInfo       `json:",omitempty"`
+	Next                        *Task           // Pending task within this selected content or index page only.
+	Coverage                    Coverage
 }
 
 func sourceSummary(c SourceCoverage) SourceSummary {
@@ -152,6 +161,9 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 		return View{}, ErrInvalid
 	}
 	modes := 0
+	if selection.Export != nil {
+		modes++
+	}
 	if selection.Structure {
 		modes++
 	}
@@ -182,11 +194,30 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 	if modes > 1 {
 		return View{}, ErrInvalid
 	}
+	var reference *referenceReader
 	items, groups, err := replayWithGroups(o.state)
 	if err != nil {
 		return View{}, err
 	}
 	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
+	if o.references != nil {
+		d := o.references
+		v.ReferencePolicies = &ReferenceBytePolicies{d.MaxCarrierBytes, d.MaxObjectBytes, d.MaxReadBytes}
+	}
+	if o.state.Batch.Reference != nil {
+		v.ReferenceValidation = metadataValidation
+		if selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {
+			if err := validateReferenceSelection(o.state, items, selection); err != nil {
+				return View{}, err
+			}
+			reference, err = o.referenceReader()
+			if err != nil {
+				return View{}, err
+			}
+			v.ReferenceValidation = reference.validation()
+			v.ReferenceGlobalDependencies = reference.global
+		}
+	}
 	for _, it := range items {
 		if it.Reviewed != nil {
 			v.Coverage.Reviewed++
@@ -204,9 +235,28 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 			v.Next = &t
 		}
 	}
-	if selection.Structure {
+	if selection.Export != nil {
+		if reference == nil {
+			return View{}, ErrUnsupported
+		}
+		v.References, err = reference.export(*selection.Export)
+		if err != nil {
+			return View{}, err
+		}
+	} else if selection.Structure {
 		v.Structure = o.state.Batch.Structure
 		v.Source = o.state.Batch.Source
+		if reference != nil {
+			native, e := reference.evidence.View()
+			if e != nil {
+				return View{}, e
+			}
+			v.ReferenceEvidence = &native
+			v.Structure, err = reference.structure(v.Structure)
+			if err != nil {
+				return View{}, err
+			}
+		}
 	} else if selection.Grouping {
 		v.Grouping = &groups
 		if o.state.Status == "ready" && groupPending(groups) {
@@ -239,7 +289,7 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 		v.Reviewed = r
 		next(it)
 	} else if selection.Packet != nil {
-		p, page, err := packetView(o.state, items, *selection.Packet)
+		p, page, err := packetView(o.state, items, *selection.Packet, reference)
 		if err != nil {
 			return View{}, err
 		}
@@ -256,6 +306,16 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 		for _, it := range items {
 			if wanted[it.Evidence.Ref] {
 				delete(wanted, it.Evidence.Ref)
+				if reference != nil {
+					members := make([]string, 0, len(reference.ref.Members))
+					for _, m := range reference.ref.Members {
+						members = append(members, m.ID)
+					}
+					it.Evidence, _, _, _, err = reference.sections(it.Evidence, PacketRequest{Task: it.Task, Members: members})
+					if err != nil {
+						return View{}, err
+					}
+				}
 				v.Items = append(v.Items, it)
 				next(it)
 			}
@@ -301,6 +361,12 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 				next(it)
 			}
 		}
+	}
+	if reference != nil {
+		for uri := range reference.verified {
+			v.ReferenceContentVerified = append(v.ReferenceContentVerified, uri)
+		}
+		sort.Strings(v.ReferenceContentVerified)
 	}
 	return clone(v), nil
 }

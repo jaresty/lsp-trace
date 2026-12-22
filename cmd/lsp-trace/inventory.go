@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lsp-trace/internal/publication"
+	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/strictjson"
 	inv "lsp-trace/inventory"
 )
@@ -22,8 +24,44 @@ const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-s
 // and receipt output. Reads participate too: Reopen may persist interruption of
 // an acquiring snapshot. No owner loaded before admission is reused afterward.
 func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
+	// Host options precede the command; none is read from persisted state.
+	artifactStore := ""
+	var carrierLimit, objectLimit, readLimit *uint64
+	seenOptions := map[string]bool{}
+	for len(args) > 0 && (args[0] == "--artifact-store" || args[0] == "--source-object-max-bytes" || args[0] == "--source-read-max-bytes" || args[0] == "--carrier-max-bytes") {
+		key := args[0]
+		if len(args) < 2 || seenOptions[key] {
+			fmt.Fprintln(stderr, inv.ErrInvalid)
+			return 1
+		}
+		seenOptions[key] = true
+		if key == "--artifact-store" {
+			artifactStore = args[1]
+		} else {
+			n, err := strconv.ParseUint(args[1], 10, 64)
+			if err != nil || n == 0 {
+				fmt.Fprintln(stderr, inv.ErrReferenceLimit)
+				return 1
+			}
+			switch key {
+			case "--carrier-max-bytes":
+				carrierLimit = &n
+			case "--source-object-max-bytes":
+				objectLimit = &n
+			case "--source-read-max-bytes":
+				readLimit = &n
+			}
+		}
+		args = args[2:]
+	}
+	if len(seenOptions) != 0 && artifactStore == "" {
+		fmt.Fprintln(stderr, inv.ErrReferenceDependency)
+		return 1
+	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "usage: lsp-trace "+inventoryUsage)
+		fmt.Fprintln(out, "usage: lsp-trace inventory [--artifact-store ROOT] [--carrier-max-bytes N] [--source-object-max-bytes N] [--source-read-max-bytes N] COMMAND ...")
+		fmt.Fprintln(out, "commands: "+inventoryUsage)
+		fmt.Fprintln(out, "export-references SNAPSHOT RUN [MEMBER ...]: provider-record reference view only; no public mixed V5 export. --artifact-store opts source-start into reference persistence and must be supplied on subsequent commands. Byte limits are optional: omitted carrier/object/read limits select no application quota. Supplied limits must be positive and refuse, never truncate. Unbounded is not a memory-safety or storage-capacity guarantee. Metadata reopens defer semantic/content validation. Validated export checks global correspondence but defers source content; packets and new submissions additionally verify selected source dependencies. No record reconstruction or workspace fallback. Declare claim-critical context through ReferenceMembers in submit ANSWER_JSON; respond describe is root-only.")
 		fmt.Fprintln(out, "browse: list defaults to 20 rows (explicit --size 0 means one); show binds an exact last-approved authored revision. Presentation only; use read for lossless JSON.")
 		fmt.Fprintln(out, "assignment: KIND describe|review is exact, never inferred; default size 8 native parts, no hard output byte bound. Follow Page.Next explicitly with unchanged selections. respond: host supplies actual execution ACTOR; content/reason bytes are not trimmed. NEEDS_EVIDENCE/BLOCKED go to the parent without submission.")
 		return 0
@@ -45,6 +83,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	}
 	path := args[1]
 	var o *inv.Owner
+	var references *inv.ReferenceDependencies
 	var run inv.RunID
 	var task inv.TaskID
 	var revision inv.Revision
@@ -106,8 +145,17 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		if err != nil {
 			return fail(err)
 		}
+	case "export-references":
+		if len(args) < 3 {
+			return fail(inv.ErrInvalid)
+		}
+		run = inv.RunID(args[2])
+		selection = inv.Selection{Export: &inv.ReferenceExportRequest{}}
+		if len(args) > 3 {
+			selection.Export.Members = append([]string(nil), args[3:]...)
+		}
 	case "retained-start":
-		if len(args) != 3 {
+		if len(args) != 3 || artifactStore != "" {
 			return fail(inv.ErrInvalid)
 		}
 		if err = ctx.Err(); err != nil {
@@ -137,6 +185,9 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		}
 		scope = inv.Scope{Roots: sourceConfig.Roots}
 		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
+			if references != nil {
+				return inventorySourceAcquire(ctx, sourceConfig, *references)
+			}
 			return inventorySourceAcquire(ctx, sourceConfig)
 		}
 	case "read":
@@ -186,6 +237,20 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
+	if artifactStore != "" {
+		root, e := publication.OpenRoot(artifactStore)
+		if e != nil {
+			return fail(e)
+		}
+		defer root.Close()
+		// The reference owner applies any explicit object quota. The backing
+		// store adds no default policy; legacy bounded constructors are unchanged.
+		objects, e := sourceobject.NewUnbounded(root)
+		if e != nil {
+			return fail(e)
+		}
+		references = &inv.ReferenceDependencies{Artifacts: root, Objects: objects, MaxCarrierBytes: carrierLimit, MaxObjectBytes: objectLimit, MaxReadBytes: readLimit}
+	}
 	var release func() error
 	path, release, err = inventoryAdmit(path)
 	if err != nil {
@@ -207,6 +272,8 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if args[0] == "source-start" || args[0] == "retained-start" {
 		if args[0] == "retained-start" {
 			o, err = inv.NewRetained(path, acquire)
+		} else if references != nil {
+			o, err = inv.NewReference(path, acquire, *references)
 		} else {
 			o, err = inv.New(path, acquire)
 		}
@@ -244,7 +311,11 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 			}
 		}
 	} else {
-		o, err = inv.Reopen(path)
+		if references != nil {
+			o, err = inv.ReopenReference(path, *references)
+		} else {
+			o, err = inv.Reopen(path)
+		}
 		if err != nil {
 			return fail(err)
 		}

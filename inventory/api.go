@@ -52,6 +52,7 @@ type StructuralEvidence struct {
 	Gaps          []string
 }
 type Batch struct {
+	Reference *SourceReference    `json:",omitempty"` // Provider-only reference metadata; no task bodies.
 	Source    *provider.Record    `json:",omitempty"` // Persistent result-payload observations, never execution authority.
 	Structure *StructuralEvidence `json:",omitempty"`
 	Evidence  []Evidence
@@ -65,10 +66,11 @@ type Task struct {
 	Evidence EvidenceRef
 }
 type Candidate struct {
-	ID          string
-	Revision    Revision
-	Author      string
-	Description []byte // Exact submitted semantic JSON.
+	ID               string
+	Revision         Revision
+	Author           string
+	Description      []byte   // Exact submitted semantic JSON.
+	ReferenceMembers []string `json:",omitempty"` // Claim-critical content intent, never cached validation.
 }
 type Decision struct {
 	Candidate string
@@ -80,10 +82,11 @@ type Decision struct {
 // not accepted from model-authored JSON. Distinct strings alone do not prove
 // independent execution. The host dispatches author and reviewer separately.
 type Answer struct {
-	Actor       string
-	Description []byte
-	Grouping    []byte // Exact group proposal JSON; mutually exclusive with Description/Review.
-	Review      *Decision
+	Actor            string
+	Description      []byte
+	Grouping         []byte // Exact group proposal JSON; mutually exclusive with Description/Review.
+	Review           *Decision
+	ReferenceMembers []string `json:",omitempty"` // Reference route only; root is always required.
 }
 
 // Rejection is only the latest rejected attempt for an evidence record, not history.
@@ -144,11 +147,26 @@ type envelope struct {
 // live Owner (or another process) for the same path. Reopen is a handoff after
 // the previous owner has stopped. No filesystem lock or multi-process CAS exists.
 type Owner struct {
-	mu      sync.Mutex
-	path    string
-	acquire Acquire
-	state   snapshot
-	cancel  context.CancelFunc
+	mu         sync.Mutex
+	path       string
+	acquire    Acquire
+	state      snapshot
+	cancel     context.CancelFunc
+	references *ReferenceDependencies
+}
+
+// NewReference opts into provider-record reference persistence. The acquire
+// callback must return ReferenceBatch; the host retains dependency ownership.
+func NewReference(path string, acquire Acquire, dependencies ReferenceDependencies) (*Owner, error) {
+	if err := dependencies.validate(); err != nil {
+		return nil, err
+	}
+	o, err := newOwner(path, acquire, referenceOrigin)
+	if err != nil {
+		return nil, err
+	}
+	o.references = &dependencies
+	return o, nil
 }
 
 func New(path string, acquire Acquire) (*Owner, error) {
@@ -206,6 +224,9 @@ func (o *Owner) Start(ctx context.Context, scope Scope) (RunID, error) {
 		return "", err
 	}
 	s := snapshot{Version: 1, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
+	if s.Origin == referenceOrigin {
+		s.Version = 2
+	}
 	if err := o.save(ctx, s); err != nil {
 		return "", err
 	}
@@ -225,13 +246,16 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	}
 	s := clone(o.state)
 	// Retain validated partial observations even when the work context ended.
-	if e := s.validateBatch(ctx, b); e != nil {
+	if e := o.validateSnapshotBatch(ctx, s, b); e != nil {
 		err = errors.Join(err, e)
 	} else {
 		s.Batch = clone(b)
 	}
 	if b.Source != nil && b.Source.Failure != "" {
 		err = errors.Join(err, errors.New(b.Source.Failure))
+	}
+	if b.Reference != nil && b.Reference.Failure != "" {
+		err = errors.Join(err, errors.New(b.Reference.Failure))
 	}
 	if ctx.Err() != nil {
 		s.Status = "canceled"
@@ -243,6 +267,9 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 		} else {
 			s.Status = "ready"
 		}
+	}
+	if s.Origin == referenceOrigin && s.Failure != "" {
+		s.Failure = referenceFailure(err, ctx.Err())
 	}
 	// Terminal cancellation is recorded independently of the canceled work context.
 	if e := o.save(context.Background(), s); e != nil {
@@ -263,6 +290,9 @@ func (s snapshot) validateBatch(ctx context.Context, b Batch) error {
 }
 
 func validateBatchContext(ctx context.Context, b Batch, scope *Scope) error {
+	if b.Reference != nil {
+		return ErrInvalid
+	}
 	if b.Structure != nil && len(b.Structure.Native) != 0 {
 		wantScope, want, err := RetainedBatch(ctx, b.Structure.Native)
 		if err != nil {
@@ -309,6 +339,13 @@ func task(run RunID, e EvidenceRef, rev Revision, kind string) Task {
 	return Task{ID: TaskID(digest([]byte(fmt.Sprintf("%s/%s/%d/%s", run, e, rev, kind)))), Kind: kind, Revision: rev, Evidence: e}
 }
 func initial(s snapshot) []Item {
+	if s.Batch.Reference != nil {
+		items := make([]Item, len(s.Batch.Reference.Tasks))
+		for i, selector := range s.Batch.Reference.Tasks {
+			items[i] = Item{Evidence: Evidence{Ref: selector.Ref}, Task: task(s.Run, selector.Ref, 1, "describe")}
+		}
+		return items
+	}
 	items := make([]Item, len(s.Batch.Evidence))
 	for i, e := range s.Batch.Evidence {
 		items[i] = Item{Evidence: e, Task: task(s.Run, e.Ref, 1, "describe")}
@@ -352,7 +389,7 @@ func apply(s snapshot, items []Item, r submission) error {
 				return fmt.Errorf("%w: %v", ErrInvalid, err)
 			}
 			raw, _ := json.Marshal(r)
-			it.Candidate = &Candidate{ID: digest(raw), Revision: r.Revision, Author: a.Actor, Description: bytes.Clone(a.Description)}
+			it.Candidate = &Candidate{ID: digest(raw), Revision: r.Revision, Author: a.Actor, Description: bytes.Clone(a.Description), ReferenceMembers: clone(a.ReferenceMembers)}
 			it.Feedback = nil
 			it.Task = task(s.Run, it.Evidence.Ref, r.Revision, "review")
 		}
@@ -399,6 +436,17 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 	items, groups, err := replayWithGroups(o.state)
 	if err != nil {
 		return receipt, err
+	}
+	if o.state.Batch.Reference != nil {
+		reader, e := o.referenceReader()
+		if e != nil {
+			return receipt, e
+		}
+		if e = reader.validateSubmission(items, groups, id, answer); e != nil {
+			return receipt, e
+		}
+	} else if len(answer.ReferenceMembers) != 0 {
+		return receipt, ErrUnsupported
 	}
 	if id == groups.Task.ID {
 		err = applyGroup(o.state, items, &groups, r)
@@ -466,7 +514,17 @@ func (o *Owner) save(ctx context.Context, s snapshot) error {
 	// Whole-snapshot replacement. No cross-process CAS or power-loss guarantee.
 	return os.Rename(name, o.path)
 }
-func Reopen(path string) (*Owner, error) {
+func Reopen(path string) (*Owner, error) { return reopen(path, nil) }
+
+// ReopenReference uses only host-pinned dependencies. Reference snapshots never
+// contain a root path and Reopen without dependencies refuses them.
+func ReopenReference(path string, dependencies ReferenceDependencies) (*Owner, error) {
+	if err := dependencies.validate(); err != nil {
+		return nil, err
+	}
+	return reopen(path, &dependencies)
+}
+func reopen(path string, dependencies *ReferenceDependencies) (*Owner, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -493,24 +551,36 @@ func Reopen(path string) (*Owner, error) {
 	body, _ := json.Marshal(e.State)
 	s := e.State
 	id, idErr := hex.DecodeString(string(s.Run))
-	if e.Digest != digest(body) || s.Version != 1 || idErr != nil || len(id) != 16 || RunID(hex.EncodeToString(id)) != s.Run || !validScope(s.Scope) {
+	if e.Digest != digest(body) || (s.Version != 1 && s.Version != 2) || idErr != nil || len(id) != 16 || RunID(hex.EncodeToString(id)) != s.Run || !validScope(s.Scope) {
 		return nil, ErrInvalid
 	}
-	if s.Origin != "" && s.Origin != retainedStartOrigin {
+	if s.Origin != "" && s.Origin != retainedStartOrigin && s.Origin != referenceOrigin {
 		return nil, ErrInvalid
 	}
+	if (s.Version == 2) != (s.Origin == referenceOrigin) {
+		return nil, ErrInvalid
+	}
+	if s.Origin == referenceOrigin && dependencies == nil {
+		return nil, ErrReferenceDependency
+	}
+	o := &Owner{path: path, state: s, references: dependencies}
 	switch s.Status {
 	case "acquiring":
 		if len(s.Batch.Evidence) != 0 || len(s.Submissions) != 0 || !reflect.DeepEqual(s.Batch, Batch{}) {
 			return nil, ErrInvalid
 		}
 	case "ready":
-		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" || s.validateBatch(context.Background(), s.Batch) != nil {
+		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" {
 			return nil, ErrInvalid
 		}
+		if err := o.validateSnapshotBatch(context.Background(), s, s.Batch); err != nil {
+			return nil, err
+		}
 	case "failed", "canceled", "interrupted":
-		if !reflect.DeepEqual(s.Batch, Batch{}) && s.validateBatch(context.Background(), s.Batch) != nil {
-			return nil, ErrInvalid
+		if !reflect.DeepEqual(s.Batch, Batch{}) {
+			if err := o.validateSnapshotBatch(context.Background(), s, s.Batch); err != nil {
+				return nil, err
+			}
 		}
 	default:
 		return nil, ErrInvalid
@@ -518,7 +588,6 @@ func Reopen(path string) (*Owner, error) {
 	if _, err = replay(s); err != nil {
 		return nil, ErrInvalid
 	}
-	o := &Owner{path: path, state: s}
 	if s.Status == "acquiring" {
 		s.Status = "interrupted"
 		s.Failure = "acquisition outcome unknown; not replayed"

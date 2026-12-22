@@ -97,6 +97,22 @@ func StoreObjectContext(ctx context.Context, root *Root, prefix string, raw []by
 	return v, nil
 }
 
+// ReadObjectExact uses the declared length solely as an integrity requirement;
+// it selects no application quota. Existing bounded readers are unchanged.
+func ReadObjectExact(root *Root, prefix string, v StoredObject) ([]byte, error) {
+	return ReadObjectExactContext(context.Background(), root, prefix, v)
+}
+func ReadObjectExactContext(ctx context.Context, root *Root, prefix string, v StoredObject) ([]byte, error) {
+	if !v.Valid() {
+		return nil, errors.New("invalid stored reference")
+	}
+	raw, e := ReadVerifiedBoundFileExactContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	if e != nil || len(raw) != v.Bytes || DigestForTest(raw) != "sha256:"+v.ID {
+		return nil, errors.Join(errors.New("stored object unavailable"), e)
+	}
+	return raw, nil
+}
+
 func ReadObject(root *Root, prefix string, v StoredObject) ([]byte, error) {
 	return ReadObjectContext(context.Background(), root, prefix, v)
 }

@@ -23,14 +23,33 @@ func ReadVerifiedBoundFileChecked(root *Root, selector string, limit int64) ([]b
 // acquisition, between stream reads, and after owned cleanup. It cannot preempt
 // a blocked OS syscall.
 // All owned handles are still released, including after cancellation.
-func ReadVerifiedBoundFileCheckedContext(ctx context.Context, root *Root, selector string, limit int64) (raw []byte, err error) {
+func ReadVerifiedBoundFileCheckedContext(ctx context.Context, root *Root, selector string, limit int64) ([]byte, error) {
+	return readVerifiedBoundFileMode(ctx, root, selector, limit, false)
+}
+
+// ReadVerifiedBoundFileExactContext has no application byte quota. expected is
+// an integrity requirement, not a quota: mismatching file length is refused.
+// It retains the same custody, cancellation and checked-close responsibilities.
+func ReadVerifiedBoundFileExactContext(ctx context.Context, root *Root, selector string, expected int64) ([]byte, error) {
+	return readVerifiedBoundFileMode(ctx, root, selector, expected, true)
+}
+
+var ErrBoundFileLength = errors.New("bound file exact length mismatch")
+
+func validBoundReadSize(size int64, exact bool) bool {
+	if exact {
+		return size >= 0 && uint64(size) <= uint64(^uint(0)>>1)
+	}
+	return size > 0 && size != 1<<63-1
+}
+func readVerifiedBoundFileMode(ctx context.Context, root *Root, selector string, limit int64, exact bool) (raw []byte, err error) {
 	if ctx == nil {
 		return nil, ErrBoundFilePolicy
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if root == nil || root.handle == nil || limit < 1 || limit == 1<<63-1 {
+	if root == nil || root.handle == nil || !validBoundReadSize(limit, exact) {
 		return nil, errors.Join(ErrBoundFilePolicy, errors.New("private root and finite positive bound required"))
 	}
 	if err = root.ValidatePrivate(); err != nil {
@@ -88,7 +107,7 @@ func ReadVerifiedBoundFileCheckedContext(ctx context.Context, root *Root, select
 	}
 	owned := handles
 	handles = nil // transfer all newly owned handles, not the borrowed root
-	return owned.readContext(ctx, root.info, before, limit)
+	return owned.readModeContext(ctx, root.info, before, limit, exact)
 }
 
 // Only this private IO boundary is substitutable by in-package fault tests.
@@ -151,13 +170,19 @@ func (h *boundFileReadHandles) read(rootInfo, before os.FileInfo, limit int64) (
 	return h.readContext(context.Background(), rootInfo, before, limit)
 }
 
-func (h *boundFileReadHandles) readContext(ctx context.Context, rootInfo, before os.FileInfo, limit int64) (raw []byte, err error) {
+func (h *boundFileReadHandles) readContext(ctx context.Context, rootInfo, before os.FileInfo, limit int64) ([]byte, error) {
+	return h.readModeContext(ctx, rootInfo, before, limit, false)
+}
+func (h *boundFileReadHandles) readModeContext(ctx context.Context, rootInfo, before os.FileInfo, limit int64, exact bool) (raw []byte, err error) {
 	defer h.finishContext(ctx, &raw, &err)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if h.data == nil || limit < 1 || limit == 1<<63-1 || !checkedBoundFileMetadata(rootInfo, before) {
+	if h.data == nil || !validBoundReadSize(limit, exact) || !checkedBoundFileMetadata(rootInfo, before) {
 		return nil, ErrBoundFilePolicy
+	}
+	if exact && before.Size() != limit {
+		return nil, ErrBoundFileLength
 	}
 	if before.Size() > limit {
 		return nil, ErrBoundFileLimit
@@ -166,9 +191,26 @@ func (h *boundFileReadHandles) readContext(ctx context.Context, rootInfo, before
 	if err != nil || !os.SameFile(before, opened) {
 		return nil, errors.Join(ErrBoundFilePolicy, err)
 	}
-	raw, err = io.ReadAll(io.LimitReader(contextBoundReader{ctx, h.data}, limit+1))
+	readSize := limit
+	if !exact {
+		readSize++
+	} // legacy bounded mode reserves its lookahead above
+	raw, err = io.ReadAll(io.LimitReader(contextBoundReader{ctx, h.data}, readSize))
 	if err != nil {
 		return nil, err
+	}
+	if exact {
+		if int64(len(raw)) != limit {
+			return nil, ErrBoundFileLength
+		}
+		var extra [1]byte
+		n, e := contextBoundReader{ctx, h.data}.Read(extra[:])
+		if e != nil && e != io.EOF {
+			return nil, e
+		}
+		if n != 0 {
+			return nil, ErrBoundFileLength
+		}
 	}
 	if int64(len(raw)) > limit {
 		return nil, ErrBoundFileLimit

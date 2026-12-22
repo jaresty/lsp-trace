@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,10 @@ func (c *inventorySourceConfig) validate() error {
 	c.Workspace = workspace
 	return nil
 }
-func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (b inv.Batch, err error) {
+func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, references ...inv.ReferenceDependencies) (b inv.Batch, err error) {
+	if len(references) > 1 {
+		return b, inv.ErrInvalid
+	}
 	active, cancel := context.WithCancel(ctx)
 	defer cancel()
 	proc, err := server.Start(active, c.Command, c.Args, c.Env)
@@ -70,7 +74,15 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (b inv
 	evidence, acquireErr := provider.Acquire(active, client, scope)
 	record, recordErr := evidence.Record()
 	if recordErr == nil {
-		b, err = inv.SourceBatch(active, record)
+		if len(references) == 1 {
+			var raw []byte
+			raw, err = json.Marshal(record)
+			if err == nil {
+				b, err = inv.ReferenceBatch(context.WithoutCancel(active), raw, references[0])
+			}
+		} else {
+			b, err = inv.SourceBatch(active, record)
+		}
 	}
 	if active.Err() == nil {
 		err = errors.Join(err, client.Shutdown(active))

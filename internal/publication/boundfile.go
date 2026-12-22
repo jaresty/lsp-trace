@@ -129,6 +129,11 @@ func PublishBoundFileWithTrace(root *Root, selector string, raw []byte, verify f
 	return publishBoundFileWithContext(nil, root, selector, raw, verify, trace)
 }
 
+// Publication's readback uses one byte of lookahead. This is a machine
+// representation check, not a configured application quota.
+func validBoundPublicationSize(length uint64) bool {
+	return length < uint64(1<<63-1) && length < uint64(^uint(0)>>1)
+}
 func publishBoundFileWithContext(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (receipt *BoundFileReceipt, returnErr error) {
 	if root == nil || raw == nil || verify == nil || StorageReservedSelector(selector) {
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "INVALID_REQUEST", false)
@@ -137,6 +142,9 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 	if err := root.ValidatePrivate(); err != nil {
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "PRIVATE_INVALID", false)
 		return nil, err
+	}
+	if !validBoundPublicationSize(uint64(len(raw))) {
+		return nil, ErrBoundFileLimit
 	}
 	quota, quotaErr := reserveMaterializedStorage(ctx, root, uint64(len(raw)))
 	if quotaErr != nil {

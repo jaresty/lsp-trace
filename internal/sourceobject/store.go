@@ -5,6 +5,7 @@ package sourceobject
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -64,8 +65,9 @@ type Object struct {
 }
 
 type Store struct {
-	root     *publication.Root
-	maxBytes int64
+	root      *publication.Root
+	maxBytes  int64
+	unbounded bool
 }
 
 // New binds the identity-only store to one already-opened private publication
@@ -81,6 +83,22 @@ func New(root *publication.Root, maxBytes int64) (*Store, error) {
 		return nil, classifyCustody(err)
 	}
 	return &Store{root: root, maxBytes: maxBytes}, nil
+}
+
+// NewUnbounded opts out of application byte quotas, not representation,
+// identity or custody checks. New retains its existing positive bounded contract.
+func NewUnbounded(root *publication.Root) (*Store, error) {
+	if root == nil {
+		return nil, fail(CodePolicy, errors.New("private root required"))
+	}
+	if err := root.ValidatePrivate(); err != nil {
+		return nil, classifyCustody(err)
+	}
+	return &Store{root: root, unbounded: true}, nil
+}
+func representableSourceLength(size uint64) bool {
+	// Envelope allocation and publication readback lookahead must fit an int.
+	return size <= uint64(^uint(0)>>1)-uint64(headerBytes+envelopeHashBytes)-1
 }
 
 // Publish stores only exact bytes. Future manifest context is deliberately not
@@ -125,7 +143,14 @@ func (s *Store) Get(id Identity) (Object, error) {
 	if err := s.checkIdentity(id); err != nil {
 		return Object{}, err
 	}
-	raw, err := publication.ReadVerifiedBoundFile(s.root, selector(id), s.envelopeLimit())
+	var raw []byte
+	var err error
+	if s.unbounded {
+		expected := int64(id.ByteLength) + int64(headerBytes+envelopeHashBytes)
+		raw, err = publication.ReadVerifiedBoundFileExactContext(context.Background(), s.root, selector(id), expected)
+	} else {
+		raw, err = publication.ReadVerifiedBoundFile(s.root, selector(id), s.envelopeLimit())
+	}
 	if err != nil {
 		return Object{}, classifyStoredRead(err)
 	}
@@ -140,13 +165,16 @@ func (s *Store) Get(id Identity) (Object, error) {
 }
 
 func (s *Store) checkIdentity(id Identity) error {
-	if s == nil || s.root == nil || s.maxBytes < 1 || s.maxBytes > maxSourceBytes {
+	if s == nil || s.root == nil || (!s.unbounded && (s.maxBytes < 1 || s.maxBytes > maxSourceBytes)) {
 		return fail(CodePolicy, errors.New("source object store is unavailable"))
 	}
 	if !canonicalDigest(id.Digest) {
 		return fail(CodeInvalidIdentity, errors.New("canonical sha256 identity required"))
 	}
-	if id.ByteLength > uint64(s.maxBytes) {
+	if !representableSourceLength(id.ByteLength) {
+		return fail(CodeLimit, errors.New("source object length exceeds machine envelope representation"))
+	}
+	if !s.unbounded && id.ByteLength > uint64(s.maxBytes) {
 		return fail(CodeLimit, errors.New("source object exceeds configured byte limit"))
 	}
 	if err := s.root.ValidatePrivate(); err != nil {
@@ -192,11 +220,11 @@ func decode(raw []byte, maxBytes int64) (Object, error) {
 		return Object{}, fail(CodeCorrupt, errors.New("source object header invalid"))
 	}
 	sourceLength := binary.BigEndian.Uint64(raw[len(objectMagic):headerBytes])
-	if sourceLength > uint64(maxBytes) {
+	if maxBytes > 0 && sourceLength > uint64(maxBytes) {
 		return Object{}, fail(CodeLimit, errors.New("source object exceeds configured byte limit"))
 	}
-	expected := uint64(headerBytes) + sourceLength + envelopeHashBytes
-	if expected != uint64(len(raw)) {
+	// Subtract from actual length instead of adding an unauthenticated uint64.
+	if sourceLength != uint64(len(raw)-headerBytes-envelopeHashBytes) {
 		return Object{}, fail(CodeCorrupt, errors.New("source object envelope length mismatch"))
 	}
 	payloadEnd := len(raw) - envelopeHashBytes
@@ -214,6 +242,8 @@ func classifyStoredRead(err error) error {
 		return fail(CodeMissing, err)
 	case errors.Is(err, os.ErrPermission):
 		return fail(CodePermission, err)
+	case errors.Is(err, publication.ErrBoundFileLength):
+		return fail(CodeCorrupt, err)
 	case errors.Is(err, publication.ErrBoundFileLimit):
 		return fail(CodeLimit, err)
 	case errors.Is(err, publication.ErrBoundFilePolicy):

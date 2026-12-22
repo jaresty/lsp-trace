@@ -17,7 +17,7 @@ import (
 type PacketRequest struct {
 	Task Task
 	Page PageRequest
-	// Retained-only claim-critical selection. Nil selects no context members;
+	// Reference/retained claim-critical selection. Nil selects no context members;
 	// complete original membership stays in Packet.Members, not new tasks.
 	Members  []string
 	Sections []PacketSelection
@@ -25,10 +25,11 @@ type PacketRequest struct {
 type PacketSelection = reading.Selection
 
 type PacketCandidate struct {
-	ID             string
-	Revision       Revision
-	Author, SHA256 string
-	Bytes          int
+	ID               string
+	Revision         Revision
+	Author, SHA256   string
+	Bytes            int
+	ReferenceMembers []string `json:",omitempty"`
 }
 type PacketPart struct {
 	Section, MemberID, ContentPath, Status string
@@ -164,7 +165,7 @@ func mixedSections(e Evidence) (string, []string, []reading.Section, error) {
 	return root, ids, sections, err
 }
 
-func packetView(s snapshot, items []Item, q PacketRequest) (*Packet, *PageInfo, error) {
+func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceReader) (*Packet, *PageInfo, error) {
 	if s.Status == "canceled" {
 		return nil, nil, ErrCanceled
 	}
@@ -190,7 +191,23 @@ func packetView(s snapshot, items []Item, q PacketRequest) (*Packet, *PageInfo, 
 	var sections []reading.Section
 	var err error
 	retained := it.Evidence.Retained != nil
-	if retained {
+	if reference != nil {
+		if it.Candidate != nil {
+			members := append([]string(nil), q.Members...)
+			seen := map[string]bool{}
+			for _, id := range members {
+				seen[id] = true
+			}
+			for _, id := range it.Candidate.ReferenceMembers {
+				if !seen[id] {
+					members = append(members, id)
+					seen[id] = true
+				}
+			}
+			q.Members = members
+		}
+		it.Evidence, root, ids, sections, err = reference.sections(it.Evidence, q)
+	} else if retained {
 		root, ids, sections, instructions, err = retainedSections(it.Evidence, q)
 	} else if it.Evidence.Request.Lineage.AlternativeID == "MIXED_FOLDER" {
 		if len(q.Members) != 0 || len(q.Sections) != 0 {
@@ -208,6 +225,11 @@ func packetView(s snapshot, items []Item, q PacketRequest) (*Packet, *PageInfo, 
 		p.SourceReading = &Selection{Structure: true}
 		p.Coverage = "Source-acquired provider-reported symbol assignment; membership is structural context, never feature identity. Read all selected parts and claim-critical member bodies; SourceReading retrieves exact original source bytes, result tokens, method outcomes, logical scope, and structural proposal. Result tokens are not native wire frames. Unread evidence remains unread; analyzed version is unverified; completeness=UNKNOWN; absence=PROHIBITED; authority=0; accepted=false."
 	}
+	if reference != nil {
+		p.SourceReading = &Selection{Structure: true}
+		p.Coverage = "Source-acquired provider-reported symbol assignment; membership is structural context, never feature identity. Read all selected parts and claim-critical member bodies; SourceReading retrieves acquisition evidence, result tokens, method outcomes, logical scope, and structural proposal; reference-backed source bodies require selected content reading. Result tokens are not native wire frames. Unread evidence remains unread; analyzed version is unverified; completeness=UNKNOWN; absence=PROHIBITED; authority=0; accepted=false."
+		p.Coverage += " Reference-backed selected delivery: unselected member bodies are NOT_DELIVERED, not empty or unavailable. Global discovery/scheduler correspondence uses the explicitly listed native metadata and protocol-token dependencies; unrelated source objects are not fetched. Selected source identity and ranges are verified on resolution. Structural export leaves source content deferred. ReferenceMembers on an answer declares claim-critical context for fresh submission/review validation. AdditionalReading explicitly selects all task members."
+	}
 	if retained {
 		p.Coverage = retainedCoverage + " " + reading.DependenciesCoverage
 		if it.Evidence.Request.Lineage.AlternativeID == "RETAINED_WORKSPACE_REFERENCE_V3" {
@@ -223,7 +245,7 @@ func packetView(s snapshot, items []Item, q PacketRequest) (*Packet, *PageInfo, 
 		if c == nil {
 			return nil, nil, ErrInvalid
 		}
-		p.Candidate = &PacketCandidate{ID: c.ID, Revision: c.Revision, Author: c.Author, SHA256: digest(c.Description), Bytes: len(c.Description)}
+		p.Candidate = &PacketCandidate{ID: c.ID, Revision: c.Revision, Author: c.Author, SHA256: digest(c.Description), Bytes: len(c.Description), ReferenceMembers: clone(c.ReferenceMembers)}
 		first = []reading.Section{{Section: "review-instructions", Status: "COMPLETE", Content: []byte(reading.ExactCandidateReviewInstructions + "\n" + packetReviewInstructions)}, {Section: "candidate", ContentPath: "Candidate.Description (exact submitted bytes)", Status: "COMPLETE", Content: c.Description}}
 	} else {
 		if it.lastRejection != nil {

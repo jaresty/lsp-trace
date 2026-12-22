@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	inv "lsp-trace/inventory"
+)
+
+func TestInventoryReferenceHelpValidationBoundary(t *testing.T) {
+	var out, stderr bytes.Buffer
+	if code := runInventory(context.Background(), []string{"--help"}, nil, &out, &stderr); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, want := range []string{"defer semantic/content validation", "defers source content", "selected source dependencies", "ReferenceMembers"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal("missing native validation qualification", want)
+		}
+	}
+	if strings.Contains(out.String(), "reconstruct the entire acquisition") {
+		t.Fatal("obsolete reconstruction claim")
+	}
+}
+
+// This peer is the ordinary controlled stdio peer, never a configured provider.
+func TestInventoryReferenceCLI(t *testing.T) {
+	dir := t.TempDir()
+	workspace := filepath.Join(dir, "workspace")
+	root := filepath.Join(dir, "artifacts")
+	for _, p := range []string{workspace, root} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := "package p\nfunc A() { B() }\nfunc B() {}\n"
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := inventorySourceConfig{Workspace: workspace, Roots: []string{"."}, DownDepth: 1, UpDepth: 1, Command: os.Args[0], Args: []string{"-test.run=^TestInventorySourcePeer$"}, Env: []string{"INVENTORY_SOURCE_PEER=1"}}
+	raw, _ := json.Marshal(config)
+	input, path := filepath.Join(dir, "source.json"), filepath.Join(dir, "inventory.json")
+	if err := os.WriteFile(input, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(args ...string) inv.View {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		args = append([]string{"--artifact-store", root}, args...)
+		if code := runInventory(context.Background(), args, nil, &out, &stderr); code != 0 {
+			t.Fatalf("reference CLI: %s", stderr.String())
+		}
+		var v inv.View
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := call("source-start", path, input)
+	if v.ReferencePolicies == nil || v.ReferencePolicies.MaxCarrierBytes != nil || v.ReferencePolicies.MaxObjectBytes != nil || v.ReferencePolicies.MaxReadBytes != nil {
+		t.Fatal("source-start invented byte policy")
+	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	metadataPath := filepath.Join(dir, "metadata.json")
+	if err := os.WriteFile(metadataPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	index := call("read", path, string(v.Run), metadataPath)
+	if index.Next == nil {
+		t.Fatal("no reference task")
+	}
+	selection, _ := json.Marshal(inv.Selection{Packet: &inv.PacketRequest{Task: *index.Next, Page: inv.PageRequest{Size: 100}}})
+	selectionPath := filepath.Join(dir, "selection.json")
+	if err := os.WriteFile(selectionPath, selection, 0600); err != nil {
+		t.Fatal(err)
+	}
+	packet := call("read", path, string(v.Run), selectionPath)
+	if packet.Packet == nil {
+		t.Fatal("no reference packet")
+	}
+	found := false
+	for _, p := range packet.Packet.Parts {
+		if p.Section == "root" && strings.Contains(string(p.Content), "func ") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("reference root missing after workspace removal")
+	}
+	call("export-references", path, string(v.Run))
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{`"Body":`, `"Prompt":`, `"Observations":`, `"Content":`} {
+		if bytes.Contains(stored, []byte(forbidden)) {
+			t.Fatalf("reference state duplicates %s", forbidden)
+		}
+	}
+	var out, stderr bytes.Buffer
+	if code := runInventory(context.Background(), []string{"read", path, string(v.Run)}, nil, &out, &stderr); code == 0 {
+		t.Fatal("reference reopen accepted missing host dependency")
+	}
+}

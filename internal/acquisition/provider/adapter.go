@@ -374,7 +374,9 @@ func (e Evidence) Validate() error {
 	return e.validateContents()
 }
 
-func (e Evidence) validateContents() error {
+func (e Evidence) validateContents() error { return e.validateContentsWith(embeddedSourceValidation{}) }
+
+func (e Evidence) validateContentsWith(sourceCheck sourceValidation) error {
 	if !reflect.DeepEqual(e.Scope.Limits, e.Execution.Request.Limits) || e.Discovery.Session.SessionID != e.Scope.Context.SessionID || e.Discovery.Session.Generation != e.Scope.Context.Generation {
 		return errors.New("recorded scope settings mismatch")
 	}
@@ -398,7 +400,7 @@ func (e Evidence) validateContents() error {
 		if !ok || f.Path != s.Path || f.LanguageID != s.LanguageID {
 			return errors.New("source identity mismatch")
 		}
-		if s.Digest != digest(s.Content) || sources[s.URI].URI != "" {
+		if sourceCheck.source(s) != nil || sources[s.URI].URI != "" {
 			return errors.New("source digest or duplicate")
 		}
 		sources[s.URI] = s
@@ -445,11 +447,11 @@ func (e Evidence) validateContents() error {
 		if event.Result.Outcome == "SUCCESS" {
 			var v acquisition.OperationValue
 			if o.Method == "source/prepareDocument" {
-				var s Source
-				if json.Unmarshal(o.Result, &s) != nil || !reflect.DeepEqual(s, sources[s.URI]) {
-					return errors.New("supply mismatch")
+				var err error
+				v, err = sourceCheck.supply(o, sources)
+				if err != nil {
+					return err
 				}
-				v.Supply = &acquisition.Supply{URI: s.URI, LanguageID: s.LanguageID, Observation: append(json.RawMessage(nil), o.Result...)}
 			} else {
 				var err error
 				v, err = acquisition.DecodeOperationPayload(o.Method, o.Result)

@@ -163,20 +163,8 @@ func (r Record) validatePartial() error {
 			return err
 		}
 	}
-	if request.Mode != "" {
-		if request.Context != r.Scope.Context || !equalJSON(request.Limits, r.Scope.Limits) {
-			return errors.New("partial request scope mismatch")
-		}
-		targets := append([]acquisition.Target{request.Root}, request.RequiredTargets...)
-		if len(targets) != len(r.Discovery.Targets) {
-			return errors.New("partial request denominator mismatch")
-		}
-		for i, t := range targets {
-			d := r.Discovery.Targets[i]
-			if t.Locator.URI != d.URI || t.Locator.Line == nil || *t.Locator.Line != d.SelectionRange.Start.Line || t.Locator.Character == nil || *t.Locator.Character != d.SelectionRange.Start.Character || t.DownDepth != r.Scope.DownDepth || t.UpDepth != r.Scope.UpDepth {
-				return errors.New("partial target mismatch")
-			}
-		}
+	if err := validatePartialRequest(r.Scope, r.Discovery, request); err != nil {
+		return err
 	}
 	for _, p := range []struct {
 		v   any
@@ -190,15 +178,20 @@ func (r Record) validatePartial() error {
 			return errors.New("partial input mismatch")
 		}
 	}
+	return e.validatePartialContents(embeddedSourceValidation{})
+}
+
+func (e Evidence) validatePartialContents(sourceCheck sourceValidation) error {
+	var err error
 	sources := map[string]Source{}
-	for _, s := range r.Sources {
-		if s.Digest != digest(s.Content) || sources[s.URI].URI != "" {
+	for _, s := range e.Sources {
+		if sourceCheck.source(s) != nil || sources[s.URI].URI != "" {
 			return errors.New("partial source mismatch")
 		}
 		sources[s.URI] = s
 	}
-	obs := map[string]RecordedObservation{}
-	for _, o := range r.Observations {
+	obs := map[string]Observation{}
+	for _, o := range e.Observations {
 		if o.ID == "" || obs[o.ID].ID != "" || o.Digest != digest(o.Result) || !json.Valid(o.Params) {
 			return errors.New("partial observation mismatch")
 		}
@@ -210,14 +203,14 @@ func (r Record) validatePartial() error {
 		obs[o.ID] = o
 	}
 	for _, event := range e.Execution.Operations {
-		if event.Result.BoundaryFailure && event.Result.Outcome == "FAILED" && event.Result.Reason != "" && event.Result.Binding.Disposition == acquisition.OperationRefused && event.Result.Binding.ExecutionID == "" && event.Result.ContextStop == "" && !event.Result.CaptureComplete && event.Scheduled.Context == r.Scope.Context {
+		if event.Result.BoundaryFailure && event.Result.Outcome == "FAILED" && event.Result.Reason != "" && event.Result.Binding.Disposition == acquisition.OperationRefused && event.Result.Binding.ExecutionID == "" && event.Result.ContextStop == "" && !event.Result.CaptureComplete && event.Scheduled.Context == e.Scope.Context {
 			continue
 		}
-		if event.Result.Binding.Disposition == acquisition.OperationRefused && event.Result.Binding.ExecutionID == "" && (event.Result.Outcome == "CANCELED" && event.Result.ContextStop == acquisition.ContextCanceled || event.Result.Outcome == "TIMED_OUT" && event.Result.ContextStop == acquisition.ContextDeadline) && event.Result.Reason != "" && !event.Result.CaptureComplete && event.Scheduled.Context == r.Scope.Context {
+		if event.Result.Binding.Disposition == acquisition.OperationRefused && event.Result.Binding.ExecutionID == "" && (event.Result.Outcome == "CANCELED" && event.Result.ContextStop == acquisition.ContextCanceled || event.Result.Outcome == "TIMED_OUT" && event.Result.ContextStop == acquisition.ContextDeadline) && event.Result.Reason != "" && !event.Result.CaptureComplete && event.Scheduled.Context == e.Scope.Context {
 			continue
 		}
 		o, ok := obs[event.Result.Binding.ExecutionID]
-		if !ok || o.Phase != "execution" || o.Method != event.Scheduled.Method || string(o.Params) != string(event.Scheduled.Params) || event.Scheduled.Context != r.Scope.Context {
+		if !ok || o.Phase != "execution" || o.Method != event.Scheduled.Method || string(o.Params) != string(event.Scheduled.Params) || event.Scheduled.Context != e.Scope.Context {
 			return fmt.Errorf("partial operation correspondence: binding=%+v method=%s outcome=%s reason=%s", event.Result.Binding, event.Scheduled.Method, event.Result.Outcome, event.Result.Reason)
 		}
 		if event.Result.Outcome == "SUCCESS" {
@@ -226,11 +219,10 @@ func (r Record) validatePartial() error {
 			}
 			var value acquisition.OperationValue
 			if o.Method == "source/prepareDocument" {
-				var s Source
-				if json.Unmarshal(o.Result, &s) != nil || !equalJSON(s, sources[s.URI]) {
-					return errors.New("partial supply mismatch")
+				value, err = sourceCheck.supply(o, sources)
+				if err != nil {
+					return err
 				}
-				value.Supply = &acquisition.Supply{URI: s.URI, LanguageID: s.LanguageID, Observation: o.Result}
 			} else {
 				value, err = acquisition.DecodeOperationPayload(o.Method, o.Result)
 				if err != nil {
