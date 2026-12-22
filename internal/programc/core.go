@@ -228,7 +228,7 @@ type native struct {
 }
 
 func Project(input []byte) (Projection, *Failure) {
-	if version, err := graphprovenance.ValidateFor(input, graphprovenance.Family, "v5"); err != nil || version != graphprovenance.VersionV5 {
+	if version, err := graphprovenance.ValidateGraphOnlyV5(input); err != nil || version != graphprovenance.VersionV5 {
 		return Projection{}, &Failure{Code: CodeInvalidProvenance, Message: fmt.Sprint(err)}
 	}
 	var envelope graphprovenance.EvidenceV5

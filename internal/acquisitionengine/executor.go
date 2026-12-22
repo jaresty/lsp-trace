@@ -421,8 +421,8 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", in.OutputVersion))
 	}
 	mixedPublic := e != nil && op.Name == SliceV3 && route != "private-census-batch" && e.scopedSelection == nil && !e.definitionQualification
-	if mixedPublic && (grouped || wantsV5 || wantsV4 || capability != nil) {
-		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("requested output or source capability has no qualified mixed-relation projection"))
+	if mixedPublic && (grouped || wantsSnapshot) {
+		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("grouping and source snapshots have no qualified mixed-relation projection"))
 	}
 	req, err := in.SeedManifest.Request(op.Name)
 	if err != nil {
@@ -547,7 +547,17 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 			return fail("OUTPUT_VALIDATION_FAILED", err)
 		}
 		var observationSupplied atomic.Bool
-		client = acquisition.WithDocumentSupply(client, func(_ context.Context, ac acquisition.AcquisitionContext, locator acquisition.Locator) (acquisition.Supply, error) {
+		originalClient := client
+		client = acquisition.WithDocumentSupply(client, func(ctx context.Context, ac acquisition.AcquisitionContext, locator acquisition.Locator) (acquisition.Supply, error) {
+			if locator.URI != supply.URI && mixedPublic {
+				if ac.SessionID != supply.SessionID || ac.Generation != supply.Generation {
+					return acquisition.Supply{}, fmt.Errorf("prepared document request mismatch")
+				}
+				if supplier, ok := originalClient.(acquisition.DocumentSupplier); ok {
+					return supplier.PrepareDocument(ctx, ac, locator)
+				}
+				return acquisition.Supply{}, fmt.Errorf("original document supplier unavailable")
+			}
 			if ac.SessionID != supply.SessionID || ac.Generation != supply.Generation || locator.URI != supply.URI ||
 				(locator.LanguageID != "" && prepared.LanguageID != "" && locator.LanguageID != prepared.LanguageID) {
 				return acquisition.Supply{}, fmt.Errorf("prepared document request mismatch")
@@ -594,17 +604,12 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		query = diagnostics.Diagnostics(id, generation)
 	}
 	var raw []byte
-	if len(result.Omissions) > 0 || wantsV4 {
+	if (len(result.Omissions) > 0 && !(wantsV5 && mixedPublic)) || wantsV4 {
 		if wantsV5 || wantsLegacy {
 			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent acquisition omissions", in.OutputVersion))
 		}
 		raw, err = graphprovenance.CaptureV4(result, query)
 	} else {
-		siblings, cloneErr := cloneSiblingCandidatesForV5(result.Graph.SiblingCandidates)
-		err = cloneErr
-		if err != nil {
-			return fail("OUTPUT_VALIDATION_FAILED", err)
-		}
 		carrierRaw, err := graphprovenance.CaptureV2(ctx, result, workspace)
 		if err != nil {
 			return fail("OUTPUT_VALIDATION_FAILED", err)
@@ -612,68 +617,26 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		raw = carrierRaw
 		if op.Name == SliceV3 || op.Name == IncomingV3 {
 			if wantsV5 {
-				// V5 owns the acquired graph directly. It must not pass through the
-				// mutable V2 typed/byte alias or its marshal-equality contract.
-				enriched, cloneErr := cloneGraphForV5(result.Graph)
-				if cloneErr != nil {
-					return fail("OUTPUT_VALIDATION_FAILED", cloneErr)
+				enrichment := graphprovenance.V5Enrichment{ServerCommand: metadata.ServerCommand}
+				if custodyReceipt != nil {
+					enrichment.Custody = &graphprovenance.V5CustodyAssertion{Provenance: custodyReceipt.Provenance, Authenticated: custodyReceipt.Authenticated, HostReceiptID: custodyReceipt.HostReceiptID}
 				}
-				enriched.SchemaVersion = graph.SchemaVersionV5
-				enriched.Invocation.WorkspaceURI = workspace
-				enriched.Invocation.Server.Command = metadata.ServerCommand
-				enriched.Invocation.Expansion.TopmostSiblings = req.TopmostSiblings
-				enriched.SiblingCandidates = siblings
-				enriched.Invocation.Expansion.TopmostSiblingOutcome = graph.TopmostSiblingNotRequested
-				if req.TopmostSiblings {
-					enriched.Invocation.Expansion.TopmostSiblingOutcome = graph.TopmostSiblingNoExactRelations
-					if len(enriched.SiblingCandidates) > 0 {
-						enriched.Invocation.Expansion.TopmostSiblingOutcome = graph.TopmostSiblingExactRelationsFound
-					}
-				}
-				seeds := map[string]graph.InvocationSeed{}
-				for _, seed := range enriched.Invocation.Seeds {
-					seeds[seed.Label] = seed
-				}
-				invocationID := enriched.Invocation.Provenance.InvocationID
-				if invocationID == "" {
-					invocationID = graph.Unknown
-				}
-				serverVersion := enriched.Invocation.Provenance.ServerVersion
-				if serverVersion == "" {
-					serverVersion = graph.Unknown
-				}
-				for i := range enriched.SiblingCandidates {
-					candidate := &enriched.SiblingCandidates[i]
-					seed := seeds[candidate.SeedLabel]
-					candidate.SeedIdentity = invocationID + ":" + seed.Label + ":" + seed.At
-					candidate.ProviderEvidence = []string{fmt.Sprintf("command=%s;server_version=%s;invocation=%s", enriched.Invocation.Server.Command, serverVersion, invocationID)}
-					candidate.SourceDigests = []string{"candidate=" + seed.ContentSHA256, "origin=" + seed.ContentSHA256}
-					candidate.Custody = graph.SourceCustodyEvidence{Class: graph.SourceCustodyCallerAssertedLocal, SourceContentSHA256: seed.ContentSHA256, ClaimCeiling: "NO_AUTHENTICATED_ANALYZED_SOURCE_IDENTITY"}
-					if custodyReceipt != nil && custodyReceipt.Provenance == seedbinding.VerifiedHost {
-						if !custodyReceipt.Authenticated || custodyReceipt.HostReceiptID == "" {
-							return fail("OUTPUT_VALIDATION_FAILED", fmt.Errorf("verified host custody requires an exact host receipt identifier"))
-						}
-						candidate.Custody.Class = graph.SourceCustodyVerifiedHost
-						candidate.Custody.HostReceiptID = custodyReceipt.HostReceiptID
-					}
-					if custodyReceipt == nil {
-						candidate.Custody.Class = graph.SourceCustodyMissing
-						candidate.Custody.SourceContentSHA256 = ""
-					}
-				}
-				enriched.Canonicalize()
-				native, marshalErr := json.Marshal(enriched)
-				if marshalErr != nil {
-					return fail("OUTPUT_VALIDATION_FAILED", marshalErr)
-				}
-				var carrier graphprovenance.EvidenceV2
-				if unmarshalErr := json.Unmarshal(carrierRaw, &carrier); unmarshalErr != nil {
-					return fail("OUTPUT_VALIDATION_FAILED", unmarshalErr)
-				}
-				if len(explicitSeedSpec) > 0 {
-					raw, err = graphprovenance.CaptureV5WithSeedSpec(native, id, generation, query, explicitSeedSpec, &carrier)
+				if mixedPublic {
+					raw, err = graphprovenance.CaptureMixedV5(carrierRaw, id, generation, query, explicitSeedSpec, enrichment)
 				} else {
-					raw, err = graphprovenance.CaptureV5(native, id, generation, query, &carrier)
+					native, marshalErr := graphprovenance.ProjectGraphV5(result, workspace, enrichment)
+					if marshalErr != nil {
+						return fail("OUTPUT_VALIDATION_FAILED", marshalErr)
+					}
+					var carrier graphprovenance.EvidenceV2
+					if unmarshalErr := json.Unmarshal(carrierRaw, &carrier); unmarshalErr != nil {
+						return fail("OUTPUT_VALIDATION_FAILED", unmarshalErr)
+					}
+					if len(explicitSeedSpec) > 0 {
+						raw, err = graphprovenance.CaptureV5WithSeedSpec(native, id, generation, query, explicitSeedSpec, &carrier)
+					} else {
+						raw, err = graphprovenance.CaptureV5(native, id, generation, query, &carrier)
+					}
 				}
 				if err == nil && wantsSnapshot {
 					raw, err = v5sourcesnapshot.Build(raw, workspace, metadata.PositionEncoding)

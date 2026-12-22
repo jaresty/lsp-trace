@@ -278,6 +278,9 @@ func decodeParent(raw []byte) (v5sourcesnapshotv2.Artifact, v5sourcesnapshot.Art
 	if err := json.Unmarshal(v1.GraphV5Bytes, &v5); err != nil {
 		return p, v1, v5, native, nil, err
 	}
+	if err := graphprovenance.RejectMixedGraphOnlyV5(v5); err != nil {
+		return p, v1, v5, native, nil, err
+	}
 	nativeRaw, err := base64.StdEncoding.DecodeString(v5.GraphV5)
 	if err != nil {
 		return p, v1, v5, native, nil, err

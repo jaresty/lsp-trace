@@ -350,7 +350,7 @@ func constituentIdentity(parent []byte) (string, uint64, error) {
 func decodeGraphV5(raw []byte) (graph.Result, error) {
 	var v5 graphprovenance.EvidenceV5
 	var native graph.Result
-	if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v5"); err != nil {
+	if _, err := graphprovenance.ValidateGraphOnlyV5(raw); err != nil {
 		return native, err
 	}
 	if err := json.Unmarshal(raw, &v5); err != nil {

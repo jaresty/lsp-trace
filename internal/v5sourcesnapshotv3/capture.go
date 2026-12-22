@@ -249,7 +249,7 @@ func captureDigest(b []byte) string {
 func decodeGraphV5(raw []byte) (graphprovenance.EvidenceV5, graph.Result, error) {
 	var v5 graphprovenance.EvidenceV5
 	var native graph.Result
-	if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v5"); err != nil {
+	if _, err := graphprovenance.ValidateGraphOnlyV5(raw); err != nil {
 		return v5, native, err
 	}
 	if err := json.Unmarshal(raw, &v5); err != nil {

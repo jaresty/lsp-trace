@@ -46,7 +46,7 @@
       ],
       "properties":{
         "policy":{
-          "const":"ROOTS_FIRST_ORDERED_RESOLUTION_SORTED_ADMISSION_ROUND_ROBIN_BFS_V1"
+          "enum":["ROOTS_FIRST_ORDERED_RESOLUTION_SORTED_ADMISSION_ROUND_ROBIN_BFS_V1","SLICE_MIXED_RELATION_LAYERS_V1"]
         },
         "path_projection":{
           "const":"NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1"
@@ -120,6 +120,10 @@
               "evidence_bytes"
             ],
             "properties":{
+              "path":{"enum":["unknown","retained","fresh"]},
+              "failure_stage":{"enum":["exchange","response_bound","wire_shape","typed_decode"]},
+              "references_observation":{"enum":["local_unsent","provider_error","reply_decode_failure","transport_unknown"]},
+              "retained_refusal":{"type":"object","additionalProperties":false,"required":["reason","requested","available"],"properties":{"reason":{"enum":["retained_size","retained_work_reserve"]},"requested":{"type":"integer","minimum":0},"available":{"type":"integer","minimum":0}}},
               "id":{
                 "type":"string",
                 "pattern":"^request-[0-9]{6}$"
@@ -131,6 +135,8 @@
               "method":{
                 "enum":[
                   "source/prepareDocument",
+                  "textDocument/definition",
+                  "textDocument/references",
                   "textDocument/documentSymbol",
                   "textDocument/prepareCallHierarchy",
                   "callHierarchy/incomingCalls",
@@ -184,6 +190,9 @@
             "$ref":"#/$defs/supply"
           }
         },
+        "resolves_to_definition":{"type":"array","maxItems":100000,"items":{"type":"object","additionalProperties":false,"required":["SourceNodeID","TargetNodeID","RequestID","Ordinal","SelectionRange","BindingRequests"],"properties":{"SourceNodeID":{"type":"string","minLength":1},"TargetNodeID":{"type":"string","minLength":1},"RequestID":{"type":"string","minLength":1},"Ordinal":{"type":"integer","minimum":0,"maximum":999},"SelectionRange":{"$ref":"#/$defs/range"},"BindingRequests":{"$ref":"#/$defs/ids"}}}},
+        "references_symbol":{"type":"array","maxItems":100000,"items":{"type":"object","additionalProperties":false,"required":["RequestID","Ordinal","SourceURI","SourceRange","TargetNodeID","BoundSourceNodeID","BindingRequests","Gap"],"properties":{"RequestID":{"type":"string","minLength":1},"Ordinal":{"type":"integer","minimum":0,"maximum":999},"SourceURI":{"type":"string","minLength":1},"SourceRange":{"$ref":"#/$defs/range"},"TargetNodeID":{"type":"string","minLength":1},"BoundSourceNodeID":{"type":"string"},"BindingRequests":{"$ref":"#/$defs/ids"},"Gap":{"type":"string"}}}},
+        "definition_gaps":{"type":"array","maxItems":100000,"items":{"type":"object","additionalProperties":false,"required":["RequestID","Ordinal","Reason","BindingRequests"],"properties":{"RequestID":{"type":"string","minLength":1},"Ordinal":{"type":"integer","minimum":0,"maximum":999},"Reason":{"type":"string","minLength":1},"BindingRequests":{"$ref":"#/$defs/ids"}}}},
         "edge_observations":{
           "type":[
             "array",
@@ -589,6 +598,7 @@
               "request_id":{
                 "type":"string"
               },
+              "methods":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"object","additionalProperties":false,"required":["method","request_id","status"],"properties":{"method":{"enum":["textDocument/definition","textDocument/references","callHierarchy/incomingCalls","callHierarchy/outgoingCalls"]},"request_id":{"type":"string","pattern":"^request-[0-9]{6}$"},"status":{"enum":["SUCCESS_EMPTY","SUCCESS_NONEMPTY","PARTIAL","FAILED","UNSUPPORTED","UNAVAILABLE","BUDGET_BLOCKED"]},"reason":{"type":"string"}}}},
               "cached":{
                 "type":"boolean"
               },

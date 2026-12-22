@@ -76,7 +76,7 @@ func digest(raw []byte) string {
 func decodeV5(v5Bytes []byte) (graphprovenance.EvidenceV5, graph.Result, error) {
 	var v5 graphprovenance.EvidenceV5
 	var native graph.Result
-	if _, err := graphprovenance.ValidateFor(v5Bytes, graphprovenance.Family, "v5"); err != nil {
+	if _, err := graphprovenance.ValidateGraphOnlyV5(v5Bytes); err != nil {
 		return v5, native, fmt.Errorf("V5 parent: %w", err)
 	}
 	if err := json.Unmarshal(v5Bytes, &v5); err != nil {

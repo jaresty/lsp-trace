@@ -490,7 +490,7 @@ func posLE(a, b graph.Position) bool {
 func decode(raw []byte) (graphprovenance.EvidenceV5, graph.Result, error) {
 	var e graphprovenance.EvidenceV5
 	var g graph.Result
-	if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v5"); err != nil {
+	if _, err := graphprovenance.ValidateGraphOnlyV5(raw); err != nil {
 		return e, g, err
 	}
 	if err := json.Unmarshal(raw, &e); err != nil {

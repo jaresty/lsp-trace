@@ -211,7 +211,7 @@ func Compose(inputs []Input) (Result, error) {
 			return Result{}, tagged(BranchInputIdentityConflict, fmt.Errorf("input identity conflict %q", in.Identity))
 		}
 		seenInput[in.Identity] = in.SHA256
-		if v, err := graphprovenance.ValidateFor(in.Bytes, graphprovenance.Family, "v5"); err != nil || v != graphprovenance.VersionV5 {
+		if v, err := graphprovenance.ValidateGraphOnlyV5(in.Bytes); err != nil || v != graphprovenance.VersionV5 {
 			return Result{}, tagged(BranchInputProvenance, fmt.Errorf("input %d invalid graph provenance V5: %w", i, err))
 		}
 		var e envelope
@@ -349,7 +349,7 @@ func Validate(raw []byte) (Artifact, error) {
 		if err != nil || len(b) != c.ByteLength || rawDigest(b) != c.SHA256 {
 			return a, errors.New("constituent replay mismatch")
 		}
-		if _, err = graphprovenance.ValidateFor(b, graphprovenance.Family, "v5"); err != nil {
+		if _, err = graphprovenance.ValidateGraphOnlyV5(b); err != nil {
 			return a, err
 		}
 		var e envelope

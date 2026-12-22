@@ -84,6 +84,26 @@ func sameJSON(a, b any) bool {
 
 func validateRecordReplay(r Result) error { return validateRecordReplayWithOwner(r, nil) }
 func validateRecordReplayWithOwner(r Result, owner SymbolOriginal) error {
+	_, err := replayRecordResultWithOwner(r, owner)
+	return err
+}
+
+// ReplaySiblingCandidatesForProjection recovers the exact declaration-bearing
+// sibling evidence from admitted operation records. Native V3 serialization omits
+// document_symbol, so later projections must not infer it from candidate nodes.
+// This reuses ordinary replay and never invokes providers or source suppliers.
+func ReplaySiblingCandidatesForProjection(r Result) ([]graph.SiblingCandidate, error) {
+	if err := ValidateResult(r); err != nil {
+		return nil, err
+	}
+	replayed, err := replayRecordResultWithOwner(r, nil)
+	if err != nil {
+		return nil, err
+	}
+	return replayed.Graph.SiblingCandidates, nil
+}
+
+func replayRecordResultWithOwner(r Result, owner SymbolOriginal) (Result, error) {
 	rc := &replayContext{Context: context.Background()}
 	p := &recordReplay{owner: owner, source: r, ctx: rc, visits: map[string]int{}}
 	c := &runner{ctx: rc, replay: p, result: Result{Request: r.Request, Policy: r.Policy, PathProjection: r.PathProjection, AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
@@ -95,41 +115,41 @@ func validateRecordReplayWithOwner(r Result, owner SymbolOriginal) error {
 	}
 	err := c.acquireEvidence()
 	if p.err != nil {
-		return p.err
+		return Result{}, p.err
 	}
 	if err != nil {
-		return fmt.Errorf("record replay: %w", err)
+		return Result{}, fmt.Errorf("record replay: %w", err)
 	}
 	if p.next != len(r.Requests) {
-		return errors.New("unconsumed acquisition request records")
+		return Result{}, errors.New("unconsumed acquisition request records")
 	}
 	for i, t := range r.Targets {
 		got := c.result.Targets[i]
 		if !sameJSON(t.Resolution, got.Resolution) || t.Admission != got.Admission || !sameJSON(t.Outgoing, got.Outgoing) || !sameJSON(t.Incoming, got.Incoming) {
-			return fmt.Errorf("target %s differs from retained-request replay", t.Requested.ID)
+			return Result{}, fmt.Errorf("target %s differs from retained-request replay", t.Requested.ID)
 		}
 	}
 	if !sameJSON(r.References, c.result.References) || !sameJSON(r.Definitions, c.result.Definitions) || !sameJSON(r.DefinitionGaps, c.result.DefinitionGaps) {
-		return errors.New("definition bindings differ from retained operations")
+		return Result{}, errors.New("definition bindings differ from retained operations")
 	}
 	if !sameJSON(r.Supplies, c.result.Supplies) {
-		return errors.New("supplies differ from actual supply operation results")
+		return Result{}, errors.New("supplies differ from actual supply operation results")
 	}
 	if !sameJSON(r.EdgeObservations, c.result.EdgeObservations) {
-		return errors.New("observations differ from admitted response replay")
+		return Result{}, errors.New("observations differ from admitted response replay")
 	}
 	if !sameJSON(r.Omissions, c.result.Omissions) {
-		return errors.New("omissions differ from deterministic acquisition replay")
+		return Result{}, errors.New("omissions differ from deterministic acquisition replay")
 	}
 	if !sameJSON(r.Graph, c.result.Graph) {
-		return errors.New("native graph differs from deterministic acquisition replay")
+		return Result{}, errors.New("native graph differs from deterministic acquisition replay")
 	}
 	usage := r.Usage
 	usage.PathWork = 0
 	if usage != c.result.Usage || r.AcquisitionComplete != c.result.AcquisitionComplete {
-		return errors.New("usage/completeness differs from acquisition replay")
+		return Result{}, errors.New("usage/completeness differs from acquisition replay")
 	}
-	return nil
+	return c.result, nil
 }
 func (p *recordReplay) fail(format string, args ...any) (any, *RequestRecord) {
 	if p.err == nil {
