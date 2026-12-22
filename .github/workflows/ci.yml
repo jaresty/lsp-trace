@@ -234,10 +234,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        id: windows_go
         with:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go build ./...
+      - name: Run common inventory lifecycle on Windows
+        if: ${{ !cancelled() && steps.windows_go.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -count=1 -timeout=5m ./inventory | tee "$RUNNER_TEMP/windows-inventory.jsonl"
+      - name: Run inventory CLI lifecycle on Windows
+        if: ${{ !cancelled() && steps.windows_go.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -count=1 -timeout=5m ./cmd/lsp-trace -run '^TestInventory' | tee "$RUNNER_TEMP/windows-inventory-cli.jsonl"
+      - name: Retain Windows inventory test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-inventory-tests
+          path: ${{ runner.temp }}/windows-inventory*.jsonl
+          if-no-files-found: warn
 
   repository-qualified:
     if: always()
