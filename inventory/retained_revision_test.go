@@ -41,7 +41,7 @@ func TestRetainedExactRevisionCorrection(t *testing.T) {
 				review := retainedTask(t, o, run)
 				q := PacketRequest{Task: review, Members: []string{"helper"}}
 				if version == "RETAINED_WORKSPACE_REFERENCE_V3" {
-					q.Sections = []PacketSelection{{"shared-context", "-"}}
+					q.Sections = []PacketSelection{{Section: "shared-context", MemberID: "-"}}
 				}
 				p := retainedRead(t, o, run, q)
 				if !bytes.Equal(packetSections(p)["candidate:"], answer.Description) {

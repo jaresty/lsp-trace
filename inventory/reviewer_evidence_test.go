@@ -106,7 +106,7 @@ func reviewSelectedOriginals(p Packet, e Evidence) bool {
 	if json.Unmarshal(sections["dependencies:"+m.Root.NodeID], &deps) != nil || len(deps.Relations) != len(shared.Relations) {
 		return false
 	}
-	for _, sel := range []PacketSelection{{"relations", "helper"}, {"facets", "-"}} {
+	for _, sel := range []PacketSelection{{Section: "relations", MemberID: "helper"}, {Section: "facets", MemberID: "-"}} {
 		content, _, _, id, err := reading.RetainedContent(m, shared, sel.Section, sel.MemberID)
 		if raw, ok := sections[sel.Section+":"+id]; ok && (err != nil || string(raw) != content) {
 			return false
@@ -136,7 +136,7 @@ func TestReviewerSelectedEvidenceWitness(t *testing.T) {
 			}
 			q := PacketRequest{Task: retainedTask(t, o, run), Members: []string{"helper"}}
 			if version == "RETAINED_WORKSPACE_REFERENCE_V3" {
-				q.Sections = []PacketSelection{{"shared-context", "-"}}
+				q.Sections = []PacketSelection{{Section: "shared-context", MemberID: "-"}}
 			}
 			p := retainedRead(t, o, run, q)
 			if _, _, err := retainedReviewProcess(p, b.Evidence[0]); err != nil {

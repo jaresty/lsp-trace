@@ -50,7 +50,7 @@ func retainedTask(t *testing.T, o *Owner, run RunID) Task {
 func retainedJourney(t *testing.T, o *Owner, run RunID, version string, e Evidence) {
 	t.Helper()
 	task := retainedTask(t, o, run)
-	q := PacketRequest{Task: task, Members: []string{"helper"}, Sections: []PacketSelection{{"relations", "helper"}, {"facets", "-"}}}
+	q := PacketRequest{Task: task, Members: []string{"helper"}, Sections: []PacketSelection{{Section: "relations", MemberID: "helper"}, {Section: "facets", MemberID: "-"}}}
 	p := retainedRead(t, o, run, q)
 	parts := packetSections(p)
 	prefix := dr.VariantEPromptPrefix + dr.RetainedReferenceInstructions
@@ -76,7 +76,7 @@ func retainedJourney(t *testing.T, o *Owner, run RunID, version string, e Eviden
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sel := range []PacketSelection{{"member", "helper"}, {"member-info", "helper"}, {"relations", "helper"}, {"facets", "-"}} {
+	for _, sel := range []PacketSelection{{Section: "member", MemberID: "helper"}, {Section: "member-info", MemberID: "helper"}, {Section: "relations", MemberID: "helper"}, {Section: "facets", MemberID: "-"}} {
 		content, _, _, id, err := reading.RetainedContent(m, s, sel.Section, sel.MemberID)
 		if err != nil || string(parts[sel.Section+":"+id]) != content {
 			t.Fatal("shared legacy source/status projection", sel, err)
@@ -90,7 +90,7 @@ func retainedJourney(t *testing.T, o *Owner, run RunID, version string, e Eviden
 	if !reflect.DeepEqual(nav, []string{"member-info", "helper"}) {
 		t.Fatal("dependency read correspondence")
 	}
-	additional := retainedRead(t, o, run, PacketRequest{Task: task, Members: []string{"missing", "empty"}, Sections: []PacketSelection{{"shared-context", "-"}, {"shared-index", "-"}}})
+	additional := retainedRead(t, o, run, PacketRequest{Task: task, Members: []string{"missing", "empty"}, Sections: []PacketSelection{{Section: "shared-context", MemberID: "-"}, {Section: "shared-index", MemberID: "-"}}})
 	statuses := map[string]string{}
 	for _, p := range additional.Parts {
 		if p.Section == "member" {
@@ -143,7 +143,7 @@ func retainedJourney(t *testing.T, o *Owner, run RunID, version string, e Eviden
 		rq := q
 		rq.Task = review
 		if version == "RETAINED_WORKSPACE_REFERENCE_V3" {
-			rq.Sections = append(rq.Sections, PacketSelection{"shared-context", "-"})
+			rq.Sections = append(rq.Sections, PacketSelection{Section: "shared-context", MemberID: "-"})
 		}
 		rp := retainedRead(t, o, run, rq)
 		rs := packetSections(rp)
