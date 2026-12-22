@@ -15,7 +15,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | browse SNAPSHOT RUN [list] [--size N] [--after TOKEN] | browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | browse SNAPSHOT RUN [list] [--size N] [--after TOKEN] | browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV | assignment SNAPSHOT RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...] | respond SNAPSHOT RUN TASK REV ACTOR describe CONTENT_FILE|- | respond SNAPSHOT RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
 
 // runInventory is the production dispatcher. Caller input is parsed before
 // admission. The exclusive guard then spans state opening, validation, commit
@@ -25,11 +25,15 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, "usage: lsp-trace "+inventoryUsage)
 		fmt.Fprintln(out, "browse: list defaults to 20 rows (explicit --size 0 means one); show binds an exact last-approved authored revision. Presentation only; use read for lossless JSON.")
+		fmt.Fprintln(out, "assignment: KIND describe|review is exact, never inferred; default size 8 native parts, no hard output byte bound. Follow Page.Next explicitly with unchanged selections. respond: host supplies actual execution ACTOR; content/reason bytes are not trimmed. NEEDS_EVIDENCE/BLOCKED go to the parent without submission.")
 		return 0
 	}
 	browse := len(args) > 0 && args[0] == "browse"
+	assignment := len(args) > 0 && args[0] == "assignment"
+	respond := len(args) > 0 && args[0] == "respond"
+	presentation := browse || assignment || respond
 	fail := func(err error) int {
-		if browse {
+		if presentation {
 			fmt.Fprintln(stderr, inventoryBrowseQuote(err.Error()))
 		} else {
 			fmt.Fprintln(stderr, err)
@@ -78,6 +82,25 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	// No state is opened and no admission held while waiting on an answer file or
 	// stdin. Source configuration parsing does not read the destination state.
 	switch args[0] {
+	case "assignment":
+		run, selection, err = parseInventoryAssignment(args)
+		if err != nil {
+			return fail(err)
+		}
+	case "respond":
+		r, e := parseInventoryResponse(args)
+		if e != nil {
+			return fail(e)
+		}
+		if e = ctx.Err(); e != nil {
+			return fail(e)
+		}
+		run, task, revision = r.run, r.task, r.revision
+		answer, err = r.answer(in)
+		if err != nil {
+			return fail(err)
+		}
+		selection = inv.Selection{} // Metadata only; never grouping or history.
 	case "browse":
 		run, selection, err = parseInventoryBrowse(args)
 		if err != nil {
@@ -170,7 +193,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	}
 	defer func() {
 		if e := release(); e != nil {
-			if browse {
+			if presentation {
 				fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %s\n", inventoryBrowseQuote(e.Error()))
 			} else {
 				fmt.Fprintf(stderr, "inventory: writer guard release failed; state may already be committed: %v\n", e)
@@ -226,7 +249,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 			return fail(err)
 		}
 		switch args[0] {
-		case "submit":
+		case "submit", "respond":
 			r, e := o.Submit(ctx, run, task, revision, answer)
 			if e != nil {
 				return fail(e)
@@ -241,6 +264,18 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	v, err := o.Read(run, selection)
 	if err != nil {
 		return fail(err)
+	}
+	if assignment {
+		if err = renderInventoryAssignment(out, selection, v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if respond {
+		if err = renderInventoryResponse(out, run, v.Status, receipt); err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	if browse {
 		if err = renderInventoryBrowse(out, args[1], selection, v); err != nil {

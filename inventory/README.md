@@ -183,6 +183,104 @@ paging/correction/cancellation, writer/output-error and ordinary production-bina
 checks using the supplied retained carrier. These are controlled mechanics tests,
 not semantic approval or qualification of private snapshots.
 
+## Worker assignment and response adapter
+
+```text
+lsp-trace inventory assignment SNAPSHOT RUN TASK REV EVIDENCE describe|review [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...]
+lsp-trace inventory respond SNAPSHOT RUN TASK REV ACTOR describe CONTENT_FILE|-
+lsp-trace inventory respond SNAPSHOT RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|-
+```
+
+`assignment` requires the complete exact Task from metadata Index; it never guesses
+kind, scans tasks, or fetches another page. Default size is **8 native parts**;
+explicit zero means one. Repeat member/section flags for retained claim-critical
+selection (native validation applies; MIXED_FOLDER rejects these selections).
+Follow `Page.Next` explicitly with unchanged task/member/section bindings. A state
+change can stale a task or cursor; rediscover rather than silently restarting.
+
+The page presents native instructions, full selected part content, task/candidate
+identity, provenance, ordered membership, coverage, delivery, exact section digest,
+byte offset/total, fetched count and continuation. It uses browse's terminal-safe
+presentation: Unicode body text and LF/TAB/whitespace remain readable, literal
+backslashes double, other controls/format characters escape. Separator newlines
+are not content; digests and byte counts refer to original bytes. No base64 decoder
+or extra fixed-width chunk transport is needed. Metadata/references are locator
+information, not delivered evidence. `AdditionalReading`, `SourceReading`, and
+author-only `RejectionReading` remain explicit generic `read` selections. Reviewer
+packets do not inherit prior feedback. Use `read` for exact machine transport.
+
+Part count is **not a hard output byte bound**: native content chunks are retained,
+metadata is uncapped and escaping adds bytes. No silent truncation is applied.
+Snapshot loading/replay/hashing and response file reads remain whole-memory work.
+Both commands share existing writer admission through output/error cleanup; reads
+may persist interrupted state. No scheduler, provider, model, or new Owner is added.
+
+`respond` reads the file or stdin without trimming or JSON-envelope construction.
+Description must still satisfy the native semantic JSON contract. Review reason is
+plain UTF-8 text, with nonempty and exact-candidate checks left to Submit. ACTOR is
+supplied by the trusted host from the **actual execution identity**, never chosen
+by worker content. Distinct strings alone do not prove independence. The host must
+run author and reviewer separately. Output is only run/status and receipt identity,
+revision and duplicate status, not bodies/history. Exact retry/conflicting retry
+and ambiguous-output rules are unchanged.
+
+A worker that cannot finish reports **NEEDS_EVIDENCE** plus exact missing locators,
+or **BLOCKED** plus the blocker, directly to its parent/host. Do not call `respond`
+for these outcomes: they are not persisted Answer states or fabricated revisions.
+The host decides whether to supply additional existing evidence or stop.
+
+### One disposable native-fixture exchange (host-operated)
+
+From the repository root, with an already available Go toolchain (and `jq` only
+for metadata extraction below; no install is required by the adapter):
+
+```sh
+D=$(mktemp -d)
+env -u GORACE GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off go build -o "$D/lsp-trace" ./cmd/lsp-trace
+BIN="$D/lsp-trace"
+SNAP="$D/run.json"
+"$BIN" inventory retained-start "$SNAP" cmd/lsp-trace/testdata/inventory-grouped-native.json > "$D/start.json"
+RUN=$(jq -r .Run "$D/start.json")
+printf '%s\n' '{"Index":{"Size":1}}' | "$BIN" inventory read "$SNAP" "$RUN" - > "$D/index.json"
+TASK=$(jq -r '.Index[0].Task.ID' "$D/index.json")
+REV=$(jq -r '.Index[0].Task.Revision' "$D/index.json")
+EVIDENCE=$(jq -r '.Index[0].Task.Evidence' "$D/index.json")
+"$BIN" inventory assignment "$SNAP" "$RUN" "$TASK" "$REV" "$EVIDENCE" describe --size 8
+```
+
+The supplied canonical carrier starts synchronously to readiness; its synthetic
+source workspace need not exist. No injection, snapshot rewrite or acquisition
+setup is needed. Dispatch the displayed assignment to one author execution, follow
+any `Page.Next` with `--after TOKEN`, and supply claim-critical member/section reads
+as requested. Have that author write `$D/description.json` under native instructions;
+set `AUTHOR_ACTOR` to its real host execution identity, then:
+
+```sh
+"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$AUTHOR_ACTOR" describe "$D/description.json"
+printf '%s\n' '{"Index":{"Size":1}}' | "$BIN" inventory read "$SNAP" "$RUN" - > "$D/review-index.json"
+TASK=$(jq -r '.Index[0].Task.ID' "$D/review-index.json")
+REV=$(jq -r '.Index[0].Task.Revision' "$D/review-index.json")
+CANDIDATE=$(jq -r '.Index[0].CandidateID' "$D/review-index.json")
+"$BIN" inventory assignment "$SNAP" "$RUN" "$TASK" "$REV" "$EVIDENCE" review --size 8
+```
+
+Dispatch only the review assignment and its explicit continuations/selected evidence
+to a distinct reviewer execution, not the author's report. Have it write
+`$D/reason.txt`; set `REVIEWER_ACTOR` to that execution identity. After its actual
+decision, run **one** of:
+
+```sh
+"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$REVIEWER_ACTOR" approve "$CANDIDATE" "$D/reason.txt"
+# OR, only for an actual revision decision:
+"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$REVIEWER_ACTOR" revise "$CANDIDATE" "$D/reason.txt"
+```
+
+This exercises one of the fixture's two records, not all records or grouping; it
+cannot establish whole-inventory completeness or production semantic acceptance.
+Without `jq`, copy these exact fields from the printed metadata JSON instead.
+`TestInventoryAssignment*` and `TestInventoryRespondExact` cover adapter mechanics;
+those tests do not constitute the distinct semantic exchange above.
+
 ## Flat current-group discovery
 
 Use an explicit selection file, or stdin, through the unchanged generic CLI read:
