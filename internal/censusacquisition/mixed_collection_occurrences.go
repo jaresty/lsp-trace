@@ -13,142 +13,24 @@ import (
 	ac "lsp-trace/internal/acquisition"
 	"lsp-trace/internal/acquisitionmanifest"
 	syntax "lsp-trace/internal/adr0011methodsyntax"
-	"lsp-trace/internal/directionalraw"
+	sg "lsp-trace/internal/structuralgrouping"
 )
 
-// Native occurrence identity never contains a root, use ID, location/body hash,
-// or review-group ID. SiteOrdinal=-1 denotes an entry (or a D/R occurrence).
-type MixedOccurrenceKey struct {
-	ExecutionID  string
-	Method       string
-	Direction    ac.Direction
-	EntryOrdinal int
-	SiteOrdinal  int
-}
-type MixedOccurrence struct {
-	Key          MixedOccurrenceKey
-	Unit         string // CALL_ENTRY | CALL_SITE | DEFINITION | REFERENCE
-	Multiplicity uint64 // always one native occurrence, never number of root uses
-	Raw          []byte
-}
+type MixedOccurrenceKey = sg.MixedOccurrenceKey
+type MixedOccurrence = sg.MixedOccurrence
+type MixedMass = sg.MixedMass
+type MixedFacet = sg.MixedFacet
+type MixedRootRef = sg.MixedRootRef
+type MixedRootProjection = sg.MixedRootProjection
+type MixedOccurrenceInput = sg.MixedOccurrenceInput
 
-// CALL_ENTRY and CALL_SITE are separate dimensions. They must NOT be summed to
-// derive a single graph weight. Empty-site entries have entry mass but no site.
-// These are observed units, not completeness totals; consult Facets for unavailable data.
-type MixedMass struct{ CallEntries, CallSites, Definitions, References uint64 }
-type MixedFacet struct {
-	ExecutionID, Method, State string // OBSERVED_EMPTY | OBSERVED_NONEMPTY | UNAVAILABLE
-	EntryCount                 *int
-	SiteCount                  *int // nil for unavailable/missing/null sites or not a CALLS facet
-}
-type MixedRootRef struct{ BatchID, TargetID string }
-type MixedRootProjection struct {
-	Root           MixedRootRef
-	CensusOrdinal  int
-	SymbolIdentity string
-	ExecutionIDs   []string
-	Occurrences    []MixedOccurrenceKey
-}
-type MixedOccurrenceInput struct {
-	SealDigest  string
-	Occurrences []MixedOccurrence
-	Facets      []MixedFacet
-	Roots       []MixedRootProjection
-	Mass        MixedMass
-}
-
-func relationMethod(m string) bool {
-	switch m {
-	case "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls", "textDocument/definition", "textDocument/references":
-		return true
-	}
-	return false
-}
-func callDirection(m string) ac.Direction {
-	if m == "callHierarchy/incomingCalls" {
-		return ac.IncomingDirection
-	}
-	if m == "callHierarchy/outgoingCalls" {
-		return ac.Outgoing
-	}
-	return ""
-}
-func occurrenceUnit(k MixedOccurrenceKey) string {
-	if k.Direction != "" {
-		if k.SiteOrdinal >= 0 {
-			return "CALL_SITE"
-		}
-		return "CALL_ENTRY"
-	}
-	if k.Method == "textDocument/definition" {
-		return "DEFINITION"
-	}
-	return "REFERENCE"
-}
-func occurrenceLess(a, b MixedOccurrenceKey) bool {
-	if a.ExecutionID != b.ExecutionID {
-		return a.ExecutionID < b.ExecutionID
-	}
-	if a.Method != b.Method {
-		return a.Method < b.Method
-	}
-	if a.Direction != b.Direction {
-		return a.Direction < b.Direction
-	}
-	if a.EntryOrdinal != b.EntryOrdinal {
-		return a.EntryOrdinal < b.EntryOrdinal
-	}
-	return a.SiteOrdinal < b.SiteOrdinal
-}
-func orderedKeys(set map[MixedOccurrenceKey]bool) []MixedOccurrenceKey {
-	out := make([]MixedOccurrenceKey, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Slice(out, func(i, j int) bool { return occurrenceLess(out[i], out[j]) })
-	return out
-}
-func addMass(m *MixedMass, k MixedOccurrenceKey) error {
-	var n *uint64
-	switch occurrenceUnit(k) {
-	case "CALL_ENTRY":
-		n = &m.CallEntries
-	case "CALL_SITE":
-		n = &m.CallSites
-	case "DEFINITION":
-		n = &m.Definitions
-	case "REFERENCE":
-		n = &m.References
-	default:
-		return errors.New("unknown occurrence unit")
-	}
-	if *n == math.MaxUint64 {
-		return errors.New("occurrence mass overflow")
-	}
-	*n++
-	return nil
-}
-func nativeEntries(raw []byte) ([][]byte, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
-	}
-	if len(trimmed) == 0 {
-		return nil, errors.New("absent native result")
-	}
-	if trimmed[0] != '[' {
-		return [][]byte{bytes.Clone(trimmed)}, nil
-	}
-	spans, err := directionalraw.Elements(raw)
-	if err != nil {
-		return nil, err
-	}
-	out := make([][]byte, len(spans))
-	for i, s := range spans {
-		out[i] = bytes.Clone(raw[s[0]:s[1]])
-	}
-	return out, nil
-}
+func relationMethod(m string) bool                                     { return sg.RelationMethod(m) }
+func callDirection(m string) ac.Direction                              { return sg.CallDirection(m) }
+func occurrenceUnit(k MixedOccurrenceKey) string                       { return sg.OccurrenceUnit(k) }
+func occurrenceLess(a, b MixedOccurrenceKey) bool                      { return sg.OccurrenceLess(a, b) }
+func orderedKeys(set map[MixedOccurrenceKey]bool) []MixedOccurrenceKey { return sg.OrderedKeys(set) }
+func addMass(m *MixedMass, k MixedOccurrenceKey) error                 { return sg.AddMass(m, k) }
+func nativeEntries(raw []byte) ([][]byte, error)                       { return sg.NativeEntries(raw) }
 
 // ConsumeMixedOccurrences takes an immutable strict seal, including one returned
 // by ReopenMixedSeal. Revalidation remains pure: no Manager or filesystem exists
@@ -191,7 +73,7 @@ func ConsumeMixedOccurrences(ctx context.Context, seal MixedSeal) (MixedOccurren
 			ids = append(ids, t.ID)
 		}
 		for i, t := range b.Targets {
-			root := MixedRootProjection{Root: MixedRootRef{b.BatchID, ids[i]}, CensusOrdinal: t.CensusOrdinal, SymbolIdentity: t.SymbolIdentity}
+			root := MixedRootProjection{Root: MixedRootRef{BatchID: b.BatchID, TargetID: ids[i]}, CensusOrdinal: t.CensusOrdinal, SymbolIdentity: t.SymbolIdentity}
 			executions := map[string]bool{}
 			for _, u := range c.NativeUses {
 				if u.Scheduled.Context.ID == root.Root.BatchID && u.Scheduled.TargetID == root.Root.TargetID {
@@ -277,7 +159,7 @@ func verifyMixedOccurrences(ctx context.Context, c MixedCollection, got []MixedO
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			k := MixedOccurrenceKey{e.ID, e.Query.Method, direction, i, -1}
+			k := MixedOccurrenceKey{ExecutionID: e.ID, Method: e.Query.Method, Direction: direction, EntryOrdinal: i, SiteOrdinal: -1}
 			if err := check(k, entry); err != nil {
 				return err
 			}

@@ -76,7 +76,7 @@ var familyVersions = map[string]map[string]string{
 	FamilyCommunity:                   {"v1": "lsp-trace.community.v1"},
 	FamilyCommunityBoundary:           {"v1": "lsp-trace.community-boundary.v1"},
 	FamilyCommunityInstability:        {"v1": "lsp-trace.community-instability.v1", "v2": "lsp-trace.community-instability.v2", "v3": "lsp-trace.community-instability.v3"},
-	FamilyCommunityPresentation:       {"v1": "lsp-trace.community-presentation.v1"},
+	FamilyCommunityPresentation:       {"v1": "lsp-trace.community-presentation.v1", "v2": "lsp-trace.community-presentation.v2"},
 	FamilyTechnicalCommunityRegister:  {"v1": "lsp-trace.technical-community-register.v1"},
 	FamilyPassageVerification:         {"v1": "lsp-trace.passage-verification.v1"},
 	FamilyVCSSymbolChurn:              {"v2": "lsp-trace.vcs-symbol-churn-sidecar.v2", "v3": "lsp-trace.vcs-symbol-churn-sidecar.v3"},

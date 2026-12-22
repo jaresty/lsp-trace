@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"lsp-trace/internal/programc"
+	sg "lsp-trace/internal/structuralgrouping"
 )
 
 const RetainedWorkspaceGroupingVersion = "lsp-trace.retained-workspace-mixed-grouping.v1"
@@ -18,6 +19,7 @@ type RetainedWorkspaceGroupingDocument struct {
 	Version, PolicyStatus, ClaimCeiling, InputDigest, NumericPolicy string
 	Input                                                           MixedGroupingInput
 	Math                                                            programc.RetainedWorkspaceMath
+	Shared                                                          *sg.Document `json:",omitempty"`
 }
 
 // An opaque candidate evaluation result, never a qualified admission receipt.
@@ -74,25 +76,8 @@ func GroupRetainedWorkspaceMixedForVersion(ctx context.Context, seal MixedSeal, 
 // PartitionGroupingInput is the common exact-unit-to-Leiden projection. It does
 // not confer custody, policy qualification or semantic feature acceptance.
 func PartitionGroupingInput(ctx context.Context, in MixedGroupingInput) (programc.RetainedWorkspaceMath, error) {
-	var nodes []string
-	for _, n := range in.Nodes {
-		nodes = append(nodes, n.ID)
-	}
-	var units []programc.RetainedWorkspaceUnit
-	for _, d := range in.Dispositions {
-		if d.Disposition != "INCLUDED_UNIT" {
-			continue
-		}
-		if d.WeightNumerator != 1 || d.WeightDenominator != 1 {
-			return programc.RetainedWorkspaceMath{}, errors.New("candidate unit policy mismatch")
-		}
-		key, err := json.Marshal(d.Key)
-		if err != nil {
-			return programc.RetainedWorkspaceMath{}, err
-		}
-		units = append(units, programc.RetainedWorkspaceUnit{Identity: string(key), From: d.From, To: d.To})
-	}
-	return programc.PartitionRetainedWorkspaceCandidate(ctx, nodes, units)
+	// Historical formats explicitly retain their fixed seed and resolution.
+	return sg.Partition(ctx, in, sg.Parameters{Seed: 1, Resolution: 1})
 }
 
 // Opening checks exact replay, including the root/source/policy joins, raw
@@ -105,7 +90,20 @@ func OpenRetainedWorkspaceGrouping(ctx context.Context, seal MixedSeal, raw []by
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return RetainedWorkspaceGrouping{}, err
 	}
-	expected, err := GroupRetainedWorkspaceMixedForVersion(ctx, seal, header.Version)
+	var expected RetainedWorkspaceGrouping
+	var err error
+	if header.Version == RetainedWorkspaceGroupingVersionV3 {
+		var d RetainedWorkspaceGroupingDocument
+		if err = json.Unmarshal(raw, &d); err != nil {
+			return RetainedWorkspaceGrouping{}, err
+		}
+		if d.Shared == nil {
+			return RetainedWorkspaceGrouping{}, errors.New("missing shared grouping result")
+		}
+		expected, err = SharedRetainedGrouping(ctx, seal, d.Shared.Parameters)
+	} else {
+		expected, err = GroupRetainedWorkspaceMixedForVersion(ctx, seal, header.Version)
+	}
 	if err != nil {
 		return RetainedWorkspaceGrouping{}, err
 	}

@@ -315,7 +315,8 @@ func TestManagedV5AdmitsAttemptedExpansionWithNoExactSiblingRelations(t *testing
 		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_NO_INVENTED_RELATIONS: %#v", siblings)
 	}
 	grouped := run(true)
-	if !bytes.Contains(grouped.Artifact, []byte(programcpresentation.Version)) {
+	assertSharedMixedGrouping(t, grouped.Artifact, nil, 1)
+	if !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) {
 		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_GROUPED_LEIDEN: %s", grouped.Artifact)
 	}
 }
@@ -366,7 +367,7 @@ func TestManagedV5DoesNotRequestOptionalSiblingExpansion(t *testing.T) {
 	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 1, HubTopK: 1}, OutputSelector: "graph.json"})
 	groupedRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
 	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, Input: groupedInput, PublicationRoot: publicationRoot})
-	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.Version)) || slices.Contains(groupedRuntime.methods, "textDocument/documentSymbol") {
+	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) || slices.Contains(groupedRuntime.methods, "textDocument/documentSymbol") {
 		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_GROUPED_LEIDEN: failure=%v methods=%v artifact=%s", groupedFailure, groupedRuntime.methods, grouped.Artifact)
 	}
 	published, err := os.ReadFile(filepath.Join(publicationDir, "graph.json"))
@@ -376,6 +377,7 @@ func TestManagedV5DoesNotRequestOptionalSiblingExpansion(t *testing.T) {
 	if _, err := graphprovenance.ValidateFor(published, graphprovenance.Family, "v5"); err != nil {
 		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_GROUPED_PUBLISHED_V5: %v", err)
 	}
+	assertSharedMixedGrouping(t, grouped.Artifact, published, 1)
 }
 
 func TestFR23CanonicalPublicSurfaceByteParity(t *testing.T) {
@@ -561,7 +563,7 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 2, HubTopK: 2}, OutputSelector: "graph.json"})
 	groupedRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
 	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, Input: groupedInput, PublicationRoot: publicationRoot})
-	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.Version)) {
+	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) {
 		t.Fatalf("ASSERT_GROUPED_SLICE_PRESENTATION_SUCCESS: failure=%v artifact=%s", groupedFailure, grouped.Artifact)
 	}
 	published, err := os.ReadFile(filepath.Join(publicationDir, "graph.json"))
@@ -571,6 +573,7 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	if _, err := graphprovenance.ValidateFor(published, graphprovenance.Family, "v5"); err != nil {
 		t.Fatalf("ASSERT_GROUPED_SLICE_SEPARATE_EXACT_V5_PUBLICATION: %v", err)
 	}
+	assertSharedMixedGrouping(t, grouped.Artifact, published, 2)
 
 	parityRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
 	parity, parityFailure := executeTrustedV5(context.Background(), parityRuntime, operation.Request{Name: SliceV3, Input: input})

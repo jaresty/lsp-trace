@@ -57,7 +57,7 @@ func WithAcquisitionV3(m *Manifest) *Manifest {
 	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
 		artifacts := []string{GraphProvenanceV3ArtifactID, GraphProvenanceV4ArtifactID, GraphProvenanceV5ArtifactID, GraphV5SourceSnapshotArtifactID}
 		if name == "lsp_trace_v3_slice" {
-			artifacts = append(artifacts, ProgramCLeidenArtifactID)
+			artifacts = append(artifacts, ProgramCLeidenArtifactID, ProgramCMixedArtifactID)
 		}
 		copy.Tools = append(copy.Tools, ToolContract{Name: name, Aliases: []string{}, InputSchemaID: AcquisitionV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: artifacts, Advertised: true, Availability: "ENABLED"})
 	}

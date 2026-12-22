@@ -4,9 +4,11 @@ package programcpresentation
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"lsp-trace/internal/strictjson"
 	"net/url"
 	"path"
 	"reflect"
@@ -121,9 +123,13 @@ type Artifact struct {
 	Bridges                     []string                     `json:"bridges"`
 	ArticulationPoints          []string                     `json:"articulation_points"`
 	machineNodes                map[string]graph.Node
+	mixed                       *MixedArtifact
 }
 
 func (a Artifact) MarshalJSON() ([]byte, error) {
+	if a.mixed != nil {
+		return json.Marshal(a.mixed)
+	}
 	type wire struct {
 		SchemaVersion       string                       `json:"schema_version"`
 		Authority           string                       `json:"authority"`
@@ -252,7 +258,7 @@ func Build(o programc.Outcome, b programc.BoundaryArtifact) (Artifact, error) {
 		fn, tn := nodes[from], nodes[to]
 		calls = append(calls, Call{e.Identity, Node{from, fn.Name, fn.Detail, loc(fn.URI, fn.Range)}, Node{to, tn.Name, tn.Detail, loc(tn.URI, tn.Range)}, loc(fn.URI, e.CallSite)})
 	}
-	a := Artifact{Version, Authority, b.Outcome, o.Source.Completeness, o.Seed, o.ProfileID, o.ProfileDigest, o.Algorithm, o.LogicalDigest, b.ClaimCeiling, Disclaimer, Stability, b.Policy, b.Request, b.Accounting, b.PageRank, cs, calls, append([]programc.BoundaryNodeScore(nil), b.HighCentralityCrossingNodes...), append([]programc.BoundaryNodeScore(nil), b.HubCrossingNodes...), append([]programc.CrossingWitness(nil), b.CrossingWitnesses...), append([]string(nil), b.Bridges...), append([]string(nil), b.ArticulationPoints...), nodes}
+	a := Artifact{Version, Authority, b.Outcome, o.Source.Completeness, o.Seed, o.ProfileID, o.ProfileDigest, o.Algorithm, o.LogicalDigest, b.ClaimCeiling, Disclaimer, Stability, b.Policy, b.Request, b.Accounting, b.PageRank, cs, calls, append([]programc.BoundaryNodeScore(nil), b.HighCentralityCrossingNodes...), append([]programc.BoundaryNodeScore(nil), b.HubCrossingNodes...), append([]programc.CrossingWitness(nil), b.CrossingWitnesses...), append([]string(nil), b.Bridges...), append([]string(nil), b.ArticulationPoints...), nodes, nil}
 	if err := Validate(a); err != nil {
 		return Artifact{}, err
 	}
@@ -287,6 +293,12 @@ func equal(a, b []string) bool {
 	return true
 }
 func Validate(a Artifact) error {
+	if a.mixed != nil {
+		if a.SchemaVersion != MixedVersion || a.Seed != a.mixed.Result.Parameters.Seed || a.PartitionSHA256 != a.mixed.Result.Math.Partition.LogicalDigest {
+			return fmt.Errorf("mixed presentation facade mismatch")
+		}
+		return validateMixed(*a.mixed)
+	}
 	if a.SchemaVersion != Version || a.Authority != Authority || a.Disclaimer != Disclaimer || a.CrossSeedStability != Stability || a.ProfileID != programc.ProfileID || a.ProfileSHA256 != programc.ProfileDigest || a.ClaimCeiling != programc.BoundaryClaimCeiling {
 		return fmt.Errorf("invalid presentation constants")
 	}
@@ -394,7 +406,11 @@ func PrivateMachineTargetHandoff(a Artifact) (MachineTargetHandoff, error) {
 	sort.Strings(ids)
 	h := MachineTargetHandoff{Targets: make([]MachineTarget, 0, len(ids))}
 	for _, id := range ids {
-		h.Targets = append(h.Targets, machineTarget(a.machineNodes[id]))
+		target := machineTarget(a.machineNodes[id])
+		if a.mixed != nil {
+			target.PositionEncoding = a.mixed.Result.Input.Namespace.PositionEncoding
+		}
+		h.Targets = append(h.Targets, target)
 	}
 	return h, nil
 }
@@ -416,7 +432,13 @@ func ValidatePrivateMachineTargetHandoff(a Artifact, h MachineTargetHandoff) err
 		if previousNodeID != "" && target.NodeID <= previousNodeID {
 			return fmt.Errorf("noncanonical machine target order")
 		}
-		if err := validateMachineTarget(target, n); err != nil {
+		if a.mixed != nil {
+			expected := machineTarget(n)
+			expected.PositionEncoding = a.mixed.Result.Input.Namespace.PositionEncoding
+			if !reflect.DeepEqual(target, expected) {
+				return fmt.Errorf("mixed machine target mismatch")
+			}
+		} else if err := validateMachineTarget(target, n); err != nil {
 			return err
 		}
 		seen[target.NodeID] = true
@@ -451,7 +473,26 @@ func validateReferences(ids []string, exists func(string) bool) error {
 	}
 	return nil
 }
-func ValidateJSON(raw []byte) error {
+func ValidateJSON(raw []byte) error { return ValidateJSONContext(context.Background(), raw) }
+func ValidateJSONContext(ctx context.Context, raw []byte) error {
+	if ctx == nil {
+		return fmt.Errorf("context required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := strictjson.RejectDuplicates(raw); err != nil {
+		return err
+	}
+	var header struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return err
+	}
+	if header.SchemaVersion == MixedVersion {
+		return validateMixedJSON(ctx, raw)
+	}
 	if _, err := schema.ValidateFor(raw, schema.FamilyCommunityPresentation, "v1"); err != nil {
 		return err
 	}
@@ -464,7 +505,10 @@ func ValidateJSON(raw []byte) error {
 	if dec.Decode(&struct{}{}) != io.EOF {
 		return fmt.Errorf("presentation must contain exactly one JSON document")
 	}
-	return Validate(a)
+	if err := Validate(a); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func JSON(a Artifact) ([]byte, error) {
@@ -480,6 +524,9 @@ func JSON(a Artifact) ([]byte, error) {
 func Text(w io.Writer, a Artifact) error {
 	if err := Validate(a); err != nil {
 		return err
+	}
+	if a.mixed != nil {
+		return mixedText(w, *a.mixed)
 	}
 	fmt.Fprintf(w, "%s\nauthority: %s\noutcome: %s\ncompleteness: traversal=%t source=%s scope=%s truncated=%t\nseed: %d\nprofile: %s %s\nalgorithm: %s\npolicy: %s\n%s\n%s\n\nCOMMUNITIES\n", a.SchemaVersion, a.Authority, a.Outcome, a.Completeness.TraversalComplete, a.Completeness.SourceGraphComplete, a.Completeness.CompletenessScope, a.Completeness.Truncated, a.Seed, a.ProfileID, a.ProfileSHA256, a.Algorithm, a.Policy.ID, a.Disclaimer, a.CrossSeedStability)
 	for _, c := range a.Communities {

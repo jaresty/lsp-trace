@@ -413,6 +413,9 @@ func partitionMath(p Projection, seed uint64) (PartitionMathPrivate, *Failure) {
 	return partitionMathWitness(p, seed, nil)
 }
 func partitionMathWitness(p Projection, seed uint64, witness *[]graphkernel.Arc) (PartitionMathPrivate, *Failure) {
+	return partitionMathWitnessAtResolution(p, seed, 1, witness)
+}
+func partitionMathWitnessAtResolution(p Projection, seed uint64, resolution float64, witness *[]graphkernel.Arc) (PartitionMathPrivate, *Failure) {
 	outcome := "COMPLETE"
 	canonical := make([]Community, 0, len(p.NodeIdentities))
 	seen := make(map[string]bool, len(p.NodeIdentities))
@@ -443,7 +446,7 @@ func partitionMathWitness(p Projection, seed uint64, witness *[]graphkernel.Arc)
 					}
 				}
 			}
-			reduced = community.Leiden(g, 1, rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+			reduced = community.Leiden(g, resolution, rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 		}()
 		if reduced == nil {
 			return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: "Gonum Leiden computation failed"}
@@ -472,7 +475,7 @@ func partitionMathWitness(p Projection, seed uint64, witness *[]graphkernel.Arc)
 		}
 	}
 	sort.Slice(canonical, func(i, j int) bool { return compareStrings(canonical[i].Members, canonical[j].Members) < 0 })
-	return PartitionMathPrivate{Outcome: outcome, Algorithm: algorithm, Resolution: 1, Seed: seed, Communities: canonical, LogicalDigest: logicalDigest(canonical)}, nil
+	return PartitionMathPrivate{Outcome: outcome, Algorithm: algorithm, Resolution: resolution, Seed: seed, Communities: canonical, LogicalDigest: logicalDigest(canonical)}, nil
 }
 
 func logicalDigest(c []Community) string {

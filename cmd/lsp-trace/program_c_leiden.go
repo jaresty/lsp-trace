@@ -8,7 +8,6 @@ import (
 
 	"lsp-trace/internal/communityregister"
 	"lsp-trace/internal/programcpresentation"
-	"lsp-trace/internal/schema"
 )
 
 func runProgramCLeiden(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -62,10 +61,7 @@ func runProgramCLeiden(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		}
 	}
 	if *output != "" {
-		if err = publishValidatedBundle(*output, data, func(b []byte) error {
-			_, e := schema.ValidateFor(b, schema.FamilyCommunityPresentation, "v1")
-			return e
-		}); err != nil {
+		if err = publishValidatedBundle(*output, data, programcpresentation.ValidateJSON); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

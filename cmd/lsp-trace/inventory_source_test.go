@@ -84,12 +84,18 @@ func TestInventorySourceCLI(t *testing.T) {
 	if len(structure.Source.Sources) != 1 || len(structure.Source.Observations) == 0 {
 		t.Fatal("source payload references missing")
 	}
-	var math struct {
-		Pairs     []struct{ From, To, Numerator, Denominator string }
-		Graph     []json.RawMessage
-		Partition struct{ Communities []json.RawMessage }
+	var sharedProposal struct {
+		Math struct {
+			Pairs     []struct{ From, To, Numerator, Denominator string }
+			Graph     []json.RawMessage
+			Partition struct{ Communities []json.RawMessage }
+		}
 	}
-	if json.Unmarshal(structure.Structure.Proposal, &math) != nil || len(math.Graph) == 0 || len(math.Partition.Communities) == 0 {
+	if err := json.Unmarshal(structure.Structure.Proposal, &sharedProposal); err != nil {
+		t.Fatal(err)
+	}
+	math := sharedProposal.Math
+	if len(math.Graph) == 0 || len(math.Partition.Communities) == 0 {
 		t.Fatal("nonempty Leiden nomination missing")
 	}
 	policy, policyErr := structure.Source.GroupingInput(context.Background())
@@ -112,8 +118,13 @@ func TestInventorySourceCLI(t *testing.T) {
 		if len(n.Witnesses) == 0 {
 			t.Fatal("source endpoint has no witnesses")
 		}
-		if n.ID == n.Node.ID || n.Source.Version != 1 || n.Source.ContentSHA256 == "" {
+		if n.ID == n.Node.ID || n.Source.Version != 0 || n.Source.ContentSHA256 == "" {
 			t.Fatal("source/namespace endpoint identity missing")
+		}
+	}
+	for _, s := range policy.SourceObservations {
+		if s.RevisionKind != "CONTENT_SHA256" || s.VersionPresence != "NOT_REPORTED" || s.Identity.Version != 0 || s.Identity.ContentSHA256 == "" {
+			t.Fatal("source-only adapter invented document version", s)
 		}
 	}
 	if len(math.Pairs) != 1 || math.Pairs[0].Numerator != "6" || math.Pairs[0].Denominator != "1" {
@@ -164,6 +175,9 @@ func TestInventorySourceCLI(t *testing.T) {
 			t.Fatal(e)
 		}
 		item := itemView.Items[0]
+		if item.Evidence.Unit.DocumentVersion != "NOT_REPORTED" || item.Evidence.Unit.Revision == "" {
+			t.Fatal("source assignment invented document version")
+		}
 		review, e := owner.Read(v.Run, inv.Selection{Packet: &inv.PacketRequest{Task: item.Task, Page: inv.PageRequest{Size: 100}}})
 		if e != nil {
 			t.Fatal(e)

@@ -8,51 +8,23 @@ import (
 
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/lsp"
-	wa "lsp-trace/internal/workspaceacquisition"
+	sg "lsp-trace/internal/structuralgrouping"
 )
 
-const MixedGroupingInputVersion = "lsp-trace.retained-workspace-grouping-input.v1"
-const MixedGroupingInputVersionV2 = "lsp-trace.retained-workspace-grouping-input.v2"
-const MixedWeightPolicyV2 = "CANDIDATE_RAW_CALL_SITE_DR_NONIDENTITY_UNIT_V2"
-const MixedIdentityOnlyDisposition = "IDENTITY_ONLY_EVIDENCE_NOT_WEIGHT"
-const MixedEndpointPolicy = "EXACT_NODE_FIELDS_NAMESPACE_LANGUAGE_ENCODING_SUPPLIED_VERSION_BYTES_V1"
-const MixedWeightPolicy = "CANDIDATE_RAW_CALL_SITE_DR_UNIT_V1"
+const MixedGroupingInputVersion = sg.MixedGroupingInputVersion
+const MixedGroupingInputVersionV2 = sg.MixedGroupingInputVersionV2
+const MixedWeightPolicyV2 = sg.MixedWeightPolicyV2
+const MixedIdentityOnlyDisposition = sg.MixedIdentityOnlyDisposition
+const MixedEndpointPolicy = sg.MixedEndpointPolicy
+const MixedWeightPolicy = sg.MixedWeightPolicy
 
-type MixedEndpointWitness struct {
-	ExecutionID, Role string
-	Ordinal           int
-}
-type MixedGroupingNode struct {
-	ID        string
-	Node      graph.Node
-	Source    wa.SourceIdentity
-	Witnesses []MixedEndpointWitness
-}
-type MixedGroupingDisposition struct {
-	Key                                MixedOccurrenceKey
-	Kind, From, To, Disposition        string
-	BindingExecutions                  []string
-	WeightNumerator, WeightDenominator uint64
-}
-type MixedGroupingRoot struct {
-	Projection          MixedRootProjection
-	NodeID, Disposition string
-}
-type MixedGroupingInput struct {
-	Version, SealDigest, EndpointPolicy, WeightPolicy, PolicyStatus string
-	Authority                                                       int
-	Accepted                                                        bool
-	Completeness, Absence, SourceCeiling                            string
-	Namespace                                                       wa.Namespace
-	Nodes                                                           []MixedGroupingNode
-	Roots                                                           []MixedGroupingRoot
-	Occurrences                                                     MixedOccurrenceInput
-	Dispositions                                                    []MixedGroupingDisposition
-}
+type MixedEndpointWitness = sg.MixedEndpointWitness
+type MixedGroupingNode = sg.MixedGroupingNode
+type MixedGroupingDisposition = sg.MixedGroupingDisposition
+type MixedGroupingRoot = sg.MixedGroupingRoot
+type MixedGroupingInput = sg.MixedGroupingInput
 
-func mixedNativeNode(i lsp.CallHierarchyItem) graph.Node {
-	return graph.NewNode(graph.Item{Name: i.Name, Kind: i.Kind, Detail: i.Detail, URI: i.URI, Range: graph.Range{Start: graph.Position(i.Range.Start), End: graph.Position(i.Range.End)}, SelectionRange: graph.Range{Start: graph.Position(i.SelectionRange.Start), End: graph.Position(i.SelectionRange.End)}})
-}
+func mixedNativeNode(i lsp.CallHierarchyItem) graph.Node { return sg.NativeNode(i) }
 
 // ProjectMixedGroupingInput validates the immutable seal before every projection.
 // It never accepts detached caller-authored graph rows, opens a source file, or

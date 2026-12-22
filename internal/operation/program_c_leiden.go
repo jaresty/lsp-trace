@@ -16,12 +16,12 @@ type programCLeidenInput struct {
 
 // ProgramCLeidenHandler is the transport-neutral adapter to the same certified
 // handler and presentation schema used by the CLI.
-func ProgramCLeidenHandler(_ context.Context, request Request) (Result, *Failure) {
+func ProgramCLeidenHandler(ctx context.Context, request Request) (Result, *Failure) {
 	var input programCLeidenInput
 	if err := json.Unmarshal(request.Input, &input); err != nil {
 		return Result{}, &Failure{Code: FailureInvalidInput, Err: err}
 	}
-	artifact, err := programcpresentation.Handle(programcpresentation.Request{
+	artifact, err := programcpresentation.HandleContext(ctx, programcpresentation.Request{
 		Input: []byte(input.Input), Seed: input.Seed,
 		PageRankTopK: input.PageRankTopK, HubTopK: input.HubTopK,
 	})

@@ -1,6 +1,7 @@
 package programcpresentation
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -17,18 +18,29 @@ type Request struct {
 }
 
 // Handle computes Program C and returns one fully joined view or no view.
-func Handle(r Request) (Artifact, error) {
+func Handle(r Request) (Artifact, error) { return HandleContext(context.Background(), r) }
+func HandleContext(ctx context.Context, r Request) (Artifact, error) {
+	if ctx == nil {
+		return Artifact{}, fmt.Errorf("context required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Artifact{}, err
+	}
 	if r.PageRankTopK < 1 || r.HubTopK < 1 {
 		return Artifact{}, fmt.Errorf("pagerank_top_k and hub_top_k are mandatory positive values")
 	}
 	var identity struct {
 		SchemaVersion string `json:"schema_version"`
+		MixedProfile  string `json:"mixed_profile"`
 	}
 	if err := json.Unmarshal(r.Input, &identity); err != nil || identity.SchemaVersion != graphprovenance.VersionV5 {
 		return Artifact{}, fmt.Errorf("native Graph Provenance V5 input required; composite admission is not authorized")
 	}
 	if _, err := graphprovenance.ValidateFor(r.Input, graphprovenance.Family, "v5"); err != nil {
 		return Artifact{}, fmt.Errorf("native Graph Provenance V5 input required; composite admission is not authorized: %w", err)
+	}
+	if identity.MixedProfile != "" {
+		return handleMixed(ctx, r)
 	}
 	o, failure := programc.Compute(r.Input, r.Seed)
 	if failure != nil {

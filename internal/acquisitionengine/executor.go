@@ -421,8 +421,8 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", in.OutputVersion))
 	}
 	mixedPublic := e != nil && op.Name == SliceV3 && route != "private-census-batch" && e.scopedSelection == nil && !e.definitionQualification
-	if mixedPublic && (grouped || wantsSnapshot) {
-		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("grouping and source snapshots have no qualified mixed-relation projection"))
+	if mixedPublic && wantsSnapshot {
+		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("source snapshots have no qualified mixed-relation projection"))
 	}
 	req, err := in.SeedManifest.Request(op.Name)
 	if err != nil {
@@ -669,7 +669,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if published.Failure != nil {
 		return fail("GRAPH_PUBLICATION_FAILED", published.Failure)
 	}
-	presentation, err := programcpresentation.Handle(programcpresentation.Request{Input: raw, Seed: in.GroupOptions.Seed, PageRankTopK: in.GroupOptions.PageRankTopK, HubTopK: in.GroupOptions.HubTopK})
+	presentation, err := programcpresentation.HandleContext(ctx, programcpresentation.Request{Input: raw, Seed: in.GroupOptions.Seed, PageRankTopK: in.GroupOptions.PageRankTopK, HubTopK: in.GroupOptions.HubTopK})
 	if err != nil {
 		return fail("GROUPING_COMPUTATION_FAILED", err)
 	}
@@ -677,7 +677,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if err != nil {
 		return fail("PRESENTATION_PUBLICATION_FAILED", err)
 	}
-	return operation.Result{Artifact: encoded, LogicalDigest: presentation.PartitionSHA256, CustodyReceipt: custodyReceipt}, nil
+	return operation.Result{Artifact: encoded, PresentationInput: bytes.Clone(raw), LogicalDigest: presentation.PartitionSHA256, CustodyReceipt: custodyReceipt}, nil
 }
 
 func boundedTraversalComplete(result acquisition.Result) bool {

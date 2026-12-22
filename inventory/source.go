@@ -10,10 +10,9 @@ import (
 
 	"lsp-trace/internal/acquisition/provider"
 	qt "lsp-trace/internal/adr0011querytarget"
-	ca "lsp-trace/internal/censusacquisition"
 	dr "lsp-trace/internal/describerequest"
 	"lsp-trace/internal/graph"
-	"lsp-trace/internal/programc"
+	sg "lsp-trace/internal/structuralgrouping"
 	tp "lsp-trace/internal/targetpacket"
 )
 
@@ -100,17 +99,11 @@ func projectSource(ctx context.Context, r provider.Record) (Batch, error) {
 	if err != nil {
 		return b, err
 	}
-	math, err := ca.PartitionGroupingInput(ctx, input)
+	grouping, err := sg.Compute(ctx, input, "PROVIDER_RECORD", raw, sg.Parameters{Seed: 1, Resolution: 1})
 	if err != nil {
 		return b, err
 	}
-	proposal, err := json.Marshal(struct {
-		programc.RetainedWorkspaceMath
-		Input ca.MixedGroupingInput
-	}{math, input})
-	if err != nil {
-		return b, err
-	}
+	proposal := grouping.Bytes()
 	qualification := "Source result-payload observations; provider-reported symbols and bounded D/R/CALLS. Leiden nomination reuses CANDIDATE_RAW_CALL_SITE_DR_NONIDENTITY_UNIT_V2: each raw CALL site and independently bound nonidentity D/R occurrence is one unit; identity-only D/R is evidence, not weight. Exact endpoints include namespace and supplied-source identity; source-less endpoints are excluded. Method outcomes/frontiers remain in original observations. No authenticated custody, analyzed-version proof, feature identity or absence claim."
 	b.Structure = &StructuralEvidence{Qualification: qualification, Proposal: proposal, Gaps: []string{"Structural nomination only; independent semantic description and review required.", fmt.Sprintf("Discovery complete=%t; bounded acquisition complete=%t; down/up=%d/%d", r.Discovery.Complete, execution.AcquisitionComplete, r.Scope.DownDepth, r.Scope.UpDepth)}}
 	for _, t := range execution.Targets {
@@ -123,7 +116,7 @@ func projectSource(ctx context.Context, r provider.Record) (Batch, error) {
 			continue
 		}
 		trace, _ := json.Marshal(struct{ Target, Node, Record string }{t.Requested.ID, id, identity})
-		u := SourceUnit{Version: tp.PrivateSourceVersion, ID: digest(trace), InputID: id, URI: m.URI, SourceDigest: m.SourceDigest, Body: m.Body, ClaimCeiling: tp.PrivateSourceCeiling, Workspace: r.Scope.Workspace, SessionID: r.Scope.Context.SessionID, Generation: r.Scope.Context.Generation, PositionEncoding: r.Scope.Context.PositionEncoding, SymbolID: id, DocumentVersion: "1"}
+		u := SourceUnit{Version: tp.PrivateSourceVersion, ID: digest(trace), InputID: id, URI: m.URI, SourceDigest: m.SourceDigest, Body: m.Body, ClaimCeiling: tp.PrivateSourceCeiling, Workspace: r.Scope.Workspace, SessionID: r.Scope.Context.SessionID, Generation: r.Scope.Context.Generation, PositionEncoding: r.Scope.Context.PositionEncoding, SymbolID: id, Revision: m.SourceDigest, DocumentVersion: "NOT_REPORTED"}
 		u.DisplayRange = qt.Range{Start: qt.Position(m.Range.Start), End: qt.Position(m.Range.End)}
 		u.SelectionRange = qt.Range{Start: qt.Position(m.SelectionRange.Start), End: qt.Position(m.SelectionRange.End)}
 		packet, _ := json.Marshal(sourceAssignment{t.Requested.ID, id, qualification, identity, members, t.Outgoing, t.Incoming})

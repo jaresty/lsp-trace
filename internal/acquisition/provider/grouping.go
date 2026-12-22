@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	ac "lsp-trace/internal/acquisition"
-	ca "lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/lsp"
+	ca "lsp-trace/internal/structuralgrouping"
 	wa "lsp-trace/internal/workspaceacquisition"
 )
 
@@ -32,10 +32,9 @@ func (r Record) GroupingInput(ctx context.Context) (ca.MixedGroupingInput, error
 }
 func (r Record) groupingFacts(execution ac.MixedExecutionResult) (ca.GroupingFacts, error) {
 	ns := wa.Namespace{SessionID: r.Scope.Context.SessionID, Generation: r.Scope.Context.Generation, PositionEncoding: r.Scope.Context.PositionEncoding, CollectionEpoch: r.Scope.Context.ID}
-	f := ca.GroupingFacts{Namespace: ns, Sources: map[string]wa.SourceIdentity{}}
-	for _, s := range r.Sources {
-		f.Sources[s.URI] = wa.SourceIdentity{URI: s.URI, LanguageID: s.LanguageID, Version: 1, ContentSHA256: s.Digest}
-	}
+	f := ca.GroupingFacts{Namespace: ns}
+	bindings := map[string]string{}
+	identities := map[string]wa.SourceIdentity{}
 	for i, o := range r.Observations {
 		if o.Phase != "execution" {
 			continue
@@ -59,7 +58,25 @@ func (r Record) groupingFacts(execution ac.MixedExecutionResult) (ca.GroupingFac
 		if o.Error != "" {
 			outcome = "FAILED"
 		}
-		f.Executions = append(f.Executions, ca.GroupingExecution{ID: o.ID, Query: wa.QueryIdentity{Namespace: ns, Source: f.Sources[uri], Method: o.Method, Params: o.Params}, Outcome: outcome, Payload: &ca.GroupingPayload{Params: o.Params, Result: o.Result}, Order: int64(i)})
+		if o.Method == "source/prepareDocument" && outcome == "SUCCESS" {
+			var s Source
+			if err := json.Unmarshal(o.Result, &s); err != nil {
+				return f, err
+			}
+			id := wa.SourceIdentity{URI: s.URI, LanguageID: s.LanguageID, ContentSHA256: s.Digest}
+			identities[o.ID] = id
+			bindings[s.URI] = o.ID
+			witness := ca.SourceObservation{ID: o.ID, Namespace: ns, Identity: id, Encoding: ns.PositionEncoding, RevisionKind: "CONTENT_SHA256", VersionPresence: "NOT_REPORTED"}
+			if s.LanguageID == "" {
+				witness.Missing = append(witness.Missing, "LANGUAGE_ID")
+			}
+			f.Sources = append(f.Sources, witness)
+		}
+		snapshot := map[string]string{}
+		for k, v := range bindings {
+			snapshot[k] = v
+		}
+		f.Executions = append(f.Executions, ca.GroupingExecution{ID: o.ID, Query: wa.QueryIdentity{Namespace: ns, Source: identities[bindings[uri]], Method: o.Method, Params: o.Params}, Outcome: outcome, Payload: &ca.GroupingPayload{Params: o.Params, Result: o.Result}, Order: int64(i), SourceID: bindings[uri], Sources: snapshot})
 	}
 	for _, e := range execution.Operations {
 		f.Uses = append(f.Uses, ca.GroupingUse{ExecutionID: e.Result.Binding.ExecutionID, NodeID: e.Scheduled.NodeID, Dependencies: e.Scheduled.Dependencies})

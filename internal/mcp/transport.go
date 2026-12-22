@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -106,7 +107,7 @@ func structuralContextTraversalDomainError(tool string, failure *transientstruct
 		return env
 	}
 	if tool == mcpcontract.StructuralContextV2Tool {
-		limit, _ := args["max_nodes"].(float64)
+		limit, _ := boundedArgumentNumber(args["max_nodes"])
 		if diagnostic := transientstructural.DiagnoseResourceLimit(transientstructural.Request{MaxNodes: int(limit)}, failure); diagnostic != nil {
 			env.EnvelopeSchemaID = mcpcontract.StructuralContextTraversalDomainErrorID
 			env.ResourceDiagnostic = diagnostic
@@ -234,7 +235,7 @@ func contextSymbolMetricSummary(metrics []vcssymbolsidecar.SymbolMetric) map[str
 
 func structuralContextTruncationEnvelope(tool string, domain *transientstructural.DomainFailure, args map[string]any) envelope {
 	env := structuralContextDomainErrorEnvelope(tool, string(domain.Phase), string(domain.State))
-	limit, _ := args["max_nodes"].(float64)
+	limit, _ := boundedArgumentNumber(args["max_nodes"])
 	if tool == mcpcontract.StructuralContextTool || tool == mcpcontract.StructuralContextSymbolTool {
 		env.Diagnostic = transientstructural.DiagnoseTruncation(transientstructural.Request{MaxNodes: int(limit)}, domain)
 	} else if tool == mcpcontract.StructuralContextSymbolV2Tool {
@@ -443,11 +444,11 @@ func normalizeStructuralContextV2Arguments(name string, args map[string]any) {
 
 func normalizeStructuralContextV2SourceOnlyProjection(args map[string]any) {
 	projection, ok := args["projection"].(map[string]any)
-	if !ok || projection["mode"] != "TARGET" || projection["include_relation_occurrences"] != false || args["up_depth"] != float64(0) || args["down_depth"] != float64(0) {
+	if !ok || projection["mode"] != "TARGET" || projection["include_relation_occurrences"] != false || !zeroArgumentNumber(args["up_depth"]) || !zeroArgumentNumber(args["down_depth"]) {
 		return
 	}
-	_, position := args["line"].(float64)
-	_, character := args["character"].(float64)
+	_, position := boundedArgumentNumber(args["line"])
+	_, character := boundedArgumentNumber(args["character"])
 	_, symbol := args["symbol"].(string)
 	_, regex := args["regex_locator"].(map[string]any)
 	if !(position && character || symbol || regex) {
@@ -835,6 +836,11 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		env := domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"artifact schema identity is not permitted"})
 		return bindEnvelope(base, tool, env)
 	}
+	if tool.Name == mcpcontract.ProgramCLeidenTool || groupedSlice || artifactID == mcpcontract.ProgramCLeidenArtifactID || artifactID == mcpcontract.ProgramCMixedArtifactID {
+		if err := validatePresentationDelivery(ctx, tool.Name, opInput, opResult); err != nil {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"presentation failed validation or request binding"}))
+		}
+	}
 	if tool.Name == mcpcontract.ProgramCComposeTool {
 		if err := mcpcontract.ValidateJSON(artifactID, opResult.Artifact); err != nil {
 			env := domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"composite artifact does not satisfy the registered requested schema"})
@@ -909,6 +915,9 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 	}
 	content := string(opResult.Artifact)
 	envelopeID := artifactSuccessSchemaID(tool.Name)
+	if tool.Name == mcpcontract.ProgramCLeidenTool && artifactID == mcpcontract.ProgramCMixedArtifactID {
+		envelopeID = mcpcontract.ProgramCMixedArtifactEnvelopeID
+	}
 	if tool.Name == mcpcontract.HydratedTool {
 		switch artifactID {
 		case retainedinspection.SourceProjectionSchemaID:
@@ -1370,10 +1379,15 @@ func decodeClosed(raw json.RawMessage, dst any, allowed ...string) error {
 			return fmt.Errorf("unknown member %q", key)
 		}
 	}
-	return json.Unmarshal(raw, dst)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return dec.Decode(dst)
 }
 
 func validateArguments(tool Tool, arguments map[string]any) error {
+	if err := validatePresentationArguments(tool.Name, arguments); err != nil {
+		return err
+	}
 	if tool.Name == "lsp_trace_v1_slice" && tool.Availability == Enabled {
 		if err := validateSliceTargetSelector(arguments); err != nil {
 			return err

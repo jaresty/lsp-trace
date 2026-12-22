@@ -441,8 +441,8 @@ func newRegistryWithRoutingAndProfile(publicationSupported bool, routing Routing
 		}
 		if tools[i].Name == mcpcontract.StructuralContextTool || tools[i].Name == mcpcontract.StructuralContextV2Tool {
 			tools[i].semanticValidator = func(_ context.Context, _ Tool, input map[string]any) error {
-				timeout, tok := input["timeout_ms"].(float64)
-				requestTimeout, rok := input["request_timeout_ms"].(float64)
+				timeout, tok := boundedArgumentNumber(input["timeout_ms"])
+				requestTimeout, rok := boundedArgumentNumber(input["request_timeout_ms"])
 				if !tok || !rok || requestTimeout > timeout {
 					return fmt.Errorf("request_timeout_ms must be <= timeout_ms")
 				}

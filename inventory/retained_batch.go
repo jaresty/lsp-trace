@@ -12,6 +12,7 @@ import (
 	dr "lsp-trace/internal/describerequest"
 	"lsp-trace/internal/publication"
 	rc "lsp-trace/internal/retainedcontext"
+	sg "lsp-trace/internal/structuralgrouping"
 )
 
 func retainedObject(raw []byte) publication.StoredObject {
@@ -33,7 +34,7 @@ func RetainedBatch(ctx context.Context, raw []byte) (Scope, Batch, error) {
 	if err != nil {
 		return Scope{}, b, err
 	}
-	g, err := census.GroupRetainedWorkspaceMixedForVersion(ctx, seal, census.RetainedWorkspaceGroupingVersionV2)
+	g, err := census.SharedRetainedGrouping(ctx, seal, sg.Parameters{Seed: 1, Resolution: 1})
 	if err != nil {
 		return Scope{}, b, err
 	}

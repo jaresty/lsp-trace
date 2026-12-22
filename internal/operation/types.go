@@ -58,11 +58,15 @@ type Request struct {
 // Result is the transport-independent operation result. Artifact contains the
 // exact authoritative bytes produced by existing CLI semantics.
 type Result struct {
-	Value            any
-	Artifact         []byte
-	ArtifactSchemaID string
-	LogicalDigest    string
-	CustodyReceipt   any
+	Value any
+	// PresentationInput is the exact producer-retained V5 input for replaying a
+	// grouped presentation. It is internal evidence, not a custody capability, and
+	// is never decoded from caller arguments or serialized into an MCP envelope.
+	PresentationInput []byte `json:"-"`
+	Artifact          []byte
+	ArtifactSchemaID  string
+	LogicalDigest     string
+	CustodyReceipt    any
 }
 
 // Failure classifies an operation failure without imposing an MCP envelope.

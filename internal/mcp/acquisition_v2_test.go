@@ -50,12 +50,9 @@ func TestLegacyGraphProvenanceSchemaRejectsTopmostSiblings(t *testing.T) {
 }
 
 func TestGroupedSliceDirectAndCanonicalExecutePayloadParity(t *testing.T) {
-	arguments := map[string]any{
-		"session_id": "s", "generation": float64(1),
-		"seed_manifest": map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///fixture/a.go", "line": float64(0), "character": float64(0)}}, "required_targets": []any{}},
-		"production_v5": true, "group_by": "leiden", "group_options": map[string]any{"seed": float64(0), "pagerank_top_k": float64(2), "hub_top_k": float64(2)}, "output_selector": "graph.json",
-	}
-	artifact := []byte(`{"schema_version":"lsp-trace.community-presentation.v1","communities":[]}`)
+	source := boundarySource(t)
+	arguments := boundaryArguments(t, source, json.Number("0"), true)
+	artifact := boundaryArtifact(t, source, 0)
 	call := func(tool string) (string, []operation.Request) {
 		root, err := publication.OpenRoot(t.TempDir())
 		if err != nil {
@@ -73,7 +70,11 @@ func TestGroupedSliceDirectAndCanonicalExecutePayloadParity(t *testing.T) {
 		if response.Error != nil {
 			t.Fatal(response.Error)
 		}
-		raw, err := json.Marshal(response.Result.(callResult).StructuredContent)
+		env := response.Result.(callResult).StructuredContent
+		if env.IsError || env.Content == nil || *env.Content != string(artifact) {
+			t.Fatal("grouped valid presentation was not delivered", env.Code)
+		}
+		raw, err := json.Marshal(env)
 		if err != nil {
 			t.Fatal(err)
 		}
