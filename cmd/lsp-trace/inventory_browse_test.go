@@ -359,12 +359,18 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 		}
 	}
 	// Arbitrary path text in an admission/Reopen error is escaped, not emitted raw.
-	strange := filepath.Join(t.TempDir(), "missing\x1b\u202e\n\\path")
+	strangeRoot := t.TempDir()
+	strange := filepath.Join(strangeRoot, "missing\x1b\u202e\n\\path")
 	var diagnostic bytes.Buffer
 	if runInventory(t.Context(), []string{"browse", strange, string(run)}, inventoryBrowseNoInput{}, io.Discard, &diagnostic) == 0 || strings.ContainsAny(diagnostic.String(), "\x1b\u202e") || strings.Count(diagnostic.String(), "\n") != 1 {
 		t.Fatal("unsafe path diagnostic", &diagnostic)
 	}
-	inventoryExpectReleased(t, strange)
+	// Windows rejects this name before a guard can be created, so Stat on the
+	// name cannot establish cleanup. Inspect the valid parent on every platform.
+	entries, err := os.ReadDir(strangeRoot)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("admission failure left files: %v %v", entries, err)
+	}
 	// Force release failure without a production hook. Unix permits unlinking
 	// the open guard; Windows holds a second handle across release so deletion
 	// fails. Both exercise the same escaped release diagnostic.

@@ -47,7 +47,7 @@ func (r *mixedReplay) CheckSourceBoundary(ctx context.Context, op ac.ScheduledOp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	uri, err := native.SourceMethodAddress(op.Method, op.Params)
+	uri, err := native.SourceMethodAddressRetained(op.Method, op.Params)
 	if err != nil {
 		return nil, err
 	}
