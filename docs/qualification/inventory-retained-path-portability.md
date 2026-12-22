@@ -21,8 +21,21 @@ The parent inspected production changes and all six new test files, plus retaine
 
 Worker additionally reports full affected lexical/seed/policy and captureset suites, focused census tests, CI contract checks, local vet and Windows cross-build/vet passing. The captureset suite required a longer timeout; the unchanged full suite subsequently passed. These worker checks are not independently repeated here.
 
+## Hosted Windows qualification, 2026-12-22
+
+GitHub run 50960131967 at `2ecc23bcff444da706a8e82728c477014c06e43a` passed the Windows job, including repository vet/build and every inventory runtime step. The parent downloaded and inspected all three uploaded JSONL streams:
+
+- `windows-inventory.jsonl`: inventory and fileuri packages passed; 133 passing test/subtest events.
+- `windows-inventory-cli.jsonl`: CLI package passed; 42 passing test/subtest events.
+- `windows-inventory-portability.jsonl`: all five selected packages passed; six passing tests.
+- All three streams contain zero failed and zero skipped test events.
+
+Passing lifecycle milestones include `TestInventorySourceCLI`, `TestInventoryRetainedOnlyConsumerLifecycle`, `TestInventoryBrowseProductionBinary`, `TestInventoryCLIWriterCollision`, `TestInventoryCLIConflictingProcessesReload`, and `TestRetainedV4BoundaryPortability`.
+
+The final follow-up separated retained method-address parsing from the existing local URI validator. The invalid-path diagnostic test now inspects its valid parent directory for cleanup rather than asking Windows to stat a prohibited filename; diagnostic escaping assertions remain intact.
+
 ## Qualification remaining
 
-Hosted Windows execution of this revision is still required. Synthetic Windows metadata tests do not qualify a Windows-produced retained carrier. Exact case policy intentionally does not preserve acceptance that depended on reader-host case folding. No fixture bytes were rewritten, no new Windows skips were added, and no live provider acquisition was performed.
+This establishes the bounded Windows tests above, not repository-wide CI success or all filesystem behaviors. Synthetic Windows metadata tests do not qualify a Windows-produced retained carrier. Exact case policy intentionally does not preserve acceptance that depended on reader-host case folding. No fixture bytes were rewritten, no new Windows skips were added, and no live provider acquisition was performed.
 
 The separate public grouped-Slice presentation compatibility issue is not a dependency of common inventory grouping and is not resolved by this patch.
