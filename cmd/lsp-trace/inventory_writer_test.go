@@ -144,14 +144,11 @@ func TestInventoryCLIWriterAliasesAndUncertainGuard(t *testing.T) {
 	}
 	first := inventoryStartProcess(t, "output", inventoryProcessAnswer("winner"), inventorySubmitArgs(path, run, task)...)
 	first.barrier(t)
-	cwd, e := os.Getwd()
-	if e != nil {
-		t.Fatal(e)
-	}
-	relative, e := filepath.Rel(cwd, path)
-	if e != nil {
-		t.Fatal(e)
-	}
+	// The checkout and test temp directory can be on different Windows drives.
+	// Exercise a genuine relative alias from the snapshot's own directory.
+	t.Chdir(filepath.Dir(path))
+	relative := filepath.Base(path)
+	var e error
 	for _, alias := range []string{filepath.Join(aliasDir, filepath.Base(path)), aliasFile, relative} {
 		inventoryExpectBusy(t, inventoryStartProcess(t, "", inventoryProcessAnswer("loser"), inventorySubmitArgs(alias, run, task)...))
 		// Read uses Reopen, which may write interruption state, so it participates too.

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/discoveryfilter"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/server"
@@ -62,7 +62,7 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (b inv
 	// returning to the owner and releasing the CLI's mutation admission.
 	defer func() { cancel(); _ = proc.Stop(0) }()
 	client := lsp.NewClient(jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, nil))
-	if err = client.Initialize(active, (&url.URL{Scheme: "file", Path: c.Workspace}).String()); err != nil {
+	if err = client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
 		return b, err
 	}
 	scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, DownDepth: c.DownDepth, UpDepth: c.UpDepth,

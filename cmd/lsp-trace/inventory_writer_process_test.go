@@ -3,24 +3,30 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	inv "lsp-trace/inventory"
 )
 
-// Test-only pipe barriers exercise the actual CLI dispatcher in independent OS
-// processes. No production hook, delay, sleep or timing assumption is involved.
+// Test-only loopback barriers exercise the actual CLI dispatcher in independent
+// OS processes. Deadlines bound failures, not ordering: entry/release bytes alone
+// order the operations. Each child has its own listener and random binding token.
+const inventoryProcessTimeout = 2 * time.Minute
+
 type inventoryProcessGate struct {
-	control, signal *os.File
-	used            bool
+	conn net.Conn
+	used bool
 }
 
 func (g *inventoryProcessGate) wait() {
@@ -28,12 +34,12 @@ func (g *inventoryProcessGate) wait() {
 		return
 	}
 	g.used = true
-	if _, err := g.signal.Write([]byte{1}); err != nil {
+	if _, err := g.conn.Write([]byte{1}); err != nil {
 		panic(err)
 	}
 	var b [1]byte
-	if _, err := io.ReadFull(g.control, b[:]); err != nil {
-		panic(err)
+	if _, err := io.ReadFull(g.conn, b[:]); err != nil || b[0] != 2 {
+		panic(fmt.Sprintf("invalid gate release: %v", err))
 	}
 }
 
@@ -62,7 +68,17 @@ func TestInventoryCLIProcessHelper(t *testing.T) {
 	var in io.Reader = os.Stdin
 	var out io.Writer = os.Stdout
 	if mode := os.Getenv("INVENTORY_CLI_GATE"); mode != "" {
-		g := &inventoryProcessGate{control: os.NewFile(3, "release"), signal: os.NewFile(4, "entered")}
+		conn, err := net.DialTimeout("tcp4", os.Getenv("INVENTORY_CLI_GATE_ADDR"), inventoryProcessTimeout)
+		if err != nil {
+			panic(err)
+		}
+		if err = conn.SetDeadline(time.Now().Add(inventoryProcessTimeout)); err != nil {
+			panic(err)
+		}
+		if _, err = io.WriteString(conn, os.Getenv("INVENTORY_CLI_GATE_TOKEN")); err != nil {
+			panic(err)
+		}
+		g := &inventoryProcessGate{conn: conn}
 		if mode == "input" {
 			in = inventoryGatedReader{g, in}
 		} else {
@@ -73,10 +89,10 @@ func TestInventoryCLIProcessHelper(t *testing.T) {
 }
 
 type inventoryCLIProcess struct {
-	cmd              *exec.Cmd
-	stdout, stderr   bytes.Buffer
-	release, entered *os.File
-	waited           bool
+	cmd            *exec.Cmd
+	stdout, stderr bytes.Buffer
+	gate           net.Conn
+	waited         bool
 }
 
 func inventoryStartProcess(t *testing.T, mode string, a any, args ...string) *inventoryCLIProcess {
@@ -85,7 +101,19 @@ func inventoryStartProcess(t *testing.T, mode string, a any, args ...string) *in
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := &inventoryCLIProcess{cmd: exec.Command(exe, "-test.run=^TestInventoryCLIProcessHelper$")}
+	ctx, cancel := context.WithTimeout(t.Context(), inventoryProcessTimeout)
+	p := &inventoryCLIProcess{cmd: exec.CommandContext(ctx, exe, "-test.run=^TestInventoryCLIProcessHelper$")}
+	p.cmd.WaitDelay = inventoryProcessTimeout
+	t.Cleanup(func() {
+		cancel()
+		if p.gate != nil {
+			_ = p.gate.Close()
+		}
+		if p.cmd.Process != nil && !p.waited {
+			_ = p.cmd.Process.Kill()
+			_ = p.cmd.Wait()
+		}
+	})
 	argv, _ := json.Marshal(args)
 	p.cmd.Env = append(os.Environ(), "INVENTORY_CLI_PROCESS=1", "INVENTORY_CLI_ARGS="+string(argv), "INVENTORY_CLI_GATE="+mode)
 	var input []byte
@@ -98,47 +126,48 @@ func inventoryStartProcess(t *testing.T, mode string, a any, args ...string) *in
 	p.cmd.Stdin = bytes.NewReader(input)
 	p.cmd.Stdout = &p.stdout
 	p.cmd.Stderr = &p.stderr
-	var childControl, childSignal *os.File
+	var listener *net.TCPListener
+	token := ""
 	if mode != "" {
-		childControl, p.release, e = os.Pipe()
+		listener, e = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if e != nil {
 			t.Fatal(e)
 		}
-		p.entered, childSignal, e = os.Pipe()
-		if e != nil {
+		defer listener.Close()
+		if e = listener.SetDeadline(time.Now().Add(inventoryProcessTimeout)); e != nil {
 			t.Fatal(e)
 		}
-		p.cmd.ExtraFiles = []*os.File{childControl, childSignal}
+		token = rand.Text()
+		p.cmd.Env = append(p.cmd.Env, "INVENTORY_CLI_GATE_ADDR="+listener.Addr().String(), "INVENTORY_CLI_GATE_TOKEN="+token)
 	}
 	if e = p.cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
-	if mode != "" {
-		_ = childControl.Close()
-		_ = childSignal.Close()
+	if listener != nil {
+		p.gate, e = listener.Accept()
+		if e != nil {
+			t.Fatal("gate connect", e)
+		}
+		if e = p.gate.SetDeadline(time.Now().Add(inventoryProcessTimeout)); e != nil {
+			t.Fatal(e)
+		}
+		binding := make([]byte, len(token))
+		if _, e = io.ReadFull(p.gate, binding); e != nil || string(binding) != token {
+			t.Fatalf("gate child binding mismatch: %v", e)
+		}
 	}
-	t.Cleanup(func() {
-		if !p.waited {
-			_ = p.cmd.Process.Kill()
-			_ = p.cmd.Wait()
-		}
-		if p.release != nil {
-			_ = p.release.Close()
-			_ = p.entered.Close()
-		}
-	})
 	return p
 }
 func (p *inventoryCLIProcess) barrier(t *testing.T) {
 	t.Helper()
 	var b [1]byte
-	if _, e := io.ReadFull(p.entered, b[:]); e != nil {
+	if _, e := io.ReadFull(p.gate, b[:]); e != nil || b[0] != 1 {
 		t.Fatal("process did not reach barrier", e)
 	}
 }
 func (p *inventoryCLIProcess) resume(t *testing.T) {
 	t.Helper()
-	if _, e := p.release.Write([]byte{1}); e != nil {
+	if _, e := p.gate.Write([]byte{2}); e != nil {
 		t.Fatal(e)
 	}
 }

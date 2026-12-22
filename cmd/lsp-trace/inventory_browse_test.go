@@ -365,17 +365,31 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 		t.Fatal("unsafe path diagnostic", &diagnostic)
 	}
 	inventoryExpectReleased(t, strange)
-	// Deliberately remove our own test guard during output to force release failure.
-	// The actual process holds the descriptor until the deferred release.
-	renamed := filepath.Join(t.TempDir(), "run\x1b\u202e\n\\path")
+	// Force release failure without a production hook. Unix permits unlinking
+	// the open guard; Windows holds a second handle across release so deletion
+	// fails. Both exercise the same escaped release diagnostic.
+	renamed := filepath.Join(t.TempDir(), "run\u202epath")
 	if err := os.Rename(path, renamed); err != nil {
 		t.Fatal(err)
 	}
 	removed := false
+	var held *os.File
+	t.Cleanup(func() {
+		if held != nil {
+			_ = held.Close()
+			_ = os.Remove(renamed + ".inventory-writer")
+		}
+	})
 	writer := inventoryBrowseWriteFunc(func(b []byte) (int, error) {
 		if !removed {
 			removed = true
-			if err := os.Remove(renamed + ".inventory-writer"); err != nil {
+			if runtime.GOOS == "windows" {
+				var err error
+				held, err = os.Open(renamed + ".inventory-writer")
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(renamed + ".inventory-writer"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -385,15 +399,24 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 	if runInventory(t.Context(), []string{"browse", renamed, string(run)}, inventoryBrowseNoInput{}, writer, &diagnostic) == 0 || !strings.Contains(diagnostic.String(), "writer guard release failed") || strings.ContainsAny(diagnostic.String(), "\x1b\u202e") || strings.Count(diagnostic.String(), "\n") != 1 {
 		t.Fatal("release diagnostic unsafe", &diagnostic)
 	}
+	if held != nil {
+		if err := held.Close(); err != nil {
+			t.Fatal(err)
+		}
+		held = nil
+		if err := os.Remove(renamed + ".inventory-writer"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	inventoryExpectReleased(t, renamed)
 }
 
 func TestInventoryBrowseProductionBinary(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ordinary whole CLI retains known legacy Windows build limitation")
-	}
 	path, run, bindings, description := inventoryBrowseApproved(t)
 	binary := filepath.Join(t.TempDir(), "lsp-trace")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "GOTELEMETRY=off")
 	if output, err := build.CombinedOutput(); err != nil {

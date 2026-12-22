@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"path"
 	"path/filepath"
 	"sort"
@@ -19,6 +18,7 @@ import (
 	"lsp-trace/internal/censusenumerationprojection"
 	"lsp-trace/internal/discoveryfailure"
 	"lsp-trace/internal/discoveryfilter"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/prepareselector"
 	"lsp-trace/internal/seedformat"
@@ -1009,7 +1009,7 @@ func workspaceSourceFiles(workspace string, records []source.Record, language fu
 		}
 		entry := SourceFile{Path: record.Name}
 		absolute := filepath.Join(workspace, filepath.FromSlash(record.Name))
-		entry.URI = (&url.URL{Scheme: "file", Path: absolute}).String()
+		entry.URI = fileuri.FromPath(absolute)
 		if language != nil {
 			entry.LanguageID = language(record.Name)
 		}

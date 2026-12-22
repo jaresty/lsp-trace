@@ -221,9 +221,6 @@ func retainedProcessReview(t *testing.T, candidate inv.Candidate, packet *inv.Pa
 }
 
 func TestInventoryRetainedOnlyConsumerLifecycle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ordinary whole CLI retains known legacy Windows build limitation")
-	}
 	raw, err := os.ReadFile("testdata/inventory-grouped-native.json")
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +236,9 @@ func TestInventoryRetainedOnlyConsumerLifecycle(t *testing.T) {
 	input := filepath.Join(dir, "retained.json")
 	path := filepath.Join(dir, "snapshot.json")
 	binary := filepath.Join(dir, "lsp-trace")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	if err = os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}

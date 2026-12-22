@@ -1,3 +1,5 @@
+# Canonical retained carrier: checkout must preserve the exact admitted bytes.
+/cmd/lsp-trace/testdata/inventory-grouped-native.json -text
 /internal/adr0011methodresult/testdata/adr0011-c-cumulative-v1/at-cap/00.frame binary
 /internal/adr0011methodresult/testdata/adr0011-c-cumulative-v1/at-cap/01.frame binary
 /internal/adr0011methodresult/testdata/adr0011-c-cumulative-v1/at-cap/02.frame binary
