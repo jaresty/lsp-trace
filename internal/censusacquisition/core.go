@@ -11,10 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
-	"path"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"lsp-trace/internal/acquisition"
@@ -23,6 +19,7 @@ import (
 	"lsp-trace/internal/census"
 	"lsp-trace/internal/censusenumerationprojection"
 	"lsp-trace/internal/discoveryfailure"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/seedformat"
@@ -670,11 +667,11 @@ func reconcileSeed(t PreparedTarget, workspace string) error {
 	if t.Position().Line == math.MaxUint32 || t.Position().Character == math.MaxUint32 {
 		return errors.New("canonical seed coordinate overflow")
 	}
-	f, err := seedformat.Decode(t.CanonicalSeedV2, workspace)
+	f, err := seedformat.DecodeRetained(t.CanonicalSeedV2, workspace)
 	if err != nil || len(f.Seeds) != 1 || f.Seeds[0].Type != seedformat.PositionType || f.Seeds[0].Position == nil {
 		return errors.New("invalid canonical seed bytes")
 	}
-	canonical, err := seedformat.EncodeCanonical(f, workspace)
+	canonical, err := seedformat.EncodeCanonicalRetained(f, workspace)
 	if err != nil || !bytes.Equal(canonical, t.CanonicalSeedV2) {
 		return errors.New("noncanonical seed bytes")
 	}
@@ -686,34 +683,9 @@ func reconcileSeed(t PreparedTarget, workspace string) error {
 	return nil
 }
 
+// This is retained identity computation, not host filesystem admission.
 func canonicalWorkspaceRelativePath(workspace, rawURI string) (string, error) {
-	if workspace == "" || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
-		return "", errors.New("canonical absolute workspace required")
-	}
-	u, err := url.Parse(rawURI)
-	if err != nil || u.Scheme != "file" || u.Opaque != "" || u.User != nil || u.Host != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", errors.New("strict local file URI required")
-	}
-	canonicalURI := (&url.URL{Scheme: "file", Path: u.Path}).String()
-	if rawURI != canonicalURI {
-		return "", errors.New("noncanonical file URI")
-	}
-	targetPath := filepath.FromSlash(u.Path)
-	if runtime.GOOS == "windows" && len(targetPath) >= 3 && targetPath[0] == filepath.Separator && targetPath[2] == ':' {
-		targetPath = targetPath[1:]
-	}
-	if !filepath.IsAbs(targetPath) || filepath.Clean(targetPath) != targetPath {
-		return "", errors.New("canonical absolute target required")
-	}
-	relative, err := filepath.Rel(workspace, targetPath)
-	if err != nil || filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", errors.New("target outside workspace")
-	}
-	relative = filepath.ToSlash(relative)
-	if relative == "." || relative == "" || path.IsAbs(relative) || path.Clean(relative) != relative || relative == ".." || strings.HasPrefix(relative, "../") {
-		return "", errors.New("noncanonical workspace-relative target")
-	}
-	return relative, nil
+	return fileuri.RetainedRelative(workspace, rawURI)
 }
 
 func batchTargetID(index int, target PreparedTarget) string {
@@ -732,11 +704,11 @@ func combineSeedsForPlanning(ts []PreparedTarget, workspace string, planning Pla
 func combineSeedsFile(ts []PreparedTarget, workspace string, defaults seedformat.Defaults, bindBatchLabels bool) ([]byte, error) {
 	all := make([]seedformat.Seed, 0, len(ts))
 	for i, t := range ts {
-		f, err := seedformat.Decode(t.CanonicalSeedV2, workspace)
+		f, err := seedformat.DecodeRetained(t.CanonicalSeedV2, workspace)
 		if err != nil || len(f.Seeds) != 1 {
 			return nil, errors.New("one canonical seed required per target")
 		}
-		canonical, err := seedformat.EncodeCanonical(f, workspace)
+		canonical, err := seedformat.EncodeCanonicalRetained(f, workspace)
 		if err != nil || !bytes.Equal(canonical, t.CanonicalSeedV2) {
 			return nil, errors.New("canonical target seed required")
 		}
@@ -754,7 +726,7 @@ func combineSeedsFile(ts []PreparedTarget, workspace string, defaults seedformat
 		}
 		all = append(all, seed)
 	}
-	return seedformat.EncodeCanonical(seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Defaults: defaults, Seeds: all}, workspace)
+	return seedformat.EncodeCanonicalRetained(seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Defaults: defaults, Seeds: all}, workspace)
 }
 func admit(raw []byte, b BatchRequest) (captureset.Constituent, error) {
 	if len(raw) == 0 {

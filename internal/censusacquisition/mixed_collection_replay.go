@@ -64,7 +64,7 @@ func validateMixedCollection(ctx context.Context, c MixedCollection) error {
 		r.sources[s.Supply.URI] = s
 	}
 	if c.Version == MixedCollectionVersionV4 {
-		if c.ScopePolicy == nil || c.ScopePolicy.Validate() != nil || c.ScopePolicy.Workspace != c.Discovery.Discovery.Workspace || len(c.SourceBoundaries) == 0 {
+		if c.ScopePolicy == nil || c.ScopePolicy.ValidateRetained() != nil || c.ScopePolicy.Workspace != c.Discovery.Discovery.Workspace || len(c.SourceBoundaries) == 0 {
 			return errors.New("invalid retained scope policy")
 		}
 	} else if c.ScopePolicy != nil || len(c.SourceBoundaries) != 0 {
@@ -123,7 +123,7 @@ func validateMixedCollection(ctx context.Context, c MixedCollection) error {
 	r.events = c.DiscoveryOperations
 	discovery := &mixedDiscoveryReplay{owner: r, supplies: map[string]ac.OperationResult{}}
 	adapter := DiscoveryAdapter{Workspace: c.Discovery.Discovery.Workspace, Files: StaticFiles(c.Discovery.Files), Filters: c.Discovery.Filters, Limits: c.Discovery.Limits, Supplier: discovery, Client: discovery}
-	got, err := adapter.Discover(ctx, c.Discovery.Discovery.Session)
+	got, err := adapter.discoverRetained(ctx, c.Discovery.Discovery.Session)
 	if err != nil {
 		return fmt.Errorf("discovery replay: %w", err)
 	}

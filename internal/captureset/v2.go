@@ -300,11 +300,15 @@ func validateTargetsV2(ts []Target) error {
 }
 
 func targetSeedV2(t TargetV2, workspace string) (*seedformat.Position, error) {
-	f, err := seedformat.Decode([]byte(t.CanonicalSeedV2), workspace)
+	return targetSeedV2With(t, workspace, seedformat.Decode, seedformat.EncodeCanonical)
+}
+
+func targetSeedV2With(t TargetV2, workspace string, decode func([]byte, string) (seedformat.File, error), encode func(seedformat.File, string) ([]byte, error)) (*seedformat.Position, error) {
+	f, err := decode([]byte(t.CanonicalSeedV2), workspace)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := seedformat.EncodeCanonical(f, workspace)
+	raw, err := encode(f, workspace)
 	if err != nil || string(raw) != t.CanonicalSeedV2 || len(f.Seeds) != 1 || f.Seeds[0].Type != seedformat.PositionType {
 		return nil, errors.New("one canonical census position seed required")
 	}
@@ -318,12 +322,22 @@ func targetSeedV2(t TargetV2, workspace string) (*seedformat.Position, error) {
 // CanonicalBatchSeedsV2 reproduces the public census label/depth contract, not
 // provider observations. The source target seeds remain unchanged.
 func CanonicalBatchSeedsV2(targets []TargetV2, workspace string, down, up int) ([]byte, error) {
+	return canonicalBatchSeedsV2(targets, workspace, down, up, seedformat.Decode, seedformat.EncodeCanonical)
+}
+
+// CanonicalBatchSeedsV2Retained reproduces recorded seed bytes without granting
+// local path or acquisition authority.
+func CanonicalBatchSeedsV2Retained(targets []TargetV2, workspace string, down, up int) ([]byte, error) {
+	return canonicalBatchSeedsV2(targets, workspace, down, up, seedformat.DecodeRetained, seedformat.EncodeCanonicalRetained)
+}
+
+func canonicalBatchSeedsV2(targets []TargetV2, workspace string, down, up int, decode func([]byte, string) (seedformat.File, error), encode func(seedformat.File, string) ([]byte, error)) ([]byte, error) {
 	if len(targets) < 1 || down < 0 || down > seedformat.MaxDepth || up < 0 || up > seedformat.MaxDepth {
 		return nil, errors.New("V2 batch bounds")
 	}
 	f := seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Defaults: seedformat.Defaults{DownDepth: &down, UpDepth: &up}, Seeds: []seedformat.Seed{}}
 	for i, t := range targets {
-		p, err := targetSeedV2(t, workspace)
+		p, err := targetSeedV2With(t, workspace, decode, encode)
 		if err != nil {
 			return nil, err
 		}
@@ -334,7 +348,7 @@ func CanonicalBatchSeedsV2(targets []TargetV2, workspace string, down, up int) (
 		}
 		f.Seeds = append(f.Seeds, seedformat.Seed{Type: seedformat.PositionType, Position: &copy})
 	}
-	return seedformat.EncodeCanonical(f, workspace)
+	return encode(f, workspace)
 }
 
 func EncodeCanonicalV2(m ManifestV2) ([]byte, error) {

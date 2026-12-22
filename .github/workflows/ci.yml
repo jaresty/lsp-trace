@@ -245,6 +245,12 @@ jobs:
         run: |
           set -o pipefail
           go test -json -count=1 -timeout=5m ./inventory ./internal/fileuri | tee "$RUNNER_TEMP/windows-inventory.jsonl"
+      - name: Run retained portability boundaries on Windows
+        if: ${{ !cancelled() && steps.windows_go.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -json -count=1 -timeout=2m ./internal/seedformat ./internal/sourcepolicy ./internal/censusacquisition ./internal/captureset -run '^TestRetained(SeedPortability|PolicyPortability|DiscoveryPortability|BatchSeedPortability|V4BoundaryPortability)$' | tee "$RUNNER_TEMP/windows-inventory-portability.jsonl"
       - name: Run inventory CLI lifecycle on Windows
         if: ${{ !cancelled() && steps.windows_go.outcome == 'success' }}
         shell: bash

@@ -12,6 +12,14 @@ import (
 // ValidateBatchSeeds is a pure validator. It neither executes acquisition nor
 // admits or returns an authoritative batch result.
 func ValidateBatchSeeds(request BatchRequest, workspace string) error {
+	return validateBatchSeeds(request, workspace, seedformat.Decode, seedformat.EncodeCanonical)
+}
+
+func validateBatchSeedsRetained(request BatchRequest, workspace string) error {
+	return validateBatchSeeds(request, workspace, seedformat.DecodeRetained, seedformat.EncodeCanonicalRetained)
+}
+
+func validateBatchSeeds(request BatchRequest, workspace string, decode func([]byte, string) (seedformat.File, error), encode func(seedformat.File, string) ([]byte, error)) error {
 	seenOrdinal, seenIdentity, seenCoordinate, seenCanonical := map[int]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i, target := range request.Targets {
 		if target.CensusOrdinal < 0 || seenOrdinal[target.CensusOrdinal] || target.SymbolIdentity == "" || seenIdentity[target.SymbolIdentity] {
@@ -26,11 +34,11 @@ func ValidateBatchSeeds(request BatchRequest, workspace string) error {
 		}
 		seenOrdinal[target.CensusOrdinal], seenIdentity[target.SymbolIdentity], seenCoordinate[coordinate], seenCanonical[string(target.CanonicalSeedV2)] = true, true, true, true
 	}
-	provided, err := seedformat.Decode(request.CanonicalSeedsV2, workspace)
+	provided, err := decode(request.CanonicalSeedsV2, workspace)
 	if err != nil {
 		return fmt.Errorf("invalid provided canonical Seeds V2: %w", err)
 	}
-	canonical, err := seedformat.EncodeCanonical(provided, workspace)
+	canonical, err := encode(provided, workspace)
 	if err != nil || !bytes.Equal(canonical, request.CanonicalSeedsV2) {
 		return errors.New("provided Seeds V2 is not canonical")
 	}

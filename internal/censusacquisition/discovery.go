@@ -118,12 +118,27 @@ func (a DiscoveryAdapter) DiscoverUnbounded(ctx context.Context, session Session
 }
 
 func (a DiscoveryAdapter) Discover(ctx context.Context, session SessionIdentity) (Discovery, error) {
+	if err := session.Validate(); err != nil {
+		return Discovery{Session: session, Workspace: a.Workspace}, err
+	}
+	// This exported path can invoke a live supplier. Foreign recorded roots are
+	// permitted only through the package-private replay entry below.
+	if a.Workspace == "" || !filepath.IsAbs(a.Workspace) || filepath.Clean(a.Workspace) != a.Workspace {
+		return Discovery{Session: session, Workspace: a.Workspace}, errors.New("canonical absolute workspace required")
+	}
+	return a.discoverRetained(ctx, session)
+}
+
+// discoverRetained is the lexical discovery engine shared with the gated live
+// entry. Replay supplies retained observations here; this method grants no local
+// filesystem authority and must not be exposed as an acquisition bypass.
+func (a DiscoveryAdapter) discoverRetained(ctx context.Context, session SessionIdentity) (Discovery, error) {
 	out := Discovery{Session: session, Workspace: a.Workspace}
 	if err := session.Validate(); err != nil {
 		return out, err
 	}
-	if a.Workspace == "" || !filepath.IsAbs(a.Workspace) || filepath.Clean(a.Workspace) != a.Workspace {
-		return out, errors.New("canonical absolute workspace required")
+	if _, err := fileuri.RetainedRoot(a.Workspace); err != nil {
+		return out, err
 	}
 	if a.Files == nil || a.Supplier == nil || a.Client == nil {
 		return out, errors.New("file enumerator, document supplier, and initialized client required")
@@ -642,8 +657,8 @@ func PrepareSourceSelection(workspace string, filters Filters) (*PreparedSourceS
 	if err := discoveryfilter.ValidatePatterns(includes, excludes); err != nil {
 		return nil, err
 	}
-	if workspace == "" || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
-		return nil, errors.New("canonical absolute workspace required")
+	if _, err := fileuri.RetainedRoot(workspace); err != nil {
+		return nil, err
 	}
 	return &PreparedSourceSelection{workspace: workspace, includes: includes, excludes: excludes}, nil
 }
@@ -663,8 +678,8 @@ func (s *PreparedSourceSelection) selected(file SourceFile) bool {
 }
 
 func canonicalDiscoveryFiles(workspace string, files []SourceFile) ([]SourceFile, error) {
-	if workspace == "" || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
-		return nil, errors.New("canonical absolute workspace required")
+	if _, err := fileuri.RetainedRoot(workspace); err != nil {
+		return nil, err
 	}
 	files = append([]SourceFile(nil), files...)
 	for i := range files {
@@ -892,7 +907,7 @@ func canonicalPositionSeed(workspace, filePath string, ordinal int, position lsp
 	if position.Line == math.MaxUint32 || position.Character == math.MaxUint32 {
 		return nil, errors.New("zero-based coordinate cannot convert to canonical one-based uint32")
 	}
-	return seedformat.EncodeCanonical(seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Seeds: []seedformat.Seed{{Type: seedformat.PositionType, Position: &seedformat.Position{Label: fmt.Sprintf("census-%06d", ordinal), Path: filePath, Line: uint64(position.Line) + 1, Column: uint64(position.Character) + 1}}}}, workspace)
+	return seedformat.EncodeCanonicalRetained(seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Seeds: []seedformat.Seed{{Type: seedformat.PositionType, Position: &seedformat.Position{Label: fmt.Sprintf("census-%06d", ordinal), Path: filePath, Line: uint64(position.Line) + 1, Column: uint64(position.Character) + 1}}}}, workspace)
 }
 func cloneSlice[T any](values []T) []T {
 	if values == nil {

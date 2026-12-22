@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"lsp-trace/internal/fileuri"
 )
 
 type Disposition string
@@ -45,6 +47,20 @@ func (p Policy) Validate() error {
 	if !filepath.IsAbs(p.Workspace) || filepath.Clean(p.Workspace) != p.Workspace || strings.ContainsRune(p.Workspace, 0) {
 		return errors.New("invalid workspace policy root")
 	}
+	return p.validate(p.Workspace, LocalPath, within)
+}
+
+// ValidateRetained validates the recorded read boundary lexically. It grants no
+// local source authority and does not change the original policy or its digest.
+func (p Policy) ValidateRetained() error {
+	root, err := fileuri.RetainedRoot(p.Workspace)
+	if err != nil {
+		return err
+	}
+	return p.validate(root, fileuri.RetainedURIPath, fileuri.RetainedWithin)
+}
+
+func (p Policy) validate(root string, parse func(string) (string, error), contains func(string, string) bool) error {
 	if p.Mode != "WORKSPACE" && p.Mode != "RETAINED_MEMBERS" {
 		return errors.New("unknown source policy")
 	}
@@ -52,8 +68,8 @@ func (p Policy) Validate() error {
 		return errors.New("workspace policy has unexpected members")
 	}
 	for i, u := range p.Allowed {
-		path, e := LocalPath(u)
-		if e != nil || !within(p.Workspace, path) || i > 0 && p.Allowed[i-1] >= u {
+		path, e := parse(u)
+		if e != nil || !contains(root, path) || i > 0 && p.Allowed[i-1] >= u {
 			return errors.New("invalid policy member")
 		}
 	}
@@ -63,11 +79,24 @@ func (p Policy) Classify(uri string) (Disposition, error) {
 	if e := p.Validate(); e != nil {
 		return "", e
 	}
-	path, e := LocalPath(uri)
+	return p.classify(uri, p.Workspace, LocalPath, within)
+}
+
+// ClassifyRetained reproduces a retained boundary, not a present-day read permit.
+func (p Policy) ClassifyRetained(uri string) (Disposition, error) {
+	if err := p.ValidateRetained(); err != nil {
+		return "", err
+	}
+	root, _ := fileuri.RetainedRoot(p.Workspace)
+	return p.classify(uri, root, fileuri.RetainedURIPath, fileuri.RetainedWithin)
+}
+
+func (p Policy) classify(uri, root string, parse func(string) (string, error), contains func(string, string) bool) (Disposition, error) {
+	path, e := parse(uri)
 	if e != nil {
 		return "", e
 	}
-	if !within(p.Workspace, path) {
+	if !contains(root, path) {
 		return OutsideScope, nil
 	}
 	if p.Mode == "RETAINED_MEMBERS" && !slices.Contains(p.Allowed, uri) {

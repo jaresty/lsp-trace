@@ -53,7 +53,7 @@ func planWorkspace(s SessionIdentity, d Discovery, config *PlanningConfig) ([]Ba
 		for i, t := range targets[start:end] {
 			pt[i] = cloneTarget(prepared[t.CensusOrdinal])
 		}
-		seeds, err := captureset.CanonicalBatchSeedsV2(targets[start:end], d.Workspace, planning.DownDepth, planning.UpDepth)
+		seeds, err := captureset.CanonicalBatchSeedsV2Retained(targets[start:end], d.Workspace, planning.DownDepth, planning.UpDepth)
 		if err != nil {
 			return nil, nil, failBatch(ordinal, err)
 		}
@@ -64,7 +64,7 @@ func planWorkspace(s SessionIdentity, d Discovery, config *PlanningConfig) ([]Ba
 		}
 		identity := []byte(fmt.Sprintf("%s\x00%d\x00%s", cid, ordinal, joinTargetBytes(basic[start:end])))
 		b := BatchRequest{Session: s, CensusID: cid, BatchID: stableID("workspace-batch", planningIdentity(identity, planning)), Ordinal: ordinal, DownDepth: planning.DownDepth, UpDepth: planning.UpDepth, Targets: pt, CanonicalSeedsV2: seeds}
-		if err := ValidateBatchSeeds(b, d.Workspace); err != nil {
+		if err := validateBatchSeedsRetained(b, d.Workspace); err != nil {
 			return nil, nil, failBatch(ordinal, err)
 		}
 		batches = append(batches, b)

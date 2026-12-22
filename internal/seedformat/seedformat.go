@@ -130,6 +130,15 @@ func decodeObject(raw []byte, dst any) error {
 // Decode strictly decodes and validates one seed file against a canonical
 // absolute workspace. It reads no files and does not require paths to exist.
 func Decode(raw []byte, workspace string) (File, error) {
+	return decode(raw, workspace, Validate)
+}
+
+// DecodeRetained validates recorded bytes lexically, never granting local translation authority.
+func DecodeRetained(raw []byte, workspace string) (File, error) {
+	return decode(raw, workspace, ValidateRetained)
+}
+
+func decode(raw []byte, workspace string, validate func(File, string) error) (File, error) {
 	var out File
 	if len(raw) > MaxInputBytes {
 		return out, fmt.Errorf("seed input exceeds %d bytes", MaxInputBytes)
@@ -149,7 +158,7 @@ func Decode(raw []byte, workspace string) (File, error) {
 		}
 		out.Seeds[i] = seed
 	}
-	if err := Validate(out, workspace); err != nil {
+	if err := validate(out, workspace); err != nil {
 		return File{}, err
 	}
 	return out, nil
@@ -158,7 +167,16 @@ func Decode(raw []byte, workspace string) (File, error) {
 // EncodeCanonical validates and emits one compact, deterministic JSON encoding.
 // Struct-backed wire values fix member order while preserving seed order.
 func EncodeCanonical(file File, workspace string) ([]byte, error) {
-	if err := Validate(file, workspace); err != nil {
+	return encodeCanonical(file, workspace, Validate)
+}
+
+// EncodeCanonicalRetained preserves the seed wire format without host path resolution.
+func EncodeCanonicalRetained(file File, workspace string) ([]byte, error) {
+	return encodeCanonical(file, workspace, ValidateRetained)
+}
+
+func encodeCanonical(file File, workspace string, validate func(File, string) error) ([]byte, error) {
+	if err := validate(file, workspace); err != nil {
 		return nil, err
 	}
 	wire := fileWire{
@@ -178,7 +196,7 @@ func EncodeCanonical(file File, workspace string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := Decode(raw, workspace); err != nil {
+	if _, err := decode(raw, workspace, validate); err != nil {
 		return nil, fmt.Errorf("canonical seed encoding is invalid: %w", err)
 	}
 	return raw, nil
@@ -239,13 +257,17 @@ func decodeSeed(raw []byte, nested bool) (Seed, error) {
 
 // Validate applies deterministic semantic validation without filesystem access.
 func Validate(file File, workspace string) error {
+	return validate(file, workspace, canonicalWorkspace, resolvePath)
+}
+
+func validate(file File, workspace string, canonical func(string) bool, resolve func(string, string) (string, error)) error {
 	if file.SchemaVersion != Version {
 		return fmt.Errorf("schema_version must be %q", Version)
 	}
 	if file.CoordinateConvention != CoordinateConvention {
 		return fmt.Errorf("coordinate_convention must be %q", CoordinateConvention)
 	}
-	if !canonicalWorkspace(workspace) {
+	if !canonical(workspace) {
 		return errors.New("workspace must be a canonical absolute path")
 	}
 	if len(file.Seeds) < 1 || len(file.Seeds) > MaxSeeds {
@@ -267,14 +289,14 @@ func Validate(file File, workspace string) error {
 			return fmt.Errorf("duplicate seed label %q", label)
 		}
 		seen[label] = true
-		if err := validateSeed(seed, workspace, false); err != nil {
+		if err := validateSeed(seed, workspace, false, resolve); err != nil {
 			return fmt.Errorf("seeds[%d]: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func validateSeed(seed Seed, workspace string, nested bool) error {
+func validateSeed(seed Seed, workspace string, nested bool, resolve func(string, string) (string, error)) error {
 	switch seed.Type {
 	case PositionType:
 		if seed.Position == nil || seed.Symbol != nil || seed.Target != nil {
@@ -283,7 +305,7 @@ func validateSeed(seed Seed, workspace string, nested bool) error {
 		if !labelPattern.MatchString(seed.Position.Label) {
 			return errors.New("label is invalid")
 		}
-		if _, err := resolvePath(workspace, seed.Position.Path); err != nil {
+		if _, err := resolve(workspace, seed.Position.Path); err != nil {
 			return err
 		}
 		if seed.Position.Line < 1 || seed.Position.Column < 1 || seed.Position.Line > math.MaxUint32+1 || seed.Position.Column > math.MaxUint32+1 {
@@ -296,7 +318,7 @@ func validateSeed(seed Seed, workspace string, nested bool) error {
 		if !labelPattern.MatchString(seed.Symbol.Label) {
 			return errors.New("label is invalid")
 		}
-		if _, err := resolvePath(workspace, seed.Symbol.Path); err != nil {
+		if _, err := resolve(workspace, seed.Symbol.Path); err != nil {
 			return err
 		}
 		if seed.Symbol.Symbol == "" || strings.TrimSpace(seed.Symbol.Symbol) != seed.Symbol.Symbol {
@@ -315,7 +337,7 @@ func validateSeed(seed Seed, workspace string, nested bool) error {
 		if err := validateDepth(seed.UpDepth, "up_depth"); err != nil {
 			return err
 		}
-		if err := validateSeed(*seed.Target, workspace, true); err != nil {
+		if err := validateSeed(*seed.Target, workspace, true, resolve); err != nil {
 			return fmt.Errorf("target: %w", err)
 		}
 	default:

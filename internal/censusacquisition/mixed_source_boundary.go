@@ -59,7 +59,7 @@ func (r *mixedReplay) CheckSourceBoundary(ctx context.Context, op ac.ScheduledOp
 	if p == nil {
 		return nil, errors.New("boundary policy missing")
 	}
-	reason, err := p.Classify(uri)
+	reason, err := p.ClassifyRetained(uri)
 	if err != nil {
 		return nil, err
 	}
