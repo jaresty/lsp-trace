@@ -4,16 +4,24 @@ import (
 	"bytes"
 	"encoding/json"
 	pp "lsp-trace/internal/programcpresentation"
+	"lsp-trace/internal/publication"
+	fixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestProgramCLeidenMixedDelivery(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/groupingv5/testdata/mixed-v5.json")
+	storePath := t.TempDir()
+	if err := os.Chmod(storePath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := publication.OpenRoot(storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.Close()
+	raw, _ := fixture.MixedReferenceParent(t, true, root)
 	path := filepath.Join(t.TempDir(), "mixed.json")
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
@@ -21,7 +29,7 @@ func TestProgramCLeidenMixedDelivery(t *testing.T) {
 	run := func(format, input, output string) []byte {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		args := []string{"--seed", "19", "--pagerank-top-k", "2", "--hub-top-k", "2", "--format", format}
+		args := []string{"--artifact-store", storePath, "--seed", "19", "--pagerank-top-k", "2", "--hub-top-k", "2", "--format", format}
 		if output != "" {
 			args = append(args, "--output", output)
 		}
@@ -35,7 +43,7 @@ func TestProgramCLeidenMixedDelivery(t *testing.T) {
 	if !bytes.Equal(jsonPath, run("json", "-", "")) {
 		t.Fatal("mixed stdin/path differ")
 	}
-	if err := pp.ValidateJSON(jsonPath); err != nil {
+	if err := pp.ValidateJSONContext(t.Context(), jsonPath, root); err != nil {
 		t.Fatal(err)
 	}
 	var a pp.MixedArtifact
@@ -58,7 +66,7 @@ func TestProgramCLeidenMixedDelivery(t *testing.T) {
 	if !bytes.Equal(bytes.TrimSpace(jsonPath), bytes.TrimSpace(published)) {
 		t.Fatal("published mixed presentation differs")
 	}
-	if err := pp.ValidateJSON(published); err != nil {
+	if err := pp.ValidateJSONContext(t.Context(), published, root); err != nil {
 		t.Fatal(err)
 	}
 }

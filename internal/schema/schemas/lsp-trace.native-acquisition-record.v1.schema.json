@@ -1,0 +1,787 @@
+{
+  "$defs": {
+    "lsp-trace_internal_acquisition_AcquisitionContext": {
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "position_encoding": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "session_id",
+        "generation",
+        "position_encoding"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_CacheQueryStop": {
+      "additionalProperties": false,
+      "properties": {
+        "Direction": {
+          "type": "string"
+        },
+        "NodeID": {
+          "type": "string"
+        },
+        "Reason": {
+          "type": "string"
+        },
+        "TargetID": {
+          "type": "string"
+        },
+        "Visit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "TargetID",
+        "Direction",
+        "Visit",
+        "NodeID",
+        "Reason"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_evidence_bytes": {
+          "type": "integer"
+        },
+        "max_messages": {
+          "type": "integer"
+        },
+        "max_nodes": {
+          "type": "integer"
+        },
+        "max_path_work": {
+          "type": "integer"
+        },
+        "max_requests": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_response_bytes": {
+          "type": "integer"
+        },
+        "request_timeout": {
+          "type": "integer"
+        },
+        "timeout": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_nodes",
+        "max_evidence_bytes",
+        "max_path_work",
+        "timeout",
+        "request_timeout",
+        "max_response_bytes",
+        "max_messages"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_Locator": {
+      "additionalProperties": false,
+      "properties": {
+        "character": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language_id": {
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_PathInterruption": {
+      "additionalProperties": false,
+      "properties": {
+        "TargetID": {
+          "type": "string"
+        },
+        "Work": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "TargetID",
+        "Work"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_PrepareDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "failure_stage": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "retained_refusal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_acquisition_RetainedRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_Request": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_AcquisitionContext"
+        },
+        "limits": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_Limits"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "required_targets": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_acquisition_Target"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "root": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_Target"
+        },
+        "self_resolution_policy": {
+          "type": "string"
+        },
+        "topmost_siblings": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "context",
+        "root",
+        "required_targets",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_RetainedRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requested": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "requested",
+        "available"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_SemanticIntent": {
+      "additionalProperties": false,
+      "properties": {
+        "policy": {
+          "type": "string"
+        },
+        "query_scope": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "request": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_Request"
+        },
+        "resolution_group_width": {
+          "type": "integer"
+        },
+        "scoped_prepare": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "request",
+        "policy",
+        "resolution_group_width",
+        "query_scope",
+        "scoped_prepare"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_SemanticObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "attempted": {
+          "type": "boolean"
+        },
+        "capture_complete": {
+          "type": "boolean"
+        },
+        "diagnostic": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_PrepareDiagnostic"
+        },
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "params": {},
+        "protocol_kind": {
+          "type": "string"
+        },
+        "protocol_source_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "references_observation": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_acquisition_SourceObservation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "target_id",
+        "node_id",
+        "method",
+        "params",
+        "attempted",
+        "outcome",
+        "reason",
+        "capture_complete",
+        "diagnostic",
+        "references_observation",
+        "source",
+        "protocol_kind",
+        "protocol_source_id"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_SourceObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_sourceobject_Identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language_id": {
+          "type": "string"
+        },
+        "notification_method": {
+          "type": "string"
+        },
+        "observation_present": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "uri",
+        "language_id",
+        "session_id",
+        "generation",
+        "version",
+        "observation_present",
+        "status",
+        "notification_method",
+        "content"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_acquisition_Target": {
+      "additionalProperties": false,
+      "properties": {
+        "down_depth": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "locator": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_Locator"
+        },
+        "up_depth": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "locator",
+        "down_depth",
+        "up_depth"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_DiagnosticRecordV3": {
+      "additionalProperties": false,
+      "properties": {
+        "call_hierarchy": {
+          "$ref": "#/$defs/lsp-trace_internal_manageddiagnostic_Fact[bool]"
+        },
+        "document_supply_completed": {
+          "$ref": "#/$defs/lsp-trace_internal_manageddiagnostic_Fact[bool]"
+        },
+        "numeric_rpc_code": {
+          "$ref": "#/$defs/lsp-trace_internal_manageddiagnostic_Fact[int]"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "process_exit_status": {
+          "type": "string"
+        },
+        "sequence": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "substep": {
+          "$ref": "#/$defs/lsp-trace_internal_manageddiagnostic_Fact[lsp-trace/internal/manageddiagnostic.Substep]"
+        },
+        "terminal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sequence",
+        "phase",
+        "substep",
+        "terminal",
+        "call_hierarchy",
+        "document_supply_completed",
+        "process_exit_status",
+        "numeric_rpc_code"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_DiagnosticsV3": {
+      "additionalProperties": false,
+      "properties": {
+        "evicted_records": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "max_records": {
+          "type": "integer"
+        },
+        "omitted_records": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_graphprovenance_DiagnosticRecordV3"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "retained_bytes": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "records",
+        "evicted_records",
+        "omitted_records",
+        "retained_bytes",
+        "max_records",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_NativeObjectRef": {
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/lsp-trace_internal_sourceobject_Identity"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "identity"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_NativeOperationRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "observation": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_SemanticObservation"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativeObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "observation",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_NativePostObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "analyzed_version": {
+          "type": "string"
+        },
+        "classification": {
+          "type": "string"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativeObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "path",
+        "classification",
+        "analyzed_version",
+        "status",
+        "content"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_NativeRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_stops": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_acquisition_CacheQueryStop"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/lsp-trace_internal_graphprovenance_DiagnosticsV3"
+        },
+        "enrichment": {
+          "$ref": "#/$defs/lsp-trace_internal_graphprovenance_V5Enrichment"
+        },
+        "format": {
+          "const": "lsp-trace.native-acquisition-record.v1"
+        },
+        "intent": {
+          "$ref": "#/$defs/lsp-trace_internal_acquisition_SemanticIntent"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativeOperationRecord"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path_stop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_acquisition_PathInterruption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "const": "ORDERED_SEMANTIC_OBSERVATIONS_V1"
+        },
+        "post_traversal": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativePostObservation"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "qualification": {
+          "const": "SEMANTIC_REPLAY_SOURCE_CONTENT_DEFERRED_NO_PRODUCER_AUTHENTICATION"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativeObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "policy",
+        "qualification",
+        "intent",
+        "operations",
+        "cache_stops",
+        "path_stop",
+        "workspace_uri",
+        "enrichment",
+        "seed",
+        "diagnostics",
+        "post_traversal"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_V5CustodyAssertion": {
+      "additionalProperties": false,
+      "properties": {
+        "authenticated": {
+          "type": "boolean"
+        },
+        "host_receipt_id": {
+          "type": "string"
+        },
+        "provenance": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provenance",
+        "authenticated"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graphprovenance_V5Enrichment": {
+      "additionalProperties": false,
+      "properties": {
+        "custody": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_graphprovenance_V5CustodyAssertion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server_command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server_command"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_manageddiagnostic_Fact[bool]": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_manageddiagnostic_Fact[int]": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_manageddiagnostic_Fact[lsp-trace/internal/manageddiagnostic.Substep]": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_sourceobject_Identity": {
+      "additionalProperties": false,
+      "properties": {
+        "ByteLength": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Digest",
+        "ByteLength"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.native-acquisition-record.v1.schema.json",
+  "$ref": "#/$defs/lsp-trace_internal_graphprovenance_NativeRecord",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

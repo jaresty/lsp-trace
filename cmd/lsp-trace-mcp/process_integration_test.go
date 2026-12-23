@@ -99,6 +99,11 @@ func runCLIProcess(t *testing.T, binary string, args ...string) []byte {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("ASSERT_REAL_CLI_PROCESS: args=%q err=%v stderr=%s", args, err, stderr.String())
 	}
+	for _, arg := range args {
+		if (arg == "lsp-trace.native-acquisition-record.v1" || arg == "lsp-trace.native-retained-manifest.v1") && bytes.Contains(stderr.Bytes(), []byte("DEPRECATED")) {
+			t.Fatalf("ASSERT_NATIVE_CLI_NOT_DEPRECATED: %s", stderr.String())
+		}
+	}
 	return stdout.Bytes()
 }
 

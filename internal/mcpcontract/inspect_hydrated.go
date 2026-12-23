@@ -9,6 +9,10 @@ import (
 
 const HydratedTool = "lsp_trace_v1_inspect_hydrated"
 
+func MixedHydratedEnvelopeID(id string) string {
+	return strings.Replace(id, "/envelope-", "/envelope-inspect-hydrated-mixed-", 1)
+}
+
 func HydratedEnvelopeID(id string) string {
 	return strings.Replace(id, "/envelope-", "/envelope-inspect-hydrated-", 1)
 }
@@ -28,7 +32,19 @@ func WithHydratedInspection(m *Manifest) *Manifest {
 		SchemaRegistration{ID: ri.ArtifactEnvelopeSchemaV3ID, Family: "envelope-inspect-hydrated-artifact.v3", Layer: "envelope", Path: "schemas/envelope-inspect-hydrated-artifact.v3.schema.json"},
 		SchemaRegistration{ID: ri.DomainErrorEnvelopeSchemaID, Family: "envelope-inspect-hydrated-domain-error.v2", Layer: "envelope", Path: "schemas/envelope-inspect-hydrated-domain-error.v2.schema.json"},
 	)
-	envelopes := []string{}
+	c.Schemas = append(c.Schemas,
+		SchemaRegistration{ID: ri.InputSchemaV4ID, Family: "input-inspect-hydrated.v4", Layer: "input", Path: "schemas/input-inspect-hydrated.v4.schema.json"},
+		SchemaRegistration{ID: ri.MixedArtifactEnvelopeSchemaID, Family: "envelope-inspect-hydrated-mixed-artifact.v1", Layer: "envelope", Path: "schemas/envelope-inspect-hydrated-mixed-artifact.v1.schema.json"},
+		SchemaRegistration{ID: ri.MixedProjectionSchemaID, Family: ri.MixedProjectionVersion, Layer: "artifact", Path: "../../schema/schemas/lsp-trace.mixed-source-projection.v1.schema.json"},
+	)
+	c.Schemas = append(c.Schemas, SchemaRegistration{ID: ri.MixedDomainErrorEnvelopeSchemaID, Family: "envelope-inspect-hydrated-mixed-domain-error.v1", Layer: "envelope", Path: "schemas/envelope-inspect-hydrated-mixed-domain-error.v1.schema.json"})
+	envelopes := []string{ri.MixedArtifactEnvelopeSchemaID, ri.MixedDomainErrorEnvelopeSchemaID}
+	for _, kind := range []string{"publication", "compact-publication", "publication-error"} {
+		id := MixedHydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-" + kind + ".v1.schema.json")
+		name := strings.TrimPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/")
+		c.Schemas = append(c.Schemas, SchemaRegistration{ID: id, Family: strings.TrimSuffix(strings.TrimPrefix(name, "schemas/"), ".schema.json"), Layer: "envelope", Path: name})
+		envelopes = append(envelopes, id)
+	}
 	for _, kind := range []string{"artifact", "domain-error"} {
 		id := HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-" + kind + ".v1.schema.json")
 		name := strings.TrimPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/")
@@ -36,7 +52,7 @@ func WithHydratedInspection(m *Manifest) *Manifest {
 		envelopes = append(envelopes, id)
 	}
 	envelopes = append(envelopes, ri.ArtifactEnvelopeSchemaID, ri.ArtifactEnvelopeSchemaV3ID, ri.DomainErrorEnvelopeSchemaID)
-	c.Tools = append(c.Tools, ToolContract{Name: HydratedTool, Aliases: []string{}, InputSchemaID: ri.InputSchemaV3ID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{hi.SchemaID, ri.SourceProjectionSchemaID, ri.SourceProjectionSchemaV3ID}, Advertised: true, Availability: "ENABLED"})
+	c.Tools = append(c.Tools, ToolContract{Name: HydratedTool, Aliases: []string{}, InputSchemaID: ri.InputSchemaV4ID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{hi.SchemaID, ri.SourceProjectionSchemaID, ri.SourceProjectionSchemaV3ID, ri.MixedProjectionSchemaID}, Advertised: true, Availability: "ENABLED"})
 	return &c
 }
 func readPublicContractSchema(name string) ([]byte, error) {
@@ -80,6 +96,12 @@ func readPublicContractSchema(name string) ([]byte, error) {
 		return hi.OutputSchema(), nil
 	case "testdata/schemas/input-inspect-hydrated.v2.schema.json":
 		return ri.InputSchema(), nil
+	case "testdata/schemas/envelope-inspect-hydrated-mixed-domain-error.v1.schema.json":
+		return ri.MixedDomainErrorEnvelopeSchema(), nil
+	case "testdata/schemas/input-inspect-hydrated.v4.schema.json":
+		return ri.InputSchemaV4(), nil
+	case "testdata/schemas/envelope-inspect-hydrated-mixed-artifact.v1.schema.json":
+		return ri.MixedArtifactEnvelopeSchema(), nil
 	case "testdata/schemas/input-inspect-hydrated.v3.schema.json":
 		return ri.InputSchemaV3(), nil
 	case "testdata/schemas/envelope-inspect-hydrated-artifact.v2.schema.json":
@@ -88,6 +110,26 @@ func readPublicContractSchema(name string) ([]byte, error) {
 		return ri.ArtifactEnvelopeSchemaV3(), nil
 	case "testdata/schemas/envelope-inspect-hydrated-domain-error.v2.schema.json":
 		return ri.DomainErrorEnvelopeSchema(), nil
+	}
+	if strings.HasPrefix(name, "testdata/schemas/envelope-inspect-hydrated-mixed-") {
+		old := strings.Replace(name, "envelope-inspect-hydrated-mixed-", "envelope-", 1)
+		raw, err := contractFiles.ReadFile(old)
+		if err != nil {
+			return nil, err
+		}
+		var s map[string]any
+		if err = json.Unmarshal(raw, &s); err != nil {
+			return nil, err
+		}
+		id := MixedHydratedEnvelopeID(s["$id"].(string))
+		s["$id"] = id
+		p := s["properties"].(map[string]any)
+		p["envelope_schema_id"] = map[string]any{"const": id}
+		p["tool"] = map[string]any{"const": HydratedTool}
+		if _, ok := p["artifact_schema_id"]; ok {
+			p["artifact_schema_id"] = map[string]any{"const": ri.MixedProjectionSchemaID}
+		}
+		return json.Marshal(s)
 	}
 	if strings.HasPrefix(name, "testdata/schemas/envelope-inspect-hydrated-") {
 		old := strings.Replace(name, "envelope-inspect-hydrated-", "envelope-", 1)

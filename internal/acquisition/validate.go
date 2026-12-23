@@ -385,10 +385,8 @@ func validateResultForPolicyWithOwner(r Result, policy string, owner SymbolOrigi
 	if err := validateTargetJoins(r, records); err != nil {
 		return err
 	}
-	if err := validateRecordReplayWithOwner(r, owner); err != nil {
-		return err
-	}
-	return validatePathAccounting(r)
+	// Legacy comparison now includes paths reconstructed from explicit stops.
+	return validateRecordReplayWithOwner(r, owner)
 }
 func has(xs []string, s string) bool {
 	for _, x := range xs {

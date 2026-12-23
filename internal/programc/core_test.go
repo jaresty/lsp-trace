@@ -263,7 +263,7 @@ func TestComputeDeterministicAcrossRepeatAndPermutation(t *testing.T) {
 	if first.LogicalDigest != second.LogicalDigest || !equalCommunities(first.Communities, second.Communities) {
 		t.Fatalf("ASSERT_REPEAT_PERMUTATION_DETERMINISTIC: first=%#v second=%#v", first, second)
 	}
-	if first.Algorithm != "gonum.org/v1/gonum/graph/community.Leiden" || first.Resolution != 1 || first.Seed != 19 {
+	if first.Algorithm != AlgorithmID || first.Resolution != 1 || first.Seed != 19 {
 		t.Fatalf("ASSERT_EXACT_GONUM_LEIDEN_KERNEL: %#v", first)
 	}
 	const wantDigest = "sha256:d8ae702930e8ddaa109dec1103fd09196e3a19fe33bb24694e3ac7aad1ec1fd0"

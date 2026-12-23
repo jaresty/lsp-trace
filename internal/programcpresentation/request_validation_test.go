@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"lsp-trace/internal/programctestfixture"
-	"os"
+	fixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"testing"
 )
 
 func TestRequestValidationCancellation(t *testing.T) {
-	mixed, err := os.ReadFile("../groupingv5/testdata/mixed-v5-numbers.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mixed, root := fixture.NativeFixture(t, fixture.MixedReferenceOptions{Notification: true, Generation: 9007199254740993})
 	for name, input := range map[string][]byte{"classic": programctestfixture.ValidV5(t), "mixed": mixed} {
 		t.Run(name, func(t *testing.T) {
-			r := Request{Input: input, Seed: 19, PageRankTopK: 2, HubTopK: 2}
+			r := Request{Input: input, Seed: 19, PageRankTopK: 2, HubTopK: 2, ArtifactStore: root}
 			a, err := Handle(r)
 			if err != nil {
 				t.Fatal(err)

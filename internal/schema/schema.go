@@ -26,6 +26,10 @@ const (
 	FamilyGraphProvenance             = "graph-provenance"
 	FamilyRetainedCalls               = "retained-calls"
 	FamilyRetainedRelations           = "retained-relations"
+	FamilyRetainedAvailability        = "native-retained-manifest"
+	FamilyNativeAcquisition           = "native-acquisition-record"
+	FamilyNativeCommunity             = "native-community-presentation"
+	FamilyMixedSourceProjection       = "mixed-source-projection"
 	FamilyGraphV5SourceSnapshot       = "graph-v5-source-snapshot"
 	FamilyBoundedAnalysis             = "bounded-retained-analysis"
 	FamilyBoundedMetrics              = "bounded-retained-metrics"
@@ -65,6 +69,10 @@ var familyVersions = map[string]map[string]string{
 	FamilyGraphProvenance:             {"v1": "lsp-trace.graph-provenance.v1", "v2": "lsp-trace.graph-provenance.v2", "v3": "lsp-trace.graph-provenance.v3", "v4": "lsp-trace.graph-provenance.v4", "v5": "lsp-trace.graph-provenance.v5"},
 	FamilyRetainedCalls:               {"v1": "lsp-trace.retained-calls.v1", "v2": "lsp-trace.retained-calls.v2"},
 	FamilyRetainedRelations:           {"v1": "lsp-trace.retained-relations.v1"},
+	FamilyRetainedAvailability:        {"v1": "lsp-trace.native-retained-manifest.v1"},
+	FamilyNativeAcquisition:           {"v1": "lsp-trace.native-acquisition-record.v1"},
+	FamilyNativeCommunity:             {"v1": "lsp-trace.native-community-presentation.v1"},
+	FamilyMixedSourceProjection:       {"v1": "lsp-trace.mixed-source-projection.v1"},
 	FamilyGraphV5SourceSnapshot:       {"v1": "lsp-trace.graph-v5-source-snapshot.v1", "v2": "lsp-trace.graph-v5-source-snapshot.v2", "v3": "lsp-trace.graph-v5-source-snapshot.v3", "v4": "lsp-trace.graph-v5-source-snapshot.v4", "v5": "lsp-trace.graph-v5-source-snapshot.v5", "v6": "lsp-trace.graph-v5-source-snapshot.v6"},
 	FamilyBoundedAnalysis:             {"v1": "lsp-trace.bounded-retained-analysis.v1"},
 	FamilyBoundedMetrics:              {"v1": "lsp-trace.bounded-retained-metrics.v1"},
@@ -76,7 +84,7 @@ var familyVersions = map[string]map[string]string{
 	FamilyCommunity:                   {"v1": "lsp-trace.community.v1"},
 	FamilyCommunityBoundary:           {"v1": "lsp-trace.community-boundary.v1"},
 	FamilyCommunityInstability:        {"v1": "lsp-trace.community-instability.v1", "v2": "lsp-trace.community-instability.v2", "v3": "lsp-trace.community-instability.v3"},
-	FamilyCommunityPresentation:       {"v1": "lsp-trace.community-presentation.v1", "v2": "lsp-trace.community-presentation.v2"},
+	FamilyCommunityPresentation:       {"v1": "lsp-trace.community-presentation.v1"},
 	FamilyTechnicalCommunityRegister:  {"v1": "lsp-trace.technical-community-register.v1"},
 	FamilyPassageVerification:         {"v1": "lsp-trace.passage-verification.v1"},
 	FamilyVCSSymbolChurn:              {"v2": "lsp-trace.vcs-symbol-churn-sidecar.v2", "v3": "lsp-trace.vcs-symbol-churn-sidecar.v3"},
@@ -102,6 +110,10 @@ var versionFields = map[string]string{
 	FamilyGraphProvenance:             "schema_version",
 	FamilyRetainedCalls:               "schema_version",
 	FamilyRetainedRelations:           "schema_version",
+	FamilyRetainedAvailability:        "schema_version",
+	FamilyNativeAcquisition:           "format",
+	FamilyNativeCommunity:             "schema_version",
+	FamilyMixedSourceProjection:       "schema_version",
 	FamilyGraphV5SourceSnapshot:       "schema_version",
 	FamilyBoundedAnalysis:             "schema_version",
 	FamilyBoundedMetrics:              "schema_version",

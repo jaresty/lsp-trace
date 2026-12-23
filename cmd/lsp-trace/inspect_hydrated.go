@@ -25,18 +25,21 @@ func (v *hydratedIDs) String() string     { return fmt.Sprint([]string(*v)) }
 func (v *hydratedIDs) Set(s string) error { *v = append(*v, s); return nil }
 
 type hydratedOptions struct {
-	enabled, enablePrivatePaths, retainedProjectionV2    bool
-	request                                              hi.Request
-	sidecars                                             hydratedIDs
-	publicationRoot, artifactStore, privateRoot          string
-	artifactSchemaID, artifactDigest, artifactGeneration string
-	artifactByteLength                                   uint64
+	enabled, enablePrivatePaths, retainedProjectionV2, mixedReferenceProjection bool
+	request                                                                     hi.Request
+	sidecars                                                                    hydratedIDs
+	publicationRoot, artifactStore, privateRoot                                 string
+	artifactSchemaID, artifactDigest, artifactGeneration                        string
+	artifactByteLength                                                          uint64
+	mixedOutput                                                                 string
 }
 
 func addHydratedFlags(fs *flag.FlagSet) *hydratedOptions {
 	o := &hydratedOptions{request: hi.DefaultRequest()}
 	r := &o.request
 	fs.BoolVar(&o.enabled, "hydrated", false, "inspect exact retained graph node/relation context offline")
+	fs.StringVar(&o.mixedOutput, "output", "", "immutable output selector for --mixed-reference-projection")
+	fs.BoolVar(&o.mixedReferenceProjection, "mixed-reference-projection", false, "execute a typed mixed reference inspection V4 request")
 	fs.BoolVar(&o.retainedProjectionV2, "retained-projection-v2", false, "execute an explicit retained source-projection V2 request")
 	fs.Var((*hydratedIDs)(&r.NodeIDs), "node", "exact native node ID (repeatable)")
 	fs.Var((*hydratedIDs)(&r.RelationIDs), "relation", "exact native CALLS relation ID (repeatable)")
@@ -70,7 +73,7 @@ func addHydratedFlags(fs *flag.FlagSet) *hydratedOptions {
 }
 func hydratedFlag(name string) bool {
 	switch name {
-	case "hydrated", "retained-projection-v2", "node", "relation", "sibling-relation", "sidecar-record", "sidecar", "publication-root", "artifact-store", "private-root", "enable-private-paths", "artifact-schema-id", "artifact-digest", "artifact-generation", "artifact-byte-length", "include-bodies", "whole-file", "endpoint-context", "position-encoding", "page", "cursor", "max-input-bytes", "max-output-bytes", "max-body-bytes", "max-origins", "max-spans", "max-work", "max-page-bytes", "max-pages":
+	case "hydrated", "output", "mixed-reference-projection", "retained-projection-v2", "node", "relation", "sibling-relation", "sidecar-record", "sidecar", "publication-root", "artifact-store", "private-root", "enable-private-paths", "artifact-schema-id", "artifact-digest", "artifact-generation", "artifact-byte-length", "include-bodies", "whole-file", "endpoint-context", "position-encoding", "page", "cursor", "max-input-bytes", "max-output-bytes", "max-body-bytes", "max-origins", "max-spans", "max-work", "max-page-bytes", "max-pages":
 		return true
 	}
 	return false
@@ -97,6 +100,12 @@ func readHydratedFile(name string, limit int) ([]byte, error) {
 }
 func runInspectHydrated(input string, o *hydratedOptions, jsonOutput bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintf(stderr, "inspect hydrated: INVALID_INPUT: %v\n", err); return 1 }
+	if o.mixedReferenceProjection {
+		return runMixedReferenceProjection(input, o, jsonOutput, stdout, fail)
+	}
+	if o.mixedOutput != "" {
+		return fail(errors.New("--output requires --mixed-reference-projection"))
+	}
 	if o.retainedProjectionV2 {
 		return runRetainedProjectionV2(input, o, jsonOutput, stdout, fail)
 	}

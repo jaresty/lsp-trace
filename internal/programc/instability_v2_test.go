@@ -41,7 +41,7 @@ func unstableInstabilityRequest(t *testing.T) InstabilityRequest {
 		ProjectionSHA256:          ProfileDigest,
 		ProjectionPolicyID:        ProfileID,
 		AlgorithmName:             algorithm,
-		AlgorithmVersion:          "gonum-v0.17.1",
+		AlgorithmVersion:          AlgorithmVersion,
 		ParametersCanonicalSHA256: "sha256:" + strings.Repeat("c", 64),
 		ResourcePolicySHA256:      "sha256:" + strings.Repeat("d", 64),
 	}
@@ -203,7 +203,7 @@ func chunk105InstabilityRequest(t *testing.T) InstabilityRequest {
 		ProjectionSHA256:          ProfileDigest,
 		ProjectionPolicyID:        ProfileID,
 		AlgorithmName:             algorithm,
-		AlgorithmVersion:          "gonum-v0.17.1",
+		AlgorithmVersion:          AlgorithmVersion,
 		ParametersCanonicalSHA256: "sha256:" + strings.Repeat("c", 64),
 		ResourcePolicySHA256:      "sha256:" + strings.Repeat("d", 64),
 	}
@@ -334,7 +334,7 @@ func TestInstabilityV2Chunk105LegacyComparatorCounterfactual(t *testing.T) {
 func TestComputeInstabilityV2FromGraphProvenanceV5(t *testing.T) {
 	a, b := node("a", 0), node("b", 1)
 	input := validV5(t, []graph.Node{a, b}, []graph.Edge{{CallerNodeID: a.ID, CalleeNodeID: b.ID, CallSites: []graph.Range{{}}}})
-	artifact, err := ComputeInstabilityV2FromGraphProvenanceV5(input, []uint64{1, 2}, "gonum-v0.17.1", "sha256:"+strings.Repeat("c", 64), "sha256:"+strings.Repeat("d", 64))
+	artifact, err := ComputeInstabilityV2FromGraphProvenanceV5(input, []uint64{1, 2}, AlgorithmVersion, "sha256:"+strings.Repeat("c", 64), "sha256:"+strings.Repeat("d", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

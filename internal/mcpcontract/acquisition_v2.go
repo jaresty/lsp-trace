@@ -11,6 +11,11 @@ const GraphProvenanceV2ArtifactID = "https://jaresty.github.io/lsp-trace/schemas
 const GraphProvenanceV3ArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.graph-provenance.v3.schema.json"
 const GraphProvenanceV4ArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.graph-provenance.v4.schema.json"
 const GraphProvenanceV5ArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.graph-provenance.v5.schema.json"
+const MixedReferenceValidationEnvelopeID = "https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-mixed-reference-validation.v1.schema.json"
+
+const MixedReferenceArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.native-retained-manifest.v1.schema.json"
+const NativeAcquisitionArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.native-acquisition-record.v1.schema.json"
+
 const GraphV5SourceSnapshotArtifactID = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.graph-v5-source-snapshot.v1.schema.json"
 
 func AcquisitionV2EnvelopeID(id string) string {
@@ -47,6 +52,9 @@ func WithAcquisitionV3(m *Manifest) *Manifest {
 	copy.Schemas = append(copy.Schemas,
 		SchemaRegistration{ID: GraphProvenanceV3ArtifactID, Family: "lsp-trace.graph-provenance.v3", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.graph-provenance.v3.schema.json"},
 		SchemaRegistration{ID: GraphProvenanceV4ArtifactID, Family: "lsp-trace.graph-provenance.v4", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.graph-provenance.v4.schema.json"},
+		SchemaRegistration{ID: MixedReferenceValidationEnvelopeID, Family: "envelope-mixed-reference-validation.v1", Layer: "envelope", Path: "schemas/envelope-mixed-reference-validation.v1.schema.json"},
+		SchemaRegistration{ID: MixedReferenceArtifactID, Family: "lsp-trace.native-retained-manifest.v1", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.native-retained-manifest.v1.schema.json"},
+		SchemaRegistration{ID: NativeAcquisitionArtifactID, Family: "lsp-trace.native-acquisition-record.v1", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.native-acquisition-record.v1.schema.json"},
 		SchemaRegistration{ID: GraphProvenanceV5ArtifactID, Family: "lsp-trace.graph-provenance.v5", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.graph-provenance.v5.schema.json"},
 		SchemaRegistration{ID: GraphV5SourceSnapshotArtifactID, Family: "lsp-trace.graph-v5-source-snapshot.v1", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.graph-v5-source-snapshot.v1.schema.json"},
 	)
@@ -57,7 +65,7 @@ func WithAcquisitionV3(m *Manifest) *Manifest {
 	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
 		artifacts := []string{GraphProvenanceV3ArtifactID, GraphProvenanceV4ArtifactID, GraphProvenanceV5ArtifactID, GraphV5SourceSnapshotArtifactID}
 		if name == "lsp_trace_v3_slice" {
-			artifacts = append(artifacts, ProgramCLeidenArtifactID, ProgramCMixedArtifactID)
+			artifacts = []string{NativeAcquisitionArtifactID, MixedReferenceArtifactID, ProgramCMixedArtifactID}
 		}
 		copy.Tools = append(copy.Tools, ToolContract{Name: name, Aliases: []string{}, InputSchemaID: AcquisitionV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: artifacts, Advertised: true, Availability: "ENABLED"})
 	}
@@ -76,6 +84,19 @@ func readNeutralContractSchema(name string) ([]byte, error) {
 // readContractSchema adds immutable v2 resources without broadening historical
 // schemas. The envelope shape is inherited, but identity and tool enums are new.
 func readContractSchema(name string) ([]byte, error) {
+	if name == "testdata/schemas/envelope-mixed-reference-validation.v1.schema.json" {
+		raw, err := contractFiles.ReadFile("testdata/schemas/envelope-result.v1.schema.json")
+		if err != nil {
+			return nil, err
+		}
+		var s map[string]any
+		_ = json.Unmarshal(raw, &s)
+		s["$id"] = MixedReferenceValidationEnvelopeID
+		p := s["properties"].(map[string]any)
+		p["envelope_schema_id"] = map[string]any{"const": MixedReferenceValidationEnvelopeID}
+		p["tool"] = map[string]any{"const": "lsp_trace_v1_validate"}
+		return json.Marshal(s)
+	}
 	if name == "testdata/schemas/input-export-retained-calls.v2.schema.json" {
 		return []byte(`{"$id":"https://jaresty.github.io/lsp-trace/mcp/schemas/input-export-retained-calls.v2.schema.json","$schema":"https://json-schema.org/draft/2020-12/schema","additionalProperties":false,"properties":{"detail":{"enum":["compact","full"],"type":"string"},"input":{"minLength":1,"type":"string"},"output_selector":{"minLength":1,"type":"string"}},"required":["input"],"type":"object"}`), nil
 	}
@@ -174,13 +195,13 @@ func acquisitionV2InputSchema() map[string]any {
 	expansion := object(map[string]any{"topmost_siblings": map[string]any{"type": "boolean"}})
 	manifest := object(map[string]any{"schema_version": map[string]any{"const": "lsp-trace.seed-manifest.v2"}, "coordinate_convention": map[string]any{"const": "zero-based-session"}, "root": target, "required_targets": map[string]any{"type": "array", "maxItems": 63, "items": target}, "limits": object(limits), "expansion": expansion}, "schema_version", "coordinate_convention", "root", "required_targets")
 	groupOptions := object(map[string]any{"seed": map[string]any{"type": "integer", "minimum": 0}, "pagerank_top_k": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}, "hub_top_k": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "seed", "pagerank_top_k", "hub_top_k")
-	out := object(map[string]any{"session_id": text(), "generation": map[string]any{"type": "integer", "minimum": 1}, "seed_manifest": manifest, "output_version": map[string]any{"enum": []string{"lsp-trace.graph-provenance.v2", "lsp-trace.graph-provenance.v3", "lsp-trace.graph-provenance.v4", "lsp-trace.graph-provenance.v5", "lsp-trace.graph-v5-source-snapshot.v1"}}, "production_v5": map[string]any{"type": "boolean"}, "group_by": map[string]any{"enum": []string{"none", "leiden"}}, "group_options": groupOptions, "detail": map[string]any{"enum": []string{"full", "compact"}}, "output_selector": text()}, "session_id", "generation", "seed_manifest")
+	out := object(map[string]any{"session_id": text(), "generation": map[string]any{"type": "integer", "minimum": 1}, "seed_manifest": manifest, "output_version": map[string]any{"enum": []string{"lsp-trace.graph-provenance.v2", "lsp-trace.graph-provenance.v3", "lsp-trace.graph-provenance.v4", "lsp-trace.graph-provenance.v5", "lsp-trace.graph-v5-source-snapshot.v1", "lsp-trace.native-retained-manifest.v1", "lsp-trace.native-acquisition-record.v1"}}, "production_v5": map[string]any{"type": "boolean"}, "group_by": map[string]any{"enum": []string{"none", "leiden"}}, "group_options": groupOptions, "detail": map[string]any{"enum": []string{"full", "compact"}}, "output_selector": text()}, "session_id", "generation", "seed_manifest")
 	out["allOf"] = []any{
 		map[string]any{
 			"if":   map[string]any{"properties": map[string]any{"output_version": map[string]any{"enum": []string{"lsp-trace.graph-provenance.v2", "lsp-trace.graph-provenance.v3"}}}, "required": []string{"output_version"}},
 			"then": map[string]any{"properties": map[string]any{"seed_manifest": map[string]any{"properties": map[string]any{"expansion": map[string]any{"not": map[string]any{"properties": map[string]any{"topmost_siblings": map[string]any{"const": true}}, "required": []string{"topmost_siblings"}}}}}}},
 		},
-		map[string]any{"if": map[string]any{"required": []string{"group_by"}, "properties": map[string]any{"group_by": map[string]any{"const": "leiden"}}}, "then": map[string]any{"required": []string{"group_options", "output_selector", "production_v5"}, "properties": map[string]any{"production_v5": map[string]any{"const": true}}}},
+		map[string]any{"if": map[string]any{"required": []string{"group_by"}, "properties": map[string]any{"group_by": map[string]any{"const": "leiden"}}}, "then": map[string]any{"required": []string{"group_options", "output_selector", "output_version"}, "properties": map[string]any{"output_version": map[string]any{"const": "lsp-trace.native-acquisition-record.v1"}}}},
 	}
 	out["$id"] = AcquisitionV2InputID
 	out["$schema"] = "https://json-schema.org/draft/2020-12/schema"

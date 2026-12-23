@@ -75,8 +75,20 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 			privateCaptureSetVisited = true
 		}
 	})
-	if hydrated.retainedProjectionV2 && !hydrated.enabled {
-		fmt.Fprintln(stderr, "inspect hydrated: INVALID_INPUT: --retained-projection-v2 requires --hydrated")
+	if hydrated.mixedReferenceProjection {
+		invalidFlag := ""
+		fs.Visit(func(f *flag.Flag) {
+			if hydratedFlag(f.Name) && f.Name != "hydrated" && f.Name != "mixed-reference-projection" && f.Name != "artifact-store" && f.Name != "output" {
+				invalidFlag = f.Name
+			}
+		})
+		if invalidFlag != "" {
+			fmt.Fprintln(stderr, "mixed projection: incompatible flag --"+invalidFlag)
+			return 1
+		}
+	}
+	if (hydrated.retainedProjectionV2 || hydrated.mixedReferenceProjection) && !hydrated.enabled {
+		fmt.Fprintln(stderr, "inspect hydrated: INVALID_INPUT: projection mode requires --hydrated")
 		return 1
 	}
 	if privateCaptureSetVisited {

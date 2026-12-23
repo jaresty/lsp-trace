@@ -12,7 +12,7 @@ import (
 // evidence/result pair is not a substitute for this request binding. Validation
 // never rewrites the bytes that the transport will deliver.
 func ValidateForRequest(ctx context.Context, raw []byte, r Request) error {
-	if err := ValidateJSONContext(ctx, raw); err != nil {
+	if err := ValidateJSONContext(ctx, raw, r.ArtifactStore); err != nil {
 		return err
 	}
 	expected, err := HandleContext(ctx, r)

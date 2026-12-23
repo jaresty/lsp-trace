@@ -19,7 +19,7 @@ func (s *boundedImplementationFixtureV2) ReadImplementationFileV2(_ string, limi
 	return append([]byte{}, s.raw...), nil
 }
 func TestMultiSeedV2ReviewedImplementationSource(t *testing.T) {
-	t.Log("procedure: exact test-local reviewed declaration -> bounded source bytes; wrong manifest/root/blob/source/length refuse; production pin declaration remains absent")
+	t.Log("procedure: exact test-local reviewed declaration -> bounded source bytes; wrong manifest/root/blob/source/length refuse; controlled verification does not establish historical source availability or production qualification")
 	declaration := multiSeedSubjectExpectedFixtureV2(t).Stage6Implementation
 	good := []byte("controlled test-only implementation source\n")
 	reader := &boundedImplementationFixtureV2{raw: good}

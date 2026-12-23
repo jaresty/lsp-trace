@@ -460,7 +460,7 @@ func newAdapterContractV2(algorithmVersion string) (AdapterContractDTOv2, error)
 		SchemaVersion: AdapterContractSchemaVersionV2, Profile: ProfileCallsOnlyFrozenCensusV1,
 		Domains: append([]string{}, adapterDomainsV2...), NativeSchemaVersion: graph.SchemaVersionV5,
 		ProgramCProfileID: "calls-v1", ProgramCProfileSHA256: "sha256:f4fb309c6e849b5a8e6057f355b1db6ee3c53414c3c430b67be17f68fe9e97f9",
-		ProgramCAlgorithm: "gonum.org/v1/gonum/graph/community.Leiden", ProgramCAlgorithmVersion: algorithmVersion,
+		ProgramCAlgorithm: programc.AlgorithmID, ProgramCAlgorithmVersion: algorithmVersion,
 		RunSeeds: []uint64{1, 2}, ReplaysPerSeed: 3, RunIDGrammar: "seed-%020d-replay-%d",
 		OccurrenceOrdinalRule: "ZERO_BASED_WITHIN_CANONICAL_EDGE_CALL_SITES",
 		MembershipKinds:       append([]string{}, membershipKinds...), MappedMembershipKinds: append([]string{}, mappedMembershipKinds...),

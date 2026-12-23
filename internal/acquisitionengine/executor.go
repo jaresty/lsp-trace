@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,8 @@ import (
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/retainedmanifest"
+	"lsp-trace/internal/retainedoperation"
 	"lsp-trace/internal/seedbinding"
 	"lsp-trace/internal/session"
 	"lsp-trace/internal/strictjson"
@@ -390,12 +393,27 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if err := decode(op.Input, &in); err != nil {
 		return fail(operation.FailureInvalidInput, err)
 	}
+	mixedPublic := e != nil && op.Name == SliceV3 && route != "private-census-batch" && e.scopedSelection == nil && !e.definitionQualification
+	if mixedPublic {
+		if in.OutputVersion == "" && !in.ProductionV5 {
+			in.OutputVersion = graphprovenance.NativeRecordFormat
+		}
+		if in.ProductionV5 || (in.OutputVersion != graphprovenance.NativeRecordFormat && in.OutputVersion != retainedmanifest.VersionV2) {
+			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("public mixed acquisition requires native-acquisition-record.v1 or native-retained-manifest.v1; embedded mixed output is retired"))
+		}
+		if op.ArtifactStore == nil {
+			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("public native acquisition requires host artifact store before acquisition"))
+		}
+		if err := op.ArtifactStore.ValidatePrivate(); err != nil {
+			return fail(operation.FailureInvalidInput, err)
+		}
+	}
 	grouped := in.GroupBy != "" && in.GroupBy != "none"
 	if in.GroupBy != "" && in.GroupBy != "none" && in.GroupBy != "leiden" {
 		return fail(operation.FailureInvalidInput, fmt.Errorf("unsupported group_by %q", in.GroupBy))
 	}
 	if grouped {
-		if op.Name != SliceV3 || !in.ProductionV5 || in.GroupOptions == nil || in.GroupOptions.PageRankTopK < 1 || in.GroupOptions.HubTopK < 1 || in.OutputSelector == "" || op.PublicationRoot == nil {
+		if op.Name != SliceV3 || (!mixedPublic && !in.ProductionV5) || in.GroupOptions == nil || in.GroupOptions.PageRankTopK < 1 || in.GroupOptions.HubTopK < 1 || in.OutputSelector == "" || op.PublicationRoot == nil {
 			return fail(operation.FailureInvalidInput, fmt.Errorf("group_by leiden requires slice_v3, production_v5, output_selector, and mandatory positive seed options pagerank_top_k and hub_top_k"))
 		}
 	} else if in.GroupOptions != nil || in.OutputSelector != "" {
@@ -407,8 +425,17 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		}
 		in.OutputVersion = graphprovenance.VersionV5
 	}
+	wantsReference := in.OutputVersion == retainedmanifest.VersionV2
+	if wantsReference {
+		if op.Name != SliceV3 || grouped || e.scopedSelection != nil || e.definitionQualification || route == "private-census-batch" || op.ArtifactStore == nil {
+			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("mixed reference output requires public SliceV3 and host artifact store without grouping"))
+		}
+		if err := op.ArtifactStore.ValidatePrivate(); err != nil {
+			return fail(operation.FailureInvalidInput, err)
+		}
+	}
 	wantsSnapshot := in.OutputVersion == v5sourcesnapshot.Version
-	wantsV5 := in.OutputVersion == graphprovenance.VersionV5 || wantsSnapshot
+	wantsV5 := in.OutputVersion == graphprovenance.VersionV5 || wantsSnapshot || wantsReference || mixedPublic
 	wantsV4 := in.OutputVersion == graphprovenance.VersionV4
 	wantsLegacy := in.OutputVersion == graphprovenance.VersionV2 || in.OutputVersion == graphprovenance.VersionV3
 	if in.OutputVersion != "" && !wantsV5 && !wantsV4 && !wantsLegacy {
@@ -420,7 +447,6 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if wantsLegacy && in.SeedManifest.Expansion.TopmostSiblings {
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", in.OutputVersion))
 	}
-	mixedPublic := e != nil && op.Name == SliceV3 && route != "private-census-batch" && e.scopedSelection == nil && !e.definitionQualification
 	if mixedPublic && wantsSnapshot {
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("source snapshots have no qualified mixed-relation projection"))
 	}
@@ -435,9 +461,20 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if e == nil || e.runtime == nil {
 		return fail(operation.FailureInternal, fmt.Errorf("managed runtime required"))
 	}
-	id, generation, failure := incomingops.ResolveSession(e.runtime, in.SessionID, in.Generation)
-	if failure != "" {
-		return fail(string(failure), nil)
+	id, generation := in.SessionID, in.Generation
+	var failure session.Failure
+	if op.HostSession != nil {
+		if !op.HostSession.Matches(id, generation) {
+			return fail(operation.FailureInvalidInput, fmt.Errorf("host session binding mismatch"))
+		}
+	} else {
+		id, generation, failure = incomingops.ResolveSession(e.runtime, id, generation)
+		if failure != "" {
+			return fail(string(failure), nil)
+		}
+		if id == "" || generation != in.Generation {
+			return fail(operation.FailureInvalidInput, fmt.Errorf("host resolution must preserve exact generation"))
+		}
 	}
 	metadata, failure := e.runtime.Metadata(id, generation)
 	if failure != "" {
@@ -518,6 +555,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		return fail("OUTPUT_VALIDATION_FAILED", fmt.Errorf("graph-provenance v5 requires closed seed custody provenance"))
 	}
 	var result acquisition.Result
+	var nativeReplay acquisition.NativeReplayInput
 	var client acquisition.Client
 	if e.scopedSelection == nil {
 		client = sessionclient.New(e.runtime)
@@ -589,7 +627,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	}
 	if e.scopedSelection == nil {
 		if mixedPublic {
-			result, err = acquisition.AcquireDefinitionProbePrivate(ctx, client, req, sessionclient.CanonicalDefinitionProbePrivate(e.runtime))
+			result, nativeReplay, err = acquisition.AcquireNativeReplay(ctx, client, req, sessionclient.CanonicalDefinitionProbePrivate(e.runtime), graphprovenance.AdmitManagedReplaySupply)
 		} else {
 			result, err = acquisition.Acquire(ctx, client, req)
 		}
@@ -602,6 +640,51 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		Diagnostics(string, uint64) manageddiagnostic.QueryResult
 	}); ok {
 		query = diagnostics.Diagnostics(id, generation)
+	}
+	if mixedPublic {
+		post, err := graphprovenance.CaptureNativePostTraversal(ctx, result, workspace)
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
+		}
+		stops, pathStop := nativeReplay.Interruptions()
+		enrichment := graphprovenance.V5Enrichment{ServerCommand: metadata.ServerCommand}
+		if custodyReceipt != nil {
+			enrichment.Custody = &graphprovenance.V5CustodyAssertion{Provenance: custodyReceipt.Provenance, Authenticated: custodyReceipt.Authenticated, HostReceiptID: custodyReceipt.HostReceiptID}
+		}
+		ref, err := graphprovenance.CaptureNativeRecord(ctx, op.ArtifactStore, graphprovenance.NativeCaptureInput{Replay: acquisition.ReplayInput{Request: result.Request, Policy: result.Policy, Records: result.Requests, CacheStops: append([]acquisition.CacheQueryStop{}, stops...), PathStop: pathStop}, WorkspaceURI: (&url.URL{Scheme: "file", Path: workspace}).String(), Enrichment: enrichment, SeedSpec: explicitSeedSpec, Diagnostics: query, PostTraversal: post}, graphprovenance.NativeRetentionLimits{})
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
+		}
+		if wantsReference {
+			raw, err := retainedoperation.ExportNativeReference(ctx, op.ArtifactStore, ref, retainedoperation.MixedRetentionLimits{})
+			if err != nil {
+				return fail("OUTPUT_VALIDATION_FAILED", err)
+			}
+			return operation.Result{Artifact: raw, ArtifactSchemaID: retainedmanifest.SchemaIDV2, CustodyReceipt: custodyReceipt}, nil
+		}
+		raw, err := publication.ReadObjectExactContext(ctx, op.ArtifactStore, graphprovenance.NativeRecordPrefix, ref)
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
+		}
+		if !grouped {
+			return operation.Result{Artifact: raw, ArtifactSchemaID: graphprovenance.NativeRecordSchemaID, CustodyReceipt: custodyReceipt}, nil
+		}
+		presentation, err := programcpresentation.HandleContext(ctx, programcpresentation.Request{Input: raw, ArtifactStore: op.ArtifactStore, Seed: in.GroupOptions.Seed, PageRankTopK: in.GroupOptions.PageRankTopK, HubTopK: in.GroupOptions.HubTopK})
+		if err != nil {
+			return fail("GROUPING_COMPUTATION_FAILED", err)
+		}
+		published := publication.NewOperation(publication.NewPublisher(), publication.Request{Root: op.PublicationRoot, Selector: in.OutputSelector, Bytes: raw, ArtifactSchemaID: graphprovenance.NativeRecordSchemaID}).PublishContext(ctx)
+		if published.Failure != nil {
+			return fail("GRAPH_PUBLICATION_FAILED", published.Failure)
+		}
+		encoded, err := programcpresentation.JSON(presentation)
+		if err != nil {
+			return fail("PRESENTATION_PUBLICATION_FAILED", err)
+		}
+		if err = ctx.Err(); err != nil {
+			return fail("CANCELLED", err)
+		}
+		return operation.Result{Artifact: encoded, PresentationInput: bytes.Clone(raw), LogicalDigest: presentation.PartitionSHA256, CustodyReceipt: custodyReceipt}, nil
 	}
 	var raw []byte
 	if (len(result.Omissions) > 0 && !(wantsV5 && mixedPublic)) || wantsV4 {
@@ -621,9 +704,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 				if custodyReceipt != nil {
 					enrichment.Custody = &graphprovenance.V5CustodyAssertion{Provenance: custodyReceipt.Provenance, Authenticated: custodyReceipt.Authenticated, HostReceiptID: custodyReceipt.HostReceiptID}
 				}
-				if mixedPublic {
-					raw, err = graphprovenance.CaptureMixedV5(carrierRaw, id, generation, query, explicitSeedSpec, enrichment)
-				} else {
+				{
 					native, marshalErr := graphprovenance.ProjectGraphV5(result, workspace, enrichment)
 					if marshalErr != nil {
 						return fail("OUTPUT_VALIDATION_FAILED", marshalErr)

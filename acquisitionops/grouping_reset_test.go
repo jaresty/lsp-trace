@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	pp "lsp-trace/internal/programcpresentation"
+	"lsp-trace/internal/publication"
 	sg "lsp-trace/internal/structuralgrouping"
 	"testing"
 )
 
-func assertSharedMixedGrouping(t *testing.T, raw, published []byte, topK int) {
+func assertSharedMixedGrouping(t *testing.T, raw, published []byte, topK int, roots ...*publication.Root) {
 	t.Helper()
-	if err := pp.ValidateJSON(raw); err != nil {
+	if err := pp.ValidateJSONContext(t.Context(), raw, roots...); err != nil {
 		t.Fatalf("ASSERT_MIXED_VIEW_REVALIDATION: %v", err)
 	}
 	var view pp.MixedArtifact

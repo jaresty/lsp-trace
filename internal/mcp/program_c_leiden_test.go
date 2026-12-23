@@ -9,16 +9,22 @@ import (
 	"lsp-trace/internal/mcpcontract"
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/programctestfixture"
+	"lsp-trace/internal/publication"
 )
 
-func leidenServer(t testing.TB, profile ToolProfile) *Server {
+func leidenServer(t testing.TB, profile ToolProfile, roots ...*publication.Root) *Server {
 	t.Helper()
 	validator, err := mcpcontract.NewOperationInputValidator()
 	if err != nil {
 		t.Fatal(err)
 	}
+	var root *publication.Root
+	if len(roots) == 1 {
+		root = roots[0]
+	}
 	return &Server{
-		Registry: NewRegistryWithProfile(false, profile),
+		ArtifactStore: root,
+		Registry:      NewRegistryWithProfile(false, profile),
 		Executor: operation.NewOffline(validator, map[operation.Name]operation.Handler{
 			operation.ProgramCLeiden: operation.ProgramCLeidenHandler,
 		}),

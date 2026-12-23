@@ -3,10 +3,10 @@ package groupingv5_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"flag"
+	"errors"
 	"fmt"
+	nativefixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +23,7 @@ import (
 	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/programc"
 	pp "lsp-trace/internal/programcpresentation"
+	"lsp-trace/internal/publication"
 	sg "lsp-trace/internal/structuralgrouping"
 	wa "lsp-trace/internal/workspaceacquisition"
 	"lsp-trace/sessionruntime"
@@ -32,6 +33,7 @@ type mixedGroupingFixture struct {
 	raw    []byte
 	result ac.Result
 	facts  sg.GroupingFacts
+	store  *publication.Root
 }
 
 func acquireMixedGroupingFixture(t *testing.T, changeSupply ...func(*ac.Supply)) mixedGroupingFixture {
@@ -43,10 +45,7 @@ func acquireMixedGroupingFixture(t *testing.T, changeSupply ...func(*ac.Supply))
 	path := filepath.Join(dir, "a.go")
 	uri := (&url.URL{Scheme: "file", Path: path}).String()
 	item := func(name, uri string, line uint32) lsp.CallHierarchyItem {
-		var data json.RawMessage
-		if *updateMixedNumberFixture {
-			data = json.RawMessage(`{"exact":9007199254740993,"maximum":18446744073709551615}`)
-		}
+		data := json.RawMessage(`{"exact":9007199254740993,"maximum":18446744073709551615}`)
 		return lsp.CallHierarchyItem{Data: data, Name: name, URI: uri, Kind: 12, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 11}}, SelectionRange: lsp.Range{Start: lsp.Position{Line: line, Character: 5}, End: lsp.Position{Line: line, Character: 6}}}
 	}
 	a, b := item("A", uri, 0), item("B", uri, 2)
@@ -122,7 +121,7 @@ func acquireMixedGroupingFixture(t *testing.T, changeSupply ...func(*ac.Supply))
 	line, char := uint32(0), uint32(5)
 	bl := uint32(2)
 	q := ac.Request{Mode: ac.Slice, Context: ac.AcquisitionContext{ID: "mixed-grouping", SessionID: "controlled", Generation: 3, PositionEncoding: "utf-16"}, Root: ac.Target{ID: "root", Locator: ac.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, RequiredTargets: []ac.Target{{ID: "b", Locator: ac.Locator{URI: uri, Line: &bl, Character: &char}, DownDepth: 1, UpDepth: 1}}, Limits: ac.Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: 10 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
-	r, err := ac.AcquireMixed(ctx, client, q, func(_ context.Context, _ ac.AcquisitionContext, _ ac.Supply, method string, pos lsp.Position, _, _ int) (ac.DefinitionObservation, error) {
+	r, replay, err := ac.AcquireNativeReplay(ctx, client, q, func(_ context.Context, _ ac.AcquisitionContext, _ ac.Supply, method string, pos lsp.Position, _, _ int) (ac.DefinitionObservation, error) {
 		rows := []lsp.Location{}
 		if method == "textDocument/definition" && pos.Line == 0 || method == "textDocument/references" && pos.Line == 2 {
 			rows = []lsp.Location{{URI: uri, Range: &b.SelectionRange}, {URI: uri, Range: &a.SelectionRange}, {URI: uri, Range: &lsp.Range{Start: lsp.Position{Line: 8}, End: lsp.Position{Line: 8, Character: 1}}}}
@@ -143,15 +142,25 @@ func acquireMixedGroupingFixture(t *testing.T, changeSupply ...func(*ac.Supply))
 			return ac.DefinitionObservation{}, e
 		}
 		return ac.DefinitionObservation{Pair: raw(struct{ ResultBase64 []byte }{result}), Locations: parsed}, nil
-	})
+	}, gp.AdmitManagedReplaySupply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	carrier, err := gp.CaptureV2(ctx, r, dir)
+	storePath := t.TempDir()
+	if err := os.Chmod(storePath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := publication.OpenRoot(storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	envelope, err := gp.CaptureMixedV5(carrier, q.Context.SessionID, q.Context.Generation, manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, nil, gp.V5Enrichment{ServerCommand: "controlled"})
+	t.Cleanup(func() { store.Close() })
+	stops, pathStop := replay.Interruptions()
+	ref, err := gp.CaptureNativeRecord(ctx, store, gp.NativeCaptureInput{Replay: ac.ReplayInput{Request: r.Request, Policy: r.Policy, Records: r.Requests, CacheStops: stops, PathStop: pathStop}, WorkspaceURI: (&url.URL{Scheme: "file", Path: dir}).String(), Enrichment: gp.V5Enrichment{ServerCommand: "controlled"}, Diagnostics: manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}}, gp.NativeRetentionLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := publication.ReadObjectExactContext(ctx, store, gp.NativeRecordPrefix, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,33 +200,23 @@ func acquireMixedGroupingFixture(t *testing.T, changeSupply ...func(*ac.Supply))
 			facts.Uses = append(facts.Uses, u)
 		}
 	}
-	return mixedGroupingFixture{envelope, r, facts}
+	return mixedGroupingFixture{envelope, r, facts, store}
 }
 
-var updateMixedNumberFixture = flag.Bool("update-mixed-v5-number-fixture", false, "regenerate controlled numeric-token V5 delivery fixture")
-
-func TestMixedNumericDeliveryFixture(t *testing.T) {
-	path := "testdata/mixed-v5-numbers.json"
-	if *updateMixedNumberFixture {
-		f := acquireMixedGroupingFixture(t)
-		if err := os.WriteFile(path, f.raw, 0644); err != nil {
-			t.Fatal(err)
-		}
+func openGroupingFixture(t *testing.T, f mixedGroupingFixture) gp.NativeOpened {
+	t.Helper()
+	o, e := gp.OpenNativeRecordBytes(t.Context(), f.store, f.raw, gp.NativeRetentionLimits{}, nil)
+	if e != nil {
+		t.Fatal(e)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := v5.ProjectMixedV5GroupingInput(t.Context(), raw); err != nil {
-		t.Fatal(err)
-	}
-	var e gp.EvidenceV5
-	json.Unmarshal(raw, &e)
-	var carrier gp.EvidenceV2
-	json.Unmarshal(e.MixedAcquisition.Bytes, &carrier)
+	return o
+}
+func TestNativeNumericDeliveryFixture(t *testing.T) {
+	f := acquireMixedGroupingFixture(t)
+	o := openGroupingFixture(t, f)
 	seen := false
-	for _, r := range carrier.Acquisition.Requests {
-		if bytes.Contains(r.Params, []byte(`9007199254740993`)) && bytes.Contains(r.Params, []byte(`18446744073709551615`)) {
+	for _, r := range o.Record.Operations {
+		if bytes.Contains(r.Observation.Params, []byte("9007199254740993")) && bytes.Contains(r.Observation.Params, []byte("18446744073709551615")) {
 			seen = true
 		}
 	}
@@ -225,25 +224,9 @@ func TestMixedNumericDeliveryFixture(t *testing.T) {
 		t.Fatal("numeric-token fixture lost exact retained parameters")
 	}
 }
-
-var updateMixedFixture = flag.Bool("update-mixed-v5-fixture", false, "regenerate controlled V5 delivery fixture")
-
-func TestMixedDeliveryFixture(t *testing.T) {
-	path := "testdata/mixed-v5.json"
-	if *updateMixedFixture {
-		f := acquireMixedGroupingFixture(t)
-		if err := os.MkdirAll("testdata", 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, f.raw, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := v5.ProjectMixedV5GroupingInput(t.Context(), raw); err != nil {
+func TestNativeDeliveryFixture(t *testing.T) {
+	f := acquireMixedGroupingFixture(t)
+	if _, err := v5.ProjectNativeGroupingInput(t.Context(), f.store, f.raw); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -251,11 +234,11 @@ func TestMixedDeliveryFixture(t *testing.T) {
 func TestMixedV5GroupingCorrespondence(t *testing.T) {
 	f := acquireMixedGroupingFixture(t)
 	ctx := context.Background()
-	got, err := v5.ProjectMixedV5GroupingInput(ctx, f.raw)
+	got, err := v5.ProjectNativeGroupingInput(ctx, f.store, f.raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapted, err := v5.Facts(f.result)
+	adapted, err := v5.NativeFactsForTest(openGroupingFixture(t, f))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,21 +257,14 @@ func TestMixedV5GroupingCorrespondence(t *testing.T) {
 	if !reflect.DeepEqual(got.Input, want) {
 		t.Fatal("adapter differs from directly recorded facts")
 	}
-	if !bytes.Equal(got.Envelope, f.raw) || got.EnvelopeSHA256 != sg.Digest(f.raw) {
+	if !bytes.Equal(got.Record, f.raw) || got.RecordSHA256 != sg.Digest(f.raw) {
 		t.Fatal("original envelope changed")
-	}
-	var envelope gp.EvidenceV5
-	if err := json.Unmarshal(f.raw, &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if got.AcquisitionSHA256 != envelope.MixedAcquisition.SHA256 {
-		t.Fatal("carrier digest changed")
 	}
 	if len(got.Correspondence) != 2 {
 		t.Fatalf("correspondence=%+v", got.Correspondence)
 	}
 	for i, n := range got.Input.Nodes {
-		if got.Correspondence[i] != (v5.MixedV5EndpointCorrespondence{f.facts.Namespace, n.ID, n.Node.ID}) || n.Source.Version != 7 {
+		if got.Correspondence[i] != (v5.NativeEndpointCorrespondence{f.facts.Namespace, n.ID, n.Node.ID}) || n.Source.Version != 7 {
 			t.Fatal("endpoint correspondence/source version lost")
 		}
 	}
@@ -337,7 +313,7 @@ func TestMixedV5GroupingCorrespondence(t *testing.T) {
 		t.Fatal("reuse duplicated weight", err)
 	}
 	f.raw[0] = ' '
-	if got.Envelope[0] != '{' {
+	if got.Record[0] != '{' {
 		t.Fatal("returned envelope aliases caller bytes")
 	}
 	t.Logf("included=%d identity=%d unresolved=%d pairs=%+v", included, identity, unresolved, math.Pairs)
@@ -376,18 +352,18 @@ func TestMixedV5GroupingPartialIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
-			if _, err := gp.ValidateFor(f.raw, gp.Family, "v5"); err != nil {
+			if _, err := gp.OpenNativeRecordBytes(t.Context(), f.store, f.raw, gp.NativeRetentionLimits{}, nil); err != nil {
 				t.Fatalf("counterexample must be admitted mixed V5: %v", err)
 			}
 			if mode == "changing-version" && count < 2 {
 				t.Fatal("fixture did not observe two supplies")
 			}
 
-			got, err := v5.ProjectMixedV5GroupingInput(context.Background(), f.raw)
+			got, err := v5.ProjectNativeGroupingInput(context.Background(), f.store, f.raw)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(got.Envelope, f.raw) || got.Input.Occurrences.Mass != (sg.MixedMass{CallEntries: 2, CallSites: 4, Definitions: 3, References: 3}) {
+			if !bytes.Equal(got.Record, f.raw) || got.Input.Occurrences.Mass != (sg.MixedMass{CallEntries: 2, CallSites: 4, Definitions: 3, References: 3}) {
 				t.Fatal("partial identity lost raw evidence")
 			}
 			if mode == "missing-language" {
@@ -437,80 +413,55 @@ func TestMixedV5GroupingPartialIdentity(t *testing.T) {
 	}
 }
 
-func TestMixedV5GroupingRevalidation(t *testing.T) {
+func TestNativeGroupingRevalidation(t *testing.T) {
 	f := acquireMixedGroupingFixture(t)
-	for _, tc := range []struct {
-		name   string
-		mutate func(map[string]any)
-	}{
-		{"carrier-digest", func(e map[string]any) {
-			e["mixed_acquisition"].(map[string]any)["sha256"] = "sha256:" + strings.Repeat("0", 64)
-		}},
-		{"profile", func(e map[string]any) { delete(e, "mixed_profile") }},
-		{"both-profile-fields-stripped", func(e map[string]any) { delete(e, "mixed_profile"); delete(e, "mixed_acquisition") }},
-		{"source-projection", func(e map[string]any) { e["workspace_uri"] = "file:///elsewhere" }},
-		{"carrier-bytes", func(e map[string]any) { e["mixed_acquisition"].(map[string]any)["bytes"] = []byte(`{}`) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var e map[string]any
-			if err := json.Unmarshal(f.raw, &e); err != nil {
-				t.Fatal(err)
-			}
-			tc.mutate(e)
-			raw, err := json.Marshal(e)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = v5.ProjectMixedV5GroupingInput(context.Background(), raw); err == nil {
-				t.Fatal("mutated carrier admitted")
-			}
-		})
-	}
-	// Rebind the outer digest to changed carrier bytes: validation must still
-	// replay the inner operation ledger, not trust a matching outer digest.
-	for _, mutation := range []string{"node", "order", "binding", "ordinal"} {
-		t.Run("replayed-"+mutation, func(t *testing.T) {
-			var envelope gp.EvidenceV5
-			if err := json.Unmarshal(f.raw, &envelope); err != nil {
-				t.Fatal(err)
-			}
-			var carrier gp.EvidenceV2
-			if err := json.Unmarshal(envelope.MixedAcquisition.Bytes, &carrier); err != nil {
+	for _, mutation := range []string{"format", "workspace", "protocol-digest", "node", "order", "binding", "ordinal"} {
+		t.Run(mutation, func(t *testing.T) {
+			var record gp.NativeRecord
+			if err := json.Unmarshal(f.raw, &record); err != nil {
 				t.Fatal(err)
 			}
 			switch mutation {
-			case "node":
-				for i, r := range carrier.Acquisition.Requests {
-					if r.Method == "textDocument/definition" {
-						carrier.Acquisition.Requests[i].NodeID = "invented"
+			case "format":
+				record.Format = "retired"
+			case "workspace":
+				record.WorkspaceURI = "not-a-workspace-uri"
+			case "protocol-digest":
+				for i := range record.Operations {
+					if record.Operations[i].Protocol != nil {
+						record.Operations[i].Protocol.Identity.Digest = "sha256:" + strings.Repeat("0", 64)
+						break
+					}
+				}
+			case "node", "binding":
+				for i := range record.Operations {
+					if record.Operations[i].Observation.Method == "textDocument/definition" {
+						record.Operations[i].Observation.NodeID = "invented"
 						break
 					}
 				}
 			case "order":
-				carrier.Acquisition.Requests[0], carrier.Acquisition.Requests[1] = carrier.Acquisition.Requests[1], carrier.Acquisition.Requests[0]
-			case "binding":
-				carrier.Acquisition.References[0].BindingRequests = []string{"invented"}
-			case "ordinal":
-				carrier.Acquisition.References[0].Ordinal = 99
+				record.Operations[0], record.Operations[1] = record.Operations[1], record.Operations[0]
 			}
-			changed, err := json.Marshal(carrier)
+			raw, err := json.Marshal(record)
 			if err != nil {
 				t.Fatal(err)
 			}
-			envelope.MixedAcquisition.Bytes = changed
-			envelope.MixedAcquisition.SHA256 = fmt.Sprintf("sha256:%x", sha256.Sum256(append([]byte(gp.VersionV5+":mixed-acquisition\x00"), changed...)))
-			raw, err := json.Marshal(envelope)
-			if err != nil {
+			if mutation == "ordinal" {
+				raw = append([]byte(`{"references":[{"ordinal":99}],`), raw[1:]...)
+			}
+			// Rebind the immutable parent's digest: fresh replay must still reject it.
+			if _, err := publication.StoreObjectContext(t.Context(), f.store, gp.NativeRecordPrefix, raw); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := v5.ProjectMixedV5GroupingInput(context.Background(), raw); err == nil {
-				t.Fatal("rebound carrier escaped replay")
+			if _, err := v5.ProjectNativeGroupingInput(t.Context(), f.store, raw); err == nil {
+				t.Fatal("rebound native record escaped admission", mutation)
 			}
 		})
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := v5.ProjectMixedV5GroupingInput(ctx, f.raw); err != context.Canceled {
+	if _, err := v5.ProjectNativeGroupingInput(ctx, f.store, f.raw); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancellation lost", err)
 	}
 }
@@ -530,7 +481,7 @@ func TestSharedAmbiguousSourceBinding(t *testing.T) {
 		supply.Params = bytes.ReplaceAll(supply.Params, []byte(`"version":7`), []byte(`"version":8`))
 		s.Observation, _ = json.Marshal(supply)
 	})
-	facts, err := v5.Facts(f.result)
+	facts, err := v5.NativeFactsForTest(openGroupingFixture(t, f))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,18 +514,19 @@ func TestSharedAmbiguousSourceBinding(t *testing.T) {
 }
 
 func TestSharedMixedViews(t *testing.T) {
-	f := acquireMixedGroupingFixture(t)
+	native, root := nativefixture.NativeFixture(t, nativefixture.MixedReferenceOptions{Notification: true})
+	f := struct{ raw []byte }{native}
 	ctx := context.Background()
-	adapted, err := v5.ProjectMixedV5GroupingInput(ctx, f.raw)
+	adapted, err := v5.ProjectNativeGroupingInput(ctx, root, f.raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	params := sg.Parameters{Seed: 19, Resolution: 1, PageRankTopK: 2, HubTopK: 2}
-	shared, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", f.raw, params)
+	shared, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", f.raw, params)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := pp.HandleContext(ctx, pp.Request{Input: f.raw, Seed: 19, PageRankTopK: 2, HubTopK: 2})
+	a, err := pp.HandleContext(ctx, pp.Request{Input: f.raw, Seed: 19, PageRankTopK: 2, HubTopK: 2, ArtifactStore: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +544,7 @@ func TestSharedMixedViews(t *testing.T) {
 		}
 	})
 	t.Run("typed-evidence-view", func(t *testing.T) {
-		if err := pp.ValidateJSON(raw); err != nil {
+		if err := pp.ValidateJSONContext(t.Context(), raw, root); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(view.Result.Evidence, f.raw) || bytes.Contains(raw, []byte(`"cross_community_calls"`)) {
@@ -611,24 +563,24 @@ func TestSharedMixedViews(t *testing.T) {
 		if d.Parameters != params || d.Math.Partition.Seed != 19 || d.Math.Partition.Resolution != 1 {
 			t.Fatal("parameters replaced")
 		}
-		again, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", f.raw, params)
+		again, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", f.raw, params)
 		if err != nil || !bytes.Equal(again.Bytes(), shared.Bytes()) {
 			t.Fatal("nondeterministic shared result", err)
 		}
 		p := params
 		p.Resolution = 1.5
-		changed, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", f.raw, p)
+		changed, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", f.raw, p)
 		if err != nil || changed.Document().Math.Partition.Resolution != 1.5 {
 			t.Fatal("resolution ignored", err)
 		}
 		p = params
 		p.MaxNodes = 1
-		if _, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", f.raw, p); err == nil {
+		if _, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", f.raw, p); err == nil {
 			t.Fatal("node bound ignored")
 		}
 		p = params
 		p.MaxOccurrences = 1
-		if _, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", f.raw, p); err == nil {
+		if _, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", f.raw, p); err == nil {
 			t.Fatal("occurrence bound ignored")
 		}
 	})

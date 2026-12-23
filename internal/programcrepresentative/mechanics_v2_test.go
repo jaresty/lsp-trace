@@ -260,7 +260,7 @@ func TestMechanicsV2NestedCanonicalFingerprints(t *testing.T) {
 	}
 	dto := got.DTO()
 	assertMechanicsV2Fingerprint(t, "seed-group", dto.SelectionContext.SeedGroups[0], "75d1db78f05323e1b817848848b07e527c368e20af08aed5ca1c60ee822b6db4")
-	assertMechanicsV2Fingerprint(t, "selection-context", dto.SelectionContext, "9e51fb4e1354c178ef55f0fbfba3251508e7a78cc53ed4e5664ec90437979a9b")
+	assertMechanicsV2Fingerprint(t, "selection-context", dto.SelectionContext, "81df25b7d24084f16321777859a154ea3815cb84209b0e2ec5dc4fe4ab0485b5")
 }
 
 func TestMechanicsV2RejectsNullForEveryArray(t *testing.T) {
@@ -432,8 +432,8 @@ func TestMechanicsV2CanonicalFingerprint(t *testing.T) {
 	}
 	sum := sha256.Sum256(got.CanonicalBytes())
 	fingerprint := hex.EncodeToString(sum[:])
-	const wantFingerprint = "61d38620c586fce0ed23512d4a0bc7e7c0664d870091b03c5ae026c2e711230a"
-	const wantIdentity = "sha256:1d0da767f628fa4235dd08ce5ca8409f35dc6c570db61f2a938c35d146c637ba"
+	const wantFingerprint = "98e5a3d367345222c48fe6848d1fac6b0b440ee66a9830af305786b3f3671e21"
+	const wantIdentity = "sha256:eed6d4a1dfe0c9da1d2ed246e5cb0f7bc9cb7de934903ea2d88cd9d23f0d6762"
 	if fingerprint != wantFingerprint || len(got.CanonicalBytes()) != 6631 || got.Identity() != wantIdentity {
 		t.Fatalf("ASSERT_MECHANICS_V2_CANONICAL_FINGERPRINT sha256=%s bytes=%d identity=%s", fingerprint, len(got.CanonicalBytes()), got.Identity())
 	}

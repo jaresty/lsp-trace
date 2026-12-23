@@ -17,6 +17,7 @@ import (
 
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/programc"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/schema"
 )
 
@@ -124,6 +125,7 @@ type Artifact struct {
 	ArticulationPoints          []string                     `json:"articulation_points"`
 	machineNodes                map[string]graph.Node
 	mixed                       *MixedArtifact
+	artifactStore               *publication.Root
 }
 
 func (a Artifact) MarshalJSON() ([]byte, error) {
@@ -258,7 +260,7 @@ func Build(o programc.Outcome, b programc.BoundaryArtifact) (Artifact, error) {
 		fn, tn := nodes[from], nodes[to]
 		calls = append(calls, Call{e.Identity, Node{from, fn.Name, fn.Detail, loc(fn.URI, fn.Range)}, Node{to, tn.Name, tn.Detail, loc(tn.URI, tn.Range)}, loc(fn.URI, e.CallSite)})
 	}
-	a := Artifact{Version, Authority, b.Outcome, o.Source.Completeness, o.Seed, o.ProfileID, o.ProfileDigest, o.Algorithm, o.LogicalDigest, b.ClaimCeiling, Disclaimer, Stability, b.Policy, b.Request, b.Accounting, b.PageRank, cs, calls, append([]programc.BoundaryNodeScore(nil), b.HighCentralityCrossingNodes...), append([]programc.BoundaryNodeScore(nil), b.HubCrossingNodes...), append([]programc.CrossingWitness(nil), b.CrossingWitnesses...), append([]string(nil), b.Bridges...), append([]string(nil), b.ArticulationPoints...), nodes, nil}
+	a := Artifact{Version, Authority, b.Outcome, o.Source.Completeness, o.Seed, o.ProfileID, o.ProfileDigest, o.Algorithm, o.LogicalDigest, b.ClaimCeiling, Disclaimer, Stability, b.Policy, b.Request, b.Accounting, b.PageRank, cs, calls, append([]programc.BoundaryNodeScore(nil), b.HighCentralityCrossingNodes...), append([]programc.BoundaryNodeScore(nil), b.HubCrossingNodes...), append([]programc.CrossingWitness(nil), b.CrossingWitnesses...), append([]string(nil), b.Bridges...), append([]string(nil), b.ArticulationPoints...), nodes, nil, nil}
 	if err := Validate(a); err != nil {
 		return Artifact{}, err
 	}
@@ -297,7 +299,7 @@ func Validate(a Artifact) error {
 		if a.SchemaVersion != MixedVersion || a.Seed != a.mixed.Result.Parameters.Seed || a.PartitionSHA256 != a.mixed.Result.Math.Partition.LogicalDigest {
 			return fmt.Errorf("mixed presentation facade mismatch")
 		}
-		return validateMixed(*a.mixed)
+		return validateMixedContext(context.Background(), *a.mixed, a.artifactStore)
 	}
 	if a.SchemaVersion != Version || a.Authority != Authority || a.Disclaimer != Disclaimer || a.CrossSeedStability != Stability || a.ProfileID != programc.ProfileID || a.ProfileSHA256 != programc.ProfileDigest || a.ClaimCeiling != programc.BoundaryClaimCeiling {
 		return fmt.Errorf("invalid presentation constants")
@@ -474,7 +476,7 @@ func validateReferences(ids []string, exists func(string) bool) error {
 	return nil
 }
 func ValidateJSON(raw []byte) error { return ValidateJSONContext(context.Background(), raw) }
-func ValidateJSONContext(ctx context.Context, raw []byte) error {
+func ValidateJSONContext(ctx context.Context, raw []byte, roots ...*publication.Root) error {
 	if ctx == nil {
 		return fmt.Errorf("context required")
 	}
@@ -491,7 +493,7 @@ func ValidateJSONContext(ctx context.Context, raw []byte) error {
 		return err
 	}
 	if header.SchemaVersion == MixedVersion {
-		return validateMixedJSON(ctx, raw)
+		return validateMixedJSON(ctx, raw, roots...)
 	}
 	if _, err := schema.ValidateFor(raw, schema.FamilyCommunityPresentation, "v1"); err != nil {
 		return err

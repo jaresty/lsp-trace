@@ -73,7 +73,7 @@ func TestGroupingEvaluationPrivateNoCallsFractionalLeiden(t *testing.T) {
 		t.Fatalf("ASSERT_NO_CALLS_FRACTIONAL_LEIDEN_AVAILABLE: %v", e)
 	}
 	p := result.Partition()
-	if p.Outcome != "COMPLETE" || p.Algorithm != "gonum.org/v1/gonum/graph/community.Leiden" || len(p.Communities) == 0 {
+	if p.Outcome != "COMPLETE" || p.Algorithm != pc.AlgorithmID || len(p.Communities) == 0 {
 		t.Fatalf("ASSERT_NO_CALLS_FRACTIONAL_LEIDEN_AVAILABLE: %+v", p)
 	}
 	t.Log("ASSERT_NO_CALLS_FRACTIONAL_LEIDEN_AVAILABLE: PASS")

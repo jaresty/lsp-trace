@@ -27,6 +27,7 @@ import (
 // Artifact is a genuine V2 snapshot artifact plus the identities a caller needs
 // to drive selection and lookup against it.
 type Artifact struct {
+	V2Carrier      []byte // independently captured standalone V2, not a mixed native conversion
 	Raw            []byte // serialized v5sourcesnapshotv2 artifact (admits)
 	NodeID         string // the single display binding's graph_subject_id
 	URI            string // the single display binding's logical_source_id
@@ -125,6 +126,7 @@ func ValidV2Artifact(t testing.TB) Artifact {
 		t.Fatalf("fixture invalid: %v", err)
 	}
 	return Artifact{
+		V2Carrier:      v2raw,
 		Raw:            raw,
 		NodeID:         binding.NodeID,
 		URI:            binding.URI,

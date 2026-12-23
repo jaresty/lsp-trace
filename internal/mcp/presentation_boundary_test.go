@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	pp "lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/programctestfixture"
 	"lsp-trace/internal/publication"
+	fixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"lsp-trace/internal/schema"
 )
 
@@ -33,17 +33,22 @@ func (e *presentationBoundaryExecutor) Execute(ctx context.Context, r operation.
 	}
 	return operation.ProgramCLeidenHandler(ctx, r)
 }
-func boundarySource(t *testing.T) []byte {
-	t.Helper()
-	b, e := os.ReadFile("../groupingv5/testdata/mixed-v5-numbers.json")
-	if e != nil {
-		t.Fatal(e)
-	}
-	return b
+func boundarySource(t *testing.T) ([]byte, *publication.Root) {
+	return fixture.NativeFixture(t, fixture.MixedReferenceOptions{Notification: true, Generation: 9007199254740993})
 }
-func boundaryArtifact(t *testing.T, b []byte, seed uint64) []byte {
+func retainBoundarySpelling(t *testing.T, root *publication.Root, b []byte) {
 	t.Helper()
-	a, e := pp.Handle(pp.Request{Input: b, Seed: seed, PageRankTopK: 2, HubTopK: 2})
+	if _, err := publication.StoreObjectContext(t.Context(), root, gp.NativeRecordPrefix, b); err != nil {
+		t.Fatal(err)
+	}
+}
+func boundaryArtifact(t *testing.T, b []byte, seed uint64, roots ...*publication.Root) []byte {
+	t.Helper()
+	var root *publication.Root
+	if len(roots) == 1 {
+		root = roots[0]
+	}
+	a, e := pp.Handle(pp.Request{Input: b, Seed: seed, PageRankTopK: 2, HubTopK: 2, ArtifactStore: root})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -58,15 +63,11 @@ func boundaryArguments(t *testing.T, b []byte, seed json.Number, grouped bool) m
 	if !grouped {
 		return map[string]any{"input": string(b), "seed": seed, "pagerank_top_k": 2, "hub_top_k": 2}
 	}
-	var v gp.EvidenceV5
-	if e := json.Unmarshal(b, &v); e != nil {
-		t.Fatal(e)
+	var v gp.NativeRecord
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
 	}
-	var c gp.EvidenceV2
-	if e := json.Unmarshal(v.MixedAcquisition.Bytes, &c); e != nil {
-		t.Fatal(e)
-	}
-	q := c.Acquisition.Request
+	q := v.Intent.Request
 	ptr := func(n int) *int { return &n }
 	limits := am.Limits{MaxNodes: ptr(q.Limits.MaxNodes), MaxRequests: q.Limits.MaxRequests, MaxEvidenceBytes: ptr(q.Limits.MaxEvidenceBytes), MaxPathWork: ptr(q.Limits.MaxPathWork), TimeoutMS: ptr(int(q.Limits.Timeout / time.Millisecond)), RequestTimeoutMS: ptr(int(q.Limits.RequestTimeout / time.Millisecond)), MaxResponseBytes: ptr(q.Limits.MaxResponseBytes), MaxMessages: ptr(q.Limits.MaxMessages)}
 	target := func(x ac.Target) am.Target {
@@ -76,15 +77,18 @@ func boundaryArguments(t *testing.T, b []byte, seed json.Number, grouped bool) m
 	for _, x := range q.RequiredTargets {
 		targets = append(targets, target(x))
 	}
-	return map[string]any{"session_id": q.Context.SessionID, "generation": q.Context.Generation, "seed_manifest": am.Manifest{SchemaVersion: am.ManifestVersion, CoordinateConvention: "zero-based-session", Root: target(q.Root), RequiredTargets: targets, Limits: limits}, "production_v5": true, "group_by": "leiden", "group_options": map[string]any{"seed": seed, "pagerank_top_k": 2, "hub_top_k": 2}, "output_selector": "graph.json"}
+	return map[string]any{"session_id": q.Context.SessionID, "generation": q.Context.Generation, "seed_manifest": am.Manifest{SchemaVersion: am.ManifestVersion, CoordinateConvention: "zero-based-session", Root: target(q.Root), RequiredTargets: targets, Limits: limits, Expansion: am.Expansion{TopmostSiblings: q.TopmostSiblings}}, "output_version": gp.NativeRecordFormat, "group_by": "leiden", "group_options": map[string]any{"seed": seed, "pagerank_top_k": 2, "hub_top_k": 2}, "output_selector": "graph.json"}
 }
-func boundaryCall(t *testing.T, args map[string]any, grouped, wrapped bool, e *presentationBoundaryExecutor) (envelope, *rpcError) {
+func boundaryCall(t *testing.T, args map[string]any, grouped, wrapped bool, e *presentationBoundaryExecutor, roots ...*publication.Root) (envelope, *rpcError) {
 	t.Helper()
 	name := mcpcontract.ProgramCLeidenTool
 	if grouped {
 		name = "lsp_trace_v3_slice"
 	}
 	s := &Server{Registry: NewRegistry(false), Executor: e}
+	if len(roots) == 1 {
+		s.ArtifactStore = roots[0]
+	}
 	if grouped {
 		root, err := publication.OpenRoot(t.TempDir())
 		if err != nil {
@@ -128,19 +132,20 @@ func boundaryCall(t *testing.T, args map[string]any, grouped, wrapped bool, e *p
 	return env, nil
 }
 func TestPresentationBoundaryExactNumbers(t *testing.T) {
-	b := append([]byte(" \n"), boundarySource(t)...)
-	b = append(b, '\n')
+	b, root := boundarySource(t)
+	b = append(append([]byte(" \n"), b...), '\n')
+	retainBoundarySpelling(t, root, b)
 	for _, seed := range []uint64{9007199254740993, ^uint64(0)} {
 		for _, grouped := range []bool{false, true} {
 			for _, wrapped := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%d/grouped=%t/execute=%t", seed, grouped, wrapped), func(t *testing.T) {
-					want := boundaryArtifact(t, b, seed)
+					want := boundaryArtifact(t, b, seed, root)
 					args := boundaryArguments(t, b, json.Number(fmt.Sprint(seed)), grouped)
 					e := &presentationBoundaryExecutor{}
 					if grouped {
 						e.artifact = want
 					}
-					env, rpc := boundaryCall(t, args, grouped, wrapped, e)
+					env, rpc := boundaryCall(t, args, grouped, wrapped, e, root)
 					if rpc != nil || env.IsError || env.Content == nil {
 						t.Fatalf("legitimate delivery rejected: %+v %+v", rpc, env)
 					}
@@ -179,20 +184,21 @@ func TestPresentationBoundaryExactNumbers(t *testing.T) {
 	}
 }
 func TestPresentationBoundaryForgery(t *testing.T) {
-	b := boundarySource(t)
-	valid := boundaryArtifact(t, b, 19)
+	b, root := boundarySource(t)
+	valid := boundaryArtifact(t, b, 19, root)
 	var v pp.MixedArtifact
 	json.Unmarshal(valid, &v)
 	v.Result.Math.Pairs[0].Numerator = "999"
 	tampered, _ := json.Marshal(v)
-	if _, err := schema.ValidateFor(tampered, schema.FamilyCommunityPresentation, "v2"); err != nil {
+	if _, err := schema.ValidateFor(tampered, schema.FamilyNativeCommunity, "v1"); err != nil {
 		t.Fatal("tamper must remain schema-valid", err)
 	}
-	if pp.ValidateJSON(tampered) == nil {
+	if pp.ValidateJSONContext(t.Context(), tampered, root) == nil {
 		t.Fatal("tamper must fail semantic replay")
 	}
 	other := append([]byte("\n"), b...)
-	otherValid := boundaryArtifact(t, other, 19)
+	retainBoundarySpelling(t, root, other)
+	otherValid := boundaryArtifact(t, other, 19, root)
 	classic := programctestfixture.ValidV5(t)
 	classicValid := boundaryArtifact(t, classic, 19)
 	cases := []struct {
@@ -208,7 +214,7 @@ func TestPresentationBoundaryForgery(t *testing.T) {
 		{name: "classic-duplicate", artifact: append([]byte(`{"seed":19,`), classicValid[1:]...), source: classic, onlyStandalone: true},
 		{name: "v1-incomplete", artifact: []byte(`{"schema_version":"lsp-trace.community-presentation.v1","communities":[]}`)},
 		{name: "other-evidence", artifact: otherValid, onlyStandalone: true},
-		{name: "wrong-seed", artifact: boundaryArtifact(t, b, 20)},
+		{name: "wrong-seed", artifact: boundaryArtifact(t, b, 20, root)},
 		{name: "wrong-topk", artifact: valid, change: func(a map[string]any) { a["hub_top_k"] = 1 }},
 		{name: "wrong-pagerank", artifact: valid, change: func(a map[string]any) { a["pagerank_top_k"] = 1 }},
 		{name: "classic-other-evidence", artifact: boundaryArtifact(t, programctestfixture.DifferentCallsV5(t), 19), source: classic, onlyStandalone: true},
@@ -235,7 +241,7 @@ func TestPresentationBoundaryForgery(t *testing.T) {
 						}
 					}
 					e := &presentationBoundaryExecutor{artifact: tc.artifact}
-					env, rpc := boundaryCall(t, args, grouped, wrapped, e)
+					env, rpc := boundaryCall(t, args, grouped, wrapped, e, root)
 					if len(e.calls) != 1 {
 						t.Fatal("invocation count")
 					}
@@ -278,11 +284,11 @@ func TestPresentationBoundaryForgery(t *testing.T) {
 					case "limits":
 						m.Limits.MaxNodes = new(*m.Limits.MaxNodes + 1)
 					case "expansion":
-						m.Expansion.TopmostSiblings = true
+						m.Expansion.TopmostSiblings = !m.Expansion.TopmostSiblings
 					}
 					args["seed_manifest"] = m
 				}
-				env, rpc := boundaryCall(t, args, true, wrapped, &presentationBoundaryExecutor{artifact: valid})
+				env, rpc := boundaryCall(t, args, true, wrapped, &presentationBoundaryExecutor{artifact: valid}, root)
 				if rpc != nil || !env.IsError || env.Code != "OUTPUT_VALIDATION_FAILED" || env.Content != nil {
 					t.Fatal("P5 mismatched grouped context delivered", rpc, env.Code)
 				}
@@ -290,8 +296,9 @@ func TestPresentationBoundaryForgery(t *testing.T) {
 		}
 	}
 }
-func TestPresentationBoundaryClassicGrouped(t *testing.T) {
+func TestPresentationBoundaryRejectsClassicForNativeGrouped(t *testing.T) {
 	source := programctestfixture.ValidV5(t)
+	native, root := boundarySource(t)
 	artifact := boundaryArtifact(t, source, 19)
 	var evidence gp.EvidenceV5
 	if err := json.Unmarshal(source, &evidence); err != nil {
@@ -300,7 +307,7 @@ func TestPresentationBoundaryClassicGrouped(t *testing.T) {
 	for _, mode := range []string{"valid", "missing-source", "other-source", "other-session"} {
 		for _, wrapped := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/execute=%t", mode, wrapped), func(t *testing.T) {
-				args := boundaryArguments(t, boundarySource(t), json.Number("19"), true)
+				args := boundaryArguments(t, native, json.Number("19"), true)
 				args["session_id"], args["generation"] = evidence.SessionID, evidence.Generation
 				e := &presentationBoundaryExecutor{artifact: artifact, source: source}
 				switch mode {
@@ -311,24 +318,21 @@ func TestPresentationBoundaryClassicGrouped(t *testing.T) {
 				case "other-session":
 					args["session_id"] = "other"
 				}
-				env, rpc := boundaryCall(t, args, true, wrapped, e)
+				env, rpc := boundaryCall(t, args, true, wrapped, e, root)
 				if rpc != nil || len(e.calls) != 1 {
 					t.Fatal("classic delivery invocation changed", rpc)
 				}
-				if mode == "valid" {
-					if env.IsError || env.Content == nil || *env.Content != string(artifact) {
-						t.Fatal("classic replay rejected", env.Code)
-					}
-				} else if !env.IsError || env.Code != "OUTPUT_VALIDATION_FAILED" || env.Content != nil {
-					t.Fatal("classic unbound result delivered", mode)
+				if !env.IsError || env.Code != "OUTPUT_VALIDATION_FAILED" || env.Content != nil {
+					t.Fatal("classic result substituted for native grouped request", mode, env.Code)
 				}
+
 			})
 		}
 	}
 }
 
 func TestPresentationBoundaryInvalidNumbers(t *testing.T) {
-	b := boundarySource(t)
+	b, root := boundarySource(t)
 	for _, value := range []any{json.Number("18446744073709551616"), json.Number("-1"), json.Number("1.5"), "19"} {
 		for _, grouped := range []bool{false, true} {
 			for _, wrapped := range []bool{false, true} {
@@ -340,7 +344,7 @@ func TestPresentationBoundaryInvalidNumbers(t *testing.T) {
 						args["seed"] = value
 					}
 					e := &presentationBoundaryExecutor{}
-					env, rpc := boundaryCall(t, args, grouped, wrapped, e)
+					env, rpc := boundaryCall(t, args, grouped, wrapped, e, root)
 					if rpc == nil || rpc.Code != -32602 || len(e.calls) != 0 || env.Content != nil {
 						t.Fatalf("P1 invalid input/no-effect violated: %+v calls=%d", rpc, len(e.calls))
 					}

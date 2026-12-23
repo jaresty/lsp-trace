@@ -303,7 +303,7 @@ func classifyProgramCV2MeasurementEntry(entry programCTransitionReceiptInventory
 		}
 	}
 	identity, pairs, err := decodeCompleteProgramCInstability(entry.value.ResultBytes)
-	if err != nil || identity.AdmittedGraphSHA256 != source.InputSHA256 || identity.ProjectionSHA256 != programc.ProfileDigest || identity.ProjectionPolicyID != programc.ProfileID || identity.AlgorithmName != "gonum.org/v1/gonum/graph/community.Leiden" || identity.AlgorithmVersion != entry.value.Bindings.AlgorithmVersion || identity.ParametersCanonicalSHA256 != entry.value.Bindings.ParametersSHA256 || identity.ResourcePolicySHA256 != entry.value.Bindings.ResourcePolicySHA256 {
+	if err != nil || identity.AdmittedGraphSHA256 != source.InputSHA256 || identity.ProjectionSHA256 != programc.ProfileDigest || identity.ProjectionPolicyID != programc.ProfileID || identity.AlgorithmName != programc.AlgorithmID || identity.AlgorithmVersion != entry.value.Bindings.AlgorithmVersion || identity.ParametersCanonicalSHA256 != entry.value.Bindings.ParametersSHA256 || identity.ResourcePolicySHA256 != entry.value.Bindings.ResourcePolicySHA256 {
 		return "", ErrInvalidProgramCTransition
 	}
 	if _, err = verifyProgramCStage6CommunityDigests(outcomes, identity, pairs); err != nil {

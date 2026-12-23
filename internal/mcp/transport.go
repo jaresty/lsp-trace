@@ -23,7 +23,11 @@ import (
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/retainedinspection"
+	"lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/retainedoperation"
+	"lsp-trace/internal/retainedresolver"
+	"lsp-trace/internal/schema"
+	"lsp-trace/internal/session"
 	"lsp-trace/internal/strictjson"
 	"lsp-trace/internal/transientstructural"
 	"lsp-trace/internal/vcssymbolsidecar"
@@ -47,17 +51,26 @@ type Executor interface {
 }
 
 type Server struct {
-	Registry           *Registry
-	Executor           Executor
-	Executors          map[ExecutorFamily]Executor
-	PublicationRoot    *publication.Root
-	ArtifactStore      *publication.Root
+	Registry        *Registry
+	Executor        Executor
+	Executors       map[ExecutorFamily]Executor
+	PublicationRoot *publication.Root
+	ArtifactStore   *publication.Root
+	// Host-owned, configured before serving; never supplied by a request or artifact.
+	AcquisitionSessionResolver interface {
+		ResolveSessionSelector(string, uint64) (string, uint64, session.Failure)
+	}
 	Publisher          *publication.Publisher
 	EnvelopeDiagnostic func(string)
-	requestSequence    atomic.Uint64
-	lifecycleMu        sync.Mutex
-	serveGeneration    uint64
-	serveCancel        context.CancelFunc
+	// Optional host observers; configure before serving. They carry no source bytes.
+	PublicationTrace func(publication.TraceEvent)
+	BeforeResponse   func()
+	// Buffer size controls allocation granularity, never maximum line length.
+	readBufferSize  int
+	requestSequence atomic.Uint64
+	lifecycleMu     sync.Mutex
+	serveGeneration uint64
+	serveCancel     context.CancelFunc
 }
 
 type request struct {
@@ -323,25 +336,45 @@ func (s *Server) ServeContext(parent context.Context, stdin io.Reader, stdout io
 	if s.Registry == nil {
 		s.Registry = NewRegistryWithPublication(false, s.PublicationRoot != nil)
 	}
-	scanner := bufio.NewScanner(stdin)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	bufferSize := s.readBufferSize
+	if bufferSize <= 0 {
+		bufferSize = 64 * 1024
+	}
+	reader := bufio.NewReaderSize(stdin, bufferSize)
 	encoder := json.NewEncoder(stdout)
 	encoder.SetEscapeHTML(false)
-	for scanner.Scan() {
+	encode := func(resp response) error {
+		if s.BeforeResponse != nil {
+			s.BeforeResponse()
+		}
+		// Delivery linearizes at this check, not at completion of Write.
+		// Neither a blocking Read nor an in-progress Write is preempted.
+		return encoder.Encode(cancelSuccessfulResponse(ctx, resp))
+	}
+	var readErr error
+	for readErr == nil {
+		var line []byte
+		line, readErr = reader.ReadBytes('\n') // grows per line; no implicit quota
+		if len(line) == 0 && readErr != nil {
+			break
+		}
+		// Preserve ScanLines' CRLF and unterminated-final-line behavior.
+		line = bytes.TrimSuffix(line, []byte{'\n'})
+		line = bytes.TrimSuffix(line, []byte{'\r'})
 		var req request
 		// Check the original wire value before ID or arguments become maps.
-		wireErr := preflightBoundedWire(scanner.Bytes())
+		wireErr := preflightBoundedWire(line)
 		if wireErr == nil {
-			wireErr = strictjson.RejectDuplicates(scanner.Bytes())
+			wireErr = strictjson.RejectDuplicates(line)
 		}
 		if err := wireErr; err != nil {
-			if err := encoder.Encode(response{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "Parse error: " + err.Error()}}); err != nil {
+			if err := encode(response{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "Parse error: " + err.Error()}}); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
-			if err := encoder.Encode(response{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "Parse error"}}); err != nil {
+		if err := json.Unmarshal(line, &req); err != nil {
+			if err := encode(response{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "Parse error"}}); err != nil {
 				return err
 			}
 			continue
@@ -350,11 +383,14 @@ func (s *Server) ServeContext(parent context.Context, stdin io.Reader, stdout io
 			continue
 		}
 		resp := s.handleContext(ctx, req)
-		if err := encoder.Encode(resp); err != nil {
+		if err := encode(resp); err != nil {
 			return err
 		}
 	}
-	return scanner.Err()
+	if errors.Is(readErr, io.EOF) {
+		return nil
+	}
+	return readErr
 }
 
 // Shutdown cancels the active serving context. Closing or interrupting the
@@ -368,7 +404,8 @@ func (s *Server) Shutdown() {
 	}
 }
 
-func (s *Server) handleContext(ctx context.Context, req request) response {
+func (s *Server) handleContext(ctx context.Context, req request) (out response) {
+	defer func() { out = cancelSuccessfulResponse(ctx, out) }()
 	base := response{JSONRPC: "2.0", ID: req.ID, diagnostic: s.EnvelopeDiagnostic}
 	if req.JSONRPC != "2.0" {
 		base.Error = &rpcError{Code: -32600, Message: "Invalid Request"}
@@ -469,7 +506,33 @@ func normalizeStructuralContextV2SourceOnlyProjection(args map[string]any) {
 	}
 }
 
-func (s *Server) callContext(ctx context.Context, base response, raw json.RawMessage) response {
+// cancelSuccessfulResponse is the common call-return and wire-delivery decision.
+// It examines produced typed results, never raw arguments or schema aliases.
+// Errors remain meaningful after cancellation. EXECUTE's outer success denotes
+// dispatch, not operation success: a typed delegated error remains deliverable.
+// No lifecycle success is exempt, including one racing with Server.Shutdown.
+func cancelSuccessfulResponse(ctx context.Context, resp response) response {
+	if resp.Error != nil || resp.Result == nil {
+		return resp
+	}
+	if result, ok := resp.Result.(callResult); ok {
+		env := result.StructuredContent
+		if result.IsError || env.IsError || env.DelegatedIsError != nil && *env.DelegatedIsError {
+			return resp
+		}
+	}
+	if ctx.Err() != nil {
+		return cancelledResponse(resp)
+	}
+	return resp
+}
+
+func cancelledResponse(base response) response {
+	return response{JSONRPC: base.JSONRPC, ID: base.ID, Error: &rpcError{Code: -32800, Message: "Request cancelled"}}
+}
+
+func (s *Server) callContext(ctx context.Context, base response, raw json.RawMessage) (out response) {
+	defer func() { out = cancelSuccessfulResponse(ctx, out) }()
 	// Also cover internal callers entering with raw params rather than Serve.
 	var params callParams
 	selected, decodeErr := decodeBoundedParams(raw, &params)
@@ -568,10 +631,23 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		env := domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{err.Error()})
 		return bindEnvelope(base, tool, env)
 	}
+	var opResult operation.Result
+	var hostSession *operation.HostSession
+	var failure *operation.Failure
+	if groupedSlice {
+		opInput, hostSession, failure = s.bindGroupedSession(opInput)
+	}
 	started := time.Now()
-	opResult, failure := executor.Execute(ctx, operation.Request{
-		Name: operationName(tool.Name), RequestID: requestID, Input: opInput, PublicationRoot: s.PublicationRoot, ArtifactStore: s.ArtifactStore,
-	})
+	if failure == nil {
+		opResult, failure = executor.Execute(ctx, operation.Request{
+			Name: operationName(tool.Name), RequestID: requestID, Input: opInput, PublicationRoot: s.PublicationRoot, ArtifactStore: s.ArtifactStore, HostSession: hostSession,
+		})
+	}
+	// A successful execution must not proceed to publication after cancellation.
+	// Preserve actual operation failures and their established typed envelopes.
+	if failure == nil && ctx.Err() != nil {
+		return cancelledResponse(base)
+	}
 	if groupedSlice {
 		publicationRequested = false
 		compact = false
@@ -579,8 +655,12 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 	if failure != nil {
 		var retainedFailure *retainedoperation.Failure
 		if tool.Name == mcpcontract.HydratedTool && errors.As(failure, &retainedFailure) {
+			errorSchema := retainedinspection.DomainErrorEnvelopeSchemaID
+			if retainedFailure.Mixed {
+				errorSchema = retainedinspection.MixedDomainErrorEnvelopeSchemaID
+			}
 			return bindEnvelope(base, tool, envelope{
-				EnvelopeVersion: "1", EnvelopeSchemaID: retainedinspection.DomainErrorEnvelopeSchemaID,
+				EnvelopeVersion: "1", EnvelopeSchemaID: errorSchema,
 				Tool: tool.Name, RequestID: requestID, Outcome: "DOMAIN_ERROR", OperationStatus: "FAILED", IsError: true,
 				Phase: retainedFailure.Phase, State: retainedFailure.State, Diagnostics: append([]string(nil), retainedFailure.Diagnostics...),
 			})
@@ -832,12 +912,37 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		return bindEnvelope(base, tool, env)
 	}
 	artifactID := artifactSchemaID(opResult.Artifact)
+	if artifactID == graphprovenance.NativeRecordSchemaID && tool.Name != "lsp_trace_v1_schema_get" {
+		if _, err := graphprovenance.OpenNativeRecordBytes(ctx, s.ArtifactStore, opResult.Artifact, graphprovenance.NativeRetentionLimits{}, nil); err != nil {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"native parent/dependency admission failed"}))
+		}
+	}
+	if artifactID == retainedinspection.MixedProjectionSchemaID && tool.Name != "lsp_trace_v1_schema_get" {
+		if _, err := schema.ValidateFor(opResult.Artifact, schema.FamilyMixedSourceProjection, "v1"); err != nil {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{err.Error()}))
+		}
+	}
+	if artifactID == retainedmanifest.SchemaIDV2 && tool.Name != "lsp_trace_v1_schema_get" {
+		_, err := retainedmanifest.CheckMetadataV2(opResult.Artifact)
+		if err == nil && tool.ExecutorFamily == AcquisitionV2ExecutorFamily {
+			_, err = retainedresolver.NewNativeResolution(ctx, s.ArtifactStore, opResult.Artifact, nil, retainedresolver.Dependencies{}, nil)
+		}
+		if err != nil {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{err.Error()}))
+		}
+	}
 	if artifactID == "" || !containsSchemaID(tool.ArtifactSchemaIDs, artifactID) {
 		env := domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"artifact schema identity is not permitted"})
 		return bindEnvelope(base, tool, env)
 	}
+	if tool.Name == "lsp_trace_v1_validate" && artifactID == retainedmanifest.SchemaIDV2 {
+		if publicationRequested {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "INPUT_INVALID", []string{"metadata validation does not publish evidence"}))
+		}
+		return bindEnvelope(base, tool, envelope{EnvelopeVersion: "1", EnvelopeSchemaID: mcpcontract.MixedReferenceValidationEnvelopeID, Tool: tool.Name, RequestID: requestID, Outcome: "COMPLETE", OperationStatus: "SUCCEEDED", Result: map[string]any{"schema_version": retainedmanifest.VersionV2, "qualification": retainedmanifest.MetadataOnlyV2}})
+	}
 	if tool.Name == mcpcontract.ProgramCLeidenTool || groupedSlice || artifactID == mcpcontract.ProgramCLeidenArtifactID || artifactID == mcpcontract.ProgramCMixedArtifactID {
-		if err := validatePresentationDelivery(ctx, tool.Name, opInput, opResult); err != nil {
+		if err := validatePresentationDelivery(ctx, tool.Name, opInput, opResult, s.ArtifactStore); err != nil {
 			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"presentation failed validation or request binding"}))
 		}
 	}
@@ -892,17 +997,26 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 			Outcome: "PUBLICATION_ERROR", OperationStatus: "FAILED", IsError: true, Code: publication.CodePublicationFailed,
 			ArtifactSchemaID: artifactID, ArtifactDigest: digest, ArtifactByteLength: &byteLength,
 		}
+		if artifactID == retainedinspection.MixedProjectionSchemaID {
+			successEnvelope.EnvelopeSchemaID = mcpcontract.MixedHydratedEnvelopeID(successEnvelope.EnvelopeSchemaID)
+			failureEnvelope.EnvelopeSchemaID = mcpcontract.MixedHydratedEnvelopeID(failureEnvelope.EnvelopeSchemaID)
+		}
 		publisher := s.Publisher
 		if publisher == nil {
 			publisher = publication.NewPublisher()
 		}
 		publicationResult := publication.NewOperation(publisher, publication.Request{
-			Root: s.PublicationRoot, Selector: selector, Bytes: opResult.Artifact, ArtifactSchemaID: artifactID,
-		}).Publish()
+			Root: s.PublicationRoot, Selector: selector, Bytes: opResult.Artifact, ArtifactSchemaID: artifactID, Trace: s.PublicationTrace,
+		}).PublishContext(ctx)
 		if publicationResult.Failure == nil && supportsV1Verification(artifactID) {
-			publicationResult = publisher.PublishVerifiedGeneration(s.PublicationRoot, opResult.Artifact, artifactID)
+			publicationResult = publisher.PublishVerifiedGenerationContext(ctx, s.PublicationRoot, opResult.Artifact, artifactID)
 		}
 		if publicationResult.Failure != nil {
+			// Context failures are transport cancellation, not a new stage in
+			// the frozen publication-error schemas. Preserve other failures.
+			if errors.Is(publicationResult.Err(), context.Canceled) || errors.Is(publicationResult.Err(), context.DeadlineExceeded) {
+				return cancelledResponse(base)
+			}
 			if publicationResult.Failure.Code == publication.CodeOutputSelectorUnsafe {
 				env := domainErrorEnvelope(tool.Name, requestID, publication.CodeOutputSelectorUnsafe, []string{"output selector is unsafe"})
 				return bindEnvelope(base, tool, env)
@@ -922,6 +1036,8 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		switch artifactID {
 		case retainedinspection.SourceProjectionSchemaID:
 			envelopeID = retainedinspection.ArtifactEnvelopeSchemaID
+		case retainedinspection.MixedProjectionSchemaID:
+			envelopeID = retainedinspection.MixedArtifactEnvelopeSchemaID
 		case retainedinspection.SourceProjectionSchemaV3ID:
 			envelopeID = retainedinspection.ArtifactEnvelopeSchemaV3ID
 		}
@@ -1140,7 +1256,7 @@ func supportsV1Verification(artifactID string) bool {
 func canonicalEnvelopeSchemaID(tool Tool, id string) string {
 	switch tool.EnvelopePolicy {
 	case EnvelopePolicyHydrated:
-		if id == retainedinspection.ArtifactEnvelopeSchemaID || id == retainedinspection.ArtifactEnvelopeSchemaV3ID || id == retainedinspection.DomainErrorEnvelopeSchemaID {
+		if strings.HasPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-inspect-hydrated-mixed-") || id == retainedinspection.MixedArtifactEnvelopeSchemaID || id == retainedinspection.ArtifactEnvelopeSchemaID || id == retainedinspection.ArtifactEnvelopeSchemaV3ID || id == retainedinspection.DomainErrorEnvelopeSchemaID {
 			return id
 		}
 		return mcpcontract.HydratedEnvelopeID(id)
@@ -1329,6 +1445,7 @@ func artifactSchemaID(artifact []byte) string {
 		Family                  string `json:"Family"`
 		Operation               string `json:"Operation"`
 		CompositeVersion        string `json:"Version"`
+		Format                  string `json:"format"`
 	}
 	if json.Unmarshal(artifact, &identity) != nil {
 		return ""
@@ -1345,6 +1462,9 @@ func artifactSchemaID(artifact []byte) string {
 		case "RANKING":
 			return mcpcontract.PublicAnalyticsV2RankingArtifactID
 		}
+	}
+	if identity.Format == graphprovenance.NativeRecordFormat {
+		return graphprovenance.NativeRecordSchemaID
 	}
 	version := identity.SchemaVersion
 	if version == "" {

@@ -11,7 +11,7 @@ import (
 )
 
 func TestGroupedSliceSchemaRequiresClosedLeidenOptions(t *testing.T) {
-	base := map[string]any{"session_id": "s", "generation": 1, "seed_manifest": map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///fixture/a.go", "line": 0, "character": 0}}, "required_targets": []any{}}, "production_v5": true, "group_by": "leiden", "output_selector": "graph.json"}
+	base := map[string]any{"session_id": "s", "generation": 1, "seed_manifest": map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///fixture/a.go", "line": 0, "character": 0}}, "required_targets": []any{}}, "output_version": "lsp-trace.native-acquisition-record.v1", "group_by": "leiden", "output_selector": "graph.json"}
 	for _, options := range []any{nil, map[string]any{"seed": 1, "pagerank_top_k": 2}, map[string]any{"seed": 1, "pagerank_top_k": 2, "hub_top_k": 2, "extra": true}} {
 		candidate := cloneMap(base)
 		if options != nil {
@@ -50,9 +50,9 @@ func TestLegacyGraphProvenanceSchemaRejectsTopmostSiblings(t *testing.T) {
 }
 
 func TestGroupedSliceDirectAndCanonicalExecutePayloadParity(t *testing.T) {
-	source := boundarySource(t)
+	source, store := boundarySource(t)
 	arguments := boundaryArguments(t, source, json.Number("0"), true)
-	artifact := boundaryArtifact(t, source, 0)
+	artifact := boundaryArtifact(t, source, 0, store)
 	call := func(tool string) (string, []operation.Request) {
 		root, err := publication.OpenRoot(t.TempDir())
 		if err != nil {
@@ -62,6 +62,7 @@ func TestGroupedSliceDirectAndCanonicalExecutePayloadParity(t *testing.T) {
 		executor := &gatewayMatrixExecutor{artifacts: map[operation.Name][]byte{operationName("lsp_trace_v3_slice"): artifact}}
 		server := matrixServer(NewRegistry(false), executor)
 		server.PublicationRoot = root
+		server.ArtifactStore = store
 		if tool == "lsp_trace_v1_execute" {
 			response := runServerMessages(t, server, callMessage(tool, map[string]any{"request": map[string]any{"operation": "lsp_trace_v3_slice", "arguments": arguments}}))[0]
 			return decodeEnvelopeForAssertion(t, "ASSERT_GROUPED_SLICE_DIRECT_CANONICAL_EXECUTE_PAYLOAD_PARITY", response)["delegated_envelope"].(string), executor.calls
@@ -108,6 +109,12 @@ func TestAcquisitionV2CapabilitiesAndClosedSchemas(t *testing.T) {
 	}
 	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
 		tool, ok := registry.Resolve(name)
+		if name == "lsp_trace_v3_slice" {
+			if !ok || !strings.Contains(tool.Description, "host artifact-store") || !strings.Contains(tool.Description, "lsp-trace.native-acquisition-record.v1") {
+				t.Fatal("native route guidance missing", tool)
+			}
+			continue
+		}
 		if !ok || !strings.Contains(tool.Description, "V3 output is DEPRECATED") || !strings.Contains(tool.Description, "automatic V3 omission-free or V4 omission-bearing output") || !strings.Contains(tool.Description, "V5 is supported only for omission-free results") {
 			t.Fatalf("ASSERT_V3_OUTPUT_DEPRECATION_AND_COMPATIBILITY_METADATA: %s %+v", name, tool)
 		}

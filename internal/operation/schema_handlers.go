@@ -16,6 +16,7 @@ import (
 // ValidationResult identifies the schema version admitted by validation.
 type ValidationResult struct {
 	SchemaVersion string `json:"schema_version"`
+	Qualification string `json:"qualification,omitempty"`
 }
 
 type schemaRef struct {
@@ -71,7 +72,7 @@ func ValidateHandler(_ context.Context, request Request) (Result, *Failure) {
 	}
 	// New-family inline text preserves exact artifact bytes through transports
 	// which historically decode object arguments into maps. It is never a path.
-	if family == schema.FamilyOperationalCustody || family == schema.FamilyGraphProvenance || family == schema.FamilyRetainedCalls || family == schema.FamilyRetainedRelations || family == schema.FamilyGraphV5SourceSnapshot || family == schema.FamilyBoundedAnalysis || family == boundedmetrics.Family || family == boundedranking.Family || family == schema.FamilyBoundedGraphV2 || family == schema.FamilyBoundedAnalysisV2 || family == schema.FamilyBoundedMetricsV2 || family == schema.FamilyBoundedRankingV2 {
+	if family == schema.FamilyRetainedAvailability || family == schema.FamilyOperationalCustody || family == schema.FamilyGraphProvenance || family == schema.FamilyRetainedCalls || family == schema.FamilyRetainedRelations || family == schema.FamilyGraphV5SourceSnapshot || family == schema.FamilyBoundedAnalysis || family == boundedmetrics.Family || family == boundedranking.Family || family == schema.FamilyBoundedGraphV2 || family == schema.FamilyBoundedAnalysisV2 || family == schema.FamilyBoundedMetricsV2 || family == schema.FamilyBoundedRankingV2 {
 		var text string
 		if json.Unmarshal(input.Input, &text) == nil {
 			input.Input = []byte(text)
@@ -80,6 +81,8 @@ func ValidateHandler(_ context.Context, request Request) (Result, *Failure) {
 	var detected string
 	var err error
 	switch family {
+	case schema.FamilyRetainedAvailability:
+		detected, err = schema.ValidateFor(input.Input, family, version)
 	case schema.FamilyRetainedRelations:
 		detected, err = retainedrelations.ValidateFor(input.Input, family, version)
 	case schema.FamilyGraphV5SourceSnapshot:
@@ -98,7 +101,11 @@ func ValidateHandler(_ context.Context, request Request) (Result, *Failure) {
 		}
 		return Result{}, inputFailure(code, err)
 	}
-	return Result{Value: ValidationResult{SchemaVersion: detected}, Artifact: append([]byte(nil), input.Input...)}, nil
+	value := ValidationResult{SchemaVersion: detected}
+	if family == schema.FamilyRetainedAvailability {
+		value.Qualification = "REFERENCE_SHAPE_ONLY; SEMANTIC_AND_CONTENT_VALIDATION_DEFERRED"
+	}
+	return Result{Value: value, Artifact: append([]byte(nil), input.Input...)}, nil
 }
 
 func inputFailure(code string, err error) *Failure {

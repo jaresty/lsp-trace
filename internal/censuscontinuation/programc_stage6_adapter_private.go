@@ -74,7 +74,7 @@ func adaptProgramCStage6InventoryEntry(workflowKey, terminalHeadSelector string,
 		return zero, ErrInvalidProgramCTransition
 	}
 	identity, pairs, err := decodeCompleteProgramCInstability(entry.value.ResultBytes)
-	if err != nil || identity.AdmittedGraphSHA256 != outcomes[0].Source.InputSHA256 || identity.ProjectionSHA256 != programc.ProfileDigest || identity.ProjectionPolicyID != programc.ProfileID || identity.AlgorithmName != "gonum.org/v1/gonum/graph/community.Leiden" || identity.AlgorithmVersion != entry.value.Bindings.AlgorithmVersion || identity.ParametersCanonicalSHA256 != entry.value.Bindings.ParametersSHA256 || identity.ResourcePolicySHA256 != entry.value.Bindings.ResourcePolicySHA256 {
+	if err != nil || identity.AdmittedGraphSHA256 != outcomes[0].Source.InputSHA256 || identity.ProjectionSHA256 != programc.ProfileDigest || identity.ProjectionPolicyID != programc.ProfileID || identity.AlgorithmName != programc.AlgorithmID || identity.AlgorithmVersion != entry.value.Bindings.AlgorithmVersion || identity.ParametersCanonicalSHA256 != entry.value.Bindings.ParametersSHA256 || identity.ResourcePolicySHA256 != entry.value.Bindings.ResourcePolicySHA256 {
 		return zero, ErrInvalidProgramCTransition
 	}
 	communityDigests, err := verifyProgramCStage6CommunityDigests(outcomes, identity, pairs)
@@ -119,7 +119,7 @@ func validProgramCStage6RunSequence(outcomes []programc.Outcome, algorithmVersio
 	}
 	seeds := [...]uint64{1, 1, 1, 2, 2, 2}
 	for i, outcome := range outcomes {
-		if outcome.Seed != seeds[i] || outcome.ProfileID != programc.ProfileID || outcome.ProfileDigest != programc.ProfileDigest || outcome.Algorithm != "gonum.org/v1/gonum/graph/community.Leiden" {
+		if outcome.Seed != seeds[i] || outcome.ProfileID != programc.ProfileID || outcome.ProfileDigest != programc.ProfileDigest || outcome.Algorithm != programc.AlgorithmID {
 			return false
 		}
 	}

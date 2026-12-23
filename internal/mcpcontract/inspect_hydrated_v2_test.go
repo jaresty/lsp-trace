@@ -40,7 +40,7 @@ func TestHydratedV2CompositionPreservesV1BytesAndRegistersSuccessors(t *testing.
 	if count != 1 {
 		t.Fatalf("operation 41 registration count=%d", count)
 	}
-	if tool.InputSchemaID != ri.InputSchemaV3ID {
+	if tool.InputSchemaID != ri.InputSchemaV4ID {
 		t.Fatalf("successor input not advertised: %s", tool.InputSchemaID)
 	}
 	for _, id := range []string{ri.ArtifactEnvelopeSchemaID, ri.ArtifactEnvelopeSchemaV3ID, ri.DomainErrorEnvelopeSchemaID} {

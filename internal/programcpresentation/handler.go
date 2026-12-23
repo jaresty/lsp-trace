@@ -7,14 +7,16 @@ import (
 
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/programc"
+	"lsp-trace/internal/publication"
 )
 
 // Request is transport-neutral. Input is exact Graph Provenance V5 envelope bytes.
 type Request struct {
-	Input        []byte
-	Seed         uint64
-	PageRankTopK int
-	HubTopK      int
+	ArtifactStore *publication.Root
+	Input         []byte
+	Seed          uint64
+	PageRankTopK  int
+	HubTopK       int
 }
 
 // Handle computes Program C and returns one fully joined view or no view.
@@ -30,17 +32,24 @@ func HandleContext(ctx context.Context, r Request) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("pagerank_top_k and hub_top_k are mandatory positive values")
 	}
 	var identity struct {
+		Format        string `json:"format"`
 		SchemaVersion string `json:"schema_version"`
 		MixedProfile  string `json:"mixed_profile"`
 	}
-	if err := json.Unmarshal(r.Input, &identity); err != nil || identity.SchemaVersion != graphprovenance.VersionV5 {
+	if err := json.Unmarshal(r.Input, &identity); err != nil {
+		return Artifact{}, err
+	}
+	if identity.Format == graphprovenance.NativeRecordFormat {
+		return handleMixed(ctx, r)
+	}
+	if identity.MixedProfile != "" {
+		return Artifact{}, fmt.Errorf("embedded mixed presentation input retired; native record and host root required")
+	}
+	if identity.SchemaVersion != graphprovenance.VersionV5 {
 		return Artifact{}, fmt.Errorf("native Graph Provenance V5 input required; composite admission is not authorized")
 	}
 	if _, err := graphprovenance.ValidateFor(r.Input, graphprovenance.Family, "v5"); err != nil {
 		return Artifact{}, fmt.Errorf("native Graph Provenance V5 input required; composite admission is not authorized: %w", err)
-	}
-	if identity.MixedProfile != "" {
-		return handleMixed(ctx, r)
 	}
 	o, failure := programc.Compute(r.Input, r.Seed)
 	if failure != nil {

@@ -13,19 +13,27 @@ import (
 	"lsp-trace/internal/lsp"
 )
 
-// A replay consumes actual retained operation records, not reported resolution
-// or expansion results. The only report input is an explicit cache-cancellation
-// boundary: this is a consistency claim, never independent event authority.
+// Replay consumes only observation inputs, never resolution/expansion reports.
+// Explicit interruptions are consistency declarations, not event authentication.
 type recordReplay struct {
-	owner  SymbolOriginal
-	source Result
-	next   int
-	err    error
-	ctx    *replayContext
-	visits map[string]int
+	supplies   map[string]SupplyMetadata
+	protocols  map[string]json.RawMessage
+	owner      SymbolOriginal
+	input      ReplayInput
+	cacheStops map[cacheQueryCoordinate]CacheQueryStop
+	next       int
+	err        error
+	ctx        *replayContext
+	visits     map[string]int
 	// Closed constructor normalization; nil for all ordinary validation replay.
 	privateNormalize func(*runner, string, string, string, any) (RequestRecord, error)
 }
+type cacheQueryCoordinate struct {
+	target    string
+	direction Direction
+	visit     int
+}
+
 type replayContext struct {
 	context.Context
 	cancelled error
@@ -103,11 +111,39 @@ func ReplaySiblingCandidatesForProjection(r Result) ([]graph.SiblingCandidate, e
 	return replayed.Graph.SiblingCandidates, nil
 }
 
-func replayRecordResultWithOwner(r Result, owner SymbolOriginal) (Result, error) {
+// ReplayRecords reconstructs acquisition views without a retained Result, a
+// provider, a workspace, or a V2 envelope. Original record bytes/charges remain
+// authoritative observations. It is a replay constructor, not source admission.
+func ReplayRecords(in ReplayInput) (ReplayedAcquisition, error) {
+	return replayRecordsWithOwner(in, nil)
+}
+
+// The existing compact-symbol legacy owner can resolve original observation
+// bytes; it supplies no target, graph, connection or completeness reports.
+func replayRecordsWithOwner(in ReplayInput, owner SymbolOriginal) (ReplayedAcquisition, error) {
+	return replayRecordsWithMetadata(in, owner, nil, nil)
+}
+func replayRecordsWithMetadata(in ReplayInput, owner SymbolOriginal, supplies map[string]SupplyMetadata, protocols map[string]json.RawMessage) (ReplayedAcquisition, error) {
+	if in.Policy != Policy && in.Policy != MixedRelationPolicy {
+		return ReplayedAcquisition{}, errors.New("unknown replay policy")
+	}
+	if in.Request.SelfResolutionPolicy != "" && in.Policy != MixedRelationPolicy {
+		return ReplayedAcquisition{}, errors.New("self-resolution policy requires mixed acquisition")
+	}
+	if err := validateRequest(in.Request, in.Policy == MixedRelationPolicy && in.Request.folderGroupWidth != 0); err != nil {
+		return ReplayedAcquisition{}, err
+	}
 	rc := &replayContext{Context: context.Background()}
-	p := &recordReplay{owner: owner, source: r, ctx: rc, visits: map[string]int{}}
-	c := &runner{ctx: rc, replay: p, result: Result{Request: r.Request, Policy: r.Policy, PathProjection: r.PathProjection, AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
-	for _, rec := range r.Requests {
+	p := &recordReplay{protocols: protocols, supplies: supplies, owner: owner, input: in, ctx: rc, visits: map[string]int{}, cacheStops: map[cacheQueryCoordinate]CacheQueryStop{}}
+	for _, stop := range in.CacheStops {
+		key := cacheQueryCoordinate{stop.TargetID, stop.Direction, stop.Visit}
+		if _, duplicate := p.cacheStops[key]; duplicate || stop.Visit < 0 || (stop.Direction != Outgoing && stop.Direction != IncomingDirection) || !cancellationReason(stop.Reason) {
+			return ReplayedAcquisition{}, errors.New("invalid or duplicate cache-stop coordinate")
+		}
+		p.cacheStops[key] = stop
+	}
+	c := &runner{ctx: rc, replay: p, result: Result{Request: in.Request, Policy: in.Policy, PathProjection: "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1", AcquisitionComplete: true}, items: map[string]lsp.CallHierarchyItem{}, nodes: map[string]graph.Node{}, resolutions: map[string]Resolution{}, queries: map[string]queryResult{}}
+	for _, rec := range in.Records {
 		if rec.Method == "source/prepareDocument" {
 			c.client = replaySupplier{}
 			break
@@ -115,41 +151,57 @@ func replayRecordResultWithOwner(r Result, owner SymbolOriginal) (Result, error)
 	}
 	err := c.acquireEvidence()
 	if p.err != nil {
-		return Result{}, p.err
+		return ReplayedAcquisition{}, p.err
 	}
 	if err != nil {
-		return Result{}, fmt.Errorf("record replay: %w", err)
+		return ReplayedAcquisition{}, fmt.Errorf("record replay: %w", err)
 	}
-	if p.next != len(r.Requests) {
-		return Result{}, errors.New("unconsumed acquisition request records")
+	if p.next != len(in.Records) || len(p.cacheStops) != 0 {
+		return ReplayedAcquisition{}, errors.New("unconsumed acquisition records or cache-stop coordinates")
+	}
+	if err := replayPathAccounting(&c.result, rc.Err() != nil, in.PathStop); err != nil {
+		return ReplayedAcquisition{}, err
+	}
+	return ReplayedAcquisition{Result: c.result, Siblings: c.result.Graph.SiblingCandidates}, nil
+}
+
+func replayRecordResultWithOwner(r Result, owner SymbolOriginal) (Result, error) {
+	out, err := replayRecordsWithOwner(legacyReplayInput(r), owner)
+	if err != nil {
+		return Result{}, err
+	}
+	replayed := out.Result
+	if r.PathProjection != replayed.PathProjection || len(r.Targets) != len(replayed.Targets) {
+		return Result{}, errors.New("replay projection or target count mismatch")
 	}
 	for i, t := range r.Targets {
-		got := c.result.Targets[i]
+		got := replayed.Targets[i]
+		if !sameJSON(t.Connection, got.Connection) {
+			return Result{}, errors.New("connection differs from shared path-budget replay")
+		}
 		if !sameJSON(t.Resolution, got.Resolution) || t.Admission != got.Admission || !sameJSON(t.Outgoing, got.Outgoing) || !sameJSON(t.Incoming, got.Incoming) {
 			return Result{}, fmt.Errorf("target %s differs from retained-request replay", t.Requested.ID)
 		}
 	}
-	if !sameJSON(r.References, c.result.References) || !sameJSON(r.Definitions, c.result.Definitions) || !sameJSON(r.DefinitionGaps, c.result.DefinitionGaps) {
+	if !sameJSON(r.References, replayed.References) || !sameJSON(r.Definitions, replayed.Definitions) || !sameJSON(r.DefinitionGaps, replayed.DefinitionGaps) {
 		return Result{}, errors.New("definition bindings differ from retained operations")
 	}
-	if !sameJSON(r.Supplies, c.result.Supplies) {
+	if !sameJSON(r.Supplies, replayed.Supplies) {
 		return Result{}, errors.New("supplies differ from actual supply operation results")
 	}
-	if !sameJSON(r.EdgeObservations, c.result.EdgeObservations) {
+	if !sameJSON(r.EdgeObservations, replayed.EdgeObservations) {
 		return Result{}, errors.New("observations differ from admitted response replay")
 	}
-	if !sameJSON(r.Omissions, c.result.Omissions) {
+	if !sameJSON(r.Omissions, replayed.Omissions) {
 		return Result{}, errors.New("omissions differ from deterministic acquisition replay")
 	}
-	if !sameJSON(r.Graph, c.result.Graph) {
+	if !sameJSON(r.Graph, replayed.Graph) {
 		return Result{}, errors.New("native graph differs from deterministic acquisition replay")
 	}
-	usage := r.Usage
-	usage.PathWork = 0
-	if usage != c.result.Usage || r.AcquisitionComplete != c.result.AcquisitionComplete {
+	if r.Usage != replayed.Usage || r.AcquisitionComplete != replayed.AcquisitionComplete {
 		return Result{}, errors.New("usage/completeness differs from acquisition replay")
 	}
-	return c.result, nil
+	return replayed, nil
 }
 func (p *recordReplay) fail(format string, args ...any) (any, *RequestRecord) {
 	if p.err == nil {
@@ -161,30 +213,16 @@ func (p *recordReplay) beforeQuery(c *runner, target, id string, d Direction) {
 	key := string(d) + ":" + target
 	n := p.visits[key]
 	p.visits[key]++
-	// Frontiers do not call query. Count only actual/query-cache visits.
-	for _, t := range p.source.Targets {
-		if t.Requested.ID != target {
-			continue
+	// Frontiers do not call query. Coordinates address only actual/cache visits.
+	coordinate := cacheQueryCoordinate{target, d, n}
+	if stop, ok := p.cacheStops[coordinate]; ok {
+		delete(p.cacheStops, coordinate)
+		_, cached := c.queries[string(d)+":"+id]
+		if stop.NodeID != id || !cached || p.ctx.Err() != nil && p.ctx.Err().Error() != stop.Reason {
+			p.fail("cache-stop coordinate does not match an existing cache use")
+			return
 		}
-		result := t.Incoming
-		if d == Outgoing {
-			result = t.Outgoing
-		}
-		index := 0
-		for _, e := range result.Expansions {
-			if e.Status == Frontier {
-				continue
-			}
-			if index == n {
-				if e.NodeID == id && e.Cached && e.Status == BudgetBlocked && cancellationReason(e.Reason) {
-					if _, ok := c.queries[string(d)+":"+id]; ok {
-						p.ctx.cancel(e.Reason)
-					}
-				}
-				return
-			}
-			index++
-		}
+		p.ctx.cancel(stop.Reason)
 	}
 }
 
@@ -200,10 +238,10 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 	if p.err != nil {
 		return p.fail("replay already invalid")
 	}
-	if p.next >= len(p.source.Requests) {
+	if p.next >= len(p.input.Records) {
 		return p.fail("missing request for %s %s", target, method)
 	}
-	rec := p.source.Requests[p.next]
+	rec := p.input.Records[p.next]
 	if p.privateNormalize != nil {
 		var err error
 		rec, err = p.privateNormalize(c, target, method, id, params)
@@ -212,7 +250,7 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 			return p.fail("private actual-record normalization")
 		}
 	}
-	if rec.TargetID != target || rec.Method != method || rec.NodeID != id || rec.Context != c.result.Request.Context || rec.Before != c.result.Usage {
+	if rec.ID != fmt.Sprintf("request-%06d", p.next+1) || rec.TargetID != target || rec.Method != method || rec.NodeID != id || rec.Context != c.result.Request.Context || rec.Before != c.result.Usage {
 		return p.fail("request %s owner/operation/pre-usage mismatch", rec.ID)
 	}
 	l := c.result.Request.Limits
@@ -265,10 +303,18 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 			if !rec.CaptureComplete || rec.Reason != "" {
 				return p.fail("request %s false successful capture", rec.ID)
 			}
+			if metadata, ok := p.supplies[rec.ID]; ok {
+				if method != "source/prepareDocument" || len(rec.Response) != 0 || metadata.OperationID != rec.ID || metadata.EvidenceBytes != rec.EvidenceBytes {
+					return p.fail("native supply operation mismatch")
+				}
+				m := copySupplyMetadata(metadata)
+				value = Supply{URI: m.URI, LanguageID: m.LanguageID, metadata: &m}
+				break
+			}
 			var dst any
 			switch method {
 			case "textDocument/definition", "textDocument/references":
-				if rPolicy := p.source.Policy; rPolicy != definitionProbePolicy {
+				if rPolicy := p.input.Policy; rPolicy != definitionProbePolicy {
 					return p.fail("unexpected definition record")
 				}
 				dst = new(DefinitionObservation)
@@ -286,8 +332,13 @@ func (p *recordReplay) invoke(c *runner, target, method, id string, params any) 
 				return p.fail("unknown acquisition operation %s", method)
 			}
 			payload, decodeLimit, expected := rec.Response, responseLimit, responseBytes
-			if method == "textDocument/documentSymbol" && len(payload) > 0 && payload[0] == '"' {
-				if p.owner == nil || !p.source.Request.frozenFolderOwner || responseBytes != len(payload)+1 {
+			if admitted, ok := p.protocols[rec.ID]; ok {
+				if method != "textDocument/documentSymbol" || len(payload) == 0 || payload[0] != '"' || responseBytes != len(payload)+1 {
+					return p.fail("invalid admitted protocol binding")
+				}
+				payload, decodeLimit, expected = admitted, l.MaxResponseBytes, len(admitted)+1
+			} else if method == "textDocument/documentSymbol" && len(payload) > 0 && payload[0] == '"' {
+				if p.owner == nil || !p.input.Request.frozenFolderOwner || responseBytes != len(payload)+1 {
 					return p.fail("request %s unauthorized compact symbol", rec.ID)
 				}
 				sp, ok := params.(lsp.DocumentSymbolParams)

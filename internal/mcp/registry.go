@@ -317,7 +317,7 @@ func newRegistryWithRoutingAndProfile(publicationSupported bool, routing Routing
 		mcpcontract.CustodyExecuteTool:            "Execute one host-approved identity- and receipt-bound custody operation; not general shell execution",
 		"lsp_trace_v2_slice":                      "Graph Provenance V2 output is DEPRECATED; use lsp_trace_v3_slice and omit output_version for automatic V3/V4 selection, or request V4 explicitly. Historical V2 dispatch remains compatible",
 		"lsp_trace_v2_incoming":                   "Graph Provenance V2 output is DEPRECATED; use lsp_trace_v3_incoming and omit output_version for automatic V3/V4 selection, or request V4 explicitly. Historical V2 dispatch remains compatible",
-		"lsp_trace_v3_slice":                      "Acquisition route v3 with historical Graph V3 output is DEPRECATED; omit output_version for automatic V3 omission-free or V4 omission-bearing output, or request V4 explicitly. V5 is supported only for omission-free results. Historical v3 dispatch remains compatible",
+		"lsp_trace_v3_slice":                      "Native mixed acquisition requires a host artifact-store; defaults to lsp-trace.native-acquisition-record.v1. Select lsp-trace.native-retained-manifest.v1 for references. Grouping uses native records and the same host store. Embedded mixed V5 output is retired.",
 		"lsp_trace_v3_incoming":                   "Acquisition route v3 with historical Graph V3 output is DEPRECATED; omit output_version for automatic V3 omission-free or V4 omission-bearing output, or request V4 explicitly. V5 is supported only for omission-free results. Historical v3 dispatch remains compatible",
 		"lsp_trace_v1_incoming":                   "Server-reported callers for an exact callee URI in a READY session; text never establishes CALLS.",
 		"lsp_trace_v1_slice":                      "Server-reported caller/callee neighborhood for an exact URI target in a READY session; text never establishes CALLS.",
@@ -420,7 +420,11 @@ func newRegistryWithRoutingAndProfile(publicationSupported bool, routing Routing
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.GraphProvenanceV5ArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.GraphV5SourceSnapshotArtifactID)
 		}
+		if tools[i].Name == "lsp_trace_v1_validate" {
+			tools[i].EnvelopeSchemaIDs = appendUnique(tools[i].EnvelopeSchemaIDs, mcpcontract.MixedReferenceValidationEnvelopeID)
+		}
 		if tools[i].Name == "lsp_trace_v1_schema_get" {
+			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.mixed-source-projection.v1.schema.json")
 			tools[i].EnvelopeSchemaIDs = appendUnique(tools[i].EnvelopeSchemaIDs, resultEnvelopeSchemaID)
 		}
 		if tools[i].Name == "lsp_trace_v1_schema_get" || tools[i].Name == "lsp_trace_v1_validate" {
@@ -429,6 +433,8 @@ func newRegistryWithRoutingAndProfile(publicationSupported bool, routing Routing
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.GraphProvenanceV4ArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.GraphProvenanceV5ArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.GraphV5SourceSnapshotArtifactID)
+			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.MixedReferenceArtifactID)
+			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.NativeAcquisitionArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.RetainedCallsArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.RetainedCallsV2ArtifactID)
 			tools[i].ArtifactSchemaIDs = appendUnique(tools[i].ArtifactSchemaIDs, mcpcontract.BoundedAnalysisArtifactID)
@@ -912,7 +918,12 @@ func (r *Registry) DescribeOperation(name string) (map[string]any, bool) {
 		"invocation_route":    invocationRoute,
 		"guidance":            operationGuidance(tool, advertised),
 	}
-	if tool.Name == "lsp_trace_v3_slice" || tool.Name == "lsp_trace_v3_incoming" {
+	if tool.Name == "lsp_trace_v3_slice" {
+		description["native_acquisition"] = map[string]any{"output_version": "lsp-trace.native-acquisition-record.v1", "output_versions": []string{"lsp-trace.native-acquisition-record.v1", "lsp-trace.native-retained-manifest.v1"}, "host_artifact_store_required": true, "grouped_output_version": "lsp-trace.native-acquisition-record.v1", "presentation": "lsp-trace.native-community-presentation.v1", "topmost_siblings": "optional; retained typed sibling relations are not CALLS"}
+		description["native_acquisition"].(map[string]any)["request_template"] = map[string]any{"tool": tool.Name, "arguments": map[string]any{"session_id": "<ready-session-id>", "generation": 1, "output_version": "lsp-trace.native-acquisition-record.v1", "seed_manifest": map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "<file-uri>", "line": 0, "character": 0, "language_id": "<language-id>"}, "down_depth": 1, "up_depth": 1}, "required_targets": []any{}}}}
+		description["mixed_reference_output"] = map[string]any{"output_version": "lsp-trace.native-retained-manifest.v1", "host_artifact_store_required": true, "grouping_supported": false, "parent": "exact persisted native-acquisition-record.v1; replay-derived selectors", "source_objects": "shared immutable sourceobject identities; selected resolution only", "inspection_mode": "MIXED_REFERENCE_PROJECTION", "analyzed_version": "ANALYZED_VERSION_UNVERIFIED"}
+	}
+	if tool.Name == "lsp_trace_v3_incoming" {
 		description["graph_v5_production"] = map[string]any{
 			"output_version":                  "default/auto",
 			"v5_contract":                     "valid only for omission-free results",
@@ -973,7 +984,10 @@ func operationGuidance(tool Tool, advertised bool) map[string]any {
 	if tool.ExecutorFamily == IncomingExecutorFamily || tool.ExecutorFamily == SliceExecutorFamily || tool.ExecutorFamily == AcquisitionV2ExecutorFamily || tool.ExecutorFamily == TraceExecutorFamily || tool.ExecutorFamily == StructuralContextExecutorFamily || tool.ExecutorFamily == StructuralContextV2ExecutorFamily {
 		guidance["position_convention"] = "MCP line and character values are zero-based; CLI --at PATH:LINE:COLUMN values are one-based"
 	}
-	if tool.Name == "lsp_trace_v3_slice" || tool.Name == "lsp_trace_v3_incoming" {
+	if tool.Name == "lsp_trace_v3_slice" {
+		guidance["output_version_guidance"] = "native mixed acquisition: host artifact-store required; default lsp-trace.native-acquisition-record.v1; reference output lsp-trace.native-retained-manifest.v1; grouping requires native record output; embedded mixed outputs are refused before acquisition"
+	}
+	if tool.Name == "lsp_trace_v3_incoming" {
 		guidance["output_version_guidance"] = "acquisition route v3: omit output_version for automatic V3 omission-free or V4 omission-bearing results; explicit V4 stays V4; explicit V2/V3 with topmost siblings and explicit V5 with omissions return OUTPUT_VERSION_INCOMPATIBLE; V5 is supported only for omission-free results"
 	}
 	return guidance

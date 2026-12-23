@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"lsp-trace/internal/boundedanalysis"
+	"lsp-trace/internal/retainedinspection"
 )
 
 // Preflight the new family's wire body before the shared recursive duplicate
@@ -14,6 +15,7 @@ func preflightBoundedWire(raw []byte) error {
 		Params struct {
 			Name      string `json:"name"`
 			Arguments struct {
+				Mode   string `json:"mode"`
 				Schema struct {
 					Family  string `json:"family"`
 					Version string `json:"version"`
@@ -29,6 +31,9 @@ func preflightBoundedWire(raw []byte) error {
 		return boundedanalysis.Preflight(raw, 4*1024*1024)
 	}
 	if name == "lsp_trace_v1_inspect_hydrated" {
+		if header.Params.Arguments.Mode == retainedinspection.MixedMode {
+			return nil
+		}
 		// This bounds the whole JSON-RPC request. The public inline input value
 		// remains independently capped at 1 MiB by the registered input schema.
 		return boundedanalysis.Preflight(raw, 4*1024*1024)
@@ -68,13 +73,25 @@ func decodeBoundedParams(raw json.RawMessage, dst *callParams) (bool, error) {
 			} `json:"schema"`
 		}
 		_ = json.Unmarshal(header.Arguments, &h)
-		selected = h.Schema.Family == boundedanalysis.Family || h.Schema.Family == "bounded-retained-metrics" || h.Schema.Family == "bounded-retained-ranking" || (h.Schema.Family == "graph-provenance" && (h.Schema.Version == "v2" || h.Schema.Version == "lsp-trace.graph-provenance.v2" || h.Schema.Version == "v3" || h.Schema.Version == "lsp-trace.graph-provenance.v3" || h.Schema.Version == "v4" || h.Schema.Version == "lsp-trace.graph-provenance.v4" || h.Schema.Version == "v5" || h.Schema.Version == "lsp-trace.graph-provenance.v5"))
+		selected = h.Schema.Family == "retained-availability-manifest" || h.Schema.Family == boundedanalysis.Family || h.Schema.Family == "bounded-retained-metrics" || h.Schema.Family == "bounded-retained-ranking" || (h.Schema.Family == "graph-provenance" && (h.Schema.Version == "v2" || h.Schema.Version == "lsp-trace.graph-provenance.v2" || h.Schema.Version == "v3" || h.Schema.Version == "lsp-trace.graph-provenance.v3" || h.Schema.Version == "v4" || h.Schema.Version == "lsp-trace.graph-provenance.v4" || h.Schema.Version == "v5" || h.Schema.Version == "lsp-trace.graph-provenance.v5"))
 	}
 	if !selected {
 		return false, nil
 	}
-	if err := boundedanalysis.Preflight(raw, boundedanalysis.MaxBytes); err != nil {
-		return true, err
+	var options struct {
+		Mode   string `json:"mode"`
+		Schema struct {
+			Family string `json:"family"`
+		} `json:"schema"`
+	}
+	_ = json.Unmarshal(header.Arguments, &options)
+	mixed := (header.Name == "lsp_trace_v1_inspect_hydrated" && options.Mode == retainedinspection.MixedMode) || ((header.Name == "lsp_trace_v1_validate" || header.Name == "lsp_trace_validate") && options.Schema.Family == "retained-availability-manifest")
+	// The additive reference branch does not inherit V2/V3 source-input quotas.
+	// Duplicate/closed-object validation and exact-number decoding still apply.
+	if !mixed {
+		if err := boundedanalysis.Preflight(raw, boundedanalysis.MaxBytes); err != nil {
+			return true, err
+		}
 	}
 	if err := decodeClosed(raw, &header, "name", "arguments"); err != nil {
 		return true, err

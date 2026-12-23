@@ -21,7 +21,7 @@ const GroupingEvaluationCaseSchemaPrivate = "lsp-trace.private.grouping-evaluati
 // Exact integer aggregation precedes conversion; base positive directed pairs
 // only, separate layers excluded. Ordering is lexical, resolution is 1, and the
 // existing PCG(seed,seed^constant) partitionMath kernel owns numerical behavior.
-const GroupingNumericContractPrivate = "typed-directed-base-rational-i64checked-to-f64-v1;N8192;O4096;D1073741824;A1125899906842624;LEIDEN_RESOLUTION_1;EXISTING_SEEDED_PARTITION_MATH"
+const GroupingNumericContractPrivate = "typed-directed-base-rational-i64checked-to-f64-v1;N8192;O4096;D1073741824;A1125899906842624;LEIDEN_RESOLUTION_1;" + NumericalPolicyID
 const groupingNumericMax = 1 << 50
 const groupingDenominatorMax = 1 << 30
 

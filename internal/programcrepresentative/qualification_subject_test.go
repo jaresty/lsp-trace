@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"lsp-trace/internal/programc"
 	"lsp-trace/internal/programcrepresentative"
 )
 
@@ -36,7 +37,8 @@ func TestProgramCRepresentativeQualificationSubjectCanonicalBytes(t *testing.T) 
 	}
 	canonicalSum := sha256.Sum256(subject.CanonicalBytes())
 	canonicalDigest := "sha256:" + hex.EncodeToString(canonicalSum[:])
-	const expectedCanonicalDigest = "sha256:58d19971f5e50778291aa82e079382d997215bcb4af55397c4082970d554f436"
+	// Algorithm and version bind the approved upstream multiplex policy.
+	const expectedCanonicalDigest = "sha256:f2c00076bab67fc4626fdc32b6f6d4c8cd408b173caabae1b0b62fac9e90b09f"
 	if canonicalDigest != expectedCanonicalDigest {
 		t.Fatalf("ASSERT_PROGRAM_C_REPRESENTATIVE_QUALIFICATION_SUBJECT_CANONICAL_DIGEST want=%s got=%s", expectedCanonicalDigest, canonicalDigest)
 	}
@@ -68,8 +70,8 @@ func qualificationSubjectFixture(t *testing.T) programcrepresentative.Qualificat
 		NativeSchemaVersion:      "lsp-trace.graph.v5",
 		ProgramCProfileID:        "calls-v1",
 		ProgramCProfileSHA256:    "sha256:f4fb309c6e849b5a8e6057f355b1db6ee3c53414c3c430b67be17f68fe9e97f9",
-		ProgramCAlgorithm:        "gonum.org/v1/gonum/graph/community.Leiden",
-		ProgramCAlgorithmVersion: "v0.16.0",
+		ProgramCAlgorithm:        programc.AlgorithmID,
+		ProgramCAlgorithmVersion: programc.AlgorithmVersion,
 		RunSeeds:                 []uint64{1, 2},
 		ReplaysPerSeed:           3,
 		RunIDGrammar:             "seed-%020d-replay-%d",

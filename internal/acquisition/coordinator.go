@@ -200,6 +200,8 @@ type retainedSupply struct {
 	record string
 }
 type runner struct {
+	semantic              *semanticReplay
+	recording             *interruptionRecording
 	accountingOnly        bool
 	sourceBoundaries      []SourceBoundaryEvent
 	boundary              ExecutionBoundary
@@ -328,6 +330,15 @@ func (r Result) globalPrepareLimitReached() bool {
 	return !r.scopedFolderProbes() && r.Usage.PrepareProbes >= MaxPrepareProbes
 }
 
+// Semantic replay has restrict-only scheduling policy, not live folder-owner
+// authority. Use the same policy for operation admission and final resolution.
+func (c *runner) globalPrepareLimitReached() bool {
+	if c.semantic != nil {
+		return !c.semantic.ledger.Intent.ScopedPrepare && c.result.Usage.PrepareProbes >= MaxPrepareProbes
+	}
+	return c.result.globalPrepareLimitReached()
+}
+
 const MixedRelationPolicy = "SLICE_MIXED_RELATION_LAYERS_V1"
 const definitionProbePolicy = MixedRelationPolicy
 
@@ -341,6 +352,9 @@ func acquisitionOperationContext(parent context.Context, timeout time.Duration) 
 }
 
 func acquire(parent context.Context, client Client, request Request, probe DefinitionProbePrivate) (Result, error) {
+	return acquireRecorded(parent, client, request, probe, nil)
+}
+func acquireRecorded(parent context.Context, client Client, request Request, probe DefinitionProbePrivate, recording *interruptionRecording) (Result, error) {
 	if request.SelfResolutionPolicy != "" && probe == nil {
 		return Result{}, errors.New("self-resolution policy requires mixed acquisition")
 	}
@@ -353,6 +367,7 @@ func acquire(parent context.Context, client Client, request Request, probe Defin
 	ctx, cancel := acquisitionOperationContext(parent, request.Limits.Timeout)
 	defer cancel()
 	c := newRunner(ctx, client, request)
+	c.recording = recording
 	if probe != nil {
 		c.definitionProbe = probe
 		c.result.Policy = definitionProbePolicy
@@ -612,6 +627,9 @@ func (c *runner) invoke(target, method, id string, params any, call func(context
 	}
 	rec.EvidenceBytes = c.result.Usage.EvidenceBytes - rec.Before.EvidenceBytes
 	c.result.Requests = append(c.result.Requests, rec)
+	if c.recording != nil && rec.Outcome == "BUDGET_BLOCKED" && cancellationReason(rec.Reason) {
+		c.recording.acquisitionStopped = true
+	}
 	return value, &c.result.Requests[len(c.result.Requests)-1]
 }
 func recordResolution(rec *OperationResult) Resolution {
@@ -626,7 +644,7 @@ func recordResolution(rec *OperationResult) Resolution {
 }
 func (c *runner) retainSupply(s Supply, id string) {
 	c.result.Supplies = append(c.result.Supplies, s)
-	if len(s.Observation) > 0 {
+	if s.observationPresent() {
 		if c.sourceBindings == nil {
 			c.sourceBindings = make(map[string]retainedSupply)
 		}
@@ -795,7 +813,7 @@ func (c *runner) resolve(t Target) Resolution {
 		}
 	}
 	r.Reason = "PREPARE_RETURNED_NO_ITEM"
-	if symbol != nil && (c.result.globalPrepareLimitReached() || (t.referenceSelection == nil && localAttempts == MaxPrepareProbes)) && position.Character < ^uint32(0) && contains(symbol.Range, lsp.Position{Line: position.Line, Character: position.Character + 1}) {
+	if symbol != nil && (c.globalPrepareLimitReached() || (t.referenceSelection == nil && localAttempts == MaxPrepareProbes)) && position.Character < ^uint32(0) && contains(symbol.Range, lsp.Position{Line: position.Line, Character: position.Character + 1}) {
 		r.Status = ResolutionBlocked
 		r.Reason = "MAX_PREPARE_PROBES"
 	}
@@ -1076,7 +1094,7 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 			}
 			if r.Outcome == "SUCCESS" {
 				s := *v.Supply
-				if s.URI == item.URI && len(s.Observation) > 0 {
+				if s.URI == item.URI && s.observationPresent() {
 					source = s
 					c.retainSupply(s, r.EvidenceID())
 				}
@@ -1187,12 +1205,23 @@ func requestStatus(rec *OperationResult) ExpansionStatus {
 	}
 }
 func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
+	if c.semantic != nil {
+		c.semantic.beforeQuery(c, target, id, d)
+	}
 	if c.replay != nil {
 		c.replay.beforeQuery(c, target, id, d)
+	}
+	visit := 0
+	if c.recording != nil {
+		visit = c.recording.query(target, d)
 	}
 	key := string(d) + ":" + id
 	if q, ok := c.queries[key]; ok {
 		if err := c.ctx.Err(); err != nil {
+			if c.recording != nil {
+				c.recording.cache = append(c.recording.cache, CacheQueryStop{TargetID: target, Direction: d, Visit: visit, NodeID: id, Reason: err.Error()})
+				c.recording.acquisitionStopped = true
+			}
 			status := BudgetBlocked
 			if c.boundary != nil {
 				status = Canceled
@@ -1588,6 +1617,9 @@ func (c *runner) connect() error {
 		result, err := retainedpath.Search(nodes, edges, from, to, budget)
 		if err != nil {
 			return err
+		}
+		if c.recording != nil && !c.recording.acquisitionStopped && c.recording.path == nil && result.Reason == "CANCELLED" {
+			c.recording.path = &PathInterruption{TargetID: t.Requested.ID, Work: budget.Work - before}
 		}
 		t.Connection = Connection{From: from, To: to, Direction: "CALLER_TO_CALLEE", Status: result.Status, Reason: result.Reason, Path: result.Path, Work: budget.Work - before}
 		if result.Status != "INCOMPLETE" {

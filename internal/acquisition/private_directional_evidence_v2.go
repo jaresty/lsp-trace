@@ -81,7 +81,7 @@ func BuildDirectionalViewsPrivateV2(v PrivateDirectionalParentV2) ([2]PrivateDir
 			return out, err
 		}
 		rc := &replayContext{Context: context.Background()}
-		p := &recordReplay{source: Result{Requests: make([]RequestRecord, 3)}, ctx: rc, visits: map[string]int{}}
+		p := &recordReplay{input: ReplayInput{Request: req, Policy: Policy, Records: make([]RequestRecord, 3)}, ctx: rc, visits: map[string]int{}}
 		p.privateNormalize = func(c *runner, target, method, id string, params any) (RequestRecord, error) {
 			if p.next >= len(indexes) {
 				return RequestRecord{}, ErrPrivateDirectionalViewV2

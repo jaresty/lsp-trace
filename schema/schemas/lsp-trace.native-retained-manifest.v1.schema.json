@@ -1,0 +1,545 @@
+{
+  "$defs": {
+    "lsp-trace_internal_graph_Position": {
+      "additionalProperties": false,
+      "properties": {
+        "character": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "character"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_graph_Range": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/lsp-trace_internal_graph_Position"
+        },
+        "start": {
+          "$ref": "#/$defs/lsp-trace_internal_graph_Position"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_publication_StoredObject": {
+      "additionalProperties": false,
+      "properties": {
+        "Bytes": {
+          "type": "integer"
+        },
+        "ID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "Bytes"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_CensusBindingV2": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor_status": {
+          "type": "string"
+        },
+        "attribution": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_PointerV2"
+        },
+        "receipt_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "uri",
+        "attribution",
+        "anchor_status",
+        "receipt_ids"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_ManifestV2": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "const": false
+        },
+        "acquisition_complete": {
+          "type": "boolean"
+        },
+        "analyzed_version": {
+          "type": "string"
+        },
+        "authority": {
+          "const": 0
+        },
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_MixedBindingV2"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "census": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_CensusBindingV2"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "dependency_completeness": {
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "graph_facts_added": {
+          "type": "integer"
+        },
+        "namespaces": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_NamespaceV2"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_ObservationV2"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "outcomes": {
+          "items": {
+            "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_OutcomeV2"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "parent": {
+          "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_ParentReferenceV2"
+        },
+        "policy": {
+          "const": "EXACT_NATIVE_RECORD_DERIVED_SELECTORS"
+        },
+        "position_encoding": {
+          "type": "string"
+        },
+        "privacy_policy": {
+          "type": "string"
+        },
+        "qualification": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lsp-trace.native-retained-manifest.v1"
+        },
+        "semantic_owner": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source_graph_complete": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "privacy_policy",
+        "qualification",
+        "schema_version",
+        "policy",
+        "semantic_owner",
+        "authority",
+        "accepted",
+        "graph_facts_added",
+        "source_graph_complete",
+        "analyzed_version",
+        "dependency_completeness",
+        "acquisition_complete",
+        "position_encoding",
+        "session_id",
+        "generation",
+        "parent",
+        "namespaces",
+        "observations",
+        "bindings",
+        "census",
+        "outcomes"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_MixedBindingV2": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "binding_requests": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "bound_source_node_id": {
+          "type": "string"
+        },
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "gap": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_PointerV2"
+        },
+        "ordinal": {
+          "type": "integer"
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_graph_Range"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range_role": {
+          "type": "string"
+        },
+        "relation_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "source_node_id": {
+          "type": "string"
+        },
+        "target_node_id": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "location",
+        "kind",
+        "role",
+        "range_role",
+        "relation_id",
+        "request_id",
+        "ordinal",
+        "source_node_id",
+        "target_node_id",
+        "bound_source_node_id",
+        "binding_requests",
+        "uri",
+        "candidates",
+        "availability",
+        "gap"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_NamespaceV2": {
+      "additionalProperties": false,
+      "properties": {
+        "byte_length": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "schema_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "schema_id",
+        "digest",
+        "byte_length"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_ObservationV2": {
+      "additionalProperties": false,
+      "properties": {
+        "analyzed_version": {
+          "type": "string"
+        },
+        "classification": {
+          "type": "string"
+        },
+        "document_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_PointerV2"
+        },
+        "method": {
+          "type": "string"
+        },
+        "receipt_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lsp-trace_internal_sourceobject_Identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "storage_class": {
+          "type": "string"
+        },
+        "supply_status": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supply_status",
+        "storage_class",
+        "id",
+        "location",
+        "request_id",
+        "receipt_id",
+        "uri",
+        "classification",
+        "status",
+        "analyzed_version",
+        "session_id",
+        "generation",
+        "method"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_OutcomeV2": {
+      "additionalProperties": false,
+      "properties": {
+        "attempted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "binding_requests": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "capture_complete": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "declaration": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_PointerV2"
+        },
+        "method": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "ordinal": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "references_observation": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_id",
+        "declaration",
+        "references_observation",
+        "location",
+        "kind",
+        "request_id",
+        "node_id",
+        "method",
+        "status",
+        "reason",
+        "ordinal",
+        "binding_requests"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_ParentReferenceV2": {
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/lsp-trace_internal_publication_StoredObject"
+        },
+        "schema_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_id",
+        "object"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_retainedmanifest_PointerV2": {
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "pointer"
+      ],
+      "type": "object"
+    },
+    "lsp-trace_internal_sourceobject_Identity": {
+      "additionalProperties": false,
+      "properties": {
+        "ByteLength": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Digest",
+        "ByteLength"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.native-retained-manifest.v1.schema.json",
+  "$ref": "#/$defs/lsp-trace_internal_retainedmanifest_ManifestV2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

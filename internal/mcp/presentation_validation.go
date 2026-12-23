@@ -14,7 +14,36 @@ import (
 	"lsp-trace/internal/mcpcontract"
 	"lsp-trace/internal/operation"
 	pp "lsp-trace/internal/programcpresentation"
+	"lsp-trace/internal/publication"
 )
+
+// bindGroupedSession freezes host-resolved identity before producer effects.
+// The same returned bytes govern execution and final delivery correspondence.
+func (s *Server) bindGroupedSession(raw []byte) ([]byte, *operation.HostSession, *operation.Failure) {
+	if s.AcquisitionSessionResolver == nil {
+		return bytes.Clone(raw), nil, nil
+	}
+	var in groupedPresentationInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, nil, &operation.Failure{Code: operation.FailureInvalidInput, Err: err}
+	}
+	binding, failure := operation.ResolveHostSession(s.AcquisitionSessionResolver, in.SessionID, in.Generation)
+	if failure != nil {
+		return nil, nil, failure
+	}
+	id, generation := binding.Selector()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, nil, &operation.Failure{Code: operation.FailureInvalidInput, Err: err}
+	}
+	fields["session_id"], _ = json.Marshal(id)
+	fields["generation"], _ = json.Marshal(generation)
+	bound, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, &operation.Failure{Code: operation.FailureInternal, Err: err}
+	}
+	return bound, binding, nil
+}
 
 type presentationOptions struct {
 	Seed         uint64 `json:"seed"`
@@ -52,11 +81,15 @@ func validatePresentationArguments(tool string, args map[string]any) error {
 	var in standalonePresentationInput
 	return json.Unmarshal(raw, &in)
 }
-func presentationRequest(input []byte, p presentationOptions) pp.Request {
-	return pp.Request{Input: input, Seed: p.Seed, PageRankTopK: p.PageRankTopK, HubTopK: p.HubTopK}
+func presentationRequest(input []byte, p presentationOptions, roots ...*publication.Root) pp.Request {
+	var root *publication.Root
+	if len(roots) == 1 {
+		root = roots[0]
+	}
+	return pp.Request{Input: input, Seed: p.Seed, PageRankTopK: p.PageRankTopK, HubTopK: p.HubTopK, ArtifactStore: root}
 }
 
-func validatePresentationDelivery(ctx context.Context, tool string, request []byte, result operation.Result) error {
+func validatePresentationDelivery(ctx context.Context, tool string, request []byte, result operation.Result, roots ...*publication.Root) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -65,7 +98,7 @@ func validatePresentationDelivery(ctx context.Context, tool string, request []by
 		if err := json.Unmarshal(request, &in); err != nil {
 			return err
 		}
-		return pp.ValidateForRequest(ctx, result.Artifact, presentationRequest([]byte(in.Input), in.presentationOptions))
+		return pp.ValidateForRequest(ctx, result.Artifact, presentationRequest([]byte(in.Input), in.presentationOptions, roots...))
 	}
 	if tool != "lsp_trace_v3_slice" {
 		return fmt.Errorf("presentation not requested")
@@ -99,32 +132,35 @@ func validatePresentationDelivery(ctx context.Context, tool string, request []by
 	if len(source) == 0 {
 		return fmt.Errorf("grouped presentation replay input unavailable")
 	}
-	if err := pp.ValidateForRequest(ctx, result.Artifact, presentationRequest(source, *in.GroupOptions)); err != nil {
+	if err := pp.ValidateForRequest(ctx, result.Artifact, presentationRequest(source, *in.GroupOptions, roots...)); err != nil {
 		return err
 	}
-	var evidence gp.EvidenceV5
-	if err := json.Unmarshal(source, &evidence); err != nil {
+	var identity struct {
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal(source, &identity); err != nil {
 		return err
 	}
-	if evidence.SessionID != in.SessionID || evidence.Generation != in.Generation {
-		return fmt.Errorf("grouped presentation session mismatch")
-	}
-	if evidence.MixedAcquisition != nil {
-		var carrier gp.EvidenceV2
-		if err := json.Unmarshal(evidence.MixedAcquisition.Bytes, &carrier); err != nil {
+	if identity.Format == gp.NativeRecordFormat {
+		if len(roots) != 1 {
+			return fmt.Errorf("native grouping delivery requires host root")
+		}
+		opened, err := gp.OpenNativeRecordBytes(ctx, roots[0], source, gp.NativeRetentionLimits{}, nil)
+		if err != nil {
 			return err
+		}
+		actual := opened.Record.Intent.Request
+		if actual.Context.SessionID != in.SessionID || actual.Context.Generation != in.Generation {
+			return fmt.Errorf("grouped native presentation session mismatch")
 		}
 		expected, err := in.SeedManifest.Request(am.SliceV3)
 		if err != nil {
 			return err
 		}
-		actual := carrier.Acquisition.Request
 		if actual.Mode != expected.Mode || !reflect.DeepEqual(actual.Root, expected.Root) || !slices.EqualFunc(actual.RequiredTargets, expected.RequiredTargets, func(a, b ac.Target) bool { return reflect.DeepEqual(a, b) }) || actual.TopmostSiblings != in.SeedManifest.Expansion.TopmostSiblings || !reflect.DeepEqual(actual.Limits, expected.Limits) {
-			return fmt.Errorf("grouped presentation manifest mismatch")
+			return fmt.Errorf("grouped native presentation manifest mismatch")
 		}
+		return ctx.Err()
 	}
-	// Classic V5 lacks the mixed retained request. Its available session and
-	// generation, original evidence and parameters are checked above; no claim of
-	// reconstructing an absent classic manifest is made.
-	return ctx.Err()
+	return fmt.Errorf("grouped native delivery requires native acquisition evidence")
 }

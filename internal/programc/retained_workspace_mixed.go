@@ -11,7 +11,7 @@ import (
 	"sort"
 )
 
-const RetainedWorkspaceNumericPolicy = "RAW_SITE_DR_UNIT_EXACT_RATIONAL_PAIRS_TO_EXACT_F64;DIRECTED;LEIDEN_RESOLUTION_1;PCG_1;NO_AGGREGATE_POLICY_CAP_V1"
+const RetainedWorkspaceNumericPolicy = "RAW_SITE_DR_UNIT_EXACT_RATIONAL_PAIRS_TO_EXACT_F64;DIRECTED;LEIDEN_RESOLUTION_1;PCG_1;NO_AGGREGATE_POLICY_CAP_V1;" + NumericalPolicyID
 
 type RetainedWorkspaceUnit struct{ Identity, From, To string }
 type RetainedWorkspacePair struct{ From, To, Numerator, Denominator string }

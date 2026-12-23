@@ -27,7 +27,10 @@ import (
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/projectionfailure"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/requestlifecycle"
+	"lsp-trace/internal/retainedmanifest"
+	"lsp-trace/internal/retainedresolver"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/seedbinding"
 	"lsp-trace/internal/seedformat"
@@ -465,7 +468,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	}
 	var c sliceConfig
 	var profile profileFlags
-	var manifestPath, outputVersion, groupBy string
+	var manifestPath, outputVersion, groupBy, artifactStorePath string
 	var seedFiles stringsFlag
 	var communitySeed uint64
 	var pageRankTopK, hubTopK int
@@ -484,7 +487,8 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	fs.Var(&seedFiles, "seed-file", "repeatable complete lsp-trace.seeds.v2 replay file (production V5 slice only)")
 	fs.StringVar(&c.languageID, "language-id", "", "runtime default document language")
 	fs.StringVar(&manifestPath, "seed-manifest", "", "versioned v2 acquisition manifest file; no inline selector/limit overrides")
-	fs.StringVar(&outputVersion, "output-version", "", "managed output version (lsp-trace.graph-provenance.v5 requires v3 and topmost siblings)")
+	fs.StringVar(&outputVersion, "output-version", "", "managed output version; native-acquisition-record.v1 or native-retained-manifest.v1 requires v3 slice and --artifact-store")
+	fs.StringVar(&artifactStorePath, "artifact-store", "", "host-pinned private immutable native acquisition and source-object store")
 	fs.StringVar(&c.output, "output", "", "immutable graph output selector")
 	fs.StringVar(&groupBy, "group-by", "", "optional post-acquisition grouping: leiden or none")
 	fs.Uint64Var(&communitySeed, "community-seed", 0, "Leiden deterministic community seed")
@@ -506,11 +510,31 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	grouped := groupBy != "" && groupBy != "none"
+	if mode == "slice" && version == "v3" && outputVersion == "" {
+		outputVersion = graphprovenance.NativeRecordFormat
+	}
+	wantsNative := outputVersion == graphprovenance.NativeRecordFormat
+	if mode == "slice" && version == "v3" && !wantsNative && outputVersion != retainedmanifest.VersionV2 {
+		return fail(fmt.Errorf("embedded mixed output retired; select native-acquisition-record.v1 or native-retained-manifest.v1"))
+	}
+	if wantsNative && (mode != "slice" || version != "v3" || artifactStorePath == "") {
+		return fail(fmt.Errorf("native output requires v3 slice and --artifact-store"))
+	}
+	if wantsNative && c.pretty {
+		return fail(fmt.Errorf("native parent output preserves exact stored bytes; --pretty is unavailable"))
+	}
+	wantsReference := outputVersion == retainedmanifest.VersionV2
+	if wantsReference && (mode != "slice" || version != "v3" || grouped || artifactStorePath == "") {
+		return fail(fmt.Errorf("reference output requires acquisition-version v3 slice, --artifact-store and no grouping"))
+	}
+	if artifactStorePath != "" && !wantsReference && !wantsNative {
+		return fail(fmt.Errorf("--artifact-store requires explicit reference output"))
+	}
 	if groupBy != "" && groupBy != "none" && groupBy != "leiden" {
 		return fail(fmt.Errorf("unsupported --group-by %q", groupBy))
 	}
-	if grouped && (mode != "slice" || version != "v3" || outputVersion != graphprovenance.VersionV5 || c.output == "" || !explicit["community-seed"] || pageRankTopK < 1 || hubTopK < 1) {
-		return fail(fmt.Errorf("--group-by leiden requires slice acquisition v3, Graph Provenance V5/--production-v5, --output, --community-seed, and positive --pagerank-top-k and --hub-top-k"))
+	if grouped && (mode != "slice" || version != "v3" || !wantsNative || c.output == "" || !explicit["community-seed"] || pageRankTopK < 1 || hubTopK < 1) {
+		return fail(fmt.Errorf("--group-by leiden requires slice acquisition v3, native-acquisition-record.v1, --artifact-store, --output, --community-seed, and positive --pagerank-top-k and --hub-top-k"))
 	}
 	if !grouped && (explicit["community-seed"] || explicit["pagerank-top-k"] || explicit["hub-top-k"]) {
 		return fail(fmt.Errorf("community options require --group-by leiden"))
@@ -527,17 +551,17 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	if fs.NArg() != 0 || c.workspace == "" || inputModes != 1 {
 		return fail(fmt.Errorf("v2 requires --workspace and exactly one of --seed-manifest, production V5 slice --from-file, or production V5 slice --seed-file with no positional arguments"))
 	}
-	if replaySeeds && (mode != "slice" || version != "v3" || outputVersion != graphprovenance.VersionV5) {
-		return fail(fmt.Errorf("--seed-file replay requires slice --production-v5"))
+	if replaySeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+		return fail(fmt.Errorf("--seed-file replay requires native slice output"))
 	}
-	if traceSeeds && (mode != "slice" || version != "v3" || outputVersion != graphprovenance.VersionV5) {
-		return fail(fmt.Errorf("internal trace acquisition requires slice v3 Graph Provenance V5"))
+	if traceSeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+		return fail(fmt.Errorf("internal trace acquisition requires native slice v3 output"))
 	}
 	if !discoverSeeds && (len(c.includes) > 0 || len(c.excludes) > 0) {
 		return fail(fmt.Errorf("--include and --exclude require automatic discovery with --from-file"))
 	}
-	if discoverSeeds && (mode != "slice" || version != "v3" || outputVersion != graphprovenance.VersionV5) {
-		return fail(fmt.Errorf("--from-file automatic discovery requires slice --production-v5"))
+	if discoverSeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+		return fail(fmt.Errorf("--from-file automatic discovery requires native slice output"))
 	}
 	requestDiagnosticsRequested := requestDiagnosticRoot != "" || requestDiagnosticSelector != ""
 	if requestDiagnosticsRequested && (version != "v3" || requestDiagnosticRoot == "" || requestDiagnosticSelector == "") {
@@ -556,7 +580,19 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	if validateOnly {
 		return 0
 	}
-	if outputVersion != graphprovenance.VersionV5 {
+	var artifactStore *publication.Root
+	if wantsReference || wantsNative {
+		var err error
+		artifactStore, err = publication.OpenRoot(artifactStorePath)
+		if err != nil {
+			return fail(err)
+		}
+		defer artifactStore.Close()
+		if err := artifactStore.ValidatePrivate(); err != nil {
+			return fail(err)
+		}
+	}
+	if outputVersion != graphprovenance.VersionV5 && !wantsReference && !wantsNative {
 		fmt.Fprintf(stderr, "DEPRECATED: Graph Provenance %s production is deprecated; migrate new production to source-qualified Graph Provenance V5. Historical readers, replay, and validation remain supported.\n", strings.ToUpper(version))
 	}
 	op := acquisitionops.Slice
@@ -841,7 +877,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			}
 		}
 		requestID := "cli-acquisition"
-		request := operation.Request{Name: op, RequestID: requestID, Input: input}
+		request := operation.Request{Name: op, RequestID: requestID, Input: input, ArtifactStore: artifactStore}
 		var result operation.Result
 		var failed *operation.Failure
 		if traceSeeds {
@@ -930,25 +966,42 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			if outputVersion == graphprovenance.VersionV5 {
 				admit = admitAcquisitionV5
 			}
-			err = publishValidatedBundle(c.output, data, admit)
+			if wantsNative {
+				admit = func(raw []byte) error {
+					_, err := graphprovenance.OpenNativeRecordBytes(ctx, artifactStore, raw, graphprovenance.NativeRetentionLimits{}, nil)
+					return err
+				}
+			}
+			if wantsReference {
+				admit = func(raw []byte) error {
+					_, err := retainedresolver.NewNativeResolution(ctx, artifactStore, raw, nil, retainedresolver.Dependencies{}, nil)
+					return err
+				}
+			}
+			err = publishValidatedBundleContext(ctx, c.output, data, admit)
+			if err == nil {
+				err = ctx.Err()
+			}
 		} else {
-			_, err = stdout.Write(data)
+			// Delivery decision precedes Write; cancellation cannot preempt IO.
+			if err = ctx.Err(); err == nil {
+				_, err = stdout.Write(data)
+			}
 		}
 		if err != nil {
 			return fail(err)
 		}
 		if grouped {
-			presentation, groupErr := programcpresentation.Handle(programcpresentation.Request{Input: result.Artifact, Seed: communitySeed, PageRankTopK: pageRankTopK, HubTopK: hubTopK})
-			if groupErr != nil {
-				return fail(fmt.Errorf("grouping computation: %w", groupErr))
-			}
-			if groupErr = programcpresentation.Text(stdout, presentation); groupErr != nil {
+			if groupErr := deliverAcquisitionGrouping(ctx, programcpresentation.Request{Input: result.Artifact, ArtifactStore: artifactStore, Seed: communitySeed, PageRankTopK: pageRankTopK, HubTopK: hubTopK}, stdout); groupErr != nil {
 				return fail(fmt.Errorf("presentation publication: %w", groupErr))
 			}
 		}
-		// Private finalization is synchronous but secondary and non-overriding: the
-		// already-emitted public V3 bytes and their status remain authoritative.
+		// Private finalization is secondary. Check cancellation again before the
+		// final success decision; already-emitted bytes are not rolled back.
 		finalizeRequestDiagnostics(data)
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		return 0 // Every structurally valid acquisition retains partial outcomes.
 	})
 }

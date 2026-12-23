@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"lsp-trace/internal/programc"
 	"lsp-trace/internal/strictjson"
 )
 
@@ -103,7 +104,7 @@ func FinalizeMultiSeedV2(m MechanicsV2, q CheckedQualificationCalculationV2) (Mu
 		return fail(err)
 	}
 	cb := multiSeedBindingV2(c.SchemaVersion, c.Identity, raw)
-	g := GroupingV2{SchemaVersion: GroupingSchemaVersionV2, Profile: ProfileCallsOnlyFrozenCensusV1, Composition: cb, Limits: limits, Algorithm: "gonum.org/v1/gonum/graph/community.Leiden", NumericContract: "EXACT_INTEGER_DIRECTED_GRAPH_V1", SelectionContext: m.dto.SelectionContext}
+	g := GroupingV2{SchemaVersion: GroupingSchemaVersionV2, Profile: ProfileCallsOnlyFrozenCensusV1, Composition: cb, Limits: limits, Algorithm: programc.AlgorithmID, NumericContract: "EXACT_INTEGER_DIRECTED_GRAPH_V1;" + programc.NumericalPolicyID, SelectionContext: m.dto.SelectionContext}
 	n, err = CanonicalSizeGroupingV2(g)
 	pre, err = marshalSizedV2(g, n, err)
 	if err != nil {
@@ -232,7 +233,7 @@ func validateResultV2(r ResultV2) error {
 	custody := c.Custody
 	custody.Identity = ""
 	expectedCustody, err := hashIdentity(custodyDomain, custody)
-	if err != nil || c.Custody.SchemaVersion != CustodySchemaVersion || expectedCustody != c.Custody.Identity || c.Custody.Identity != c.Mechanics.CustodyIdentity || c.Policy != pb || g.Limits != lb || g.Composition != cb || g.Algorithm != "gonum.org/v1/gonum/graph/community.Leiden" || g.NumericContract != "EXACT_INTEGER_DIRECTED_GRAPH_V1" || !equalJSON(g.SelectionContext, c.Mechanics.SelectionContext) || d.Composition != cb || d.Grouping != gb || d.Envelope != c.QualificationEnvelope || d.ValidFrom == 0 || d.ValidFrom != d.ValidThrough {
+	if err != nil || c.Custody.SchemaVersion != CustodySchemaVersion || expectedCustody != c.Custody.Identity || c.Custody.Identity != c.Mechanics.CustodyIdentity || c.Policy != pb || g.Limits != lb || g.Composition != cb || g.Algorithm != programc.AlgorithmID || g.NumericContract != "EXACT_INTEGER_DIRECTED_GRAPH_V1;"+programc.NumericalPolicyID || !equalJSON(g.SelectionContext, c.Mechanics.SelectionContext) || d.Composition != cb || d.Grouping != gb || d.Envelope != c.QualificationEnvelope || d.ValidFrom == 0 || d.ValidFrom != d.ValidThrough {
 		return fmt.Errorf("v2 result contextual binding mismatch")
 	}
 	if !validDigest(d.Envelope.Identity) || !validDigest(d.Envelope.SHA256) || d.Envelope.ByteLength == 0 || d.Envelope.ByteLength > MaxArtifactCanonicalBytesV2 || d.Envelope.SchemaVersion != "lsp-trace.program-c-representative-qualification.private.v2" {

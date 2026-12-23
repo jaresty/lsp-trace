@@ -22,7 +22,7 @@ func ProgramCLeidenHandler(ctx context.Context, request Request) (Result, *Failu
 		return Result{}, &Failure{Code: FailureInvalidInput, Err: err}
 	}
 	artifact, err := programcpresentation.HandleContext(ctx, programcpresentation.Request{
-		Input: []byte(input.Input), Seed: input.Seed,
+		Input: []byte(input.Input), Seed: input.Seed, ArtifactStore: request.ArtifactStore,
 		PageRankTopK: input.PageRankTopK, HubTopK: input.HubTopK,
 	})
 	if err != nil {

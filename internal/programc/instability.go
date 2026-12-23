@@ -215,6 +215,9 @@ func ComputeInstabilityV2FromGraphProvenanceV5(input []byte, declaredSeeds []uin
 }
 
 func computeInstabilityFromGraphProvenanceV5(input []byte, declaredSeeds []uint64, algorithmVersion, parametersSHA256, resourcePolicySHA256, schemaVersion string, compute func(InstabilityRequest) (InstabilityArtifact, error)) (InstabilityArtifact, error) {
+	if algorithmVersion != AlgorithmVersion {
+		return InstabilityArtifact{}, fmt.Errorf("algorithm_version must identify the current upstream numerical policy: %s", AlgorithmVersion)
+	}
 	seeds := append([]uint64(nil), declaredSeeds...)
 	sort.Slice(seeds, func(i, j int) bool { return seeds[i] < seeds[j] })
 	r := InstabilityRequest{DeclaredSeeds: seeds}

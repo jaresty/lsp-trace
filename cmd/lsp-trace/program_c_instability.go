@@ -16,7 +16,7 @@ func runProgramCInstability(args []string, stdin io.Reader, stdout, stderr io.Wr
 	fs := flag.NewFlagSet("program-c instability", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	seedText := fs.String("seeds", "", "comma-separated distinct deterministic seeds")
-	algorithmVersion := fs.String("algorithm-version", "", "exact implementation version")
+	algorithmVersion := fs.String("algorithm-version", "", "exact current numerical policy: "+programc.AlgorithmVersion)
 	parametersSHA256 := fs.String("parameters-sha256", "", "canonical parameter digest")
 	resourcePolicySHA256 := fs.String("resource-policy-sha256", "", "resource policy digest")
 	if fs.Parse(args) != nil || fs.NArg() != 1 || *seedText == "" || *algorithmVersion == "" || *parametersSHA256 == "" || *resourcePolicySHA256 == "" {

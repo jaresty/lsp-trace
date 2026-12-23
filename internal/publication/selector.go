@@ -2,6 +2,7 @@ package publication
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -547,18 +548,38 @@ func createTemporarySibling(parent *os.Root) (*os.File, string, error) {
 	return nil, "", errors.New("temporary sibling collision limit reached")
 }
 
-func (p *Publisher) Publish(req Request) (result Result) {
+func (p *Publisher) Publish(req Request) Result {
+	return p.PublishContext(context.Background(), req)
+}
+
+// PublishContext observes cancellation at publication boundaries and once more
+// after readback and storage accounting, before returning a successful receipt.
+// It cannot preempt filesystem calls. An installed immutable target may remain
+// after cancellation; cancellation grants no rollback or root-close authority.
+func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Result) {
+	installed := false
+	cancelled := func() Result { return failure("context", CodePublicationFailed, false, installed, ctx.Err()) }
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 	if StorageReservedSelector(req.Selector) {
 		return failure("storage", CodePublicationFailed, true, false, ErrStorageIntegrity)
 	}
-	quota, err := reserveMaterializedStorage(nil, req.Root, uint64(len(req.Bytes)))
+	quota, err := reserveMaterializedStorage(ctx, req.Root, uint64(len(req.Bytes)))
 	if err != nil {
 		return failure("storage", CodePublicationFailed, true, false, err)
 	}
 	defer func() {
-		result = withStorageCompletion(result, quota.Complete(result.Receipt != nil && result.Failure == nil))
+		// Account for installed orphan bytes even when success is withheld.
+		result = withStorageCompletion(result, quota.Complete(installed))
+		if ctx.Err() != nil {
+			result = cancelled()
+		}
 	}()
 	tracePublication(req, "ENTER", "START", true)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 	target, err := safeTarget(req.Root, req.Selector)
 	if err != nil {
 		tracePublication(req, "ROOT_NAMESPACE", "INVALID", false)
@@ -570,6 +591,9 @@ func (p *Publisher) Publish(req Request) (result Result) {
 	lock := targetLock(target.key)
 	lock.Lock()
 	defer lock.Unlock()
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 
 	if info, err := target.parent.Lstat(target.name); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -586,6 +610,9 @@ func (p *Publisher) Publish(req Request) (result Result) {
 		return failure("install", CodePublicationFailed, true, false, err)
 	}
 	tracePublication(req, "TARGET", "ABSENT", true)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 
 	tmp, tmpName, err := createTemporarySibling(target.parent)
 	if err != nil {
@@ -596,6 +623,10 @@ func (p *Publisher) Publish(req Request) (result Result) {
 	tracePublication(req, "TEMP_CREATE", "CREATED", true)
 	cleanup := false
 	defer func() { _ = target.parent.Remove(tmpName) }()
+	if ctx.Err() != nil {
+		_ = tmp.Close()
+		return cancelled()
+	}
 	if err = writeAll(tmp, req.Bytes); err == nil {
 		err = tmp.Sync()
 	}
@@ -611,6 +642,9 @@ func (p *Publisher) Publish(req Request) (result Result) {
 	}
 	tracePublication(req, "TEMP_SYNC_CLOSE", "SYNCED_CLOSED", true)
 	tracePublication(req, "RENAME", "NOT_USED", true)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 
 	// A component-relative hard-link install is the available atomic no-replace
 	// namespace primitive. Removing the private sibling after success does not
@@ -626,7 +660,11 @@ func (p *Publisher) Publish(req Request) (result Result) {
 		tracePublication(req, "EXIT", "INSTALL_FAILED", false)
 		return failure("install", CodePublicationFailed, cleanup, false, err)
 	}
+	installed = true
 	tracePublication(req, "NO_REPLACE", "HARD_LINK_INSTALLED", true)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 	cleanup = target.parent.Remove(tmpName) == nil
 	_ = cleanup // post-install cleanup cannot change the committed outcome
 	persisted, err := readPublished(target.parent, target.name, uint64(len(req.Bytes)))
@@ -641,6 +679,9 @@ func (p *Publisher) Publish(req Request) (result Result) {
 		return failure("reread", CodePublicationFailed, cleanup, true, errors.New("published exact bytes mismatch"))
 	}
 	tracePublication(req, "REREAD_EQUAL", "EQUAL", true)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 	sum := sha256.Sum256(persisted)
 	result = Result{Receipt: &Receipt{
 		Digest: "sha256:" + hex.EncodeToString(sum[:]), ByteLength: uint64(len(persisted)),
@@ -662,11 +703,15 @@ func NewOperation(p *Publisher, request Request) *Operation {
 }
 
 func (o *Operation) Publish() Result {
+	return o.PublishContext(context.Background())
+}
+
+func (o *Operation) PublishContext(ctx context.Context) Result {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.terminal {
 		return failure("arbitration", CodeOperationTerminal, true, false, ErrOperationTerminal)
 	}
 	o.terminal = true
-	return o.p.Publish(o.request)
+	return o.p.PublishContext(ctx, o.request)
 }

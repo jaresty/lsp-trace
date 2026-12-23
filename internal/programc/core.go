@@ -27,7 +27,12 @@ const (
 	MaxNodes       = 10000
 	MaxOccurrences = 100000
 	ClaimCeiling   = "Structural communities inherit the exact Graph Provenance V5 source claim ceiling; they do not establish runtime execution, feature identity, whole-source completeness, independent source confirmation, provider authentication, permission, or production authority."
-	algorithm      = "gonum.org/v1/gonum/graph/community.Leiden"
+	// The identity binds the approved API, pin and raw-gain numerical policy.
+	GonumVersion      = "v0.17.1-0.20260426204603-69ca49f456a7"
+	NumericalPolicyID = "UPSTREAM_DIRECTED_SINGLE_LAYER_UNIT_ALL_FALSE_RAW_GAIN_V1"
+	AlgorithmVersion  = GonumVersion + ";" + NumericalPolicyID
+	AlgorithmID       = "gonum.org/v1/gonum/graph/community.LeidenMultiplex@" + GonumVersion + ";single-directed-unit-layer;all=false;raw-gain-tol-1e-14;policy-v1"
+	algorithm         = AlgorithmID
 )
 
 // MaxWorkerInputBytes is the shared decompressed-input admission limit retained
@@ -426,47 +431,62 @@ func partitionMathWitnessAtResolution(p Projection, seed uint64, resolution floa
 		if err != nil {
 			return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: err.Error()}
 		}
-		var reduced community.ReducedGraph
-		func() {
-			defer func() {
-				if recover() != nil {
-					reduced = nil
-				}
-			}()
-			if witness != nil {
-				ids := g.NodeIdentities()
-				ns := g.Nodes()
-				for ns.Next() {
-					from := ns.Node().ID()
-					neighbors := g.From(from)
-					for neighbors.Next() {
-						to := neighbors.Node().ID()
-						weight, _ := g.Weight(from, to)
-						*witness = append(*witness, graphkernel.Arc{From: ids[from], To: ids[to], Weight: weight})
+		// No contributing weight means singleton numerical coverage, not invented
+		// epsilon edges. Original occurrences remain untouched in the projection.
+		positive := false
+		for _, weight := range p.PairWeights {
+			if weight > 0 {
+				positive = true
+				break
+			}
+		}
+		if positive {
+			layers, err := community.NewDirectedLayers(g)
+			if err != nil {
+				return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: err.Error()}
+			}
+			var reduced community.ReducedMultiplex
+			func() {
+				defer func() {
+					if recover() != nil {
+						reduced = nil
+					}
+				}()
+				if witness != nil {
+					ids := g.NodeIdentities()
+					ns := g.Nodes()
+					for ns.Next() {
+						from := ns.Node().ID()
+						neighbors := g.From(from)
+						for neighbors.Next() {
+							to := neighbors.Node().ID()
+							weight, _ := g.Weight(from, to)
+							*witness = append(*witness, graphkernel.Arc{From: ids[from], To: ids[to], Weight: weight})
+						}
 					}
 				}
+				reduced = community.LeidenMultiplex(layers, []float64{1}, []float64{resolution}, false, rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+			}()
+			if reduced == nil {
+				return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: "Gonum Leiden computation failed"}
 			}
-			reduced = community.Leiden(g, resolution, rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-		}()
-		if reduced == nil {
-			return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: "Gonum Leiden computation failed"}
-		}
-		for _, members := range reduced.Communities() {
-			if len(members) == 0 {
-				continue
-			}
-			c := Community{Members: make([]string, 0, len(members))}
-			for _, n := range members {
-				id := n.ID()
-				if id < 0 || int(id) >= len(p.NodeIdentities) || seen[p.NodeIdentities[id]] {
-					return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: "Gonum Leiden returned invalid partition"}
+			for _, members := range reduced.Communities() {
+				if len(members) == 0 {
+					continue
 				}
-				member := p.NodeIdentities[id]
-				seen[member] = true
-				c.Members = append(c.Members, member)
+				c := Community{Members: make([]string, 0, len(members))}
+				for _, n := range members {
+					id := n.ID()
+					if id < 0 || int(id) >= len(p.NodeIdentities) || seen[p.NodeIdentities[id]] {
+						return PartitionMathPrivate{}, &Failure{Code: CodeComputation, Message: "Gonum Leiden returned invalid partition"}
+					}
+					member := p.NodeIdentities[id]
+					seen[member] = true
+					c.Members = append(c.Members, member)
+				}
+				sort.Strings(c.Members)
+				canonical = append(canonical, c)
 			}
-			sort.Strings(c.Members)
-			canonical = append(canonical, c)
 		}
 	}
 	for _, id := range p.NodeIdentities {
@@ -519,6 +539,11 @@ func projectionGraph(p Projection) (*graphkernel.DirectedWeighted, error) {
 	for pair, weight := range p.PairWeights {
 		if pair.From < 0 || pair.To < 0 || int(pair.From) >= len(p.NodeIdentities) || int(pair.To) >= len(p.NodeIdentities) {
 			return nil, fmt.Errorf("projection arc endpoint missing")
+		}
+		// Zero numerical contribution is not an edge. Keep its original evidence
+		// in p; the shared graph adapter continues to require positive arc weights.
+		if weight == 0 {
+			continue
 		}
 		arcs = append(arcs, graphkernel.Arc{
 			From:   p.NodeIdentities[pair.From],

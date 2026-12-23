@@ -8,16 +8,17 @@ import (
 	"io"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/groupingv5"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/schema"
 	sg "lsp-trace/internal/structuralgrouping"
 	"reflect"
 )
 
-const MixedVersion = "lsp-trace.community-presentation.v2"
+const MixedVersion = "lsp-trace.native-community-presentation.v1"
 
 // MixedArtifact deliberately has no cross_community_calls slot. Typed relation
 // dispositions and raw occurrence keys stay in the shared result. Evidence is
-// the original envelope, including its mixed profile, not a graph-only rewrite.
+// the exact persisted native record, not a graph-only rewrite or legacy carrier.
 type MixedArtifact struct {
 	SchemaVersion      string      `json:"schema_version"`
 	Authority          string      `json:"authority"`
@@ -27,15 +28,17 @@ type MixedArtifact struct {
 }
 
 func handleMixed(ctx context.Context, r Request) (Artifact, error) {
-	adapted, err := groupingv5.ProjectMixedV5GroupingInput(ctx, r.Input)
+	adapted, err := groupingv5.ProjectNativeGroupingInput(ctx, r.ArtifactStore, r.Input)
 	if err != nil {
 		return Artifact{}, err
 	}
-	result, err := sg.Compute(ctx, adapted.Input, "GRAPH_PROVENANCE_MIXED_V5", adapted.Envelope, sg.Parameters{Seed: r.Seed, Resolution: 1, PageRankTopK: r.PageRankTopK, HubTopK: r.HubTopK})
+	result, err := sg.Compute(ctx, adapted.Input, "NATIVE_ACQUISITION_RECORD_V1", adapted.Record, sg.Parameters{Seed: r.Seed, Resolution: 1, PageRankTopK: r.PageRankTopK, HubTopK: r.HubTopK})
 	if err != nil {
 		return Artifact{}, err
 	}
-	return buildMixed(result), nil
+	out := buildMixed(result)
+	out.artifactStore = r.ArtifactStore
+	return out, nil
 }
 func buildMixed(result sg.Result) Artifact {
 	d := result.Document()
@@ -48,7 +51,11 @@ func buildMixed(result sg.Result) Artifact {
 	return a
 }
 func validateMixed(m MixedArtifact) error { return validateMixedContext(context.Background(), m) }
-func validateMixedContext(ctx context.Context, m MixedArtifact) error {
+func validateMixedContext(ctx context.Context, m MixedArtifact, roots ...*publication.Root) error {
+	var root *publication.Root
+	if len(roots) == 1 {
+		root = roots[0]
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -61,11 +68,11 @@ func validateMixedContext(ctx context.Context, m MixedArtifact) error {
 	if m.Result.Parameters.Resolution != 1 {
 		return fmt.Errorf("public presentation resolution must be explicit policy resolution 1")
 	}
-	a, err := groupingv5.ProjectMixedV5GroupingInput(ctx, m.Result.Evidence)
+	a, err := groupingv5.ProjectNativeGroupingInput(ctx, root, m.Result.Evidence)
 	if err != nil {
 		return err
 	}
-	r, err := sg.Compute(ctx, a.Input, "GRAPH_PROVENANCE_MIXED_V5", a.Envelope, m.Result.Parameters)
+	r, err := sg.Compute(ctx, a.Input, "NATIVE_ACQUISITION_RECORD_V1", a.Record, m.Result.Parameters)
 	if err != nil {
 		return err
 	}
@@ -74,8 +81,8 @@ func validateMixedContext(ctx context.Context, m MixedArtifact) error {
 	}
 	return nil
 }
-func validateMixedJSON(ctx context.Context, raw []byte) error {
-	if _, err := schema.ValidateFor(raw, schema.FamilyCommunityPresentation, "v2"); err != nil {
+func validateMixedJSON(ctx context.Context, raw []byte, roots ...*publication.Root) error {
+	if _, err := schema.ValidateFor(raw, schema.FamilyNativeCommunity, "v1"); err != nil {
 		return err
 	}
 	var m MixedArtifact
@@ -87,7 +94,7 @@ func validateMixedJSON(ctx context.Context, raw []byte) error {
 	if d.Decode(&struct{}{}) != io.EOF {
 		return fmt.Errorf("one presentation required")
 	}
-	return validateMixedContext(ctx, m)
+	return validateMixedContext(ctx, m, roots...)
 }
 func mixedText(w io.Writer, m MixedArtifact) error {
 	d := m.Result

@@ -7,17 +7,13 @@ import (
 	"lsp-trace/internal/operation"
 	pp "lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/publication"
-	"os"
 	"testing"
 )
 
 func TestProgramCLeidenMixedMCPDelivery(t *testing.T) {
-	raw, err := os.ReadFile("../groupingv5/testdata/mixed-v5.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw, store := boundarySource(t)
 	args := map[string]any{"input": string(raw), "seed": float64(19), "pagerank_top_k": float64(2), "hub_top_k": float64(2)}
-	direct := directMatrixCall(leidenServer(t, ToolProfileFull), mcpcontract.ProgramCLeidenTool, args)
+	direct := directMatrixCall(leidenServer(t, ToolProfileFull, store), mcpcontract.ProgramCLeidenTool, args)
 	if direct.Error != nil {
 		t.Fatal(direct.Error)
 	}
@@ -25,7 +21,7 @@ func TestProgramCLeidenMixedMCPDelivery(t *testing.T) {
 	if e.IsError || e.Content == nil || e.ArtifactSchemaID != mcpcontract.ProgramCMixedArtifactID || e.EnvelopeSchemaID != mcpcontract.ProgramCMixedArtifactEnvelopeID {
 		t.Fatalf("mixed MCP dispatch: %+v", e)
 	}
-	if err := pp.ValidateJSON([]byte(*e.Content)); err != nil {
+	if err := pp.ValidateJSONContext(t.Context(), []byte(*e.Content), store); err != nil {
 		t.Fatal(err)
 	}
 	var view pp.MixedArtifact
@@ -36,7 +32,7 @@ func TestProgramCLeidenMixedMCPDelivery(t *testing.T) {
 		t.Fatal("MCP changed evidence, seed or ceiling")
 	}
 	directRaw, _ := json.Marshal(e)
-	wrapped := runServerMessages(t, leidenServer(t, ToolProfileCompact), callMessage("lsp_trace_v1_execute", map[string]any{"request": map[string]any{"operation": mcpcontract.ProgramCLeidenTool, "arguments": args}}))[0]
+	wrapped := runServerMessages(t, leidenServer(t, ToolProfileCompact, store), callMessage("lsp_trace_v1_execute", map[string]any{"request": map[string]any{"operation": mcpcontract.ProgramCLeidenTool, "arguments": args}}))[0]
 	outer := decodeEnvelopeForAssertion(t, "mixed MCP direct/execute", wrapped)
 	if outer["delegated_envelope"] != string(directRaw) {
 		t.Fatal("mixed MCP direct/execute differ")
@@ -44,11 +40,8 @@ func TestProgramCLeidenMixedMCPDelivery(t *testing.T) {
 }
 
 func TestGroupedSliceMixedMCPDelivery(t *testing.T) {
-	raw, err := os.ReadFile("../groupingv5/testdata/mixed-v5.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := pp.Handle(pp.Request{Input: raw, Seed: 19, PageRankTopK: 2, HubTopK: 2})
+	raw, store := boundarySource(t)
+	a, err := pp.Handle(pp.Request{Input: raw, Seed: 19, PageRankTopK: 2, HubTopK: 2, ArtifactStore: store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +60,7 @@ func TestGroupedSliceMixedMCPDelivery(t *testing.T) {
 		executor := &gatewayMatrixExecutor{artifacts: map[operation.Name][]byte{operationName("lsp_trace_v3_slice"): artifact}}
 		server := matrixServer(NewRegistry(false), executor)
 		server.PublicationRoot = root
+		server.ArtifactStore = store
 		var encoded string
 		if wrapped {
 			response := runServerMessages(t, server, callMessage("lsp_trace_v1_execute", map[string]any{"request": map[string]any{"operation": "lsp_trace_v3_slice", "arguments": args}}))[0]

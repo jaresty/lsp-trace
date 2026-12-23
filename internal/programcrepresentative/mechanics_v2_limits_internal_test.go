@@ -15,9 +15,10 @@ func TestMechanicsV2AdapterContractGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantIdentity = "sha256:a2e84e57305d03c7b320595c35039dc2f7b988ba8291e3cd661fafaa091a5a38"
-	const wantSHA256 = "sha256:89e385d50b2b0b8f0ed3f15bf9e8e5d6cf15188baff6dc2e3e95496ff94ad85c"
-	const wantLength = 1486
+	// The adapter now binds the versioned upstream multiplex algorithm identity.
+	const wantIdentity = "sha256:a1a16deed3e3017838d7696f8c80c59b77b6ddaf0c02fda15dc05d8138bf204a"
+	const wantSHA256 = "sha256:fe600afe6c6077caf133083d1aaad8d363dab720b0afbb6d17283c5f5a072703"
+	const wantLength = 1599
 	if contract.SchemaVersion != AdapterContractSchemaVersionV2 || contract.Authority != 0 || contract.Accepted || contract.Identity != wantIdentity || rawDigest(canonical) != wantSHA256 || len(canonical) != wantLength {
 		t.Fatalf("ASSERT_MECHANICS_V2_ADAPTER_CONTRACT_GOLDEN identity=%s sha256=%s length=%d canonical=%s", contract.Identity, rawDigest(canonical), len(canonical), canonical)
 	}

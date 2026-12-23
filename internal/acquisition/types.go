@@ -136,9 +136,11 @@ type Client interface {
 // Supply is an optional observation of document supply, NOT an analyzed-source
 // receipt. Different observations for the same URI are not coalesced by URI.
 type Supply struct {
-	URI         string          `json:"uri"`
-	LanguageID  string          `json:"language_id,omitempty"`
-	Observation json.RawMessage `json:"observation,omitempty"`
+	semanticSource *SourceObservation // charge-free semantic path; never serialized
+	metadata       *SupplyMetadata    // native replay only; never serialized as a legacy receipt
+	URI            string             `json:"uri"`
+	LanguageID     string             `json:"language_id,omitempty"`
+	Observation    json.RawMessage    `json:"observation,omitempty"`
 }
 type DocumentSupplier interface {
 	PrepareDocument(context.Context, AcquisitionContext, Locator) (Supply, error)

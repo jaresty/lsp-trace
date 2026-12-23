@@ -3,69 +3,61 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"reflect"
 
 	"lsp-trace/internal/retainedpath"
 )
 
-// Replay one shared budget in original target order. A cancellation report is
-// a declared interruption boundary, not proof that an external event occurred.
-// It must describe a prefix which had not already completed and clears all
-// witnesses. Cancellation and limit state carry forward across targets.
-func validatePathAccounting(r Result) error {
+// replayPathAccounting operates only on freshly reconstructed views. The sole
+// external path fact is an optional unfinished-search work prefix. Endpoints,
+// connection reports, witnesses and shared usage are derived, never supplied.
+func replayPathAccounting(r *Result, cancelled bool, stop *PathInterruption) error {
 	nodes, edges := PathInput(r.Graph, r.Request.Context.ID)
 	budget := &retainedpath.Budget{Context: context.Background(), Left: r.Request.Limits.MaxPathWork}
-	globallyCancelled := false
-	for _, rec := range r.Requests {
-		if rec.Outcome == "BUDGET_BLOCKED" && cancellationReason(rec.Reason) {
-			globallyCancelled = true
-		}
-	}
-	for _, t := range r.Targets {
-		for _, d := range []DirectionResult{t.Outgoing, t.Incoming} {
-			for _, e := range d.Expansions {
-				if e.Cached && e.Status == BudgetBlocked && cancellationReason(e.Reason) {
-					globallyCancelled = true
-				}
-			}
-		}
-	}
-	if globallyCancelled {
+	if cancelled {
 		budget.Reason = "CANCELLED"
 	}
-	for i, t := range r.Targets {
-		if i == 0 || r.Targets[0].Admission != Admitted || t.Admission != Admitted {
+	used := false
+	root := r.Targets[0]
+	for i := 1; i < len(r.Targets); i++ {
+		t := &r.Targets[i]
+		if root.Admission != Admitted || t.Admission != Admitted {
 			continue
 		}
-		c := t.Connection
-		if c.Work < 0 || c.Work > budget.Left {
-			return errors.New("path work outside remaining budget")
+		from, to := root.Resolution.Identity.ID, t.Resolution.Identity.ID
+		if r.Request.Mode == Incoming {
+			from, to = to, from
 		}
-		if c.Status == "INCOMPLETE" && c.Reason == "CANCELLED" {
-			prefix := &retainedpath.Budget{Context: context.Background(), Left: c.Work, Reason: budget.Reason}
-			result, err := retainedpath.Search(nodes, edges, c.From, c.To, prefix)
+		before := budget.Left
+		var result retainedpath.Result
+		if stop != nil && stop.TargetID == t.Requested.ID {
+			if used || stop.Work < 0 || stop.Work > budget.Left {
+				return errors.New("path interruption work outside remaining budget")
+			}
+			prefix := &retainedpath.Budget{Context: context.Background(), Left: stop.Work, Reason: budget.Reason}
+			probe, err := retainedpath.Search(nodes, edges, from, to, prefix)
 			if err != nil {
 				return err
 			}
-			if result.Status != "INCOMPLETE" || prefix.Left != 0 || !reflect.DeepEqual(c.Path, emptyPath()) {
+			if probe.Status != "INCOMPLETE" || prefix.Left != 0 {
 				return errors.New("cancellation is not an unfinished search prefix")
 			}
-			budget.Left -= c.Work
+			budget.Left -= stop.Work
 			budget.Reason = "CANCELLED"
-			continue
+			result = retainedpath.Result{Status: "INCOMPLETE", Reason: "CANCELLED", Path: emptyPath()}
+			used = true
+		} else {
+			var err error
+			result, err = retainedpath.Search(nodes, edges, from, to, budget)
+			if err != nil {
+				return err
+			}
 		}
-		before := budget.Left
-		result, err := retainedpath.Search(nodes, edges, c.From, c.To, budget)
-		if err != nil {
-			return err
-		}
-		if c.Status != result.Status || c.Reason != result.Reason || !reflect.DeepEqual(c.Path, result.Path) || c.Work != before-budget.Left {
-			return errors.New("connection differs from shared path-budget replay")
-		}
+		t.Connection = Connection{From: from, To: to, Direction: "CALLER_TO_CALLEE", Status: result.Status, Reason: result.Reason, Path: result.Path, Work: before - budget.Left}
 	}
-	if r.Usage.PathWork != r.Request.Limits.MaxPathWork-budget.Left {
-		return errors.New("path usage differs from shared replay")
+	if stop != nil && !used {
+		return errors.New("unconsumed path interruption coordinate")
 	}
+	r.Usage.PathWork = r.Request.Limits.MaxPathWork - budget.Left
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"lsp-trace/internal/programc"
 )
 
 const (
@@ -414,9 +415,9 @@ func BuildStage6FinalizationArtifact() (Stage6FinalizationDTO, ArtifactBindingDT
 		CompositionVersion:      "private.v1",
 		GroupingFamily:          "PROGRAM_C_REPRESENTATIVE_GROUPING",
 		GroupingVersion:         "private.v1",
-		GroupingAlgorithm:       "gonum.org/v1/gonum/graph/community.Leiden",
+		GroupingAlgorithm:       programc.AlgorithmID,
 		GroupingProfile:         ProfileCallsOnlyFrozenCensusV1,
-		GroupingNumericContract: "EXACT_INTEGER_DIRECTED_GRAPH_V1",
+		GroupingNumericContract: "EXACT_INTEGER_DIRECTED_GRAPH_V1;" + programc.NumericalPolicyID,
 		QualificationFamily:     "PROGRAM_C_REPRESENTATIVE_QUALIFICATION",
 		QualificationTrust:      "PRIVATE_INDEPENDENT_REVIEW_ENVELOPE_V1",
 		CompositionMappings:     []string{"INPUT_FROM_CUSTODY", "POLICY_FROM_VERIFIED_POLICY", "COMPOSITION_ID_FROM_MECHANICS", "QUALIFICATION_BINDING_FROM_VERIFIED_ENVELOPE", "OCCURRENCES_FROM_EXACT_EVIDENCE_MAPPING", "ACCOUNTING_ALL_INCLUDED_NO_TRUNCATION", "MODEL_FIELDS_EMPTY"},

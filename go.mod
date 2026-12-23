@@ -12,5 +12,3 @@ require (
 require golang.org/x/text v0.23.0
 
 require golang.org/x/sys v0.36.0
-
-replace gonum.org/v1/gonum v0.17.1-0.20260426204603-69ca49f456a7 => ./third_party/gonum

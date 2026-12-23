@@ -40,7 +40,7 @@ func TestProgramCInstabilityCLIJSONPresentation(t *testing.T) {
 	if err := os.WriteFile(path, programctestfixture.ValidV5(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"program-c", "instability", "--seeds", "1,2", "--algorithm-version", "gonum-v0.17.1", "--parameters-sha256", "sha256:" + strings.Repeat("c", 64), "--resource-policy-sha256", "sha256:" + strings.Repeat("d", 64), path}
+	args := []string{"program-c", "instability", "--seeds", "1,2", "--algorithm-version", programc.AlgorithmVersion, "--parameters-sha256", "sha256:" + strings.Repeat("c", 64), "--resource-policy-sha256", "sha256:" + strings.Repeat("d", 64), path}
 	code, stdout, stderr := runInstabilityCLI(t, "", args...)
 	if code != 0 {
 		t.Fatalf("ASSERT_A08_CLI_EXPOSED: code=%d stderr=%s", code, stderr)

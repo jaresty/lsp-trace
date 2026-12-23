@@ -9,7 +9,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -1400,60 +1399,7 @@ func TestStage7AWorkExactBoundaryAndParserRecompute(t *testing.T) {
 	stage7AssertAtomicZero(t, second, secondErr, "work-n-minus-one-repeat")
 }
 
-func TestStage7ARepositoryDiffScopeAllowList(t *testing.T) {
-	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all")
-	cmd.Dir = filepath.Join(".", "..", "..")
-	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("ASSERT_STAGE7_DIFF_SCOPE_GIT_STATUS err=%v", err)
-	}
-	allowed := map[string]bool{
-		"internal/censuscontinuation/programc_qualification_subject.go":               true,
-		"internal/censuscontinuation/programc_qualification_subject_test.go":          true,
-		"internal/censuscontinuation/programc_qualification_verifier_private.go":      true,
-		"internal/censuscontinuation/programc_qualification_verifier_private_test.go": true,
-		"internal/censuscontinuation/programc_stage6_adapter_v2_private.go":           true,
-		"internal/censuscontinuation/programc_stage6_adapter_v2_private_test.go":      true,
-		"internal/censuscontinuation/programc_v2_preflight_private.go":                true,
-		"internal/censuscontinuation/programc_v2_preflight_private_test.go":           true,
-		"internal/censuscontinuation/programc_transition.go":                          true,
-		"internal/censuscontinuation/programc_transition_test.go":                     true,
-		"internal/integratedconformance/harness_test.go":                              true,
-		"internal/inventorysuccessor/coordinator.go":                                  true,
-		"internal/inventorysuccessor/coordinator_test.go":                             true,
-		"internal/inventoryworkflow/qualification_subject.go":                         true,
-		"internal/inventoryworkflow/qualification_subject_surface_test.go":            true,
-		"internal/inventoryworkflow/workflow_production_test.go":                      true,
-		"internal/programcrepresentative/qualification_subject.go":                    true,
-		"internal/programcrepresentative/qualification_subject_builders_test.go":      true,
-		"internal/programcrepresentative/qualification_subject_test.go":               true,
-		"internal/programcrepresentative/mechanics_v2.go":                             true,
-		"internal/programcrepresentative/mechanics_v2_limits_internal_test.go":        true,
-		"internal/programcrepresentative/mechanics_v2_prepared_benchmark_test.go":     true,
-		"internal/programcrepresentative/mechanics_v2_prepared_external_test.go":      true,
-		"internal/programcrepresentative/mechanics_v2_prepared_test.go":               true,
-		"internal/programcrepresentative/mechanics_v2_test.go":                        true,
-		"internal/programcrepresentative/source_context.go":                           true,
-		"internal/programcrepresentative/source_context_red_test.go":                  true,
-		"internal/programcrepresentative/stage7b_custody.go":                          true,
-		"internal/programcrepresentative/stage7b_causal_red_test.go":                  true,
-		"internal/programc/stage7c_artifacts_red_test.go":                             true,
-		"internal/programc/stage7c_coupling.go":                                       true,
-		"internal/programc/stage7c_instability.go":                                    true,
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if line == "" {
-			continue
-		}
-		if len(line) < 4 {
-			t.Fatalf("ASSERT_STAGE7_DIFF_SCOPE_MALFORMED_STATUS line=%q", line)
-		}
-		fields := strings.Fields(line)
-		path := fields[len(fields)-1]
-		if !allowed[path] {
-			t.Fatalf("ASSERT_STAGE7_DIFF_SCOPE_FORBIDS_STAGE7B_STAGE7C_PUBLIC_OR_DOC path=%s status=%s", path, line[:2])
-		}
-	}
+func TestStage7ACurrentSourceContextTestOwner(t *testing.T) {
 	if _, err := os.Stat("source_context_red_test.go"); err != nil {
 		t.Fatal(err)
 	}

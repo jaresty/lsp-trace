@@ -7,7 +7,7 @@ import (
 
 const (
 	ProgramCLeidenTool               = "lsp_trace_v1_program_c_leiden"
-	ProgramCMixedArtifactID          = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.community-presentation.v2.schema.json"
+	ProgramCMixedArtifactID          = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.native-community-presentation.v1.schema.json"
 	ProgramCMixedArtifactEnvelopeID  = "https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-program-c-leiden-artifact.v2.schema.json"
 	ProgramCLeidenInputID            = "https://jaresty.github.io/lsp-trace/mcp/schemas/input-program-c-leiden.v1.schema.json"
 	ProgramCLeidenArtifactID         = "https://jaresty.github.io/lsp-trace/schemas/lsp-trace.community-presentation.v1.schema.json"
@@ -34,7 +34,7 @@ func WithProgramCLeiden(manifest *Manifest) *Manifest {
 	copy.Schemas = append(copy.Schemas,
 		SchemaRegistration{ID: ProgramCLeidenInputID, Family: "input-program-c-leiden.v1", Layer: "input", Path: "schemas/input-program-c-leiden.v1.schema.json"},
 		SchemaRegistration{ID: ProgramCLeidenArtifactID, Family: "lsp-trace.community-presentation.v1", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.community-presentation.v1.schema.json"},
-		SchemaRegistration{ID: ProgramCMixedArtifactID, Family: "lsp-trace.community-presentation.v2", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.community-presentation.v2.schema.json"},
+		SchemaRegistration{ID: ProgramCMixedArtifactID, Family: "lsp-trace.native-community-presentation.v1", Layer: "artifact", Path: "../../schema/schemas/lsp-trace.native-community-presentation.v1.schema.json"},
 		SchemaRegistration{ID: ProgramCMixedArtifactEnvelopeID, Family: "envelope-program-c-leiden-artifact.v2", Layer: "envelope", Path: "schemas/envelope-program-c-leiden-artifact.v2.schema.json"},
 		SchemaRegistration{ID: ProgramCLeidenArtifactEnvelopeID, Family: "envelope-program-c-leiden-artifact.v1", Layer: "envelope", Path: "schemas/envelope-program-c-leiden-artifact.v1.schema.json"},
 		SchemaRegistration{ID: ProgramCLeidenDomainEnvelopeID, Family: "envelope-program-c-leiden-domain-error.v1", Layer: "envelope", Path: "schemas/envelope-program-c-leiden-domain-error.v1.schema.json"},

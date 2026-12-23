@@ -16,19 +16,29 @@ import (
 // /acquisition/... in the complete descriptor. It derives locators from Request,
 // never from resolution success, and does not interpret names or free text.
 func CensusV2(r acquisition.Result) ([]BindingV2, error) {
+	return censusSourceBindings(r, true)
+}
+
+// Native capture reuses exactly the existing source-locator walk, without
+// electing the obsolete embedded-envelope retention ceilings.
+func censusSourceBindings(r acquisition.Result, legacyCeilings bool) ([]BindingV2, error) {
 	graphBytes, err := json.Marshal(r.Graph)
 	if err != nil {
 		return nil, err
 	}
-	if err = preflightGraphV2(graphBytes); err != nil {
-		return nil, err
+	if legacyCeilings {
+		if err = preflightGraphV2(graphBytes); err != nil {
+			return nil, err
+		}
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
 	}
-	if err = preflightV2(raw, MaxEnvelopeBytesV2); err != nil {
-		return nil, err
+	if legacyCeilings {
+		if err = preflightV2(raw, MaxEnvelopeBytesV2); err != nil {
+			return nil, err
+		}
 	}
 	if err = acquisition.ValidateResult(r); err != nil {
 		return nil, err
@@ -79,7 +89,7 @@ func CensusV2(r acquisition.Result) ([]BindingV2, error) {
 			return
 		}
 		used += len(pointer) + len(uri) + 128
-		if len(out) >= MaxBindings || used > MaxCensusBytes {
+		if legacyCeilings && (len(out) >= MaxBindings || used > MaxCensusBytes) {
 			failure = errors.New("V2 census budget exceeded")
 			return
 		}

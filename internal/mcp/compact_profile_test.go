@@ -81,14 +81,14 @@ func TestDescribeHiddenOperationFromCompactRegistry(t *testing.T) {
 	if description["name"] != "lsp_trace_v3_slice" || description["advertised"] != false || description["dispatchable"] != true || description["invocation_route"] != "lsp_trace_v1_execute" {
 		t.Fatalf("ASSERT_COMPACT_HIDDEN_OPERATION_METADATA: %#v", description)
 	}
-	production, ok := description["graph_v5_production"].(map[string]any)
-	if description["input_schema"] == nil || description["input_schema_id"] == "" || !ok || description["graph_v5_source_snapshot"] == nil {
+	production, ok := description["native_acquisition"].(map[string]any)
+	if description["input_schema"] == nil || description["input_schema_id"] == "" || !ok || description["graph_v5_source_snapshot"] != nil || description["graph_v5_production"] != nil {
 		t.Fatalf("ASSERT_COMPACT_HIDDEN_PRODUCTION_RECIPE: %#v", description)
 	}
 	requestTemplate, _ := production["request_template"].(map[string]any)
 	requestArguments, _ := requestTemplate["arguments"].(map[string]any)
-	if production["output_version"] != "default/auto" || production["v5_contract"] != "valid only for omission-free results" || requestArguments["output_version"] != nil {
-		t.Fatalf("ASSERT_TOPMOST_SIBLINGS_DEFAULT_AUTO_RECIPE_AND_BOUNDED_V5: production=%#v arguments=%#v", production, requestArguments)
+	if production["output_version"] != "lsp-trace.native-acquisition-record.v1" || production["host_artifact_store_required"] != true || requestArguments["output_version"] != "lsp-trace.native-acquisition-record.v1" || requestArguments["seed_manifest"] == nil {
+		t.Fatalf("ASSERT_NATIVE_COPYABLE_RECIPE_AND_HOST_ROOT: production=%#v arguments=%#v", production, requestArguments)
 	}
 	if stale := toString(production); strings.Contains(stale, `"output_version":"lsp-trace.graph-provenance.v5"`) {
 		t.Fatalf("ASSERT_STALE_V5_ONLY_PRODUCTION_RECOMMENDATION_ABSENT: %s", stale)
@@ -114,13 +114,13 @@ func TestDescribeHiddenOperationFromCompactRegistry(t *testing.T) {
 		t.Fatalf("ASSERT_OPERATION_GUIDANCE_OUTPUT_AUTHORITY: %#v", guidance)
 	}
 	families, _ := guidance["output_families_versions"].([]string)
-	if !reflect.DeepEqual(families, []string{"lsp-trace.graph-provenance.v3", "lsp-trace.graph-provenance.v4", "lsp-trace.graph-provenance.v5", "lsp-trace.graph-v5-source-snapshot.v1", "lsp-trace.community-presentation.v1", "lsp-trace.community-presentation.v2"}) {
+	if !reflect.DeepEqual(families, []string{"lsp-trace.native-acquisition-record.v1", "lsp-trace.native-retained-manifest.v1", "lsp-trace.native-community-presentation.v1"}) {
 		t.Fatalf("ASSERT_OPERATION_GUIDANCE_OUTPUT_FAMILY_VERSION: %#v", guidance)
 	}
 	if guidance["position_convention"] != "MCP line and character values are zero-based; CLI --at PATH:LINE:COLUMN values are one-based" {
 		t.Fatalf("ASSERT_OPERATION_GUIDANCE_POSITION_BASES: %#v", guidance)
 	}
-	const outputVersionGuidance = "acquisition route v3: omit output_version for automatic V3 omission-free or V4 omission-bearing results; explicit V4 stays V4; explicit V2/V3 with topmost siblings and explicit V5 with omissions return OUTPUT_VERSION_INCOMPATIBLE; V5 is supported only for omission-free results"
+	const outputVersionGuidance = "native mixed acquisition: host artifact-store required; default lsp-trace.native-acquisition-record.v1; reference output lsp-trace.native-retained-manifest.v1; grouping requires native record output; embedded mixed outputs are refused before acquisition"
 	if guidance["output_version_guidance"] != outputVersionGuidance {
 		t.Fatalf("ASSERT_OPERATION_GUIDANCE_OUTPUT_VERSION_COMPATIBILITY: %#v", guidance)
 	}

@@ -89,7 +89,7 @@ func campaignFixture(t *testing.T) InstabilityRequest {
 		ProjectionSHA256:          ProfileDigest,
 		ProjectionPolicyID:        ProfileID,
 		AlgorithmName:             algorithm,
-		AlgorithmVersion:          "gonum-v0.17.1",
+		AlgorithmVersion:          AlgorithmVersion,
 		ParametersCanonicalSHA256: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		ResourcePolicySHA256:      "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
 	}

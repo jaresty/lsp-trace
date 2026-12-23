@@ -20,6 +20,7 @@ import (
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/seedbinding"
 	"lsp-trace/internal/session"
@@ -144,6 +145,7 @@ func TestCloneGraphForV5DoesNotMutateFrozenV2Graph(t *testing.T) {
 }
 
 func TestUngroupedProductionV5PreservesExactBaselineBytesAndSchema(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -159,32 +161,30 @@ func TestUngroupedProductionV5PreservesExactBaselineBytesAndSchema(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, failure := executeTrustedV5(context.Background(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: SliceV3, Input: raw})
+		result, failure := executeTrustedV5(context.Background(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: SliceV3, ArtifactStore: store, Input: raw})
 		if failure != nil {
 			t.Fatalf("ASSERT_UNGROUPED_PRODUCTION_V5_BASELINE_SUCCESS: %v", failure)
 		}
 		return result.Artifact
 	}
-	baseline := run(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
-	production := run(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true})
-	baselineSchema, baselineErr := graphprovenance.ValidateFor(baseline, graphprovenance.Family, "v5")
-	productionSchema, productionErr := graphprovenance.ValidateFor(production, graphprovenance.Family, "v5")
-	if baselineErr != nil || productionErr != nil || baselineSchema != productionSchema {
-		t.Fatalf("ASSERT_UNGROUPED_PRODUCTION_V5_SCHEMA_FOR_SCHEMA_BASELINE: baseline=%q/%v production=%q/%v", baselineSchema, baselineErr, productionSchema, productionErr)
-	}
+	baseline := run(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
+	production := run(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest})
+	nativeTestOpen(t, store, baseline)
+	nativeTestOpen(t, store, production)
 	if !bytes.Equal(baseline, production) {
 		t.Fatalf("ASSERT_UNGROUPED_PRODUCTION_V5_BYTE_FOR_BYTE_BASELINE: baseline=%s production=%s", baseline, production)
 	}
 }
 
 func TestGroupedSliceRejectsInvalidModesBeforeRuntime(t *testing.T) {
+	store := nativeTestStore(t)
 	for _, raw := range []string{
 		`{"session_id":"s","generation":1,"seed_manifest":` + validManifest + `,"group_by":"unknown"}`,
 		`{"session_id":"s","generation":1,"seed_manifest":` + validManifest + `,"group_by":"leiden"}`,
-		`{"session_id":"s","generation":1,"seed_manifest":` + validManifest + `,"group_by":"leiden","group_options":{"seed":1,"pagerank_top_k":1,"hub_top_k":1},"output_selector":"graph.json","production_v5":true}`,
+		`{"session_id":"s","generation":1,"seed_manifest":` + validManifest + `,"group_by":"leiden","group_options":{"seed":1,"pagerank_top_k":1,"hub_top_k":1},"output_selector":"graph.json","output_version":"lsp-trace.native-acquisition-record.v1"}`,
 	} {
 		runtime := &forbiddenRuntime{}
-		_, failure := NewExecutor(runtime).Execute(context.Background(), operation.Request{Name: SliceV3, Input: json.RawMessage(raw)})
+		_, failure := NewExecutor(runtime).Execute(context.Background(), operation.Request{Name: SliceV3, ArtifactStore: store, Input: json.RawMessage(raw)})
 		if failure == nil || failure.Code != operation.FailureInvalidInput || runtime.calls != 0 {
 			t.Fatalf("ASSERT_GROUPED_SLICE_PREFLIGHT_BEFORE_ACQUISITION: failure=%v calls=%d", failure, runtime.calls)
 		}
@@ -199,13 +199,13 @@ type v3ParityRuntime struct {
 }
 
 func (r *v3ParityRuntime) Metadata(string, uint64) (sessionruntime.SessionMetadata, session.Failure) {
-	return sessionruntime.SessionMetadata{PositionEncoding: "utf-16", CallHierarchySupport: true}, ""
+	return sessionruntime.SessionMetadata{PositionEncoding: "utf-16", CallHierarchySupport: true, ServerCommand: "controlled-v3-parity-runtime"}, ""
 }
 func (r *v3ParityRuntime) Records() []sessionruntime.Record {
 	return []sessionruntime.Record{{SessionID: "fixture", Profile: r.profile, Generation: 9007199254740993, State: session.Ready}}
 }
 func (r *v3ParityRuntime) PrepareDocument(_ context.Context, req sessionruntime.DocumentRequest) sessionruntime.DocumentResult {
-	content := []byte("package fixture\n")
+	content := []byte("package fixture\n\nsiblingX\n\n\n")
 	params, _ := json.Marshal(map[string]any{"textDocument": map[string]any{"uri": req.URI, "languageId": "go", "version": 1, "text": string(content)}})
 	return sessionruntime.DocumentResult{URI: req.URI, LanguageID: "go", Supply: &sessionruntime.DocumentSupply{URI: req.URI, SessionID: req.SessionID, Generation: req.Generation, DocumentVersion: 1, Classification: graphprovenance.Supplied, Method: "textDocument/didOpen", Params: params, Content: content}}
 }
@@ -253,6 +253,7 @@ func (r *zeroSiblingRuntime) RoundTrip(ctx context.Context, req sessionruntime.R
 }
 
 func TestManagedV5AdmitsAttemptedExpansionWithNoExactSiblingRelations(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -264,11 +265,10 @@ func TestManagedV5AdmitsAttemptedExpansionWithNoExactSiblingRelations(t *testing
 	uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, "a.go")}).String()
 	manifest := Manifest{SchemaVersion: ManifestVersion, CoordinateConvention: "zero-based-session", Root: Target{ID: "root", Locator: lspLocator(uri)}, RequiredTargets: []Target{}, Expansion: Expansion{TopmostSiblings: true}}
 	run := func(grouped bool) operation.Result {
-		input := Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5}
-		request := operation.Request{Name: SliceV3}
+		input := Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat}
+		request := operation.Request{Name: SliceV3, ArtifactStore: store}
 		if grouped {
-			input.ProductionV5 = true
-			input.OutputVersion = ""
+			input.OutputVersion = graphprovenance.NativeRecordFormat
 			input.GroupBy = "leiden"
 			input.GroupOptions = &GroupOptions{Seed: 19, PageRankTopK: 1, HubTopK: 1}
 			input.OutputSelector = "graph.json"
@@ -292,36 +292,32 @@ func TestManagedV5AdmitsAttemptedExpansionWithNoExactSiblingRelations(t *testing
 	}
 
 	ungrouped := run(false)
-	if _, err := graphprovenance.ValidateFor(ungrouped.Artifact, graphprovenance.Family, "v5"); err != nil {
-		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_VALID: %v", err)
+	opened := nativeTestOpen(t, store, ungrouped.Artifact)
+	if !opened.Record.Intent.Request.TopmostSiblings || len(opened.Views.Graph.SiblingCandidates) != 0 || len(opened.Views.Omissions) != 0 {
+		t.Fatal("requested empty sibling expansion not preserved")
 	}
-	var envelope graphprovenance.EvidenceV5
-	if err := json.Unmarshal(ungrouped.Artifact, &envelope); err != nil {
-		t.Fatal(err)
+	observed := false
+	for _, op := range opened.Record.Operations {
+		o := op.Observation
+		if o.Method == "textDocument/documentSymbol" {
+			observed = true
+			if !o.Attempted || !o.CaptureComplete || o.Outcome != "SUCCESS" {
+				t.Fatal("empty sibling enumeration not successful", o.Outcome)
+			}
+		}
 	}
-	native, err := base64.StdEncoding.DecodeString(envelope.GraphV5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(native, &document); err != nil {
-		t.Fatal(err)
-	}
-	expansion := document["invocation"].(map[string]any)["expansion"].(map[string]any)
-	if expansion["topmost_sibling_outcome"] != "NO_EXACT_RELATIONS" {
-		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_EXPLICIT_OUTCOME: expansion=%#v", expansion)
-	}
-	if siblings, present := document["sibling_candidates"]; present && siblings != nil && len(siblings.([]any)) != 0 {
-		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_NO_INVENTED_RELATIONS: %#v", siblings)
+	if !observed {
+		t.Fatal("requested sibling enumeration not recorded")
 	}
 	grouped := run(true)
-	assertSharedMixedGrouping(t, grouped.Artifact, nil, 1)
+	assertSharedMixedGrouping(t, grouped.Artifact, nil, 1, store)
 	if !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) {
 		t.Fatalf("ASSERT_V5_ZERO_EXACT_SIBLINGS_GROUPED_LEIDEN: %s", grouped.Artifact)
 	}
 }
 
 func TestManagedV5DoesNotRequestOptionalSiblingExpansion(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -333,40 +329,32 @@ func TestManagedV5DoesNotRequestOptionalSiblingExpansion(t *testing.T) {
 	uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, "a.go")}).String()
 	manifest := Manifest{SchemaVersion: ManifestVersion, CoordinateConvention: "zero-based-session", Root: Target{ID: "root", Locator: lspLocator(uri)}, RequiredTargets: []Target{}}
 	runtime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true})
-	got, failure := executeTrustedV5(context.Background(), runtime, operation.Request{Name: SliceV3, Input: input})
+	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
+	got, failure := executeTrustedV5(context.Background(), runtime, operation.Request{Name: SliceV3, ArtifactStore: store, Input: input})
 	if failure != nil {
 		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_NOT_REQUESTED_ADMITTED: %v", failure)
 	}
 	if slices.Contains(runtime.methods, "textDocument/documentSymbol") {
 		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_NOT_ACQUIRED: methods=%v", runtime.methods)
 	}
-	var envelope graphprovenance.EvidenceV5
-	if err := json.Unmarshal(got.Artifact, &envelope); err != nil {
-		t.Fatal(err)
+	opened := nativeTestOpen(t, store, got.Artifact)
+	if opened.Record.Intent.Request.TopmostSiblings || len(opened.Views.Graph.SiblingCandidates) != 0 {
+		t.Fatal("unrequested sibling expansion changed")
 	}
-	native, err := base64.StdEncoding.DecodeString(envelope.GraphV5)
-	if err != nil {
-		t.Fatal(err)
+	for _, op := range opened.Record.Operations {
+		if op.Observation.Method == "textDocument/documentSymbol" {
+			t.Fatal("unrequested enumeration recorded")
+		}
 	}
-	var document map[string]any
-	if err := json.Unmarshal(native, &document); err != nil {
-		t.Fatal(err)
-	}
-	expansion := document["invocation"].(map[string]any)["expansion"].(map[string]any)
-	if expansion["topmost_siblings"] != false || expansion["topmost_sibling_outcome"] != "NOT_REQUESTED" {
-		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_EXPLICIT_NOT_REQUESTED: expansion=%#v", expansion)
-	}
-
 	publicationDir := t.TempDir()
 	publicationRoot, err := publication.OpenRoot(publicationDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer publicationRoot.Close()
-	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 1, HubTopK: 1}, OutputSelector: "graph.json"})
+	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 1, HubTopK: 1}, OutputSelector: "graph.json"})
 	groupedRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, Input: groupedInput, PublicationRoot: publicationRoot})
+	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, ArtifactStore: store, Input: groupedInput, PublicationRoot: publicationRoot})
 	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) || slices.Contains(groupedRuntime.methods, "textDocument/documentSymbol") {
 		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_GROUPED_LEIDEN: failure=%v methods=%v artifact=%s", groupedFailure, groupedRuntime.methods, grouped.Artifact)
 	}
@@ -374,13 +362,12 @@ func TestManagedV5DoesNotRequestOptionalSiblingExpansion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := graphprovenance.ValidateFor(published, graphprovenance.Family, "v5"); err != nil {
-		t.Fatalf("ASSERT_V5_OPTIONAL_SIBLINGS_GROUPED_PUBLISHED_V5: %v", err)
-	}
-	assertSharedMixedGrouping(t, grouped.Artifact, published, 1)
+	nativeTestOpen(t, store, published)
+	assertSharedMixedGrouping(t, grouped.Artifact, published, 1, store)
 }
 
 func TestFR23CanonicalPublicSurfaceByteParity(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -396,11 +383,17 @@ func TestFR23CanonicalPublicSurfaceByteParity(t *testing.T) {
 	mcpRaw := []byte(`{"session_id":"fixture","generation":9007199254740993,"seed_manifest":` + string(manifestRaw) + `}`)
 	run := func(name operation.Name, input []byte) ([]byte, *v3ParityRuntime) {
 		runtime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-		got, failure := NewExecutor(runtime).Execute(context.Background(), operation.Request{Name: name, Input: input})
+		var got operation.Result
+		var failure *operation.Failure
+		if name == SliceV3 {
+			got, failure = executeTrustedV5(t.Context(), &custodyRuntime{v3ParityRuntime: runtime, provenance: seedbinding.CallerAssertedLocal, found: true}, operation.Request{Name: name, ArtifactStore: store, Input: input})
+		} else {
+			got, failure = NewExecutor(runtime).Execute(t.Context(), operation.Request{Name: name, Input: input})
+		}
 		if failure != nil {
 			t.Fatalf("ASSERT_FR23_PUBLIC_PARITY_EXECUTION/%s: %v", name, failure)
 		}
-		if got.CustodyReceipt != nil {
+		if receipt, ok := got.CustodyReceipt.(*CustodyReceipt); ok && receipt.Authenticated {
 			t.Fatalf("ASSERT_ORDINARY_PUBLIC_PARITY_HAS_NO_CUSTODY_PROMOTION/%s: %#v", name, got.CustodyReceipt)
 		}
 		return got.Artifact, runtime
@@ -410,9 +403,7 @@ func TestFR23CanonicalPublicSurfaceByteParity(t *testing.T) {
 	if !bytes.Equal(cliV3, mcpV3) || cliRuntime.queries != 1 || mcpRuntime.queries != 1 {
 		t.Fatalf("ASSERT_FR23_V3_CANONICAL_BYTES: equal=%v queries=%d/%d", bytes.Equal(cliV3, mcpV3), cliRuntime.queries, mcpRuntime.queries)
 	}
-	if _, err := graphprovenance.ValidateFor(cliV3, graphprovenance.Family, "v3"); err != nil {
-		t.Fatal(err)
-	}
+	nativeTestOpen(t, store, cliV3)
 	cliV2, _ := run(Slice, typed)
 	mcpV2, _ := run(Slice, mcpRaw)
 	if !bytes.Equal(cliV2, mcpV2) {
@@ -436,6 +427,7 @@ func (r *custodyRuntime) SeedCustodyReceipt(string, uint64) (string, bool) {
 }
 
 func TestManagedV5ProducerCustodyClosedMatrix(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -446,7 +438,7 @@ func TestManagedV5ProducerCustodyClosedMatrix(t *testing.T) {
 	}
 	uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, "a.go")}).String()
 	manifest := Manifest{SchemaVersion: ManifestVersion, CoordinateConvention: "zero-based-session", Root: Target{ID: "root", Locator: lspLocator(uri)}, RequiredTargets: []Target{}, Expansion: Expansion{TopmostSiblings: true}}
-	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
+	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
 	for _, tc := range []struct {
 		name         string
 		mode         seedbinding.CustodyMode
@@ -467,7 +459,7 @@ func TestManagedV5ProducerCustodyClosedMatrix(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := &custodyRuntime{v3ParityRuntime: &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, provenance: tc.mode, found: tc.found, receipt: tc.receipt, receiptFound: tc.receiptFound}
-			got, failure := NewExecutor(runtime).Execute(context.Background(), operation.Request{Name: SliceV3, Input: input})
+			got, failure := NewExecutor(runtime).Execute(context.Background(), operation.Request{Name: SliceV3, ArtifactStore: store, Input: input})
 			if tc.wantFailure {
 				if failure == nil || failure.Code != "OUTPUT_VALIDATION_FAILED" {
 					t.Fatalf("ASSERT_V5_PRODUCER_CUSTODY_REJECTS_WITHOUT_PROMOTION: mode=%q failure=%v", tc.mode, failure)
@@ -514,7 +506,7 @@ func TestTopmostSiblingsRejectsExplicitLegacyBeforeRuntime(t *testing.T) {
 
 func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n\nsiblingX\n\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	selector, err := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "v5", Workspace: root, Profile: "fake", EnvironmentReference: "hermetic"})
@@ -523,27 +515,29 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	}
 	uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, "a.go")}).String()
 	manifest := Manifest{SchemaVersion: ManifestVersion, CoordinateConvention: "zero-based-session", Root: Target{ID: "root", Locator: lspLocator(uri)}, RequiredTargets: []Target{}, Expansion: Expansion{TopmostSiblings: true}}
-	runtime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
-	got, failure := executeTrustedV5(context.Background(), runtime, operation.Request{Name: SliceV3, Input: input})
-	if failure != nil {
-		t.Fatalf("ASSERT_MANAGED_V5_SUCCESS: %v", failure)
-	}
-	if _, err := graphprovenance.ValidateFor(got.Artifact, graphprovenance.Family, "v5"); err != nil {
-		t.Fatalf("ASSERT_MANAGED_V5_VALID: %v", err)
-	}
-	var envelope graphprovenance.EvidenceV5
-	if err := json.Unmarshal(got.Artifact, &envelope); err != nil {
+	storePath := t.TempDir()
+	if err := os.Chmod(storePath, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.SeedSpec != nil {
-		t.Fatalf("ASSERT_ORDINARY_ACQUISITION_HAS_NO_EXPLICIT_SEED_AUTHORITY: %#v", envelope.SeedSpec)
-	}
-	native, err := base64.StdEncoding.DecodeString(envelope.GraphV5)
+	storeRoot, err := publication.OpenRoot(storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := graph.DecodeNativeV3(native)
+	defer storeRoot.Close()
+	runtime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
+	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
+	got, failure := executeTrustedV5(context.Background(), runtime, operation.Request{Name: SliceV3, Input: input, ArtifactStore: storeRoot})
+	if failure != nil {
+		t.Fatalf("ASSERT_MANAGED_V5_SUCCESS: %v", failure)
+	}
+	opened, err := graphprovenance.OpenNativeRecordBytes(t.Context(), storeRoot, got.Artifact, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
+		t.Fatalf("ASSERT_MANAGED_NATIVE_VALID: %v", err)
+	}
+	if opened.Record.Seed != nil {
+		t.Fatal("ordinary acquisition invented explicit seed authority")
+	}
+	decoded := opened.Views.Graph
 	if err != nil || len(decoded.SiblingCandidates) == 0 {
 		t.Fatalf("ASSERT_MANAGED_V5_NONEMPTY_EXACT_SIBLINGS: count=%d err=%v", len(decoded.SiblingCandidates), err)
 	}
@@ -560,9 +554,9 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer publicationRoot.Close()
-	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, ProductionV5: true, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 2, HubTopK: 2}, OutputSelector: "graph.json"})
+	groupedInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat, GroupBy: "leiden", GroupOptions: &GroupOptions{Seed: 19, PageRankTopK: 2, HubTopK: 2}, OutputSelector: "graph.json"})
 	groupedRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, Input: groupedInput, PublicationRoot: publicationRoot})
+	grouped, groupedFailure := executeTrustedV5(context.Background(), groupedRuntime, operation.Request{Name: SliceV3, Input: groupedInput, PublicationRoot: publicationRoot, ArtifactStore: storeRoot})
 	if groupedFailure != nil || !bytes.Contains(grouped.Artifact, []byte(programcpresentation.MixedVersion)) {
 		t.Fatalf("ASSERT_GROUPED_SLICE_PRESENTATION_SUCCESS: failure=%v artifact=%s", groupedFailure, grouped.Artifact)
 	}
@@ -570,23 +564,69 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := graphprovenance.ValidateFor(published, graphprovenance.Family, "v5"); err != nil {
+	if _, err := graphprovenance.OpenNativeRecordBytes(t.Context(), storeRoot, published, graphprovenance.NativeRetentionLimits{}, nil); err != nil {
 		t.Fatalf("ASSERT_GROUPED_SLICE_SEPARATE_EXACT_V5_PUBLICATION: %v", err)
 	}
-	assertSharedMixedGrouping(t, grouped.Artifact, published, 2)
+	assertSharedMixedGrouping(t, grouped.Artifact, published, 2, storeRoot)
 
 	parityRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	parity, parityFailure := executeTrustedV5(context.Background(), parityRuntime, operation.Request{Name: SliceV3, Input: input})
+	parity, parityFailure := executeTrustedV5(context.Background(), parityRuntime, operation.Request{Name: SliceV3, Input: input, ArtifactStore: storeRoot})
 	if parityFailure != nil || !bytes.Equal(got.Artifact, parity.Artifact) {
 		t.Fatalf("ASSERT_MANAGED_V5_EXACT_ROUTE_BYTES_PARITY: failure=%v equal=%v", parityFailure, bytes.Equal(got.Artifact, parity.Artifact))
 	}
 
 	snapshotInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: v5sourcesnapshot.Version})
 	snapshotRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	snapshotResult, snapshotFailure := executeTrustedV5(context.Background(), snapshotRuntime, operation.Request{Name: SliceV3, Input: snapshotInput})
-	if snapshotFailure != nil {
-		t.Fatalf("ASSERT_MANAGED_V5_SOURCE_SNAPSHOT_SUCCESS: %v", snapshotFailure)
+	_, snapshotFailure := executeTrustedV5(context.Background(), snapshotRuntime, operation.Request{Name: SliceV3, Input: snapshotInput})
+	if snapshotFailure == nil || snapshotFailure.Code != "OUTPUT_VERSION_INCOMPATIBLE" {
+		t.Fatalf("ASSERT_MIXED_OLD_V1_REFUSED: %v", snapshotFailure)
 	}
+	oldInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
+	oldRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
+	if _, f := executeTrustedV5(t.Context(), oldRuntime, operation.Request{Name: SliceV3, Input: oldInput, ArtifactStore: storeRoot}); f == nil || len(oldRuntime.methods) != 0 {
+		t.Fatal("old mixed output not refused before provider", f)
+	}
+	referenceInput, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: retainedmanifest.VersionV2})
+	reference, failure := executeTrustedV5(context.Background(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: SliceV3, Input: referenceInput, ArtifactStore: storeRoot})
+	if failure != nil {
+		t.Fatalf("ASSERT_MANAGED_MIXED_REFERENCE_SUCCESS: %v", failure)
+	}
+	metadata, _, err := retainedmanifest.AdmitNativeReference(t.Context(), storeRoot, reference.Artifact, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := publication.ReadObjectExactContext(t.Context(), storeRoot, graphprovenance.NativeRecordPrefix, metadata.Parent.Object)
+	if err != nil || metadata.Generation != 9007199254740993 || !bytes.Equal(parent, got.Artifact) {
+		t.Fatalf("ASSERT_EXACT_REFERENCE_PARENT_AND_GENERATION: %v", err)
+	}
+	referenceAgain, failure := executeTrustedV5(context.Background(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: SliceV3, Input: referenceInput, ArtifactStore: storeRoot})
+	if failure != nil || !bytes.Equal(reference.Artifact, referenceAgain.Artifact) {
+		t.Fatalf("ASSERT_REFERENCE_DETERMINISM: %v", failure)
+	}
+	// Preserve legacy V1 builder/inspection qualification on its non-mixed parent.
+	classicResult, classicFailure := executeTrustedV5(t.Context(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: IncomingV3, Input: oldInput})
+	if classicFailure != nil {
+		t.Fatal("standalone classic control", classicFailure)
+	}
+	classicRaw := classicResult.Artifact
+	var classicEnvelope graphprovenance.EvidenceV5
+	if err := json.Unmarshal(classicRaw, &classicEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	classicGraphBytes, err := base64.StdEncoding.DecodeString(classicEnvelope.GraphV5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classicGraph, err := graph.DecodeNativeV3(classicGraphBytes)
+	if err != nil || len(classicGraph.SiblingCandidates) != 1 {
+		t.Fatal("classic sibling fixture", err)
+	}
+	sibling = classicGraph.SiblingCandidates[0]
+	legacyRaw, err := v5sourcesnapshot.Build(classicRaw, root, "utf-16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotResult := operation.Result{Artifact: legacyRaw}
 	if _, err := v5sourcesnapshot.Validate(snapshotResult.Artifact); err != nil {
 		t.Fatalf("ASSERT_MANAGED_V5_SOURCE_SNAPSHOT_VALID: %v", err)
 	}
@@ -642,10 +682,9 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 			t.Fatalf("ASSERT_MANAGED_V5_SOURCE_SNAPSHOT_RETAINED_BYTES: %+v", binding)
 		}
 	}
-	replayRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	replayResult, replayFailure := executeTrustedV5(context.Background(), replayRuntime, operation.Request{Name: SliceV3, Input: snapshotInput})
-	if replayFailure != nil || !bytes.Equal(snapshotResult.Artifact, replayResult.Artifact) {
-		t.Fatalf("ASSERT_MANAGED_V5_SOURCE_SNAPSHOT_DETERMINISTIC_REPLAY: failure=%v equal=%v", replayFailure, bytes.Equal(snapshotResult.Artifact, replayResult.Artifact))
+	replayBytes, replayFailure := v5sourcesnapshot.Build(classicRaw, root, "utf-16")
+	if replayFailure != nil || !bytes.Equal(snapshotResult.Artifact, replayBytes) {
+		t.Fatalf("ASSERT_LEGACY_SNAPSHOT_DETERMINISM: %v", replayFailure)
 	}
 	inspect := hydratedinspection.DefaultRequest()
 	inspect.Input = string(snapshotResult.Artifact)
@@ -707,9 +746,9 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	}
 
 	manifest.Expansion.TopmostSiblings = false
-	optional, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
+	optional, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
 	optionalRuntime := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
-	if _, failure := executeTrustedV5(context.Background(), optionalRuntime, operation.Request{Name: SliceV3, Input: optional}); failure != nil {
+	if _, failure := executeTrustedV5(context.Background(), optionalRuntime, operation.Request{Name: SliceV3, Input: optional, ArtifactStore: storeRoot}); failure != nil {
 		t.Fatalf("ASSERT_MANAGED_V5_OPTIONAL_SIBLING_EXPANSION_ACCEPTED: failure=%v", failure)
 	}
 }

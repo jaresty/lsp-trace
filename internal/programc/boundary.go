@@ -168,6 +168,9 @@ func positiveZero64(x float64) float64 {
 }
 
 func ComputeBoundary(o Outcome, r BoundaryRequest) (BoundaryArtifact, error) {
+	if o.Algorithm != AlgorithmID {
+		return BoundaryArtifact{}, fmt.Errorf("boundary input must identify the current upstream numerical policy")
+	}
 	n := len(o.Projection.NodeIdentities)
 	if n == 0 || r.PageRankTopK < 1 || r.PageRankTopK > n || r.HubTopK < 1 || r.HubTopK > n {
 		return BoundaryArtifact{}, fmt.Errorf("invalid mandatory top_k for %d admitted nodes", n)
@@ -204,7 +207,7 @@ func ComputeBoundary(o Outcome, r BoundaryRequest) (BoundaryArtifact, error) {
 	if source == "" {
 		source = o.Projection.Source.InputSHA256
 	}
-	bindings := BoundaryBindings{source, o.Source.SessionID, o.Source.Generation, o.ProfileID, o.ProfileDigest, o.Algorithm, "gonum-v0.17.1", o.LogicalDigest, BoundaryPolicyDigest(), o.Seed}
+	bindings := BoundaryBindings{source, o.Source.SessionID, o.Source.Generation, o.ProfileID, o.ProfileDigest, o.Algorithm, AlgorithmVersion, o.LogicalDigest, BoundaryPolicyDigest(), o.Seed}
 	a := BoundaryArtifact{SchemaVersion: BoundaryVersion, Outcome: "COMPLETE", Bindings: bindings, Request: r, Policy: BoundaryPolicy, RankPolicies: append([]string{}, boundaryRankPolicies...), PageRank: BoundaryPageRank{Status: "INCOMPLETE"}, Accounting: BoundaryAccounting{AdmittedOccurrences: len(occ), AccountedOccurrences: len(occ), AdmittedNodes: n, AccountedNodes: n}, ClaimCeiling: BoundaryClaimCeiling, Communities: make([]BoundaryCommunity, len(o.Communities)), Bridges: []string{}, ArticulationPoints: []string{}, CrossingWitnesses: []CrossingWitness{}, HighCentralityCrossingNodes: []BoundaryNodeScore{}, HubCrossingNodes: []BoundaryNodeScore{}}
 	if len(occ) == 0 {
 		a.Outcome = "EMPTY"

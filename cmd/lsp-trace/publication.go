@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -271,8 +272,30 @@ func publishGraphProvenance(path string, data []byte) error {
 // Admission is selected by the explicit route, never guessed from submitted JSON.
 // The immutable generation and exact-byte receipt format remains unchanged.
 func publishValidatedBundle(path string, data []byte, admit func([]byte) error) error {
-	if err := admit(bytes.TrimSpace(data)); err != nil {
+	return publishValidatedBundleContext(context.Background(), path, data, admit)
+}
+
+func publishValidatedBundleContext(ctx context.Context, path string, data []byte, admit func([]byte) error) error {
+	return publishValidatedBundleObserved(ctx, path, data, admit, nil)
+}
+
+// observe provides source-free boundary observations, including deterministic
+// cancellation tests. Installed generations are never rolled back on cancellation.
+func publishValidatedBundleObserved(ctx context.Context, path string, data []byte, admit func([]byte) error, observe func(string)) error {
+	check := func(stage string) error {
+		if observe != nil {
+			observe(stage)
+		}
+		return ctx.Err()
+	}
+	if err := check("START"); err != nil {
+		return err
+	}
+	if err := admit(data); err != nil {
 		return fmt.Errorf("staged semantic validation: %w", err)
+	}
+	if err := check("VALIDATED"); err != nil {
+		return err
 	}
 	receipt, err := receiptBytes(data)
 	if err != nil {
@@ -285,6 +308,9 @@ func publishValidatedBundle(path string, data []byte, admit func([]byte) error) 
 	defer parent.Close()
 	generationName, err := randomPublicationName(".lsp-trace-generation-")
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := parent.Mkdir(generationName, 0700); err != nil {
@@ -311,6 +337,9 @@ func publishValidatedBundle(path string, data []byte, admit func([]byte) error) 
 	if err != nil || !bytes.Equal(staged, data) {
 		return fmt.Errorf("staged artifact byte validation failed: %v", err)
 	}
+	if err := check("STAGED"); err != nil {
+		return err
+	}
 	if err := syncRoot(generation); err != nil {
 		return err
 	}
@@ -326,12 +355,21 @@ func publishValidatedBundle(path string, data []byte, admit func([]byte) error) 
 		return err
 	}
 	defer parent.Remove(selectorTemp)
+	if err := check("BEFORE_INSTALL"); err != nil {
+		return err
+	}
 	if err := platformInstallNoReplace(parent, selectorTemp, finalName); err != nil {
 		return err
 	}
 	selected = true
+	if err := check("INSTALLED"); err != nil {
+		return err
+	}
 	_ = parent.Remove(finalName + ".receipt.json")
-	return syncRoot(parent)
+	if err := syncRoot(parent); err != nil {
+		return err
+	}
+	return check("COMPLETE")
 }
 
 func writePrivateSyncedFile(path string, data []byte) error {

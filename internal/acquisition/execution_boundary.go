@@ -313,6 +313,9 @@ func (v OperationValue) validFor(method string) bool {
 }
 
 func (c *runner) invokeOperation(target, method, id string, params any, legacyCall func(context.Context) (any, error)) (OperationValue, *OperationResult) {
+	if c.semantic != nil {
+		return c.semantic.invoke(c, target, method, id, params)
+	}
 	if c.boundary == nil {
 		if c.replay != nil {
 			return c.replay.invokeOperation(c, target, method, id, params)

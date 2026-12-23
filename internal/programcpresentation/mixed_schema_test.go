@@ -97,6 +97,9 @@ func TestMixedPresentationSchemaContract(t *testing.T) {
 		if err := os.WriteFile(path, raw, 0644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile("../../schema/schemas/"+MixedVersion+".schema.json", raw, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {

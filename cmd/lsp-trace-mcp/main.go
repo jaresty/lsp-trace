@@ -342,14 +342,19 @@ func (e legacyManifestExecutor) Execute(ctx context.Context, request operation.R
 	if err != nil {
 		return operation.Result{}, &operation.Failure{Code: operation.FailureInvalidInput, Err: err}
 	}
-	if resolver, ok := e.runtime.(interface {
+	if request.HostSession != nil {
+		if !request.HostSession.Matches(input.SessionID, input.Generation) {
+			return operation.Result{}, &operation.Failure{Code: operation.FailureInvalidInput, Err: fmt.Errorf("host session binding mismatch")}
+		}
+	} else if resolver, ok := e.runtime.(interface {
 		ResolveSessionSelector(string, uint64) (string, uint64, session.Failure)
 	}); ok {
-		var resolveFailure session.Failure
-		input.SessionID, input.Generation, resolveFailure = resolver.ResolveSessionSelector(input.SessionID, input.Generation)
-		if resolveFailure != "" {
-			return operation.Result{}, &operation.Failure{Code: string(resolveFailure)}
+		var failure *operation.Failure
+		request.HostSession, failure = operation.ResolveHostSession(resolver, input.SessionID, input.Generation)
+		if failure != nil {
+			return operation.Result{}, failure
 		}
+		input.SessionID, input.Generation = request.HostSession.Selector()
 	}
 	request.Input, err = json.Marshal(input)
 	if err != nil {
@@ -359,6 +364,7 @@ func (e legacyManifestExecutor) Execute(ctx context.Context, request operation.R
 }
 
 func composeHostSelectorExecutors(server *mcp.Server, selected *hostSelectorRuntime) {
+	server.AcquisitionSessionResolver = selected
 	server.Executors[mcp.LifecycleExecutorFamily] = lifecycleops.NewExecutor(lifecycleops.NewWithServerIdentity(selected, server.Registry.ServerIdentity()))
 	server.Executors[mcp.IncomingExecutorFamily] = incomingops.NewExecutor(selected)
 	server.Executors[mcp.SliceExecutorFamily] = sliceops.NewExecutor(selected)
@@ -494,7 +500,14 @@ func newServerRuntimeWithSeedAuthoritiesAndProfileAndArtifactStore(enableLiveLSP
 			return nil, nil, err
 		}
 	}
-	handlers[operation.InspectHydrated] = retainedoperation.NewInspectHydratedHandler(sourceLookup)
+	var mixedLookup *sourceobject.Store
+	if artifactStore != nil {
+		mixedLookup, err = sourceobject.NewUnbounded(artifactStore)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	handlers[operation.InspectHydrated] = retainedoperation.NewInspectHydratedHandlerWithMixed(sourceLookup, mixedLookup)
 	handlers[operation.VerifyV2] = operation.NewVerifyV2Handler(commandCustodyLoader{})
 	handlers[operation.VerifyRetainedCallsV2] = operation.NewVerifyRetainedCallsV2Handler(commandCustodyLoader{})
 	handlers[operation.ExportRetainedCalls] = operation.ExportRetainedCallsHandler

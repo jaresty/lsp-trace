@@ -3,7 +3,6 @@ package acquisitionops
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"testing"
 
 	"lsp-trace/internal/acquisition"
-	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/runtimeprofile"
@@ -28,6 +26,7 @@ func (r *omittedSiblingRuntime) RoundTrip(ctx context.Context, q sessionruntime.
 }
 
 func TestManagedMixedV5RetainsOmissionsAndSiblingDeclarations(t *testing.T) {
+	store := nativeTestStore(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package fixture\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -38,7 +37,7 @@ func TestManagedMixedV5RetainsOmissionsAndSiblingDeclarations(t *testing.T) {
 	}
 	uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, "a.go")}).String()
 	manifest := Manifest{SchemaVersion: ManifestVersion, CoordinateConvention: "zero-based-session", Root: Target{ID: "root", Locator: lspLocator(uri)}, RequiredTargets: []Target{}, Expansion: Expansion{TopmostSiblings: true}}
-	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.VersionV5})
+	input, _ := json.Marshal(Input{SessionID: "fixture", Generation: 9007199254740993, SeedManifest: manifest, OutputVersion: graphprovenance.NativeRecordFormat})
 	for _, omitted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "declaration", true: "omission"}[omitted], func(t *testing.T) {
 			base := &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}
@@ -46,32 +45,16 @@ func TestManagedMixedV5RetainsOmissionsAndSiblingDeclarations(t *testing.T) {
 			if omitted {
 				rt = &omittedSiblingRuntime{base}
 			}
-			got, failure := executeTrustedV5(context.Background(), rt, operation.Request{Name: SliceV3, Input: input})
+			got, failure := executeTrustedV5(context.Background(), rt, operation.Request{Name: SliceV3, Input: input, ArtifactStore: store})
 			if failure != nil {
 				t.Fatal(failure)
 			}
-			var e graphprovenance.EvidenceV5
-			if err := json.Unmarshal(got.Artifact, &e); err != nil || e.SchemaVersion != graphprovenance.VersionV5 || e.MixedAcquisition == nil {
-				t.Fatalf("explicit V5 downgraded or lost carrier: %v", err)
-			}
-			if _, err := graphprovenance.ValidateFor(got.Artifact, graphprovenance.Family, "v5"); err != nil {
-				t.Fatal(err)
-			}
-			var carrier graphprovenance.EvidenceV2
-			if err := json.Unmarshal(e.MixedAcquisition.Bytes, &carrier); err != nil {
-				t.Fatal(err)
-			}
-			native, err := base64.StdEncoding.DecodeString(e.GraphV5)
-			if err != nil {
-				t.Fatal(err)
-			}
-			g, err := graph.DecodeNativeV3(native)
-			if err != nil {
-				t.Fatal(err)
-			}
+			opened := nativeTestOpen(t, store, got.Artifact)
+			g := opened.Views.Graph
+			omissions := opened.Views.Omissions
 			if omitted {
-				if len(carrier.Acquisition.Omissions) != 1 || carrier.Acquisition.Omissions[0].Reason != acquisition.OmissionNoMatch {
-					t.Fatalf("omission lost: %+v", carrier.Acquisition.Omissions)
+				if len(omissions) != 1 || omissions[0].Reason != acquisition.OmissionNoMatch {
+					t.Fatalf("omission lost: %+v", omissions)
 				}
 			} else {
 				if len(g.SiblingCandidates) == 0 || g.SiblingCandidates[0].Declaration == nil || g.SiblingCandidates[0].Declaration.ID == g.SiblingCandidates[0].Candidate.ID {

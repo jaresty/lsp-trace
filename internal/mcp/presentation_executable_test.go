@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"lsp-trace/internal/publication"
+	fixture "lsp-trace/internal/retainedprojectiontestfixture"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -32,11 +35,21 @@ func TestPresentationBoundaryExecutables(t *testing.T) {
 	}
 	cli := build("lsp-trace", "./cmd/lsp-trace")
 	mcp := build("lsp-trace-mcp", "./cmd/lsp-trace-mcp")
-	evidence := append([]byte(" \n"), boundarySource(t)...)
-	evidence = append(evidence, '\n')
+	storePath := t.TempDir()
+	if err := os.Chmod(storePath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := publication.OpenRoot(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	evidence, _ := fixture.MixedReferenceParentOptions(t, fixture.MixedReferenceOptions{Notification: true, Generation: 9007199254740993}, root)
+	evidence = append(append([]byte(" \n"), evidence...), '\n')
+	retainBoundarySpelling(t, root, evidence)
 	for _, seed := range []uint64{9007199254740993, ^uint64(0)} {
 		seedText := fmt.Sprint(seed)
-		cmd := exec.CommandContext(ctx, cli, "program-c", "leiden", "--seed", seedText, "--pagerank-top-k", "2", "--hub-top-k", "2", "--format", "json", "-")
+		cmd := exec.CommandContext(ctx, cli, "program-c", "leiden", "--artifact-store", storePath, "--seed", seedText, "--pagerank-top-k", "2", "--hub-top-k", "2", "--format", "json", "-")
 		cmd.Stdin = bytes.NewReader(evidence)
 		var cliErr bytes.Buffer
 		cmd.Stderr = &cliErr
@@ -52,7 +65,7 @@ func TestPresentationBoundaryExecutables(t *testing.T) {
 					args = map[string]any{"request": map[string]any{"operation": name, "arguments": args}}
 					name = "lsp_trace_v1_execute"
 				}
-				command := exec.CommandContext(ctx, mcp)
+				command := exec.CommandContext(ctx, mcp, "--artifact-store", storePath)
 				command.Stdin = bytes.NewBufferString(callMessage(name, args))
 				var stderr bytes.Buffer
 				command.Stderr = &stderr
@@ -105,7 +118,7 @@ func TestPresentationBoundaryExecutables(t *testing.T) {
 				args = map[string]any{"request": map[string]any{"operation": name, "arguments": args}}
 				name = "lsp_trace_v1_execute"
 			}
-			cmd := exec.CommandContext(ctx, mcp)
+			cmd := exec.CommandContext(ctx, mcp, "--artifact-store", storePath)
 			cmd.Stdin = bytes.NewBufferString(callMessage(name, args))
 			out, err := cmd.Output()
 			if err != nil {

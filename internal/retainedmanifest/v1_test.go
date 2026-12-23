@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/manageddiagnostic"
+	fixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"lsp-trace/internal/schema"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceprojection"
@@ -198,7 +198,12 @@ func TestR01StrictAdmissionMutationCorpus(t *testing.T) {
 
 func TestR01PredecessorSchemaBytesAndReadersRemainIndependent(t *testing.T) {
 	for _, tc := range []struct{ family, version, want string }{
-		{schema.FamilyGraphProvenance, "v2", "cf36372444c7203d29ce836acfcdda78a8a884ea6733122c0aa3159aa9d0ea03"},
+		// The cd7172c77 pin predates committed V2 contract evolution:
+		// b1e98e9ed: mixed CALLS/D/R evidence and paired method outcomes;
+		// 29f963287: request diagnostics, references observations and omissions;
+		// 4246561ca: optional max_requests without the former 100000 maximum.
+		// Pin the current shared embedded schema, not a restored/copied predecessor.
+		{schema.FamilyGraphProvenance, "v2", "e700509d687c3b732cf78c0c8cf0fbdd96b5a90d2741b60bec30ac3166793fef"},
 		{schema.FamilyGraphProvenance, "v3", "3f993f318248891d6fa6ee7dc79dda23d7c0d515df6532f8af1edb5448556bfc"},
 		{schema.FamilyGraph, "v2", "9df7b845828aab53ee4a2aff8b33711c3547b0dca4e77b08fda9ef98a72bcefb"},
 		{schema.FamilyGraph, "v3", "a0f35f8e1d637eee40447ee8e4bd2fe8bf56d12ed78242e86f8e7bf275cacc7c"},
@@ -209,7 +214,44 @@ func TestR01PredecessorSchemaBytesAndReadersRemainIndependent(t *testing.T) {
 			t.Fatalf("%s_%s_%s: got=%s err=%v", assertPredecessor, tc.family, tc.version, got, err)
 		}
 	}
-	if reflect.ValueOf(graphprovenance.ValidateFor).Kind() != reflect.Func {
-		t.Fatal(assertPredecessor)
+	// Independently captured standalone V2; never reconstruct it from native records.
+	carrier := fixture.ValidV2Artifact(t).V2Carrier
+	if version, err := graphprovenance.ValidateFor(carrier, graphprovenance.Family, "v2"); err != nil || version != graphprovenance.VersionV2 {
+		t.Fatalf("%s_V2_STANDALONE: version=%q err=%v", assertPredecessor, version, err)
+	}
+	var original graphprovenance.EvidenceV2
+	if err := json.Unmarshal(carrier, &original); err != nil {
+		t.Fatal(err)
+	}
+	if original.Acquisition.Request.Limits.MaxRequests == nil || original.Acquisition.Usage.Requests < 1 {
+		t.Fatal("standalone fixture must exercise an explicit budget and actual attempts")
+	}
+	// Omitted and 100001 budgets are already covered by graphprovenance's
+	// TestOptionalRequestBudgetCapture. Keep schema and semantic rejection here.
+	for _, tc := range []struct {
+		name       string
+		budget     int
+		structural bool
+	}{
+		{"negative-budget", -1, false},
+		{"over-budget", original.Acquisition.Usage.Requests - 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := original
+			changed.Acquisition.Request.Limits.MaxRequests = &tc.budget
+			raw, err := json.Marshal(changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, shapeErr := schema.ValidateStructure(raw, graphprovenance.Family, "v2")
+			if (shapeErr == nil) != tc.structural {
+				t.Fatalf("%s_V2_SCHEMA_BOUND: %v", assertPredecessor, shapeErr)
+			}
+			if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v2"); err == nil {
+				t.Fatalf("%s_V2_INVALID_BUDGET_ACCEPTED", assertPredecessor)
+			} else if tc.structural && !strings.Contains(err.Error(), "invalid shared usage") {
+				t.Fatalf("%s_V2_SEMANTIC_BOUND: %v", assertPredecessor, err)
+			}
+		})
 	}
 }

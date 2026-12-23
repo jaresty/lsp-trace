@@ -14,6 +14,7 @@ import (
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/retainedinspection"
 	"lsp-trace/internal/retainedprojection"
+	"lsp-trace/internal/retainedresolver"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceprojection"
 	"lsp-trace/internal/sourceprojectionv3"
@@ -21,6 +22,7 @@ import (
 
 // Failure is the operation-owned retained projection failure cause.
 type Failure struct {
+	Mixed        bool
 	Phase        string
 	State        string
 	SelectionKey *retainedinspection.Key
@@ -36,7 +38,26 @@ func (e *Failure) Error() string {
 
 // NewInspectHydratedHandler captures the immutable source lookup outside the request.
 func NewInspectHydratedHandler(lookup retainedprojection.Lookup) operation.Handler {
+	return NewInspectHydratedHandlerWithMixed(lookup, lookup)
+}
+
+// The mixed lookup has no implicit quota; hosts retain legacy lookup policy separately.
+func NewInspectHydratedHandlerWithMixed(lookup, mixed retainedprojection.Lookup) operation.Handler {
 	return func(ctx context.Context, request operation.Request) (operation.Result, *operation.Failure) {
+		var mode struct {
+			Mode string `json:"mode"`
+		}
+		if json.Unmarshal(request.Input, &mode) == nil && mode.Mode == retainedinspection.MixedMode {
+			input, err := retainedinspection.DecodeMixed(request.Input)
+			if err != nil {
+				return mixedFailure("DECODE", err)
+			}
+			raw, err := retainedprojection.ProjectMixed(ctx, input, request.ArtifactStore, mixed)
+			if err != nil {
+				return mixedFailure("RESOLVE", err)
+			}
+			return operation.Result{Artifact: raw, ArtifactSchemaID: retainedinspection.MixedProjectionSchemaID}, nil
+		}
 		decoded, err := retainedinspection.Decode(request.Input)
 		if err != nil {
 			var tag struct {
@@ -55,6 +76,27 @@ func NewInspectHydratedHandler(lookup retainedprojection.Lookup) operation.Handl
 		}
 		return inspectProjection(request, *decoded.Projection, lookup)
 	}
+}
+
+func mixedFailure(phase string, err error) (operation.Result, *operation.Failure) {
+	state := "PROJECTION_FAILED"
+	if phase == "DECODE" {
+		state = "INVALID_REQUEST"
+	}
+	var typed *retainedresolver.Error
+	if errors.As(err, &typed) {
+		state = string(typed.Code)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		state = "CANCELLED"
+	}
+	// Do not echo source-bearing schema errors or provider-authored text.
+	result, failure := fail(phase, state, nil, "mixed reference inspection rejected: "+state)
+	var owned *Failure
+	if errors.As(failure, &owned) {
+		owned.Mixed = true
+	}
+	return result, failure
 }
 
 func inspectProjection(request operation.Request, projection retainedinspection.Request, lookup retainedprojection.Lookup) (operation.Result, *operation.Failure) {
