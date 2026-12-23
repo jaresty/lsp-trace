@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"lsp-trace/internal/acquisition"
 	syntax "lsp-trace/internal/adr0011methodsyntax"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/source"
 	"lsp-trace/sessionruntime"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,7 +60,7 @@ func MixedReferenceParentOptions(t *testing.T, options MixedReferenceOptions, na
 	if err := os.WriteFile(path, content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	uri := (&url.URL{Scheme: "file", Path: path}).String()
+	uri := fileuri.FromPath(path)
 	item := func(name string, line uint32) lsp.CallHierarchyItem {
 		return lsp.CallHierarchyItem{Name: name, Kind: 12, URI: uri, Range: lsp.Range{Start: lsp.Position{Line: line}, End: lsp.Position{Line: line, Character: 11}}, SelectionRange: lsp.Range{Start: lsp.Position{Line: line, Character: 5}, End: lsp.Position{Line: line, Character: 6}}}
 	}
@@ -185,7 +185,7 @@ func MixedReferenceParentOptions(t *testing.T, options MixedReferenceOptions, na
 		encoded, _ := json.Marshal(receipt)
 		receipt.ID = fmt.Sprintf("sha256:%x", sha256.Sum256(append([]byte(graphprovenance.VersionV2+":receipt\x00"), encoded...)))
 		cache, pathStop := replay.Interruptions()
-		ref, err := graphprovenance.CaptureNativeRecord(t.Context(), nativeRoot, graphprovenance.NativeCaptureInput{Replay: acquisition.ReplayInput{Request: r.Request, Policy: r.Policy, Records: r.Requests, CacheStops: append([]acquisition.CacheQueryStop{}, cache...), PathStop: pathStop}, WorkspaceURI: (&url.URL{Scheme: "file", Path: root}).String(), Enrichment: graphprovenance.V5Enrichment{ServerCommand: "fixture"}, Diagnostics: manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, PostTraversal: []graphprovenance.Receipt{receipt}}, graphprovenance.NativeRetentionLimits{})
+		ref, err := graphprovenance.CaptureNativeRecord(t.Context(), nativeRoot, graphprovenance.NativeCaptureInput{Replay: acquisition.ReplayInput{Request: r.Request, Policy: r.Policy, Records: r.Requests, CacheStops: append([]acquisition.CacheQueryStop{}, cache...), PathStop: pathStop}, WorkspaceURI: fileuri.FromPath(root), Enrichment: graphprovenance.V5Enrichment{ServerCommand: "fixture"}, Diagnostics: manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, PostTraversal: []graphprovenance.Receipt{receipt}}, graphprovenance.NativeRetentionLimits{})
 		if err != nil {
 			t.Fatal(err)
 		}

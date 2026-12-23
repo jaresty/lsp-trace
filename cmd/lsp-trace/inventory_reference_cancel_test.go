@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,80 @@ import (
 	"lsp-trace/internal/sourceobject"
 	inv "lsp-trace/inventory"
 )
+
+type inventoryReferenceRunResult struct {
+	code           int
+	stdout, stderr string
+}
+
+func waitInventoryReferencePeer(marker string, done <-chan inventoryReferenceRunResult, deadline, ticks <-chan time.Time) error {
+	exited := func(result inventoryReferenceRunResult) error {
+		return fmt.Errorf("reference command exited before controlled peer blocked: code=%d stdout=%q stderr=%q", result.code, result.stdout, result.stderr)
+	}
+	for {
+		// Prefer a captured completion over an already-ready tick or deadline.
+		select {
+		case result := <-done:
+			return exited(result)
+		default:
+		}
+		select {
+		case result := <-done:
+			return exited(result)
+		case <-deadline:
+			select {
+			case result := <-done:
+				return exited(result)
+			default:
+			}
+			return fmt.Errorf("controlled peer never blocked")
+		case <-ticks:
+			if _, err := os.Stat(marker); err == nil {
+				select {
+				case result := <-done:
+					return exited(result)
+				default:
+				}
+				return nil
+			}
+		}
+	}
+}
+
+func TestInventoryReferenceWaitReportsEarlyExit(t *testing.T) {
+	// Controlled completion events test the harness, not a fake storage backend.
+	done := make(chan inventoryReferenceRunResult, 1)
+	done <- inventoryReferenceRunResult{code: 1, stdout: "captured stdout", stderr: "POLICY"}
+	deadline := make(chan time.Time, 1)
+	deadline <- time.Time{}
+	err := waitInventoryReferencePeer(filepath.Join(t.TempDir(), "never-created"), done, deadline, nil)
+	if err == nil || !strings.Contains(err.Error(), "code=1") || !strings.Contains(err.Error(), "captured stdout") || !strings.Contains(err.Error(), "POLICY") {
+		t.Fatalf("ASSERT_EARLY_EXIT_DIAGNOSTICS: %v", err)
+	}
+}
+
+func TestInventoryReferenceWaitMarkerAndDeadline(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(marker, []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ticks := make(chan time.Time, 1)
+	ticks <- time.Time{}
+	if err := waitInventoryReferencePeer(marker, nil, nil, ticks); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan inventoryReferenceRunResult, 1)
+	done <- inventoryReferenceRunResult{code: 7, stderr: "early terminal"}
+	ticks <- time.Time{}
+	if err := waitInventoryReferencePeer(marker, done, nil, ticks); err == nil || !strings.Contains(err.Error(), "code=7") {
+		t.Fatalf("ASSERT_EXIT_NOT_HIDDEN_BY_MARKER: %v", err)
+	}
+	deadline := make(chan time.Time, 1)
+	deadline <- time.Time{}
+	if err := waitInventoryReferencePeer(marker, nil, deadline, nil); err == nil || err.Error() != "controlled peer never blocked" {
+		t.Fatalf("ASSERT_DEADLINE_RETAINED: %v", err)
+	}
+}
 
 func TestInventoryReferenceCancel(t *testing.T) {
 	dir := t.TempDir()
@@ -36,30 +112,23 @@ func TestInventoryReferenceCancel(t *testing.T) {
 	path := filepath.Join(dir, "snapshot.json")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan int, 1)
+	done := make(chan inventoryReferenceRunResult, 1)
 	go func() {
-		var out, err bytes.Buffer
-		done <- runInventory(ctx, []string{"--artifact-store", rootPath, "source-start", path, input}, nil, &out, &err)
+		var out, stderr bytes.Buffer
+		code := runInventory(ctx, []string{"--artifact-store", rootPath, "source-start", path, input}, nil, &out, &stderr)
+		done <- inventoryReferenceRunResult{code: code, stdout: out.String(), stderr: stderr.String()}
 	}()
 	deadline := time.After(5 * time.Second)
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
-waiting:
-	for {
-		select {
-		case <-deadline:
-			t.Fatal("controlled peer never blocked")
-		case <-tick.C:
-			if _, err := os.Stat(marker); err == nil {
-				break waiting
-			}
-		}
+	if err := waitInventoryReferencePeer(marker, done, deadline, tick.C); err != nil {
+		t.Fatal(err)
 	}
 	cancel()
 	select {
-	case code := <-done:
-		if code == 0 {
-			t.Fatal("canceled reference acquisition succeeded")
+	case result := <-done:
+		if result.code == 0 {
+			t.Fatalf("canceled reference acquisition succeeded: code=%d stdout=%q stderr=%q", result.code, result.stdout, result.stderr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("reference cancellation leaked provider/root lifetime")

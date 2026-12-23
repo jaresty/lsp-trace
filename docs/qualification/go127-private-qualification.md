@@ -6,6 +6,16 @@ or whole-suite acceptance. Evidence packet: `/tmp/lsp-go127-qualification-04`.
 The earlier JSONv2 checkpoint is unchanged (52 rows, 51 distinct paths, one
 identical duplicate, seven changed paths).
 
+## CI checkpoint 31df5b49: narrow repair, qualification still open
+
+Run `51235683960` at `31df5b49cff8338c6df96c4f1925d34c47b71aae` failed Linux/quality before shard execution because the canonical manifest omitted `internal/phasereviewtest`. The manifest has now been regenerated with the existing `python3 scripts/generate-ci-shards.py` command and unchanged policy. The package has weight 100, on linux-1 and darwin-2; deterministic LPT also redistributes later equal-weight packages. Two generations are byte-identical, and local `scripts/check-ci.sh` passes. Exclusive/heavy/gopls rules, root batching, limits, and exhaustive accounting are unchanged. This is not a hosted shard/root execution receipt.
+
+Both native fixture URI expressions now use `internal/fileuri.FromPath`; canonical admission remains unchanged. Host URI/retained/inventory tests and focused reference CLI tests pass. The cancellation harness preserves terminal code/stdout/stderr and reports early command exit instead of waiting for a peer marker; real cancellation/storage assertions and five-second limits remain intact.
+
+Windows fileuri/inventory/CLI test binaries and the retained fixture package compile, but were **not executed**. The eleven predecessor-matching CLI `POLICY` failures are not repaired by these changes. The cancellation test's old marker timeout may now expose its actual early diagnostic; no Windows rerun has established that diagnostic here. The fixture URI correction may expose the later storage boundary. Windows private-root/source-object publication remains unsupported and requires a separately approved native implementation and qualification; no ACL, metadata, or publication fallback was added. Windows and overall hosted CI remain unqualified.
+
+Local repair evidence and exact limits: `/tmp/lsp-ci-checkpoint-repair.md`. The source/shape qualification below describes its earlier bounded phase and is not renewed by this CI repair.
+
 ## Encoder contract
 
 The historical Go1.26.5 qualification constant and stream-source hash remain.
