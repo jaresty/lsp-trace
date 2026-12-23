@@ -246,7 +246,13 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	}
 	s := clone(o.state)
 	// Retain validated partial observations even when the work context ended.
-	if e := o.validateSnapshotBatch(ctx, s, b); e != nil {
+	// This metadata-only terminal recording is cleanup, never a successful read
+	// or submission. Preserve caller values without reusing canceled work admission.
+	validationCtx := ctx
+	if ctx.Err() != nil && b.Reference != nil {
+		validationCtx = context.WithoutCancel(ctx)
+	}
+	if e := o.validateSnapshotBatch(validationCtx, s, b); e != nil {
 		err = errors.Join(err, e)
 	} else {
 		s.Batch = clone(b)
@@ -402,6 +408,9 @@ func replay(s snapshot) ([]Item, error) {
 	return items, err
 }
 func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, answer Answer) (Receipt, error) {
+	if ctx == nil {
+		return Receipt{}, ErrInvalid
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	receipt := Receipt{Task: id, Revision: rev}
@@ -423,6 +432,9 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 			if !reflect.DeepEqual(old, r) {
 				return receipt, ErrStale
 			}
+			if err := ctx.Err(); err != nil {
+				return receipt, err
+			}
 			receipt.Duplicate = true
 			return receipt, nil
 		}
@@ -438,7 +450,7 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 		return receipt, err
 	}
 	if o.state.Batch.Reference != nil {
-		reader, e := o.referenceReader()
+		reader, e := o.referenceReader(ctx)
 		if e != nil {
 			return receipt, e
 		}
@@ -514,18 +526,43 @@ func (o *Owner) save(ctx context.Context, s snapshot) error {
 	// Whole-snapshot replacement. No cross-process CAS or power-loss guarantee.
 	return os.Rename(name, o.path)
 }
-func Reopen(path string) (*Owner, error) { return reopen(path, nil) }
+
+// Reopen is a background convenience; operation owners use ReopenContext.
+func Reopen(path string) (*Owner, error)                             { return ReopenContext(context.Background(), path) }
+func ReopenContext(ctx context.Context, path string) (*Owner, error) { return reopen(ctx, path, nil) }
 
 // ReopenReference uses only host-pinned dependencies. Reference snapshots never
 // contain a root path and Reopen without dependencies refuses them.
+// ReopenReference is a background convenience.
 func ReopenReference(path string, dependencies ReferenceDependencies) (*Owner, error) {
+	return ReopenReferenceContext(context.Background(), path, dependencies)
+}
+func ReopenReferenceContext(ctx context.Context, path string, dependencies ReferenceDependencies) (*Owner, error) {
+	if ctx == nil {
+		return nil, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := dependencies.validate(); err != nil {
 		return nil, err
 	}
-	return reopen(path, &dependencies)
+	return reopen(ctx, path, &dependencies)
 }
-func reopen(path string, dependencies *ReferenceDependencies) (*Owner, error) {
-	path, err := filepath.Abs(path)
+func reopen(ctx context.Context, path string, dependencies *ReferenceDependencies) (out *Owner, err error) {
+	if ctx == nil {
+		return nil, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			out = nil
+			err = errors.Join(err, e)
+		}
+	}()
+	path, err = filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
@@ -573,12 +610,12 @@ func reopen(path string, dependencies *ReferenceDependencies) (*Owner, error) {
 		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" {
 			return nil, ErrInvalid
 		}
-		if err := o.validateSnapshotBatch(context.Background(), s, s.Batch); err != nil {
+		if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
 			return nil, err
 		}
 	case "failed", "canceled", "interrupted":
 		if !reflect.DeepEqual(s.Batch, Batch{}) {
-			if err := o.validateSnapshotBatch(context.Background(), s, s.Batch); err != nil {
+			if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
 				return nil, err
 			}
 		}
@@ -591,7 +628,7 @@ func reopen(path string, dependencies *ReferenceDependencies) (*Owner, error) {
 	if s.Status == "acquiring" {
 		s.Status = "interrupted"
 		s.Failure = "acquisition outcome unknown; not replayed"
-		if err = o.save(context.Background(), s); err != nil {
+		if err = o.save(ctx, s); err != nil {
 			return nil, err
 		}
 		o.state = s

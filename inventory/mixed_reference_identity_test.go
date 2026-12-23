@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"bytes"
+	"context"
 	"lsp-trace/internal/publication"
 	rm "lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/retainedoperation"
@@ -51,7 +52,7 @@ func TestMixedSnapshotAndProviderInventorySharedSourceObject(t *testing.T) {
 	if err != nil || id != *observation.Source {
 		t.Fatal("consumer identities differ", err)
 	}
-	reader := &referenceReader{deps: ReferenceDependencies{Artifacts: root, Objects: objects}, objects: map[sourceobject.Identity][]byte{}, encoding: manifest.PositionEncoding}
+	reader := &referenceReader{ctx: context.Background(), deps: ReferenceDependencies{Artifacts: root, Objects: objects}, objects: map[sourceobject.Identity][]byte{}, encoding: manifest.PositionEncoding}
 	for _, b := range manifest.Bindings {
 		if b.Range == nil || b.URI != observation.URI {
 			continue

@@ -1,7 +1,9 @@
 package inventory
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,7 +156,24 @@ func pageWindow(p PageRequest, kind, revision string, total int) (int, int, *Pag
 	return start, end, page, nil
 }
 
+// Read is a background-context convenience. Operation owners use ReadContext.
 func (o *Owner) Read(run RunID, selection Selection) (View, error) {
+	return o.ReadContext(context.Background(), run, selection)
+}
+
+func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection) (out View, err error) {
+	if ctx == nil {
+		return View{}, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return View{}, err
+	}
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			out = View{}
+			err = errors.Join(err, e)
+		}
+	}()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if run == "" || run != o.state.Run {
@@ -210,7 +229,7 @@ func (o *Owner) Read(run RunID, selection Selection) (View, error) {
 			if err := validateReferenceSelection(o.state, items, selection); err != nil {
 				return View{}, err
 			}
-			reference, err = o.referenceReader()
+			reference, err = o.referenceReader(ctx)
 			if err != nil {
 				return View{}, err
 			}

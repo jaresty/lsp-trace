@@ -70,6 +70,48 @@ type ReferenceObjects interface {
 	Get(sourceobject.Identity) (sourceobject.Object, error)
 }
 
+// Context-aware concrete stores receive the acquisition context without changing
+// the compatibility interface used by retained readers.
+func publishReferenceObject(ctx context.Context, objects ReferenceObjects, raw []byte) (sourceobject.Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return sourceobject.Identity{}, err
+	}
+	if store, ok := objects.(interface {
+		PublishContext(context.Context, []byte) (sourceobject.Identity, error)
+	}); ok {
+		return store.PublishContext(ctx, raw)
+	}
+	id, err := objects.Publish(raw)
+	if e := ctx.Err(); e != nil {
+		return sourceobject.Identity{}, errors.Join(err, e)
+	}
+	return id, err
+}
+
+// getReferenceObject cannot preempt a synchronous legacy callback. It checks
+// cancellation before and after that callback; production Store uses GetContext.
+func getReferenceObject(ctx context.Context, objects ReferenceObjects, id sourceobject.Identity) (sourceobject.Object, error) {
+	if ctx == nil {
+		return sourceobject.Object{}, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return sourceobject.Object{}, err
+	}
+	var got sourceobject.Object
+	var err error
+	if store, ok := objects.(interface {
+		GetContext(context.Context, sourceobject.Identity) (sourceobject.Object, error)
+	}); ok {
+		got, err = store.GetContext(ctx, id)
+	} else {
+		got, err = objects.Get(id)
+	}
+	if e := ctx.Err(); e != nil {
+		return sourceobject.Object{}, errors.Join(err, e)
+	}
+	return got, err
+}
+
 // ReferenceBytePolicies reports this host call's optional quotas, not snapshot
 // authority. Null means omitted; a positive value is an explicit caller quota.
 type ReferenceBytePolicies struct{ MaxCarrierBytes, MaxObjectBytes, MaxReadBytes *uint64 }
@@ -96,7 +138,7 @@ func (d ReferenceDependencies) validate() error {
 			return ErrReferenceLimit
 		}
 	}
-	return d.Artifacts.ValidatePrivate()
+	return d.Artifacts.ValidateObjectStore()
 }
 
 // Nil means no application quota; a nonnil zero is invalid.
@@ -244,7 +286,7 @@ func ReferenceBatch(ctx context.Context, raw []byte, d ReferenceDependencies) (B
 		if err := ctx.Err(); err != nil {
 			return Batch{}, err
 		}
-		got, err := d.Objects.Publish(object.Bytes)
+		got, err := publishReferenceObject(ctx, d.Objects, object.Bytes)
 		if err != nil {
 			return Batch{}, err
 		}
@@ -364,8 +406,14 @@ func referenceRange(m ReferenceMember, raw []byte, encoding string) (string, err
 	return result.Units[0].Body, nil
 }
 
-func (o *Owner) admitReference(s snapshot) (referenceAcquisition, error) {
+func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquisition, error) {
 	var zero referenceAcquisition
+	if ctx == nil {
+		return zero, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
 	if o.references == nil {
 		return zero, ErrReferenceDependency
 	}
@@ -380,7 +428,7 @@ func (o *Owner) admitReference(s snapshot) (referenceAcquisition, error) {
 	if exceedsReferenceLimit(uint64(ref.Acquisition.Bytes), d.MaxCarrierBytes) {
 		return zero, ErrReferenceLimit
 	}
-	raw, err := publication.ReadObjectExact(d.Artifacts, acquisitionPrefix, ref.Acquisition)
+	raw, err := publication.ReadObjectExactContext(ctx, d.Artifacts, acquisitionPrefix, ref.Acquisition)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrAcquisitionUnavailable, err)
 	}
@@ -414,6 +462,9 @@ func (o *Owner) admitReference(s snapshot) (referenceAcquisition, error) {
 	if s.Status == "ready" && p.Reference.Failure != "" {
 		return zero, ErrInvalid
 	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
 	return artifact, nil
 }
 func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) error {
@@ -422,7 +473,7 @@ func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) 
 			return ErrInvalid
 		}
 		s.Batch = b
-		_, err := o.admitReference(s)
+		_, err := o.admitReference(ctx, s)
 		return err
 	}
 	if b.Reference != nil {
@@ -434,6 +485,7 @@ func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) 
 // referenceReader owns only one Read's temporary resolution, never persisted or
 // reused across calls. Parent validation is separate from object availability.
 type referenceReader struct {
+	ctx      context.Context
 	ref      *SourceReference
 	evidence *provider.ReferenceEvidence
 	retained provider.RetainedRecord
@@ -445,12 +497,12 @@ type referenceReader struct {
 	verified map[string]bool
 }
 
-func (o *Owner) referenceReader() (*referenceReader, error) {
-	artifact, err := o.admitReference(o.state)
+func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
+	artifact, err := o.admitReference(ctx, o.state)
 	if err != nil {
 		return nil, err
 	}
-	r := &referenceReader{ref: o.state.Batch.Reference, retained: artifact.Provider, deps: *o.references, objects: map[sourceobject.Identity][]byte{}, verified: map[string]bool{}}
+	r := &referenceReader{ctx: ctx, ref: o.state.Batch.Reference, retained: artifact.Provider, deps: *o.references, objects: map[sourceobject.Identity][]byte{}, verified: map[string]bool{}}
 	// Global transcript dependency is explicit and separate from source content.
 	// This is the existing caller-supplied read limit, not an internal allowance.
 	r.global, err = provider.GlobalReferenceObjects(artifact.Provider)
@@ -473,7 +525,7 @@ func (o *Owner) referenceReader() (*referenceReader, error) {
 	}
 	scope := r.evidence.Scope()
 	r.encoding = scope.Context.PositionEncoding
-	projection, err := projectReferenceMetadata(context.Background(), scope, r.evidence.Discovery(), r.evidence.Sources(), r.evidence.Failure(), r.evidence.Projection())
+	projection, err := projectReferenceMetadata(ctx, scope, r.evidence.Discovery(), r.evidence.Sources(), r.evidence.Failure(), r.evidence.Projection())
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +538,12 @@ func (o *Owner) referenceReader() (*referenceReader, error) {
 // Get is a per-Read capability shared by full replay and selected projection.
 // It retains no bytes after Read returns and performs no provider/workspace I/O.
 func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, error) {
+	if r.ctx == nil {
+		return sourceobject.Object{}, ErrInvalid
+	}
+	if err := r.ctx.Err(); err != nil {
+		return sourceobject.Object{}, err
+	}
 	if raw, ok := r.objects[id]; ok {
 		return sourceobject.Object{Identity: id, Bytes: raw}, nil
 	}
@@ -496,7 +554,7 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 	if err != nil {
 		return sourceobject.Object{}, err
 	}
-	got, err := r.deps.Objects.Get(id)
+	got, err := getReferenceObject(r.ctx, r.deps.Objects, id)
 	if err != nil {
 		return sourceobject.Object{}, err
 	}
@@ -513,7 +571,7 @@ func (r *referenceReader) structure(base *StructuralEvidence) (*StructuralEviden
 	if r.evidence.Failure() != "" {
 		return out, nil
 	}
-	input, err := r.evidence.GroupingInput(context.Background())
+	input, err := r.evidence.GroupingInput(r.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +579,7 @@ func (r *referenceReader) structure(base *StructuralEvidence) (*StructuralEviden
 	if err != nil {
 		return nil, err
 	}
-	grouping, err := sg.Compute(context.Background(), input, "PROVIDER_NATIVE_REFERENCES", raw, sg.Parameters{Seed: 1, Resolution: 1})
+	grouping, err := sg.Compute(r.ctx, input, "PROVIDER_NATIVE_REFERENCES", raw, sg.Parameters{Seed: 1, Resolution: 1})
 	if err != nil {
 		return nil, err
 	}

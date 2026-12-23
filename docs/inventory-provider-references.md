@@ -4,12 +4,16 @@ This route supports **provider.Record source acquisition**, not a public mixed V
 
 ## Host/API and CLI
 
-The host opens a private `publication.Root`, creates `sourceobject.Store` with `sourceobject.NewUnbounded(root)`, and injects `inventory.ReferenceDependencies`. `ReferenceBatch(ctx, recordJSON, deps)` validates the input provider record and retains native evidence references. Use `NewReference` for acquisition and `ReopenReference` with the same host-pinned dependencies thereafter. Snapshots cannot select store roots. The host owns root lifetime and keeps it open until acquisition retires.
+The host opens an existing absolute directory as a pinned `publication.Root`, creates `sourceobject.Store` with `sourceobject.NewUnbounded(root)`, and injects `inventory.ReferenceDependencies`. `ReferenceBatch(ctx, recordJSON, deps)` validates the input provider record and retains native evidence references. Use `NewReference` for acquisition and `ReopenReference` with the same host-pinned dependencies thereafter. Snapshots cannot select store roots. The host owns root lifetime and keeps it open until acquisition retires.
+
+Operation owners use `ReadContext`, `ReopenContext` / `ReopenReferenceContext`, and `Submit` with the caller context. `Read`, `Reopen`, and `ReopenReference` remain explicitly background-context convenience wrappers. The reference reader forwards the same context to source stores implementing `GetContext` (including the production `sourceobject.Store`); older synchronous `Get` callbacks are not preemptible, but cancellation is checked before and after them. Metadata-only reads still perform zero source Gets. Observed cancellation before delivery refuses a view, and before snapshot replacement refuses a submission without advancing its revision. Synchronous I/O is not atomically cancelable: cancellation does not roll back an already completed snapshot replacement or retract bytes already written to an output stream.
+
+Canceled acquisition retains its existing terminal-recording/drain behavior: metadata-only cleanup uses a context without cancellation so partial observations can be recorded and roots/writer admission remain owned until acquisition retires. This is not a successful packet, export, or submission route.
 
 ```sh
-lsp-trace inventory --artifact-store /absolute/private/root source-start inventory.json source-config.json
-lsp-trace inventory --artifact-store /absolute/private/root read inventory.json RUN selection.json
-lsp-trace inventory --artifact-store /absolute/private/root export-references inventory.json RUN [MEMBER ...]
+lsp-trace inventory --artifact-store /absolute/artifacts source-start inventory.json source-config.json
+lsp-trace inventory --artifact-store /absolute/artifacts read inventory.json RUN selection.json
+lsp-trace inventory --artifact-store /absolute/artifacts export-references inventory.json RUN [MEMBER ...]
 ```
 
 Host options precede the command. `--artifact-store` opts **source-start only** into this route; retained-start does not accept it. Supply the option for subsequent reads, assignments, submissions, browsing, and cancellation. Existing CLI writer admission spans reopen, validation, and state mutation. Bare `read` retains the grouping default; `{}` selects metadata/index discovery.
@@ -30,11 +34,19 @@ Host options precede the command. `--artifact-store` opts **source-start only** 
 
 The CLI uses `sourceobject.NewUnbounded` and applies supplied object policy in the inventory owner. Existing `sourceobject.New(root, positiveLimit)` callers retain their bounded behavior, including rejecting zero. Hosts may deliberately inject a separately bounded store; that is an additional host-selected policy, not an implicit default.
 
-There is **no reconstruction allowance, multiplier, inferred work currency, huge unlimited sentinel, or replacement hidden ceiling**. Representation constraints remain: source envelope allocation and publication lookahead must fit machine int/int64; aggregate byte addition must fit uint64. Exact identity and declared length are independently verified. The publication owner's `ReadVerifiedBoundFileExactContext` / `ReadObjectExactContext` use expected length as an integrity condition, not a configured quota. Existing bounded publication APIs remain unchanged. Missing/corrupt classification, private-root custody, cancellation checks, and checked descriptor cleanup remain in force.
+There is **no reconstruction allowance, multiplier, inferred work currency, huge unlimited sentinel, or replacement hidden ceiling**. Representation constraints remain: source envelope allocation and publication lookahead must fit machine int/int64; aggregate byte addition must fit uint64. Exact identity and declared length are independently verified. The ordinary publication owner's `ReadObjectFileExactContext` / `ReadObjectExactContext` use expected length as an integrity condition, not a configured quota. Existing strict bound-file publication APIs remain unchanged. Missing/corrupt classification, cancellation checks, and checked descriptor cleanup remain in force.
 
 **Admission timing:** supplied carrier limits reject already-materialized input before provider decoding, and metadata before publication; reopen rejects an over-limit declared artifact before reading it. Input JSON marshaling and aggregate native-state encoding still materialize their output before its exact size is known. Object quotas preflight all retained objects (including native state) before any object is published. Global read quotas preflight distinct global identities before Gets; packet selection preflights its additional sources; other selected resolution checks each next object before its Get. A quota does not promise preallocation control over JSON encoding, parser/replay state, or source acquisition. Synchronous encoding/syscalls are not preemptible; cancellation is checked at operation boundaries and during publication stream reads.
 
 Unbounded means absence of an application byte quota, **not memory safety, bounded RSS, infinite storage, or guaranteed successful allocation**. OS/runtime capacity, filesystem errors, representation checks, and any independently provisioned publication-root storage quota still apply. The reference route does not provision a storage quota or import old worker limits. Policies refuse rather than truncate and never imply acquisition completeness.
+
+## Ordinary local artifact storage
+
+Unconfigured artifact directories and their regular files may be readable by other users. The application does not chmod user roots and does not promise confidentiality, exclusive ownership, or protection from another writer modifying files. Choose filesystem permissions appropriate for the source data yourself. Digests establish byte integrity, not producer authentication.
+
+Ordinary immutable objects use a pinned Go `os.Root`: exclusive sibling staging, complete write and verification, checked close, hard-link installation without replacement, checked staging cleanup, and exact final readback. Same-content collisions succeed only after exact verification; conflicting bytes never overwrite the winner. A filesystem without hard-link support returns an error; there is no rename fallback. Success does not claim directory-sync crash durability. Cancellation or cleanup failure after installation may leave a complete object, but does not return success.
+
+Configured stores (including retained quota namespace expectations) still use the legacy private/accounted publication backend. Their locking, debt/accounting and strict receipt requirements are not bypassed or made portable by this change. Inventory's cooperating O_EXCL writer exclusion remains unchanged; stale locks are not automatically broken. Windows/Linux cross-compilation alone is not native runtime qualification.
 
 ## Persistence and ownership
 

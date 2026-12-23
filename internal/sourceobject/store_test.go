@@ -174,8 +174,8 @@ func TestSourceObjectCustodyFailuresAreTyped(t *testing.T) {
 	if err := os.Link(filepath.Join(dir2, selector(published)), filepath.Join(dir2, "attacker-alias")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store2.Get(published); !IsCode(err, CodePolicy) {
-		t.Fatalf("%s hard-link err=%T %v", assertTypedCustody, err, err)
+	if _, err := store2.Get(published); err != nil {
+		t.Fatalf("ordinary hard-link exact read: %v", err)
 	}
 
 	dir3, store3 := testStore(t, 1024)
@@ -186,14 +186,14 @@ func TestSourceObjectCustodyFailuresAreTyped(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir3, selector(modeID)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store3.Get(modeID); !IsCode(err, CodePolicy) {
-		t.Fatalf("%s file-mode err=%T %v", assertTypedCustody, err, err)
+	if _, err := store3.Get(modeID); err != nil {
+		t.Fatalf("ordinary readable file: %v", err)
 	}
 	if err := os.Chmod(dir3, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store3.Get(modeID); !IsCode(err, CodePolicy) {
-		t.Fatalf("%s root-mode err=%T %v", assertTypedCustody, err, err)
+	if _, err := store3.Get(modeID); err != nil {
+		t.Fatalf("ordinary readable root: %v", err)
 	}
 }
 

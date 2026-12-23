@@ -37,6 +37,14 @@ func TestInventoryReferenceCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Ordinary artifact storage does not require private root/file modes.
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := "package p\nfunc A() { B() }\nfunc B() {}\n"
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -63,6 +71,19 @@ func TestInventoryReferenceCLI(t *testing.T) {
 	v := call("source-start", path, input)
 	if v.ReferencePolicies == nil || v.ReferencePolicies.MaxCarrierBytes != nil || v.ReferencePolicies.MaxObjectBytes != nil || v.ReferencePolicies.MaxReadBytes != nil {
 		t.Fatal("source-start invented byte policy")
+	}
+	after, err := os.Stat(root)
+	if err != nil || before.Mode() != after.Mode() {
+		t.Fatal("artifact root mode changed", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.Chmod(filepath.Join(root, entry.Name()), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.RemoveAll(workspace); err != nil {
 		t.Fatal(err)

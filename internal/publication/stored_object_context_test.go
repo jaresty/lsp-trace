@@ -44,10 +44,14 @@ func (c *storedVerificationContext) Err() error {
 	return nil
 }
 
+// Configured stores retain the legacy verified-reader and receipt contract.
 func TestStoredObjectContextCancellationDuringVerification(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "installed-readback", true: "existing-object"}[existing], func(t *testing.T) {
 			_, root := checkedReadRoot(t)
+			if err := ConfigureStorage(context.Background(), root, DefaultStorageBytes); err != nil {
+				t.Fatal(err)
+			}
 			checkedReadPublish(t, root, "keep", []byte("borrowed-root-live"))
 			raw := bytes.Repeat([]byte("x"), 65537)
 			expected := StoredObject{DigestForTest(raw)[7:], len(raw)}
@@ -81,6 +85,9 @@ func TestStoredObjectContextCancellationDuringVerification(t *testing.T) {
 
 func TestStoredObjectContextLateCancellationAndIntegrity(t *testing.T) {
 	dir, root := checkedReadRoot(t)
+	if err := ConfigureStorage(context.Background(), root, DefaultStorageBytes); err != nil {
+		t.Fatal(err)
+	}
 	raw := []byte("stored config")
 	expected := StoredObject{DigestForTest(raw)[7:], len(raw)}
 	ctx, cancel := context.WithCancel(context.Background())

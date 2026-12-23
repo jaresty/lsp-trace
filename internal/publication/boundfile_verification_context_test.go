@@ -14,6 +14,10 @@ func (f installedReadFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestStoredObjectPublicationVerificationCancellationDuringRead(t *testing.T) {
 	_, root := checkedReadRoot(t)
+	// This guard observes the retained configured-store publication backend.
+	if err := ConfigureStorage(context.Background(), root, DefaultStorageBytes); err != nil {
+		t.Fatal(err)
+	}
 	checkedReadPublish(t, root, "keep", []byte("borrowed-root-live"))
 	raw := bytes.Repeat([]byte("x"), 65537)
 	expected := StoredObject{DigestForTest(raw)[7:], len(raw)}

@@ -24,6 +24,16 @@ const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-s
 // and receipt output. Reads participate too: Reopen may persist interruption of
 // an acquiring snapshot. No owner loaded before admission is reused afterward.
 func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
+	if ctx == nil {
+		fmt.Fprintln(stderr, inv.ErrInvalid)
+		return 1
+	}
+	defer func() {
+		if code == 0 && ctx.Err() != nil {
+			fmt.Fprintln(stderr, ctx.Err())
+			code = 1
+		}
+	}()
 	// Host options precede the command; none is read from persisted state.
 	artifactStore := ""
 	var carrierLimit, objectLimit, readLimit *uint64
@@ -287,8 +297,17 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		ticker := time.NewTicker(time.Millisecond)
 		defer ticker.Stop()
 		for {
-			v, e := o.Read(run, inv.Selection{})
+			pollCtx := ctx
+			// Cancellation still drains the existing asynchronous acquisition before
+			// releasing roots/admission. This metadata-only cleanup cannot deliver success.
+			if ctx.Err() != nil {
+				pollCtx = context.WithoutCancel(ctx)
+			}
+			v, e := o.ReadContext(pollCtx, run, inv.Selection{})
 			if e != nil {
+				if ctx.Err() != nil {
+					continue
+				}
 				_ = o.Cancel(run)
 				return fail(e)
 			}
@@ -312,9 +331,9 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		}
 	} else {
 		if references != nil {
-			o, err = inv.ReopenReference(path, *references)
+			o, err = inv.ReopenReferenceContext(ctx, path, *references)
 		} else {
-			o, err = inv.Reopen(path)
+			o, err = inv.ReopenContext(ctx, path)
 		}
 		if err != nil {
 			return fail(err)
@@ -332,8 +351,11 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 			}
 		}
 	}
-	v, err := o.Read(run, selection)
+	v, err := o.ReadContext(ctx, run, selection)
 	if err != nil {
+		return fail(err)
+	}
+	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
 	if assignment {

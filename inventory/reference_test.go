@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestReferenceRangeAndAvailability(t *testing.T) {
 	}
 	store := &referenceTestObjects{raw: []byte{}}
 	id := sourceobject.Identity{Digest: digest(nil), ByteLength: 0}
-	r := &referenceReader{deps: ReferenceDependencies{Objects: store, MaxObjectBytes: referenceTestLimit(1), MaxReadBytes: referenceTestLimit(1)}, objects: map[sourceobject.Identity][]byte{}}
+	r := &referenceReader{ctx: context.Background(), deps: ReferenceDependencies{Objects: store, MaxObjectBytes: referenceTestLimit(1), MaxReadBytes: referenceTestLimit(1)}, objects: map[sourceobject.Identity][]byte{}}
 	r.encoding = "utf-16"
 	m := ReferenceMember{ID: "empty", URI: "file:///empty", Source: &id, Status: "EMPTY"}
 	body, err := r.body(m)

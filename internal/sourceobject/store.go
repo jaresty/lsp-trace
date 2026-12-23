@@ -1,4 +1,4 @@
-// Package sourceobject stores exact source bytes as private, immutable,
+// Package sourceobject stores exact source bytes as immutable,
 // content-addressed local objects. It has no graph, acquisition, or manifest
 // context semantics.
 package sourceobject
@@ -70,16 +70,16 @@ type Store struct {
 	unbounded bool
 }
 
-// New binds the identity-only store to one already-opened private publication
-// root. maxBytes bounds source bytes; its derived envelope bound must fit int64.
+// New binds the identity-only store to one already-opened publication
+// root. Ordinary unconfigured stores require directory validity, not privacy. maxBytes bounds source bytes; its derived envelope bound must fit int64.
 func New(root *publication.Root, maxBytes int64) (*Store, error) {
 	if root == nil || maxBytes < 1 {
-		return nil, fail(CodePolicy, errors.New("private root and positive source byte limit required"))
+		return nil, fail(CodePolicy, errors.New("root and positive source byte limit required"))
 	}
 	if maxBytes > maxSourceBytes {
 		return nil, fail(CodeLimit, errors.New("source byte limit overflows storage envelope bound"))
 	}
-	if err := root.ValidatePrivate(); err != nil {
+	if err := root.ValidateObjectStore(); err != nil {
 		return nil, classifyCustody(err)
 	}
 	return &Store{root: root, maxBytes: maxBytes}, nil
@@ -89,9 +89,9 @@ func New(root *publication.Root, maxBytes int64) (*Store, error) {
 // identity or custody checks. New retains its existing positive bounded contract.
 func NewUnbounded(root *publication.Root) (*Store, error) {
 	if root == nil {
-		return nil, fail(CodePolicy, errors.New("private root required"))
+		return nil, fail(CodePolicy, errors.New("root required"))
 	}
-	if err := root.ValidatePrivate(); err != nil {
+	if err := root.ValidateObjectStore(); err != nil {
 		return nil, classifyCustody(err)
 	}
 	return &Store{root: root, unbounded: true}, nil
@@ -104,6 +104,22 @@ func representableSourceLength(size uint64) bool {
 // Publish stores only exact bytes. Future manifest context is deliberately not
 // accepted here, so identical bytes always identify and verify the same object.
 func (s *Store) Publish(raw []byte) (Identity, error) {
+	return s.PublishContext(context.Background(), raw)
+}
+
+func (s *Store) PublishContext(ctx context.Context, raw []byte) (out Identity, err error) {
+	if ctx == nil {
+		return Identity{}, fail(CodePolicy, errors.New("context required"))
+	}
+	if err := ctx.Err(); err != nil {
+		return Identity{}, err
+	}
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			out = Identity{}
+			err = errors.Join(err, e)
+		}
+	}()
 	id := identity(raw)
 	if err := s.checkIdentity(id); err != nil {
 		return Identity{}, err
@@ -119,6 +135,21 @@ func (s *Store) Publish(raw []byte) (Identity, error) {
 		}
 		return nil
 	}
+	configured, err := s.root.ConfiguredObjectStore()
+	if err != nil {
+		return Identity{}, classifyCustody(err)
+	}
+	if !configured {
+		_, err := publication.PublishObjectFileContext(ctx, s.root, selector(id), envelope, verify)
+		if err != nil {
+			if errors.Is(err, publication.ErrObjectFileContent) || errors.Is(err, publication.ErrBoundFileLength) {
+				return Identity{}, fail(CodeCorrupt, err)
+			}
+			return Identity{}, classifyCustody(err)
+		}
+		return id, nil
+	}
+	// Configured stores deliberately retain legacy accounting/publication.
 	receipt, err := publication.PublishBoundFile(s.root, selector(id), envelope, verify)
 	if err == nil {
 		if receipt == nil || receipt.VerificationStatus != "VERIFIED" {
@@ -140,14 +171,39 @@ func (s *Store) Publish(raw []byte) (Identity, error) {
 }
 
 func (s *Store) Get(id Identity) (Object, error) {
+	return s.GetContext(context.Background(), id)
+}
+
+func (s *Store) GetContext(ctx context.Context, id Identity) (out Object, err error) {
+	if ctx == nil {
+		return Object{}, fail(CodePolicy, errors.New("context required"))
+	}
+	if err := ctx.Err(); err != nil {
+		return Object{}, err
+	}
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			out = Object{}
+			err = errors.Join(err, e)
+		}
+	}()
 	if err := s.checkIdentity(id); err != nil {
 		return Object{}, err
 	}
 	var raw []byte
-	var err error
-	if s.unbounded {
+	configured, err := s.root.ConfiguredObjectStore()
+	if err != nil {
+		return Object{}, classifyCustody(err)
+	}
+	if !configured {
+		limit := int64(0)
+		if !s.unbounded {
+			limit = s.envelopeLimit()
+		}
+		raw, err = publication.ReadObjectFileContext(ctx, s.root, selector(id), int64(id.ByteLength)+int64(headerBytes+envelopeHashBytes), limit)
+	} else if s.unbounded {
 		expected := int64(id.ByteLength) + int64(headerBytes+envelopeHashBytes)
-		raw, err = publication.ReadVerifiedBoundFileExactContext(context.Background(), s.root, selector(id), expected)
+		raw, err = publication.ReadVerifiedBoundFileExactContext(ctx, s.root, selector(id), expected)
 	} else {
 		raw, err = publication.ReadVerifiedBoundFile(s.root, selector(id), s.envelopeLimit())
 	}
@@ -177,7 +233,7 @@ func (s *Store) checkIdentity(id Identity) error {
 	if !s.unbounded && id.ByteLength > uint64(s.maxBytes) {
 		return fail(CodeLimit, errors.New("source object exceeds configured byte limit"))
 	}
-	if err := s.root.ValidatePrivate(); err != nil {
+	if err := s.root.ValidateObjectStore(); err != nil {
 		return classifyCustody(err)
 	}
 	return nil
@@ -249,7 +305,7 @@ func classifyStoredRead(err error) error {
 	case errors.Is(err, publication.ErrBoundFilePolicy):
 		return fail(CodePolicy, err)
 	default:
-		return fail(CodePolicy, fmt.Errorf("private source object read failed: %w", err))
+		return fail(CodePolicy, fmt.Errorf("source object read failed: %w", err))
 	}
 }
 
@@ -257,5 +313,5 @@ func classifyCustody(err error) error {
 	if errors.Is(err, os.ErrPermission) {
 		return fail(CodePermission, err)
 	}
-	return fail(CodePolicy, fmt.Errorf("private source object custody failed: %w", err))
+	return fail(CodePolicy, fmt.Errorf("source object storage failed: %w", err))
 }

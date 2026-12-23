@@ -19,28 +19,7 @@ func (v StoredObject) Valid() bool {
 	return e == nil && len(b) == 32 && hex.EncodeToString(b) == v.ID && v.Bytes > 0
 }
 func StoreObject(root *Root, prefix string, raw []byte) (StoredObject, error) {
-	v := StoredObject{DigestForTest(raw)[7:], len(raw)}
-	if !v.Valid() {
-		return StoredObject{}, errors.New("invalid stored object")
-	}
-	name := prefix + v.ID + ".json"
-	if got, e := ReadVerifiedBoundFileChecked(root, name, int64(v.Bytes)); e == nil && bytes.Equal(got, raw) {
-		return v, nil
-	}
-	r, e := PublishBoundFile(root, name, raw, func(got []byte) error {
-		if !bytes.Equal(got, raw) {
-			return errors.New("stored object differs")
-		}
-		return nil
-	})
-	if e != nil || r == nil || !r.NamespaceAtomic || r.VerificationStatus != "VERIFIED" || r.DirectorySyncStatus != DirectorySyncComplete || r.CloseStatus != CloseComplete {
-		return StoredObject{}, errors.Join(errors.New("stored object unverified"), e)
-	}
-	got, e := ReadObject(root, prefix, v)
-	if e != nil || !bytes.Equal(got, raw) {
-		return StoredObject{}, errors.New("stored object readback differs")
-	}
-	return v, nil
+	return StoreObjectContext(context.Background(), root, prefix, raw)
 }
 
 // StoreObjectContext preserves exact-root, atomic no-replace publication while
@@ -65,6 +44,22 @@ func StoreObjectContext(ctx context.Context, root *Root, prefix string, raw []by
 		return StoredObject{}, errors.New("invalid stored object")
 	}
 	name := prefix + v.ID + ".json"
+	configured, e := root.ConfiguredObjectStore()
+	if e != nil {
+		return StoredObject{}, e
+	}
+	if !configured {
+		_, e = PublishObjectFileContext(ctx, root, name, raw, func(got []byte) error {
+			if !bytes.Equal(got, raw) {
+				return errors.New("stored object differs")
+			}
+			return nil
+		})
+		if e != nil {
+			return StoredObject{}, e
+		}
+		return v, nil
+	}
 	got, e := ReadVerifiedBoundFileCheckedContext(ctx, root, name, int64(v.Bytes))
 	if ctx.Err() != nil || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
 		return StoredObject{}, errors.Join(e, ctx.Err())
@@ -106,7 +101,16 @@ func ReadObjectExactContext(ctx context.Context, root *Root, prefix string, v St
 	if !v.Valid() {
 		return nil, errors.New("invalid stored reference")
 	}
-	raw, e := ReadVerifiedBoundFileExactContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	configured, e := root.ConfiguredObjectStore()
+	if e != nil {
+		return nil, e
+	}
+	var raw []byte
+	if configured {
+		raw, e = ReadVerifiedBoundFileExactContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	} else {
+		raw, e = ReadObjectFileExactContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	}
 	if e != nil || len(raw) != v.Bytes || DigestForTest(raw) != "sha256:"+v.ID {
 		return nil, errors.Join(errors.New("stored object unavailable"), e)
 	}
@@ -124,7 +128,16 @@ func ReadObjectContext(ctx context.Context, root *Root, prefix string, v StoredO
 	if !v.Valid() {
 		return nil, errors.New("invalid stored reference")
 	}
-	raw, e := ReadVerifiedBoundFileCheckedContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	configured, e := root.ConfiguredObjectStore()
+	if e != nil {
+		return nil, e
+	}
+	var raw []byte
+	if configured {
+		raw, e = ReadVerifiedBoundFileCheckedContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	} else {
+		raw, e = ReadObjectFileExactContext(ctx, root, prefix+v.ID+".json", int64(v.Bytes))
+	}
 	if e != nil || len(raw) != v.Bytes || DigestForTest(raw) != "sha256:"+v.ID {
 		return nil, errors.Join(errors.New("stored object unavailable"), e)
 	}
