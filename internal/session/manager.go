@@ -143,13 +143,24 @@ type LifecycleResult struct {
 	Noop, Superseded  bool
 }
 
+type RetirementScope string
+
+const (
+	RetirementContained  RetirementScope = "CONTAINED"
+	RetirementForeground RetirementScope = "FOREGROUND_OWNED"
+	RetirementNoProcess  RetirementScope = "NO_OS_PROCESS"
+)
+
 type LifecycleCompletion struct {
+	RetirementScope        RetirementScope
+	ForegroundOwnedRetired bool
+	NoOSProcessRetired     bool
 	ShutdownComplete       bool
 	UnsafeIOAbsent         bool
 	TerminateSucceeded     bool
 	DeathObserved          bool
 	NoContainedSurvivors   bool
-	PreparedDirectStop     bool // checked only for STOP; no group-emptiness assertion
+	PreparedDirectStop     bool // historical hint; never substitutes for scoped retirement
 	StderrDrainComplete    bool
 	Reaped                 bool
 	InitializationComplete bool
@@ -358,10 +369,12 @@ func classifyLifecycleResult(result LifecycleResult) LifecycleResult {
 	return result
 }
 
-func (m *Manager) CompleteLifecycle(sessionID, intentID string, deathObserved, reaped, ready bool) LifecycleResult {
+// CompleteSimulatedLifecycle is only for no-OS-process algebra simulations.
+// Real owners must supply observed retirement through CompleteLifecycleObserved.
+func (m *Manager) CompleteSimulatedLifecycle(sessionID, intentID string, deathObserved, reaped, ready bool) LifecycleResult {
 	return m.CompleteLifecycleObserved(sessionID, intentID, LifecycleCompletion{
 		ShutdownComplete: true, UnsafeIOAbsent: true, TerminateSucceeded: true,
-		DeathObserved: deathObserved, NoContainedSurvivors: deathObserved,
+		DeathObserved: deathObserved, RetirementScope: RetirementNoProcess, NoOSProcessRetired: deathObserved && reaped,
 		StderrDrainComplete: deathObserved, Reaped: reaped, InitializationComplete: ready,
 	})
 }
@@ -429,6 +442,21 @@ func (m *Manager) CompleteLifecycleObserved(sessionID, intentID string, observed
 	return m.terminalizeLifecycle(sessionID, s, intent, classifyLifecycleResult(result))
 }
 
+func (o LifecycleCompletion) retirementScopeConfirmed() bool {
+	switch o.RetirementScope {
+	case RetirementForeground:
+		return o.ForegroundOwnedRetired && !o.NoContainedSurvivors && !o.NoOSProcessRetired
+	case RetirementNoProcess:
+		return o.NoOSProcessRetired && !o.NoContainedSurvivors && !o.ForegroundOwnedRetired
+	case "", RetirementContained:
+		return o.NoContainedSurvivors && !o.ForegroundOwnedRetired && !o.NoOSProcessRetired
+	default:
+		return false
+	}
+}
+
+// RetirementConfirmed does not allocate a generation or mutate session state.
+func (o LifecycleCompletion) RetirementConfirmed() bool { return firstTeardownFailure(o, false) == "" }
 func firstTeardownFailure(observed LifecycleCompletion, stopping bool) Failure {
 	switch {
 	case !observed.ShutdownComplete:
@@ -439,7 +467,7 @@ func firstTeardownFailure(observed LifecycleCompletion, stopping bool) Failure {
 		return SessionReapIncomplete
 	case !observed.DeathObserved:
 		return SessionReapIncomplete
-	case !observed.NoContainedSurvivors && !(stopping && observed.PreparedDirectStop):
+	case !observed.retirementScopeConfirmed():
 		return SessionReapIncomplete
 	case !observed.StderrDrainComplete:
 		return SessionPoisoned

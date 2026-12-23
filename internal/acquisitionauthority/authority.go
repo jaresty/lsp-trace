@@ -274,8 +274,9 @@ func validateSeedSpec(seedSpec []byte, workspace string, inputRaw []byte, route 
 	if err := decodeExact(inputRaw, &in); err != nil {
 		return fmt.Errorf("canonical acquisition input: %w", err)
 	}
-	if in.SessionID == "" || in.Generation == 0 || (in.OutputVersion != "lsp-trace.graph-provenance.v5" && !in.ProductionV5) {
-		return fmt.Errorf("exact V5 acquisition input required")
+	native := in.OutputVersion == "lsp-trace.native-acquisition-record.v1" || in.OutputVersion == "lsp-trace.native-retained-manifest.v1"
+	if in.SessionID == "" || in.Generation == 0 || (!native && in.OutputVersion != "lsp-trace.graph-provenance.v5" && !in.ProductionV5) {
+		return fmt.Errorf("exact supported acquisition input required")
 	}
 	var file explicitSeedFile
 	if err := decodeExact(seedSpec, &file); err != nil {

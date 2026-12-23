@@ -18,9 +18,10 @@ import (
 )
 
 const (
+	ForegroundChildOnly        = "FOREGROUND_DIRECT_CHILD_ONLY"
+	foregroundLimitations      = "direct child and parent-owned readers only; no descendant containment or parent-crash cleanup"
 	localEvidence              = "hermetic process-management observation only"
-	LocalDarwinSupervisionOnly = "LOCAL_DARWIN_SUPERVISION_ONLY"
-	localDarwinLimitations     = "local Darwin process-group supervision does not prove anti-escape, owner-death cleanup, descendant containment, or VERIFIED"
+	LocalDarwinSupervisionOnly = ForegroundChildOnly // Deprecated compatibility spelling.
 )
 
 type Options struct {
@@ -123,10 +124,11 @@ type ResourceObservation struct {
 type TeardownPhase string
 
 const (
-	PhaseInterrupt TeardownPhase = "INTERRUPT"
-	PhaseWait      TeardownPhase = "WAIT"
-	PhaseKill      TeardownPhase = "KILL"
-	PhaseReap      TeardownPhase = "REAP"
+	PhaseCloseInput TeardownPhase = "CLOSE_STDIN"
+	PhaseInterrupt  TeardownPhase = "INTERRUPT" // Historical record vocabulary only.
+	PhaseWait       TeardownPhase = "WAIT"
+	PhaseKill       TeardownPhase = "KILL"
+	PhaseReap       TeardownPhase = "REAP"
 )
 
 type GroupCensusObservation struct {
@@ -141,6 +143,11 @@ type GroupCensusObservation struct {
 }
 
 type TeardownObservation struct {
+	// NoOSProcessJoined is reserved for explicit in-memory/nonprocess fixtures.
+	NoOSProcessJoined           bool
+	StderrJoined                bool
+	DirectChildJoined           bool
+	Forced                      bool
 	PreparedDirectTrigger       string
 	PrivateStderrCloseInitiated bool
 	Phases                      []TeardownPhase
@@ -152,13 +159,14 @@ type commandFactory func(context.Context, Spec) (*exec.Cmd, error)
 
 type Manager struct {
 	available      bool
-	localDarwin    bool
-	linuxCandidate bool // exact owned-group lifecycle, never a containment grant
-	ordinaryLinux  bool // only qualified-target constructor plus prepaid context
+	foreground     bool
+	linuxCandidate bool // legacy V1 accounting fixture; no current constructor sets it
+	ordinaryLinux  bool // legacy V1 accounting fixture, not platform admission
 	ordinaryMu     sync.Mutex
 	ordinaryWindow *privateProviderWindow
 	options        Options
 	factory        commandFactory
+	pipe           func() (*os.File, *os.File, error)
 }
 
 // New consumes only the sealed production gate. Current containment gates are
@@ -171,19 +179,15 @@ func New(gate containment.RuntimeGate, options Options) *Manager {
 	}
 }
 
-// NewLocalDarwinSupervisor explicitly opts into local process-group supervision.
-// It is not a containment gate and cannot make production startup available.
-func NewLocalDarwinSupervisor(options Options) (*Manager, error) {
-	if !localDarwinSupported() {
-		return nil, errors.New("managedprocess: local Darwin supervision unavailable")
-	}
-	return &Manager{available: true, localDarwin: true, options: normalizedOptions(options), factory: commandFromSpec}, nil
+// NewForegroundSupervisor admits the cooperative foreground contract, not containment.
+func NewForegroundSupervisor(options Options) (*Manager, error) {
+	return &Manager{available: true, foreground: true, options: normalizedOptions(options), factory: commandFromSpec}, nil
 }
 
 // newHermeticManager exercises process mechanics without representing a
 // production containment authorization path.
 func newHermeticManager(options Options) *Manager {
-	return &Manager{available: true, localDarwin: localDarwinSupported(), options: normalizedOptions(options), factory: commandFromSpec}
+	return &Manager{available: true, foreground: true, options: normalizedOptions(options), factory: commandFromSpec}
 }
 
 func normalizedOptions(options Options) Options {
@@ -227,105 +231,123 @@ func (m *Manager) StartWithStdout(ctx context.Context, spec Spec, stdout io.Writ
 }
 
 func (m *Manager) start(ctx context.Context, spec Spec, stdoutWriter io.Writer) (*Process, StartObservation) {
-	evidence := localEvidence
-	limitations := ""
-	if m != nil && m.localDarwin {
-		evidence = LocalDarwinSupervisionOnly
-		limitations = localDarwinLimitations
+	evidence := ForegroundChildOnly
+	fail := func(reason string, err error) (*Process, StartObservation) {
+		return nil, StartObservation{Kind: StartFailed, Reason: reason, Err: err, Evidence: evidence, Limitations: foregroundLimitations}
 	}
 	if m == nil || !m.available {
-		return nil, StartObservation{Kind: StartUnavailable, Reason: "containment unavailable", Evidence: evidence, Limitations: limitations}
+		return nil, StartObservation{Kind: StartUnavailable, Reason: "containment unavailable", Evidence: evidence, Limitations: foregroundLimitations}
+	}
+	if ctx == nil {
+		return fail("context required", errors.New("nil context"))
+	}
+	if err := ctx.Err(); err != nil {
+		return fail("context canceled", err)
 	}
 	if m.factory == nil {
-		return nil, StartObservation{Kind: StartFailed, Reason: "command factory unavailable", Evidence: evidence, Limitations: limitations}
+		return fail("command factory unavailable", errors.New("nil factory"))
+	}
+	if m.ordinaryLinux && stdoutWriter != nil {
+		return fail("legacy prepaid contract requires direct stdout", ErrPrivateProviderWindow)
 	}
 	window := privateProviderWindowFrom(ctx)
 	if window != nil && !window.valid(m) {
-		return nil, StartObservation{Kind: StartUnavailable, Reason: "private provider window unavailable", Evidence: evidence, Limitations: limitations}
-	}
-	if m.ordinaryLinux && stdoutWriter != nil {
-		return nil, StartObservation{Kind: StartUnavailable, Reason: "ordinary Linux requires direct stdout"}
-	}
-	if m.linuxCandidate {
-		return startOwnedLinux(m, ctx, spec, stdoutWriter)
+		return fail("private provider window unavailable", ErrPrivateProviderWindow)
 	}
 	cmd, err := m.factory(ctx, spec)
 	if err != nil {
-		return nil, StartObservation{Kind: StartFailed, Reason: "command construction failed", Err: err, Evidence: evidence, Limitations: limitations}
+		return fail("command construction failed", err)
 	}
-	stdin, err := cmd.StdinPipe()
+	if cmd == nil {
+		return fail("command construction failed", errors.New("nil command"))
+	}
+	if cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
+		return fail("command IO already configured", errors.New("managedprocess requires owned stdio"))
+	}
+	pipe := m.pipe
+	if pipe == nil {
+		pipe = os.Pipe
+	}
+	childStdin, stdin, err := pipe()
 	if err != nil {
-		return nil, StartObservation{Kind: StartFailed, Reason: "stdin pipe failed", Err: err, Evidence: evidence, Limitations: limitations}
+		return fail("stdin pipe failed", err)
 	}
+	cmd.Stdin = childStdin
 	var stdout io.ReadCloser
+	var childStdout *os.File
 	var stdoutDelivery *deliveryWriter
 	if stdoutWriter == nil {
-		stdout, err = cmd.StdoutPipe()
+		var read *os.File
+		read, childStdout, err = pipe()
 		if err != nil {
-			_ = stdin.Close()
-			return nil, StartObservation{Kind: StartFailed, Reason: "stdout pipe failed", Err: err, Evidence: evidence, Limitations: limitations}
+			return fail("stdout pipe failed", errors.Join(err, childStdin.Close(), stdin.Close()))
 		}
+		stdout = read
+		cmd.Stdout = childStdout
 	} else {
 		stdoutDelivery = &deliveryWriter{writer: stdoutWriter}
 		cmd.Stdout = stdoutDelivery
 	}
+	stderrRead, stderrWrite, err := pipe()
+	if err != nil {
+		errs := appendIf(appendIf([]error{err}, childStdin.Close()), stdin.Close())
+		if stdout != nil {
+			errs = appendIf(errs, stdout.Close())
+			errs = appendIf(errs, childStdout.Close())
+		}
+		return fail("stderr pipe failed", errors.Join(errs...))
+	}
 	stderr := &boundedBuffer{limit: m.options.StderrLimit}
 	stderrDelivery := &deliveryWriter{writer: stderr}
-	var stderrPipe io.ReadCloser
-	if window == nil {
-		cmd.Stderr = stderrDelivery
-	} else {
-		stderrPipe, err = cmd.StderrPipe()
-		if err != nil {
-			_ = stdin.Close()
-			if stdout != nil {
-				_ = stdout.Close()
-			}
-			return nil, StartObservation{Kind: StartFailed, Reason: "stderr pipe failed", Err: err, Evidence: evidence}
-		}
-	}
-	if m.localDarwin {
-		if err := configureLocalDarwin(cmd); err != nil {
-			_ = stdin.Close()
-			if stdout != nil {
-				_ = stdout.Close()
-			}
-			if stderrPipe != nil {
-				_ = stderrPipe.Close()
-			}
-			return nil, StartObservation{Kind: StartUnavailable, Reason: "local Darwin supervision unavailable", Err: err, Evidence: LocalDarwinSupervisionOnly, Limitations: localDarwinLimitations}
-		}
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
+	cmd.Stderr = stderrWrite
+	p := &Process{cmd: cmd, stdin: stdin, stdout: stdout, stdoutDelivery: stdoutDelivery, stderr: stderr, stderrDelivery: stderrDelivery, gracePeriod: m.options.GracePeriod, done: make(chan struct{}), evidence: evidence, foreground: true, privateWindow: window, privateStderr: stderrRead, privateStderrDone: make(chan struct{})}
+	// WaitDelay uses the established teardown grace, not an operation deadline.
+	// It bounds exec-owned pipe draining; it does not supervise descendants or
+	// preempt a caller-provided Writer blocked inside its own Write method.
+	cmd.WaitDelay = m.options.GracePeriod
+	cmd.Cancel = func() error { return p.force() }
+	if err = cmd.Start(); err != nil {
+		errs := appendIf(appendIf([]error{err}, childStdin.Close()), stdin.Close())
 		if stdout != nil {
-			_ = stdout.Close()
+			errs = appendIf(errs, stdout.Close())
+			errs = appendIf(errs, childStdout.Close())
 		}
-		if stderrPipe != nil {
-			_ = stderrPipe.Close()
+		errs = appendIf(errs, stderrRead.Close())
+		errs = appendIf(errs, stderrWrite.Close())
+		return fail("process start failed", errors.Join(errs...))
+	}
+	closeErr := errors.Join(childStdin.Close(), stderrWrite.Close())
+	if childStdout != nil {
+		closeErr = errors.Join(closeErr, childStdout.Close())
+	}
+	go func() {
+		defer close(p.privateStderrDone)
+		var err error
+		var cause string
+		owned := ownedStderrReader{Reader: stderrRead, close: p.closeStderr}
+		if window != nil {
+			err = window.copyStderrObserved(owned, stderrDelivery, &cause)
+		} else {
+			_, err = io.Copy(stderrDelivery, owned)
+			err = errors.Join(err, owned.Close())
 		}
-		return nil, StartObservation{Kind: StartFailed, Reason: "process start failed", Err: err, Evidence: evidence, Limitations: limitations}
-	}
-	p := &Process{cmd: cmd, stdin: stdin, stdout: stdout, stdoutDelivery: stdoutDelivery, stderr: stderr, stderrDelivery: stderrDelivery, gracePeriod: m.options.GracePeriod, done: make(chan struct{}), evidence: evidence, localDarwin: m.localDarwin}
-	p.privateWindow = window
-	p.privateStderr = stderrPipe
-	if stderrPipe != nil {
-		p.privateStderrDone = make(chan struct{})
-		go func() {
-			var cause string
-			err := window.copyStderrObserved(stderrPipe, stderrDelivery, &cause)
-			stderrDelivery.mu.Lock()
-			stderrDelivery.privateStderrCause = cause
-			stderrDelivery.err = errors.Join(stderrDelivery.err, err)
-			stderrDelivery.mu.Unlock()
-			close(p.privateStderrDone)
-		}()
-	}
+		stderrDelivery.mu.Lock()
+		stderrDelivery.privateStderrCause = cause
+		stderrDelivery.err = errors.Join(stderrDelivery.err, err)
+		stderrDelivery.mu.Unlock()
+	}()
 	go p.reap()
-	return p, StartObservation{Kind: StartStarted, Evidence: evidence, Limitations: limitations}
+	if closeErr != nil {
+		_ = p.force()
+		_ = p.Wait()
+		_ = p.Close()
+		return fail("parent pipe close failed", closeErr)
+	}
+	return p, StartObservation{Kind: StartStarted, Evidence: evidence, Limitations: foregroundLimitations}
 }
 
-// ownedLinuxLifecycle keeps platform dispatch private without changing Darwin.
+// ownedLinuxLifecycle is retained only as the V1 accounting/export test seam.
+// No current constructor installs a platform lifecycle implementation.
 type ownedLinuxLifecycle interface {
 	wait(context.Context) DeathObservation
 	observe() SurvivorObservation
@@ -335,213 +357,200 @@ type ownedLinuxLifecycle interface {
 }
 
 type Process struct {
-	linux          ownedLinuxLifecycle
-	cmd            *exec.Cmd
-	stdin          io.WriteCloser
-	stdout         io.ReadCloser
-	stdoutDelivery *deliveryWriter
-	stderr         *boundedBuffer
-	stderrDelivery *deliveryWriter
-	gracePeriod    time.Duration
-	done           chan struct{}
-	evidence       string
-	localDarwin    bool
+	forceOnce       sync.Once
+	forceErr        error
+	pipeCloseOnce   sync.Once
+	pipeCloseErr    error
+	stderrCloseOnce sync.Once
+	stderrCloseErr  error
+	forced          atomic.Bool
+	teardownOnce    sync.Once
+	teardown        TeardownObservation
+	linux           ownedLinuxLifecycle
+	cmd             *exec.Cmd
+	stdin           io.WriteCloser
+	stdout          io.ReadCloser
+	stdoutDelivery  *deliveryWriter
+	stderr          *boundedBuffer
+	stderrDelivery  *deliveryWriter
+	gracePeriod     time.Duration
+	done            chan struct{}
+	evidence        string
+	foreground      bool
 
-	knownGroupSurvivor atomic.Bool
-	privateWindow      *privateProviderWindow
-	privateStderr      io.ReadCloser
-	privateStderrDone  chan struct{}
-	privateStdinOnce   sync.Once
-	privateStdinErr    error
-	waitOnce           sync.Once
-	death              DeathObservation
-	closeOnce          sync.Once
-	resources          ResourceObservation
+	privateWindow     *privateProviderWindow
+	privateStderr     io.ReadCloser
+	privateStderrDone chan struct{}
+	privateStdinOnce  sync.Once
+	privateStdinErr   error
+	death             DeathObservation
+	closeOnce         sync.Once
+	resources         ResourceObservation
 }
 
 func (p *Process) Stdin() io.WriteCloser { return p.stdin }
 func (p *Process) Stdout() io.ReadCloser { return p.stdout }
 
 func (p *Process) reap() {
-	// The private reader owns stderr; join it before cmd.Wait can close its
-	// descriptor. Cancellation/teardown still belongs to this exact Process.
-	if p.privateStderrDone != nil {
-		<-p.privateStderrDone
-	}
 	err := p.cmd.Wait()
+	// Wait is owned exactly once; final diagnostics are joined separately.
+	<-p.privateStderrDone
 	p.death = deathFromWait(p.cmd, err, p.stderr.snapshot())
+	p.death.Evidence = p.evidence
+	p.death.Reap.Evidence = p.evidence
 	p.death.StdoutDelivery = p.stdoutDelivery.snapshot()
 	p.death.StderrDelivery = p.stderrDelivery.snapshot()
-	if p.localDarwin {
-		p.death.Evidence = p.evidence
-		p.death.Reap.Evidence = p.evidence
-	}
 	close(p.done)
 }
-
-func (p *Process) Wait() DeathObservation {
-	if p.linux != nil {
-		return p.linux.wait(context.Background())
-	}
-	<-p.done
-	return p.death
+func (p *Process) force() error {
+	p.forceOnce.Do(func() {
+		p.forced.Store(true)
+		p.forceErr = p.cmd.Process.Kill()
+		p.closeOwnedPipes()
+	})
+	return errors.Join(p.forceErr, p.pipeCloseErr)
 }
-
-// ReconcileReap joins only the wait already owned by this exact Process. It
-// never signals, kills, or looks up a PID as a substitute for wait completion.
-// Direct reap is not evidence that the original group is empty.
-func (p *Process) ReconcileReap(ctx context.Context) TeardownObservation {
-	if p.linux != nil {
-		return p.linux.reconcile(ctx)
-	}
-	observation := TeardownObservation{Phases: []TeardownPhase{PhaseWait}}
-	select {
-	case <-p.done:
-		observation.Phases = append(observation.Phases, PhaseReap)
-		observation.Death = p.death
-	case <-ctx.Done():
-		observation.Death = DeathObservation{Kind: DeathUnknown, Reap: ReapObservation{Kind: ReapFailed, Err: ctx.Err(), Evidence: p.evidence}, Evidence: p.evidence}
-		return observation
-	}
-	if p.localDarwin {
-		observation.Census = p.censusPrivateWindow()
-		if observation.Census.Members > 0 {
-			// The direct child has already been reaped, so any positive
-			// member observation is independently obtained survivor evidence.
-			p.knownGroupSurvivor.Store(true)
-		}
-	}
-	return observation
-}
-
+func (p *Process) Wait() DeathObservation { <-p.done; return p.death }
 func (p *Process) Observe() SurvivorObservation {
-	if p.linux != nil {
-		return p.linux.observe()
-	}
 	select {
 	case <-p.done:
-		return SurvivorObservation{Kind: SurvivorDead, Evidence: localEvidence}
+		return SurvivorObservation{Kind: SurvivorDead, Evidence: p.evidence}
 	default:
-		return SurvivorObservation{Kind: SurvivorRunning, Evidence: localEvidence}
+		return SurvivorObservation{Kind: SurvivorRunning, Evidence: p.evidence}
 	}
 }
 
-// KnownGroupSurvivor reports only previously obtained positive evidence. It
-// does not inspect the OS and false does not mean the group is empty.
-func (p *Process) KnownGroupSurvivor() bool { return p.knownGroupSurvivor.Load() }
-
-// TeardownPreparedDirect joins only the owned Darwin discovery child. It never
-// inspects or signals the group. A forced path closes the owned stderr pipe to
-// release its reader even if a helper inherited the write end; that path is not
-// eligible for continuation.
-func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservation {
-	o := TeardownObservation{Census: GroupCensusObservation{NotChecked: true}}
-	if !p.localDarwin || p.privateWindow == nil || p.privateStderr == nil {
-		return o
-	}
-	o.Phases = []TeardownPhase{PhaseWait}
+// ReconcileReap never substitutes a PID lookup for the owned Wait.
+func (p *Process) ReconcileReap(ctx context.Context) TeardownObservation {
+	o := TeardownObservation{Phases: []TeardownPhase{PhaseWait}, Census: GroupCensusObservation{NotChecked: true, Evidence: foregroundLimitations}}
 	select {
 	case <-p.done:
 		o.Death = p.death
 		o.Phases = append(o.Phases, PhaseReap)
-		return o
+		o.DirectChildJoined = true
+		o.Forced = p.forced.Load()
+		o.StderrJoined = true
 	case <-ctx.Done():
-		o.PreparedDirectTrigger = "context_done"
+		o.Death = DeathObservation{Kind: DeathUnknown, Reap: ReapObservation{Kind: ReapFailed, Err: ctx.Err(), Evidence: p.evidence}}
 	}
-	o.Phases = append(o.Phases, PhaseKill)
-	killErr := p.cmd.Process.Kill()
-	o.PrivateStderrCloseInitiated = true
-	closeErr := p.privateStderr.Close()
-	<-p.done
-	o.Death = p.death
-	o.Phases = append(o.Phases, PhaseReap)
-	o.Death.StderrDelivery.Err = errors.Join(o.Death.StderrDelivery.Err, ctx.Err(), killErr, closeErr, errors.New("prepared peer did not complete direct cleanup without force"))
 	return o
 }
 
-func (p *Process) Teardown(ctx context.Context) TeardownObservation {
-	if p.linux != nil {
-		return p.linux.teardown(ctx)
-	}
-	phases := []TeardownPhase{PhaseInterrupt}
-	census := GroupCensusObservation{}
-	if p.localDarwin {
-		census = p.censusPrivateWindow()
-	}
-	select {
-	case <-p.done:
-		phases = append(phases, PhaseReap)
-		return TeardownObservation{Phases: phases, Death: p.death, Census: census}
-	default:
-	}
-	if p.localDarwin {
-		_ = signalLocalDarwinGroup(p.cmd.Process.Pid, os.Interrupt)
+// No group observation is performed. This compatibility query never establishes
+// absence of descendants; callers must use the direct-child observation.
+func (p *Process) KnownGroupSurvivor() bool { return false }
+func (p *Process) TeardownPreparedDirect(ctx context.Context) TeardownObservation {
+	o := TeardownObservation{Phases: []TeardownPhase{PhaseWait}, Census: GroupCensusObservation{NotChecked: true}}
+	if ctx.Err() != nil {
+		o.PreparedDirectTrigger = "context_done"
 	} else {
-		_ = p.cmd.Process.Signal(os.Interrupt)
-	}
-	phases = append(phases, PhaseWait)
-	timer := time.NewTimer(p.gracePeriod)
-	defer timer.Stop()
-	select {
-	case <-p.done:
-	case <-ctx.Done():
-		phases = append(phases, PhaseKill)
-		if p.localDarwin {
-			_ = signalLocalDarwinGroup(p.cmd.Process.Pid, os.Kill)
-		} else {
-			_ = p.cmd.Process.Kill()
+		select {
+		case <-p.done:
+		case <-ctx.Done():
+			o.PreparedDirectTrigger = "context_done"
 		}
-		<-p.done
-	case <-timer.C:
-		phases = append(phases, PhaseKill)
-		if p.localDarwin {
-			_ = signalLocalDarwinGroup(p.cmd.Process.Pid, os.Kill)
-		} else {
-			_ = p.cmd.Process.Kill()
-		}
-		<-p.done
 	}
-	phases = append(phases, PhaseReap)
-	if p.privateWindow != nil && p.localDarwin {
-		census = p.censusPrivateWindow()
+	if o.PreparedDirectTrigger != "" {
+		o.Phases = append(o.Phases, PhaseKill)
+		_ = p.force()
+		o.PrivateStderrCloseInitiated = true
 	}
-	return TeardownObservation{Phases: phases, Death: p.death, Census: census}
+	<-p.done
+	o.Death = p.death
+	o.Phases = append(o.Phases, PhaseReap)
+	o.DirectChildJoined = true
+	o.StderrJoined = true
+	o.Forced = p.forced.Load()
+	return o
 }
-
-// ClosePreparedDirectStdin releases only the owned input pipe. Close reports
-// its cached result at the resource boundary; this does not observe peer EOF.
+func (p *Process) Teardown(ctx context.Context) TeardownObservation {
+	p.teardownOnce.Do(func() {
+		o := TeardownObservation{Phases: []TeardownPhase{PhaseCloseInput, PhaseWait}, Census: GroupCensusObservation{NotChecked: true, Evidence: foregroundLimitations}}
+		p.ClosePreparedDirectStdin()
+		timer := time.NewTimer(p.gracePeriod)
+		defer timer.Stop()
+		select {
+		case <-p.done:
+		case <-ctx.Done():
+			o.PreparedDirectTrigger = "context_done"
+			o.Phases = append(o.Phases, PhaseKill)
+			_ = p.force()
+		case <-timer.C:
+			o.PreparedDirectTrigger = "grace_expired"
+			o.Phases = append(o.Phases, PhaseKill)
+			_ = p.force()
+		}
+		<-p.done
+		o.Death = p.death
+		o.Phases = append(o.Phases, PhaseReap)
+		o.DirectChildJoined = true
+		o.Forced = p.forced.Load()
+		o.PrivateStderrCloseInitiated = o.Forced
+		o.StderrJoined = true
+		p.teardown = o
+	})
+	return p.teardown
+}
 func (p *Process) ClosePreparedDirectStdin() (attempted, succeeded bool) {
-	if p.localDarwin && p.privateWindow != nil && p.stdin != nil {
-		p.privateStdinOnce.Do(func() {
+	p.privateStdinOnce.Do(func() {
+		attempted = true
+		if p.stdin != nil {
 			p.privateStdinErr = p.stdin.Close()
-			attempted, succeeded = true, p.privateStdinErr == nil
-		})
-	}
+		}
+		succeeded = p.privateStdinErr == nil || errors.Is(p.privateStdinErr, os.ErrClosed)
+	})
 	return
 }
-
 func (p *Process) Close() ResourceObservation {
-	if p.linux != nil {
-		return p.linux.close()
-	}
 	p.closeOnce.Do(func() {
-		var errs []error
-		if p.localDarwin && p.privateWindow != nil {
-			p.ClosePreparedDirectStdin()
-			errs = appendIf(errs, p.privateStdinErr)
-		} else if p.stdin != nil {
-			errs = appendIf(errs, p.stdin.Close())
+		// Resource closure includes the direct-child and reader joins, even if the
+		// caller did not invoke Teardown first.
+		if p.cmd != nil {
+			// Close is the immediate resource-retirement path. Protocol grace belongs
+			// to Teardown; canceled transport must not start another grace interval.
+			select {
+			case <-p.done:
+			default:
+				_ = p.force()
+			}
+			<-p.done
 		}
-		if p.stdout != nil {
-			errs = appendIf(errs, p.stdout.Close())
-		}
-		if err := errors.Join(errs...); err != nil {
-			p.resources = ResourceObservation{Kind: ResourcesCloseFailed, Err: err, Evidence: p.evidence}
-		} else {
-			p.resources = ResourceObservation{Kind: ResourcesClosed, Evidence: p.evidence}
+		p.closeOwnedPipes()
+		p.resources = ResourceObservation{Kind: ResourcesClosed, Evidence: p.evidence}
+		if err := p.pipeCloseErr; err != nil {
+			p.resources.Kind = ResourcesCloseFailed
+			p.resources.Err = err
 		}
 	})
 	return p.resources
+}
+
+type ownedStderrReader struct {
+	io.Reader
+	close func() error
+}
+
+func (r ownedStderrReader) Close() error { return r.close() }
+func (p *Process) closeStderr() error {
+	p.stderrCloseOnce.Do(func() {
+		if p.privateStderr != nil {
+			p.stderrCloseErr = errors.Join(appendIf(nil, p.privateStderr.Close())...)
+		}
+	})
+	return p.stderrCloseErr
+}
+func (p *Process) closeOwnedPipes() {
+	p.pipeCloseOnce.Do(func() {
+		p.ClosePreparedDirectStdin()
+		errs := appendIf(nil, p.privateStdinErr)
+		if p.stdout != nil {
+			errs = appendIf(errs, p.stdout.Close())
+		}
+		if p.privateStderr != nil {
+			errs = appendIf(errs, p.closeStderr())
+		}
+		p.pipeCloseErr = errors.Join(errs...)
+	})
 }
 
 func appendIf(errs []error, err error) []error {

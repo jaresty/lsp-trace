@@ -191,6 +191,9 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 		switch m.Method {
 		case "initialize":
 			result := json.RawMessage(`{"capabilities":{"positionEncoding":"utf-16","callHierarchyProvider":true,"documentSymbolProvider":true},"serverInfo":{"name":"fake-lsp-fixture","version":"1"}}`)
+			if os.Getenv("LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS") == "1" {
+				result = json.RawMessage(`{"capabilities":{"positionEncoding":"utf-16","callHierarchyProvider":true,"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true},"serverInfo":{"name":"fake-lsp-fixture","version":"1"}}`)
+			}
 			if err := w.Write(response(m.ID, result)); err != nil {
 				fmt.Fprintln(errout, err)
 				return fixtureInputErrorCode
@@ -307,7 +310,19 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintln(errout, err)
 				return fixtureInputErrorCode
 			}
+		case "textDocument/definition", "textDocument/references":
+			if os.Getenv("LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS") == "1" {
+				if err := w.Write(response(m.ID, json.RawMessage(`[]`))); err != nil {
+					return fixtureInputErrorCode
+				}
+			} else {
+				_ = w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Error: &lspwire.RPCError{Code: methodNotFoundCode, Message: "fixture method not found"}})
+			}
 		case "callHierarchy/outgoingCalls":
+			if os.Getenv("LSP_TRACE_FAKE_LSP_UNAVAILABLE_CALLS") == "outgoing" {
+				_ = w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Error: &lspwire.RPCError{Code: methodNotFoundCode, Message: "fixture outgoing unavailable"}})
+				continue
+			}
 			if os.Getenv("LSP_TRACE_FAKE_LSP_ACQUISITION") == "hang-outgoing" || claimDirectionalHangOnce("outgoing") {
 				hanging[string(m.ID)] = append(json.RawMessage(nil), m.ID...)
 				continue
@@ -332,6 +347,10 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 				return fixtureInputErrorCode
 			}
 		case "callHierarchy/incomingCalls":
+			if os.Getenv("LSP_TRACE_FAKE_LSP_UNAVAILABLE_CALLS") == "incoming" {
+				_ = w.Write(lspwire.Message{JSONRPC: lspwire.Version, ID: m.ID, Error: &lspwire.RPCError{Code: methodNotFoundCode, Message: "fixture incoming unavailable"}})
+				continue
+			}
 			if claimDirectionalHangOnce("incoming") {
 				hanging[string(m.ID)] = append(json.RawMessage(nil), m.ID...)
 				continue

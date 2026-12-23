@@ -85,7 +85,7 @@ func (c *blockingChild) Teardown(context.Context) managedprocess.TeardownObserva
 		close(c.entered)
 	}
 	<-c.release
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (*blockingChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed}
@@ -124,7 +124,7 @@ func (s *referenceStarter) Start(context.Context, managedprocess.Spec) (Child, m
 	return referenceChild{}, managedprocess.StartObservation{Kind: managedprocess.StartStarted, Evidence: "reference seam only"}
 }
 func (referenceChild) Teardown(context.Context) managedprocess.TeardownObservation {
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (referenceChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed}
@@ -376,7 +376,7 @@ func (c *protocolTestChild) Teardown(context.Context) managedprocess.TeardownObs
 	_ = c.stdin.Close()
 	_ = c.input.Close()
 	_ = c.output.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *protocolTestChild) Close() managedprocess.ResourceObservation {
 	_ = c.stdout.Close()
@@ -468,7 +468,7 @@ func (c *readinessChild) Teardown(context.Context) managedprocess.TeardownObserv
 	_ = c.stdin.Close()
 	_ = c.input.Close()
 	_ = c.output.Close()
-	observation := managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	observation := managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 	if c.mode == "cleanup-error" {
 		observation.Death.Err = errors.New("fixture cleanup error")
 		observation.Death.Reap = managedprocess.ReapObservation{Kind: managedprocess.ReapFailed, Err: observation.Death.Err}
@@ -736,7 +736,7 @@ func (c *acknowledgedShutdownExitChild) Stdin() io.WriteCloser { return c.stdin 
 func (c *acknowledgedShutdownExitChild) Stdout() io.ReadCloser { return c.stdout }
 func (c *acknowledgedShutdownExitChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.teardowns++
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: c.deathKind, ExitCode: 0, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: c.deathKind, ExitCode: 0, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *acknowledgedShutdownExitChild) Close() managedprocess.ResourceObservation {
 	c.closes++

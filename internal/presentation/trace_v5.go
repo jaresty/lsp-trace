@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"sort"
 	"strings"
 
+	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
+	"lsp-trace/internal/publication"
 )
 
 const traceV5PresentationMarker = "lsp-trace presentation only — derived view; not authoritative evidence"
@@ -70,18 +73,129 @@ func RenderTraceV5(data []byte, opts TraceV5Options) (string, error) {
 		return "", fmt.Errorf("decode embedded target memberships: %w", err)
 	}
 
+	authoritative := append([]string(nil), g.Targets...)
+	for _, m := range membershipCarrier.SeedMemberships {
+		if m.EvidenceKind == "PREPARED_TARGET" {
+			authoritative = append(authoritative, m.EndpointID)
+		}
+	}
+	return renderTraceGraph(g, authoritative, env.DependencyCompleteness, env.AnalyzedVersion, env.SourcePolicy, opts)
+}
+
+// AdmitTraceNativeGraph returns a presentation-only graph after native admission.
+// It does not change the owner's semantic replay snapshot or grant source authority.
+func AdmitTraceNativeGraph(ctx context.Context, root *publication.Root, raw []byte) (graph.Result, error) {
+	opened, err := graphprovenance.OpenNativeRecordBytes(ctx, root, raw, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
+		return graph.Result{}, err
+	}
+	return nativeTraceGraph(opened), ctx.Err()
+}
+
+func nativeTraceGraph(opened graphprovenance.NativeOpened) graph.Result {
+	g := opened.Views.Graph
+	g.Summary.Complete = g.Summary.Complete && opened.Views.AcquisitionComplete
+	admittedNodes := map[string]bool{}
+	for _, n := range g.Nodes {
+		admittedNodes[n.ID] = true
+	}
+	authoritative := append([]string(nil), g.Targets...)
+	for _, target := range opened.Views.Targets {
+		if target.Resolution.Prepared != nil && target.Resolution.Identity != nil && admittedNodes[target.Resolution.Identity.ID] {
+			authoritative = append(authoritative, target.Resolution.Identity.ID)
+		}
+	}
+	g.Targets = authoritative
+	g.Invocation.WorkspaceURI = opened.Record.WorkspaceURI
+	g.Invocation.Server.Command = opened.Record.Enrichment.ServerCommand
+	g.Invocation.Expansion.TopmostSiblings = opened.Record.Intent.Request.TopmostSiblings
+	g.Invocation.Expansion.TopmostSiblingOutcome = nativeSiblingOutcome(opened)
+	return g
+}
+
+// nativeSiblingOutcome qualifies the bounded sibling observations independently
+// of unrelated traversal frontiers. Absence alone is never successful emptiness.
+func nativeSiblingOutcome(opened graphprovenance.NativeOpened) string {
+	if !opened.Record.Intent.Request.TopmostSiblings {
+		return graph.TopmostSiblingNotRequested
+	}
+	if len(opened.Views.Graph.SiblingCandidates) > 0 {
+		return graph.TopmostSiblingExactRelationsFound
+	}
+	roots := map[string]bool{}
+	for _, target := range opened.Views.Targets {
+		if target.Admission != acquisition.Admitted || target.Resolution.Identity == nil || target.Resolution.Prepared == nil {
+			return graph.Unknown
+		}
+		roots[target.Resolution.Identity.ID] = false
+	}
+	if len(roots) == 0 {
+		return graph.Unknown
+	}
+	requests := map[string]bool{}
+	for _, record := range opened.Record.Operations {
+		op := record.Observation
+		if _, ok := roots[op.NodeID]; !ok {
+			continue
+		}
+		if op.Method != "textDocument/documentSymbol" && op.Method != "textDocument/prepareCallHierarchy" {
+			continue
+		}
+		if op.Outcome != "SUCCESS" || !op.CaptureComplete {
+			return graph.Unknown
+		}
+		requests[op.ID] = true
+		if op.Method == "textDocument/documentSymbol" {
+			roots[op.NodeID] = true
+		}
+	}
+	for _, observed := range roots {
+		if !observed {
+			return graph.Unknown
+		}
+	}
+	for _, omission := range opened.Views.Omissions {
+		if requests[omission.RequestID] && omission.Reason != acquisition.OmissionNoMatch {
+			return graph.Unknown
+		}
+	}
+	return graph.TopmostSiblingNoExactRelations
+}
+
+// RenderTraceNative admits and replays the native record through its shared owner.
+// No legacy carrier is reconstructed and no SOURCE_BODY-role objects are fetched.
+func RenderTraceNative(ctx context.Context, root *publication.Root, raw []byte, opts TraceV5Options) (string, error) {
+	opened, err := graphprovenance.OpenNativeRecordBytes(ctx, root, raw, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
+		return "", err
+	}
+	g := nativeTraceGraph(opened)
+	tree, err := renderTraceGraph(g, g.Targets, graph.Unknown, graph.Unknown, graphprovenance.NativeRecordQualification, opts, nativeTraceFacets(opened))
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return tree, nil
+}
+
+func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyzed, policy string, opts TraceV5Options, facets ...map[string]map[string]string) (string, error) {
+	facet := func(id, method string) string {
+		if len(facets) == 0 {
+			return ""
+		}
+		if status := facets[0][id][method]; status != "" {
+			return status
+		}
+		return "NOT_OBSERVED"
+	}
 	nodes := make(map[string]graph.Node, len(g.Nodes))
 	for _, n := range g.Nodes {
 		if _, exists := nodes[n.ID]; exists {
 			return "", fmt.Errorf("embedded graph has duplicate node %q", n.ID)
 		}
 		nodes[n.ID] = n
-	}
-	authoritative := append([]string(nil), g.Targets...)
-	for _, m := range membershipCarrier.SeedMemberships {
-		if m.EvidenceKind == "PREPARED_TARGET" {
-			authoritative = append(authoritative, m.EndpointID)
-		}
 	}
 	targetIDs, err := resolveTraceTargets(opts.Targets, authoritative, nodes)
 	if err != nil {
@@ -116,9 +230,9 @@ func RenderTraceV5(data []byte, opts TraceV5Options) (string, error) {
 	fmt.Fprintf(&out, "traversal_complete: %t\ntruncated: %t\n", g.Summary.Complete, g.Summary.Truncated)
 	fmt.Fprintf(&out, "source_graph_complete: %s\n", valueOrUnknown(graph.Unknown))
 	fmt.Fprintf(&out, "completeness_scope: %s\n", valueOrUnknown(graph.CompletenessScope))
-	fmt.Fprintf(&out, "dependency_completeness: %s\n", valueOrUnknown(env.DependencyCompleteness))
-	fmt.Fprintf(&out, "analyzed_version: %s\n", valueOrUnknown(env.AnalyzedVersion))
-	fmt.Fprintf(&out, "source_policy: %s\n", valueOrUnknown(env.SourcePolicy))
+	fmt.Fprintf(&out, "dependency_completeness: %s\n", valueOrUnknown(dependency))
+	fmt.Fprintf(&out, "analyzed_version: %s\n", valueOrUnknown(analyzed))
+	fmt.Fprintf(&out, "source_policy: %s\n", valueOrUnknown(policy))
 	fmt.Fprintln(&out, "COMPLETE means bounded traversal complete only; it never means workspace or source complete")
 	formatBoundaries(&out, "terminals", g.Terminals)
 	formatBoundaries(&out, "frontier", g.Frontier)
@@ -137,8 +251,11 @@ func RenderTraceV5(data []byte, opts TraceV5Options) (string, error) {
 		}
 		fmt.Fprintf(&out, "\nTARGET %s (%s)\n", targetName, id)
 		fmt.Fprintf(&out, "  %s @ %s\n", n.Name, formatNodeLocation(g.Invocation.WorkspaceURI, n))
-		formatTraceRelations(&out, g.Invocation.WorkspaceURI, "direct incoming", incoming[id], opts)
-		formatTraceRelations(&out, g.Invocation.WorkspaceURI, "direct outgoing", outgoing[id], opts)
+		formatTraceRelations(&out, g.Invocation.WorkspaceURI, "direct incoming", incoming[id], opts, facet(id, "callHierarchy/incomingCalls"))
+		formatTraceRelations(&out, g.Invocation.WorkspaceURI, "direct outgoing", outgoing[id], opts, facet(id, "callHierarchy/outgoingCalls"))
+		if len(facets) > 0 {
+			fmt.Fprintf(&out, "  definition: %s\n  references: %s\n", facet(id, "textDocument/definition"), facet(id, "textDocument/references"))
+		}
 	}
 	return out.String(), nil
 }
@@ -254,7 +371,7 @@ func lessTraceRange(a, b graph.Range) bool {
 	return a.End.Character < b.End.Character
 }
 
-func formatTraceRelations(out *strings.Builder, workspace, heading string, relations []traceV5TargetRelation, opts TraceV5Options) {
+func formatTraceRelations(out *strings.Builder, workspace, heading string, relations []traceV5TargetRelation, opts TraceV5Options, facet string) {
 	visible := make([]traceV5TargetRelation, 0, len(relations))
 	collapsedPeers := map[string]traceNodeClass{}
 	collapsedRelations, testPeers, externalPeers := 0, map[string]struct{}{}, map[string]struct{}{}
@@ -273,7 +390,11 @@ func formatTraceRelations(out *strings.Builder, workspace, heading string, relat
 			testPeers[rel.peer.ID] = struct{}{}
 		}
 	}
-	fmt.Fprintf(out, "  %s: %d\n", heading, len(relations))
+	if facet == "" {
+		fmt.Fprintf(out, "  %s: %d\n", heading, len(relations))
+	} else {
+		fmt.Fprintf(out, "  %s: %s (retained edges: %d)\n", heading, facet, len(relations))
+	}
 	sort.Slice(visible, func(i, j int) bool {
 		if lessTraceNode(visible[i].peer, visible[j].peer) {
 			return true
@@ -284,7 +405,11 @@ func formatTraceRelations(out *strings.Builder, workspace, heading string, relat
 		return visible[i].edge.RelationID < visible[j].edge.RelationID
 	})
 	if len(visible) == 0 {
-		fmt.Fprintln(out, "    none")
+		if facet == "" {
+			fmt.Fprintln(out, "    none")
+		} else {
+			fmt.Fprintln(out, "    no visible retained edges")
+		}
 	}
 	for _, rel := range visible {
 		fmt.Fprintf(out, "    %s@%s\n", rel.peer.Name, formatNodeLocation(workspace, rel.peer))

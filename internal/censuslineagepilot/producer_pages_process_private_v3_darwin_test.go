@@ -135,7 +135,7 @@ func ControlledTwentyPagesPrivateV3(t *testing.T, allowance PageCostPrivateV3) (
 	if e != nil {
 		t.Fatal(e)
 	}
-	supervisor, e := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, e := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if e != nil {
 		t.Fatal(e)
 	}

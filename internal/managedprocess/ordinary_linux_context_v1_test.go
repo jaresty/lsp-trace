@@ -86,20 +86,3 @@ func (ordinaryNoEffectsLifecycleV1) reconcile(context.Context) TeardownObservati
 	return TeardownObservation{}
 }
 func (ordinaryNoEffectsLifecycleV1) close() ResourceObservation { return ResourceObservation{} }
-func TestOrdinaryLinuxQualifiedConstructor(t *testing.T) {
-	m, e := NewOrdinaryLinuxSupervisorV1(Options{StderrLimit: 65536})
-	if (e == nil) != OrdinaryLinuxSupportedV1() {
-		t.Fatal("target guard", e)
-	}
-	if e == nil {
-		if !m.PrivateProviderWindowProfile().OrdinaryLinux || m.PrivateProviderWindowProfile().LocalDarwin {
-			t.Fatal("backend")
-		}
-		if _, o := m.Start(context.Background(), Spec{Path: "/never-started", Env: []string{}}); o.Kind == StartStarted {
-			t.Fatal("unprepaid start")
-		}
-	}
-	if _, e = NewOrdinaryLinuxSupervisorV1(Options{StderrLimit: 65537}); e == nil {
-		t.Fatal("retention overflow")
-	}
-}

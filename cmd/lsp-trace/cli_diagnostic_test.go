@@ -58,9 +58,9 @@ func TestRootHelpBoundsFolderCensusByPlatform(t *testing.T) {
 	intro, _, _ := strings.Cut(stdout, "\n\n")
 	text := strings.Join(strings.Fields(intro), " ")
 	for _, claim := range []string{
-		"Linux/amd64: enumeration and bounded Go/gopls acquisition only; no review or inventory publication.",
-		"macOS (Darwin): if the job offers review and publication, completing them produces a private provisional inventory.",
-		"Run only the next argv advertised in Operations.",
+		"snapshot-native SOURCE",
+		"Bare/positional folder inventory and its acquire/seal/range operations are retired.",
+		"No automatic redirection to snapshot-native inventory.",
 	} {
 		if !strings.Contains(text, claim) {
 			t.Errorf("census introduction missing %q", claim)
@@ -140,6 +140,9 @@ func TestVersionedLegacyWarningsFollowAcquisitionSyntaxValidation(t *testing.T) 
 				workspace := t.TempDir()
 				marker := filepath.Join(workspace, "provider-started")
 				validateArgs := []string{"--workspace", workspace, "--server", "/bin/sh", "--server-arg", "-c", "--server-arg", "touch " + marker, "--seed-manifest", filepath.Join(workspace, "missing.json")}
+				if mode == "slice" && version == "v3" {
+					validateArgs = append(validateArgs, "--artifact-store", privateNativeStore(t))
+				}
 				if validationCode := validateAcquisitionVersion(mode, version, validateArgs); validationCode != 0 {
 					t.Fatalf("ASSERT_VERSIONED_VALIDATION_PRESTART: version=%s mode=%s code=%d", version, mode, validationCode)
 				}
@@ -148,6 +151,9 @@ func TestVersionedLegacyWarningsFollowAcquisitionSyntaxValidation(t *testing.T) 
 				}
 
 				valid := append(append([]string{}, base...), "--workspace", t.TempDir(), "--server", "missing", "--seed-manifest", "missing.json")
+				if mode == "slice" && version == "v3" {
+					valid = append(valid, "--artifact-store", privateNativeStore(t))
+				}
 				stdout, stderr, code = captureRun(t, valid)
 				if code != 1 || stdout != "" || strings.Count(stderr, "warning: "+mode+" is deprecated; migrate to trace") != 1 {
 					t.Fatalf("ASSERT_VERSIONED_VALID_WARNING_ONCE: args=%v code=%d stdout=%q stderr=%q", valid, code, stdout, stderr)
@@ -169,6 +175,9 @@ func TestVersionedLegacyWarningsFollowAcquisitionSyntaxValidation(t *testing.T) 
 				}
 
 				passThrough := append(append([]string{}, base...), "--workspace", t.TempDir(), "--server", "missing", "--server-arg", "--machine", "--seed-manifest", "missing.json")
+				if mode == "slice" && version == "v3" {
+					passThrough = append(passThrough, "--artifact-store", privateNativeStore(t))
+				}
 				_, passErr, passCode := captureRun(t, passThrough)
 				if passCode != 1 || strings.Count(passErr, "warning: "+mode+" is deprecated; migrate to trace") != 1 {
 					t.Fatalf("ASSERT_VERSIONED_SERVER_ARG_MACHINE_PASSTHROUGH: args=%v code=%d stderr=%q", passThrough, passCode, passErr)

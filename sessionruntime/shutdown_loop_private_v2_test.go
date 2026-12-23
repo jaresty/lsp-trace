@@ -143,7 +143,7 @@ func (c *shutdownLoopChild) Teardown(context.Context) managedprocess.TeardownObs
 	_ = c.input.Close()
 	_ = c.output.Close()
 	<-c.done
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: c.death, Reap: managedprocess.ReapObservation{Kind: c.reap}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: c.death, Reap: managedprocess.ReapObservation{Kind: c.reap}}}
 }
 func (c *shutdownLoopChild) Close() managedprocess.ResourceObservation {
 	c.closes.Add(1)
@@ -203,7 +203,7 @@ func TestShutdownLoopPrivateV2(t *testing.T) {
 			case "timeout":
 				wantRead = ShutdownTimeoutPrivateV2
 			}
-			if !present || facts.ShutdownWrite != CleanupSucceededPrivateV2 || facts.ShutdownRead != wantRead || facts.ReadFrames > 4 || facts.ReadBytes > 512 || facts.ResourceClose != managedprocess.ResourcesClosed || facts.Reap != managedprocess.ReapComplete || !facts.StderrDrainAssumed {
+			if !present || facts.ShutdownWrite != CleanupSucceededPrivateV2 || facts.ShutdownRead != wantRead || facts.ReadFrames > 4 || facts.ReadBytes > 512 || facts.ResourceClose != managedprocess.ResourcesClosed || facts.Reap != managedprocess.ReapComplete || facts.StderrDrainAssumed {
 				t.Fatalf("ASSERT_SHUTDOWN_DIAGNOSTIC_DISTINCTIONS[%s]: %+v present=%v", mode, facts, present)
 			}
 			if mode == "bytes-at" && facts.ReadBytes != 512 {

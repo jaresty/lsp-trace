@@ -314,7 +314,7 @@ func (c *scriptedTransportPrivate) Stdout() io.ReadCloser { return c.stdout }
 func (c *scriptedTransportPrivate) Teardown(context.Context) managedprocess.TeardownObservation {
 	_ = c.stdin.Close()
 	_ = c.output.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *scriptedTransportPrivate) Close() managedprocess.ResourceObservation {
 	_ = c.stdout.Close()

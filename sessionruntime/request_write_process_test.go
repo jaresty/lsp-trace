@@ -1,5 +1,3 @@
-//go:build darwin
-
 package sessionruntime
 
 import (
@@ -33,7 +31,7 @@ func TestManagedProcessDefinitionCompletedWriteObservation(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fake-lsp offline: %v: %s", err, output)
 	}
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

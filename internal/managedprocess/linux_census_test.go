@@ -771,7 +771,7 @@ func TestLinuxCensusStorageAndDarwinUnchanged(t *testing.T) {
 	t.Logf("ENGINE_STORAGE_BYTES=%d QUOTE=%+v", size, fixedLinuxCensusQuote())
 	m := &Manager{available: true}
 	p := m.PrivateProviderWindowProfile()
-	if p.CensusReadLimit != 4096 || p.StderrReadLimit != 65536 || p.StderrScratch != 4096 || p.LocalDarwin {
+	if p.CensusReadLimit != 4096 || p.StderrReadLimit != 65536 || p.StderrScratch != 4096 || p.Foreground {
 		t.Fatal("ASSERT_DARWIN_QUOTE_UNCHANGED")
 	}
 	if _, err := m.PrivateProviderWindowContext(context.Background(), p, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)); err == nil {

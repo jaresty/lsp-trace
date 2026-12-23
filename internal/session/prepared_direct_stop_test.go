@@ -3,15 +3,24 @@ package session
 import "testing"
 
 func TestPreparedDirectStopIsNotGroupVerification(t *testing.T) {
-	observed := LifecycleCompletion{ShutdownComplete: true, UnsafeIOAbsent: true, TerminateSucceeded: true, DeathObserved: true, StderrDrainComplete: true, Reaped: true, PreparedDirectStop: true}
-	if got := firstTeardownFailure(observed, true); got != "" {
-		t.Fatalf("prepared STOP rejected: %s", got)
+	o := LifecycleCompletion{ShutdownComplete: true, UnsafeIOAbsent: true, TerminateSucceeded: true, DeathObserved: true, StderrDrainComplete: true, Reaped: true, PreparedDirectStop: true}
+	if firstTeardownFailure(o, true) != SessionReapIncomplete {
+		t.Fatal("legacy hint replaced owned join")
 	}
-	if got := firstTeardownFailure(observed, false); got != SessionReapIncomplete {
-		t.Fatalf("restart accepted unverified group: %s", got)
+	o.RetirementScope = RetirementForeground
+	o.ForegroundOwnedRetired = true
+	for _, stop := range []bool{true, false} {
+		if got := firstTeardownFailure(o, stop); got != "" {
+			t.Fatal("foreground retirement refused", got)
+		}
 	}
-	observed.PreparedDirectStop = false
-	if got := firstTeardownFailure(observed, true); got != SessionReapIncomplete {
-		t.Fatalf("legacy STOP accepted unverified group: %s", got)
+	o.RetirementScope = RetirementContained
+	if firstTeardownFailure(o, false) != SessionReapIncomplete {
+		t.Fatal("foreground flag promoted to containment")
+	}
+	o.ForegroundOwnedRetired = false
+	o.NoContainedSurvivors = true
+	if firstTeardownFailure(o, false) != "" {
+		t.Fatal("contained predicate lost")
 	}
 }

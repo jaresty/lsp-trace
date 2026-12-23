@@ -22,6 +22,7 @@ import (
 	"lsp-trace/internal/mcp"
 	"lsp-trace/internal/mcpcontract"
 	"lsp-trace/internal/operation"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/sessionruntime"
 )
@@ -64,7 +65,7 @@ func (p *parityProcess) serve() {
 		result := json.RawMessage(`[]`)
 		switch msg.Method {
 		case "initialize":
-			capabilities := map[string]any{"callHierarchyProvider": true, "documentSymbolProvider": true, "positionEncoding": "utf-16"}
+			capabilities := map[string]any{"callHierarchyProvider": true, "documentSymbolProvider": true, "referencesProvider": true, "positionEncoding": "utf-16"}
 			if !p.unsupportedDefinition {
 				capabilities["definitionProvider"] = true
 			}
@@ -142,6 +143,7 @@ func (e *countingTraceExecutor) Execute(ctx context.Context, r operation.Request
 }
 
 type parityObservation struct {
+	store                 *publication.Root
 	delegated             string
 	outcome, status, code string
 	diagnostics           []string
@@ -172,10 +174,10 @@ type parityCase struct {
 var operation33ParityDimensions = []string{"delegated-envelope-bytes", "outcome", "operation-status", "code", "diagnostics", "isError", "executor-calls", "lsp-methods", "lifecycle-state-failure"}
 
 var operation33ParityCases = []parityCase{
-	{name: "alias-resolution", alias: true, ready: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
-	{name: "unsupported-definition", ready: true, unsupportedDefinition: true, wantOutcome: "PARTIAL", wantStatus: "PARTIAL", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "alias-resolution", alias: true, ready: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls", "textDocument/references", "callHierarchy/incomingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "unsupported-definition", ready: true, unsupportedDefinition: true, wantOutcome: "PARTIAL", wantStatus: "PARTIAL", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "callHierarchy/outgoingCalls", "textDocument/references", "callHierarchy/incomingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
 	{name: "non-ready-session", alias: true, omitGeneration: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "SESSION_NOT_READY", wantError: true, wantMethods: []string{}, wantLifecycle: []string{"startup:INITIALIZING:"}},
-	{name: "missing-generation", ready: true, omitGeneration: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
+	{name: "missing-generation", ready: true, omitGeneration: true, wantOutcome: "COMPLETE", wantStatus: "SUCCEEDED", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "textDocument/definition", "callHierarchy/outgoingCalls", "textDocument/references", "callHierarchy/incomingCalls"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:", "request:READY:", "response:READY:"}},
 	{name: "stale-generation", ready: true, stale: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "STALE_GENERATION", wantError: true, wantMethods: []string{"initialize", "initialized"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:"}},
 	{name: "final-ready-drift", ready: true, finalDrift: true, wantOutcome: "DOMAIN_ERROR", wantStatus: "FAILED", wantCode: "LIFECYCLE_CONFLICT", wantError: true, wantMethods: []string{"initialize", "initialized"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "crash:CRASHED:SESSION_CRASHED"}},
 	{name: "request-timeout", ready: true, hang: true, requestTimeout: 5, wantOutcome: "PARTIAL", wantStatus: "PARTIAL", wantMethods: []string{"initialize", "initialized", "textDocument/didOpen", "textDocument/prepareCallHierarchy", "$/cancelRequest"}, wantLifecycle: []string{"startup:INITIALIZING:", "readiness:READY:", "document:READY:", "request:READY:", "cancel:READY:REQUEST_CANCELLED", "response:POISONED:REQUEST_TIMEOUT"}},
@@ -202,7 +204,7 @@ func runOperation33ParityRoute(t *testing.T, workspace string, tc parityCase, ga
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
-	started = manager.Start(context.Background(), sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(profile), BootstrapAlias: "trace-parity", LanguageID: "go"})
+	started = manager.Start(context.Background(), sessionruntime.StartRequest{Process: managedprocess.Spec{Path: "controlled-parity"}, Profile: runtimeprofile.Resolve(profile), BootstrapAlias: "trace-parity", LanguageID: "go"})
 	if tc.ready {
 		pending := manager.BeginReadiness(context.Background(), started.SessionID, started.Generation, time.Now().Add(time.Second))
 		ready, ok := manager.WaitReadiness(context.Background(), pending.ID)
@@ -212,7 +214,7 @@ func runOperation33ParityRoute(t *testing.T, workspace string, tc parityCase, ga
 	}
 	runtime := newHostSelectorRuntime(manager, []bootstrapSession{{Alias: "trace-alias", SessionID: started.SessionID}})
 	exec := &countingTraceExecutor{delegate: &traceExecutor{runtime: runtime}}
-	server := &mcp.Server{Registry: mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull), Executors: map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: exec}}
+	server := &mcp.Server{ArtifactStore: traceNativeRoot(t), Registry: mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull), Executors: map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: exec}}
 	id := started.SessionID
 	if tc.alias {
 		id = "trace-alias"
@@ -286,7 +288,7 @@ func runOperation33ParityRoute(t *testing.T, workspace string, tc parityCase, ga
 	for _, observation := range manager.Observations() {
 		lifecycle = append(lifecycle, fmt.Sprintf("%s:%s:%s", observation.Kind, observation.State, observation.Failure))
 	}
-	return parityObservation{delegated: delegated, outcome: env.Outcome, status: env.OperationStatus, code: env.Code, diagnostics: env.Diagnostics, isError: env.IsError, calls: exec.calls, methods: methods, lifecycle: lifecycle}
+	return parityObservation{store: server.ArtifactStore, delegated: delegated, outcome: env.Outcome, status: env.OperationStatus, code: env.Code, diagnostics: env.Diagnostics, isError: env.IsError, calls: exec.calls, methods: methods, lifecycle: lifecycle}
 }
 
 func TestOperation33RealRegistryGatewayParity(t *testing.T) {
@@ -316,7 +318,7 @@ func TestOperation33RealRegistryGatewayParity(t *testing.T) {
 					t.Errorf("ASSERT_OPERATION33_LIFECYCLE_SIDE_EFFECTS_%s: got=%v want=%v", route, got.lifecycle, tc.wantLifecycle)
 				}
 				if tc.wantOutcome == "COMPLETE" || tc.unsupportedDefinition {
-					assertOperation33Artifact(t, got.delegated, tc.unsupportedDefinition)
+					assertOperation33Artifact(t, got.store, got.delegated, tc.unsupportedDefinition)
 				}
 				if !reflect.DeepEqual(got.diagnostics, tc.wantDiagnostics) {
 					t.Errorf("ASSERT_OPERATION33_DIAGNOSTICS_%s: got=%v want=%v", route, got.diagnostics, tc.wantDiagnostics)
@@ -326,25 +328,27 @@ func TestOperation33RealRegistryGatewayParity(t *testing.T) {
 	}
 }
 
-func assertOperation33Artifact(t *testing.T, delegated string, unsupported bool) {
+func assertOperation33Artifact(t *testing.T, store *publication.Root, delegated string, unsupported bool) {
 	t.Helper()
 	var envelope map[string]any
 	if err := json.Unmarshal([]byte(delegated), &envelope); err != nil {
 		t.Fatal(err)
 	}
 	raw := inlineArtifactBytes(t, envelope)
-	if _, err := graphprovenance.ValidateFor(raw, graphprovenance.Family, "v5"); err != nil {
-		t.Fatalf("ASSERT_OPERATION33_ADMITTED_ARTIFACT: %v", err)
+	opened, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, raw, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
+		t.Fatalf("ASSERT_OPERATION33_ADMITTED_NATIVE_ARTIFACT: %v", err)
 	}
-	var evidence graphprovenance.EvidenceV5
-	if err := json.Unmarshal(raw, &evidence); err != nil || evidence.MixedAcquisition == nil {
-		t.Fatalf("ASSERT_OPERATION33_MIXED_ARTIFACT: %v", err)
+	a := opened.Views
+	supplies := 0
+	for _, op := range opened.Record.Operations {
+		if op.Observation.Source != nil && op.Observation.Source.Content != nil {
+			if !graphprovenance.NativeSourceMember(opened, *op.Observation.Source.Content) {
+				t.Fatal("unadmitted source")
+			}
+			supplies++
+		}
 	}
-	var carrier graphprovenance.EvidenceV2
-	if err := json.Unmarshal(evidence.MixedAcquisition.Bytes, &carrier); err != nil {
-		t.Fatal(err)
-	}
-	a := carrier.Acquisition
 	if a.AcquisitionComplete != !unsupported || a.Graph.Summary.Complete != !unsupported {
 		t.Errorf("ASSERT_OPERATION33_TRAVERSAL_COMPLETENESS: acquisition=%t graph=%t unsupported=%t", a.AcquisitionComplete, a.Graph.Summary.Complete, unsupported)
 	}
@@ -374,7 +378,7 @@ func assertOperation33Artifact(t *testing.T, delegated string, unsupported bool)
 	if definition != 1 || outgoing != 1 {
 		t.Errorf("ASSERT_OPERATION33_FACET_COUNTS: definition=%d outgoing=%d", definition, outgoing)
 	}
-	if len(a.EdgeObservations) == 0 || len(a.Graph.Edges) == 0 || len(carrier.Supplies) == 0 || len(carrier.Captures) == 0 || len(carrier.Bindings) == 0 {
+	if len(a.EdgeObservations) == 0 || len(a.Graph.Edges) == 0 || supplies == 0 {
 		t.Error("ASSERT_OPERATION33_RETAINED_RELATION_AND_SOURCE_EVIDENCE")
 	}
 }

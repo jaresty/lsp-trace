@@ -24,7 +24,7 @@ func WithTrace(m *Manifest) *Manifest {
 		c.Schemas = append(c.Schemas, SchemaRegistration{ID: id, Family: strings.TrimSuffix(strings.TrimPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/schemas/"), ".schema.json"), Layer: "envelope", Path: "schemas/" + strings.TrimPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/schemas/")})
 		envelopes = append(envelopes, id)
 	}
-	c.Tools = append(c.Tools, ToolContract{Name: TraceTool, Aliases: []string{}, InputSchemaID: TraceInputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{GraphProvenanceV5ArtifactID}, Advertised: true, Availability: "ENABLED"})
+	c.Tools = append(c.Tools, ToolContract{Name: TraceTool, Aliases: []string{}, InputSchemaID: TraceInputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{NativeAcquisitionArtifactID}, Advertised: true, Availability: "ENABLED"})
 	return &c
 }
 
@@ -50,8 +50,13 @@ func traceSchema(name string) ([]byte, bool, error) {
 	p := s["properties"].(map[string]any)
 	p["envelope_schema_id"] = map[string]any{"const": id}
 	p["tool"] = map[string]any{"const": TraceTool}
+	if success, ok := p["isError"].(map[string]any); ok && success["const"] == false {
+		p["outcome"] = map[string]any{"enum": []string{"COMPLETE", "PARTIAL"}}
+		p["operation_status"] = map[string]any{"enum": []string{"SUCCEEDED", "PARTIAL"}}
+		s["allOf"] = []any{map[string]any{"if": map[string]any{"properties": map[string]any{"outcome": map[string]any{"const": "PARTIAL"}}}, "then": map[string]any{"properties": map[string]any{"operation_status": map[string]any{"const": "PARTIAL"}}}, "else": map[string]any{"properties": map[string]any{"operation_status": map[string]any{"const": "SUCCEEDED"}}}}}
+	}
 	if _, ok := p["artifact_schema_id"]; ok {
-		p["artifact_schema_id"] = map[string]any{"const": GraphProvenanceV5ArtifactID}
+		p["artifact_schema_id"] = map[string]any{"const": NativeAcquisitionArtifactID}
 		p["custody_receipt"] = map[string]any{"type": "object"}
 	}
 	raw, err = json.Marshal(s)
@@ -70,6 +75,10 @@ func traceInputSchema() map[string]any {
 		return m
 	}
 	props := map[string]any{"session_id": text(), "generation": integer(1, ^uint64(0)), "uri": text("uri"), "symbol": text(), "line": integer(0, 4294967295), "character": integer(0, 4294967295), "language_id": text(), "down_depth": integer(0, 64), "up_depth": integer(0, 64), "max_nodes": integer(1, 10000), "timeout_ms": integer(1, 60000), "request_timeout_ms": integer(1, 60000), "topmost_siblings": map[string]any{"type": "boolean"}, "detail": map[string]any{"type": "string", "enum": []any{"compact", "full"}}, "output_selector": text()}
+	for _, name := range []string{"down_depth", "up_depth"} {
+		props[name].(map[string]any)["description"] = "Depth from each admitted root independently of the opposite direction; zero performs no query. Shared budgets and cancellation apply."
+	}
+	props["symbol"].(map[string]any)["description"] = "Exact document symbol accepted by the provider as a call-hierarchy root; not arbitrary-variable support."
 	base := map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": []any{"session_id", "uri"}}
 	base["oneOf"] = []any{map[string]any{"required": []any{"symbol"}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []any{"line"}}, map[string]any{"required": []any{"character"}}}}}, map[string]any{"required": []any{"line", "character"}, "not": map[string]any{"required": []any{"symbol"}}}}
 	base["$schema"] = "https://json-schema.org/draft/2020-12/schema"

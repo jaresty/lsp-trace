@@ -15,15 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"lsp-trace/internal/graph"
-	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/lspwire"
-	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/mcp"
 	"lsp-trace/internal/mcpcontract"
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/retainedprojectiontestfixture"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/sessionruntime"
 )
@@ -153,11 +151,12 @@ type parityMatrixObservation struct {
 	closeCalls       int
 	publishedCount   int
 	publishedBytes   []byte
+	expectedBytes    []byte
 }
 
 type parityMatrixCase struct {
 	name               string
-	artifact           func(*testing.T) []byte
+	artifact           func(*testing.T, *publication.Root) []byte
 	selector           string
 	occupySelector     bool
 	readOnlyRoot       bool
@@ -170,61 +169,24 @@ type parityMatrixCase struct {
 	wantPublished      bool
 }
 
-func parityMatrixV5(t *testing.T, incomplete, truncated bool) []byte {
-	t.Helper()
-	uri := "file:///fixture/code.go"
-	p := graph.Position{}
-	node := graph.NewNode(graph.Item{Name: "F", Kind: 12, URI: uri, Range: graph.Range{Start: p, End: graph.Position{Character: 1}}, SelectionRange: graph.Range{Start: p, End: graph.Position{Character: 1}}})
-	result := graph.Result{SchemaVersion: graph.SchemaVersionV5, Nodes: []graph.Node{node}, Targets: []string{node.ID}, Invocation: graph.Invocation{Target: graph.Target{URI: uri, Line: 0, Column: 0}, Server: graph.ServerInvocation{Command: "parity-matrix"}, Provenance: graph.InvocationProvenance{InvocationID: "parity-matrix", SourceRevision: graph.Unknown, ServerVersion: "fixture@1"}}, Summary: graph.Summary{Truncated: truncated}}
-	if incomplete {
-		result.Frontier = []graph.Boundary{{NodeID: node.ID, Reason: graph.RequestTimeout}}
-	}
-	native, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := graphprovenance.CaptureV5(native, "fixture-session", 1, manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, &graphprovenance.EvidenceV2{SchemaVersion: graphprovenance.VersionV2, Policy: graphprovenance.PolicyV2, WorkspaceURI: "file:///fixture", AnalyzedVersion: graphprovenance.Unverified, DependencyCompleteness: "UNKNOWN_INCOMPLETE", Supplies: []graphprovenance.SupplyReceiptV2{}, Captures: []graphprovenance.Receipt{}, Bindings: []graphprovenance.BindingV2{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
-
-func parityMatrixEmptyV5(t *testing.T) []byte {
-	t.Helper()
-	result := graph.Result{
-		SchemaVersion: graph.SchemaVersionV5,
-		Nodes:         []graph.Node{},
-		Targets:       []string{},
-		Invocation: graph.Invocation{
-			Target:     graph.Target{URI: "file:///fixture/code.go", Line: 0, Column: 0},
-			Server:     graph.ServerInvocation{Command: "parity-matrix-empty"},
-			Provenance: graph.InvocationProvenance{InvocationID: "parity-matrix-empty", SourceRevision: graph.Unknown, ServerVersion: "fixture@1"},
-		},
-		Summary: graph.Summary{},
-	}
-	native, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := graphprovenance.CaptureV5(native, "fixture-session-empty", 1, manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, &graphprovenance.EvidenceV2{SchemaVersion: graphprovenance.VersionV2, Policy: graphprovenance.PolicyV2, WorkspaceURI: "file:///fixture", AnalyzedVersion: graphprovenance.Unverified, DependencyCompleteness: "UNKNOWN_INCOMPLETE", Supplies: []graphprovenance.SupplyReceiptV2{}, Captures: []graphprovenance.Receipt{}, Bindings: []graphprovenance.BindingV2{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
+func parityMatrixNative(t *testing.T, root *publication.Root, incomplete, truncated bool) []byte {
+	return retainedprojectiontestfixture.TraceNativeFixture(t, root, incomplete, truncated)
 }
 
 func parityMatrixCases() []parityMatrixCase {
-	valid := func(t *testing.T) []byte { return parityMatrixV5(t, false, false) }
+	valid := func(t *testing.T, r *publication.Root) []byte { return parityMatrixNative(t, r, false, false) }
 	return []parityMatrixCase{
-		{name: "successful-empty", artifact: parityMatrixEmptyV5, wantStatus: "SUCCEEDED", wantOutcome: "COMPLETE"},
-		{name: "output-selector-publication-success", artifact: valid, selector: "trace.json", wantStatus: "SUCCEEDED", wantOutcome: "COMPLETE", wantPublishedCount: 4, wantPublished: true},
+		{name: "successful-empty", artifact: valid, wantStatus: "SUCCEEDED", wantOutcome: "COMPLETE"},
+		{name: "output-selector-publication-success", artifact: valid, selector: "trace.json", wantStatus: "SUCCEEDED", wantOutcome: "COMPLETE", wantPublishedCount: 1, wantPublished: true},
 		{name: "selector-unsafe", artifact: valid, selector: "../escape.json", wantStatus: "FAILED", wantOutcome: "DOMAIN_ERROR", wantCode: "OUTPUT_SELECTOR_UNSAFE", wantDiagnostic: "output selector is unsafe", wantError: true},
 		{name: "selector-conflict", artifact: valid, selector: "occupied.json", occupySelector: true, wantStatus: "FAILED", wantOutcome: "PUBLICATION_ERROR", wantCode: "PUBLICATION_FAILED", wantError: true},
 		{name: "publication-failure", artifact: valid, selector: "read-only.json", readOnlyRoot: true, wantStatus: "FAILED", wantOutcome: "PUBLICATION_ERROR", wantCode: "PUBLICATION_FAILED", wantError: true},
-		{name: "malformed-v5", artifact: func(*testing.T) []byte { return []byte(`{"schema_version":"lsp-trace.graph-provenance.v5"}`) }, wantStatus: "FAILED", wantOutcome: "DOMAIN_ERROR", wantCode: "OUTPUT_VALIDATION_FAILED", wantDiagnostic: "trace artifact is not a valid Graph Provenance V5 envelope with a valid native graph", wantError: true},
-		{name: "legal-incomplete", artifact: func(t *testing.T) []byte { return parityMatrixV5(t, true, false) }, wantStatus: "PARTIAL", wantOutcome: "PARTIAL"},
-		{name: "legal-truncated", artifact: func(t *testing.T) []byte { return parityMatrixV5(t, false, true) }, wantStatus: "PARTIAL", wantOutcome: "PARTIAL"},
+		{name: "malformed-v5", artifact: func(*testing.T, *publication.Root) []byte {
+			return []byte(`{"schema_version":"lsp-trace.graph-provenance.v5"}`)
+		}, wantStatus: "FAILED", wantOutcome: "DOMAIN_ERROR", wantCode: "OUTPUT_VALIDATION_FAILED", wantDiagnostic: "artifact schema identity is not permitted", wantError: true},
+		{name: "legal-incomplete-publication", artifact: func(t *testing.T, r *publication.Root) []byte { return parityMatrixNative(t, r, true, false) }, selector: "partial.json", wantStatus: "PARTIAL", wantOutcome: "PARTIAL", wantPublishedCount: 1, wantPublished: true},
+		{name: "legal-incomplete", artifact: func(t *testing.T, r *publication.Root) []byte { return parityMatrixNative(t, r, true, false) }, wantStatus: "PARTIAL", wantOutcome: "PARTIAL"},
+		{name: "legal-truncated", artifact: func(t *testing.T, r *publication.Root) []byte { return parityMatrixNative(t, r, false, true) }, wantStatus: "PARTIAL", wantOutcome: "PARTIAL"},
 	}
 }
 
@@ -252,7 +214,8 @@ func runParityMatrixRoute(t *testing.T, tc parityMatrixCase, gateway bool) parit
 	if !ok || ready.State != sessionruntime.ReadinessReady {
 		t.Fatalf("ASSERT_TRACE_PARITY_MATRIX_READY: %+v", ready)
 	}
-	acquisition := &parityMatrixAcquisition{artifact: tc.artifact(t)}
+	artifactRoot := traceNativeRoot(t)
+	acquisition := &parityMatrixAcquisition{artifact: tc.artifact(t, artifactRoot)}
 	executor := &countingTraceExecutor{delegate: &traceExecutor{runtime: manager, acquisition: acquisition}}
 	rootPath := t.TempDir()
 	root, err := publication.OpenRoot(rootPath)
@@ -272,7 +235,7 @@ func runParityMatrixRoute(t *testing.T, tc parityMatrixCase, gateway bool) parit
 		}
 		t.Cleanup(func() { _ = os.Chmod(rootPath, 0o700) })
 	}
-	server := &mcp.Server{Registry: mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull), Executors: map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: executor}, PublicationRoot: root}
+	server := &mcp.Server{EnvelopeDiagnostic: func(message string) { t.Logf("envelope diagnostic: %s", message) }, ArtifactStore: artifactRoot, Registry: mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull), Executors: map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: executor}, PublicationRoot: root}
 	args := map[string]any{"session_id": started.SessionID, "generation": started.Generation, "uri": uri, "line": float64(1), "character": float64(5), "down_depth": float64(0), "up_depth": float64(0)}
 	if tc.selector != "" {
 		args["output_selector"] = tc.selector
@@ -321,7 +284,7 @@ func runParityMatrixRoute(t *testing.T, tc parityMatrixCase, gateway bool) parit
 			t.Fatal(err)
 		}
 	}
-	return parityMatrixObservation{delegated: delegated, status: env["operation_status"], outcome: env["outcome"], diagnostics: env["diagnostics"], isError: env["isError"], executorCalls: executor.calls, acquisitionCalls: acquisition.calls, methods: methods, starts: starter.starts, teardownCalls: teardownCalls, closeCalls: closeCalls, publishedCount: len(after) - len(before), publishedBytes: published}
+	return parityMatrixObservation{expectedBytes: acquisition.artifact, delegated: delegated, status: env["operation_status"], outcome: env["outcome"], diagnostics: env["diagnostics"], isError: env["isError"], executorCalls: executor.calls, acquisitionCalls: acquisition.calls, methods: methods, starts: starter.starts, teardownCalls: teardownCalls, closeCalls: closeCalls, publishedCount: len(after) - len(before), publishedBytes: published}
 }
 
 func parityMatrixPublishedFiles(t *testing.T, root string) []string {
@@ -344,7 +307,7 @@ func parityMatrixPublishedFiles(t *testing.T, root string) []string {
 
 func TestOperation33RealRegistryGatewayParityMatrix(t *testing.T) {
 	cases := parityMatrixCases()
-	wantNames := []string{"legal-incomplete", "legal-truncated", "malformed-v5", "output-selector-publication-success", "publication-failure", "selector-conflict", "selector-unsafe", "successful-empty"}
+	wantNames := []string{"legal-incomplete", "legal-incomplete-publication", "legal-truncated", "malformed-v5", "output-selector-publication-success", "publication-failure", "selector-conflict", "selector-unsafe", "successful-empty"}
 	gotNames := make([]string, len(cases))
 	for i := range cases {
 		gotNames[i] = cases[i].name
@@ -393,8 +356,8 @@ func TestOperation33RealRegistryGatewayParityMatrix(t *testing.T) {
 				if got.publishedCount != tc.wantPublishedCount {
 					t.Fatalf("ASSERT_OPERATION33_PARITY_PUBLICATION_COUNT_%s: got=%d want=%d", route, got.publishedCount, tc.wantPublishedCount)
 				}
-				if tc.wantPublished && !bytes.Equal(got.publishedBytes, tc.artifact(t)) {
-					t.Fatalf("ASSERT_OPERATION33_PARITY_PUBLICATION_BYTES_%s: got=%q want=%q", route, got.publishedBytes, tc.artifact(t))
+				if tc.wantPublished && !bytes.Equal(got.publishedBytes, got.expectedBytes) {
+					t.Fatalf("ASSERT_OPERATION33_PARITY_PUBLICATION_BYTES_%s: got=%q want=%q", route, got.publishedBytes, got.expectedBytes)
 				}
 			}
 		})

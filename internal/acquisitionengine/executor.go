@@ -454,6 +454,11 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	if err != nil {
 		return fail(operation.FailureInvalidInput, err)
 	}
+	// Current native trace and slice share one versioned root policy. Set it
+	// before context identity and acquisition; old retained intent is never rewritten.
+	if mixedPublic {
+		req.RootTraversalPolicy = acquisition.IndependentRootsV1
+	}
 	req.TopmostSiblings = in.SeedManifest.Expansion.TopmostSiblings
 	if in.SessionID == "" || in.Generation == 0 {
 		return fail(operation.FailureInvalidInput, fmt.Errorf("session_id and exact generation are required"))

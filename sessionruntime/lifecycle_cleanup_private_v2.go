@@ -72,6 +72,7 @@ type LifecycleCleanupObservationPrivateV2 struct {
 	Death                                                                   managedprocess.DeathKind
 	Reap                                                                    managedprocess.ReapKind
 	ResourceError, DeathError, ReapError                                    bool
+	StderrReaderJoined, StderrDrainObserved                                 bool
 	StderrDrainAssumed                                                      bool
 }
 
@@ -98,7 +99,9 @@ func cleanupObservationPrivateV2(f LifecycleCleanupObservationPrivateV2, t manag
 		f.Reap = t.Death.Reap.Kind
 	}
 	f.ResourceError, f.DeathError, f.ReapError = r.Err != nil, t.Death.Err != nil, t.Death.Reap.Err != nil
-	f.StderrDrainAssumed = true
+	f.StderrReaderJoined = t.StderrJoined
+	f.StderrDrainObserved = (t.StderrJoined || t.NoOSProcessJoined) && t.Death.StderrDelivery.Err == nil
+	f.StderrDrainAssumed = false // No assumed drain is manufactured; availability below is separate.
 	f.ProcessIOPrivateV2Availability = "UNAVAILABLE"
 	f.StderrCapturedBytes, f.StderrTruncated = len(t.Death.Stderr.Bytes), t.Death.Stderr.Truncated
 	f.StdoutDeliveryError, f.StderrDeliveryError = t.Death.StdoutDelivery.Err != nil, t.Death.StderrDelivery.Err != nil

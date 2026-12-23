@@ -1,5 +1,3 @@
-//go:build darwin
-
 package sessionruntime
 
 import (
@@ -73,7 +71,7 @@ func TestFakeLSPSchedulingMarker(t *testing.T) {
 }
 
 func TestExplicitLocalDarwinSupervisorRunsFakeLSP(t *testing.T) {
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

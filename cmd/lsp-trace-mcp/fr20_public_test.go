@@ -7,16 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"lsp-trace/internal/graphprovenance"
 )
 
 func TestFR20PublicProcess(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	cli := buildBinary(t, "lsp-trace", "./cmd/lsp-trace")
 	mcp := buildMCPBinary(t)
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")

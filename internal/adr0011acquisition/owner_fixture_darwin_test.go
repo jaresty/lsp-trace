@@ -59,7 +59,7 @@ func newOwnerAcquisitionFixture(t *testing.T) *ownerAcquisitionFixture {
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
 	commit := strings.TrimSpace(git("rev-parse", "HEAD"))
 	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(file)}).String()
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

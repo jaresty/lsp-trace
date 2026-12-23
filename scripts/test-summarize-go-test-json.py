@@ -404,22 +404,15 @@ class LinuxWitnessTest(unittest.TestCase):
 
     def test_inventory_matches_all_named_declarations_and_exact_race_selector(self):
         sources = [ROOT / 'internal/managedprocess' / name for name in
-                   ('process_linux_supervision_test.go', 'linux_census_adapter_linux_test.go')]
+                   ('foreground_test.go', 'foreground_architecture_test.go')]
         declarations = [re.findall(r'^func (Test\w+)\(t \*testing.T\)', p.read_text(), re.M) for p in sources]
-        self.assertEqual(list(map(len, declarations)), [29, 5])
+        self.assertEqual(list(map(len, declarations)), [3, 1])
         self.assertEqual(set(sum(declarations, [])), set(self.summary.LINUX_REQUIRED_ROOTS))
-        self.assertEqual(len(self.summary.LINUX_REQUIRED_ROOTS), 34)
         roots = self.summary.LINUX_REQUIRED_ROOTS
-        groups = [sum(r == 'TestOwnedLinuxFixture' for r in roots),
-                  sum(r.startswith('TestOwnedLinuxNative') for r in roots),
-                  sum(r.startswith('TestOwnedLinux') and r != 'TestOwnedLinuxFixture' and not r.startswith('TestOwnedLinuxNative') for r in roots),
-                  sum(r.startswith('TestLinuxExportV1Owner') for r in roots),
-                  sum(r.startswith('TestLinuxHistoryPure') for r in roots),
-                  sum(r.startswith('TestNativeLinuxCensus') for r in roots)]
-        self.assertEqual(groups, [1, 6, 11, 4, 7, 5])
+        self.assertEqual(len(roots), 4)
         selected = {r for r in roots if re.fullmatch(self.summary.LINUX_RACE_SELECTOR, r)}
         self.assertEqual(selected, set(self.summary.LINUX_RACE_ROOTS))
-        self.assertEqual(len(self.summary.LINUX_RACE_ROOTS), 16)
+        self.assertEqual(len(self.summary.LINUX_RACE_ROOTS), 4)
         for r in roots:
             self.assertIsNone(re.fullmatch(self.summary.LINUX_RACE_SELECTOR, r + 'Extra'))
         text = sources[0].read_text()
@@ -428,7 +421,7 @@ class LinuxWitnessTest(unittest.TestCase):
             body = re.search(r'^func ' + root + r'\(.*?(?=^func |\Z)', text, re.M | re.S)[0]
             self.assertIn('"' + case + '"', body)
             self.assertIn('t.Run(', body)
-        self.assertEqual(len(self.summary.LINUX_REQUIRED_SUBCASES), 8)
+        self.assertEqual(len(self.summary.LINUX_REQUIRED_SUBCASES), 2)
 
     def test_normal_complete_and_every_missing_root_or_subcase(self):
         with tempfile.TemporaryDirectory() as td:
@@ -515,7 +508,7 @@ class LinuxWitnessTest(unittest.TestCase):
         return textwrap.dedent(block.split("          python3 - <<'PY'\n", 1)[1].split('          PY\n', 1)[0])
 
     def test_normal_workflow_nonexecuting_and_missing_is_failure(self):
-        code = self.workflow_code('Validate Linux supervision normal witness')
+        code = self.workflow_code('Validate Linux foreground direct-child normal witness')
         for valid in (True, False):
             with self.subTest(valid=valid), tempfile.TemporaryDirectory() as td:
                 base = Path(td) / 'normal'; self.fixture(base)
@@ -535,7 +528,7 @@ class LinuxWitnessTest(unittest.TestCase):
                 self.assertEqual(json.loads((Path(outputs['evidence'])/'go-test-summary.json').read_text())['race_ready'], valid)
 
     def test_race_workflow_capture_exactly_once_and_fail_closed(self):
-        code = self.workflow_code('Check Linux supervision race witness')
+        code = self.workflow_code('Check Linux foreground direct-child race witness')
         roots = self.summary.LINUX_RACE_ROOTS
         passing = self.records(roots)
         cases = {

@@ -107,7 +107,7 @@ func (c identityCleanupChild) Close() managedprocess.ResourceObservation { retur
 
 func confirmedIdentityCleanupChild() identityCleanupChild {
 	return identityCleanupChild{
-		teardown: managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}},
+		teardown: managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}},
 		close:    managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed},
 	}
 }

@@ -91,7 +91,7 @@ func TestScopedBatchLiveConstituentRehearsalPrivate(t *testing.T) {
 				t.Error("output close uncertainty:", err)
 			}
 		}()
-		supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+		supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}

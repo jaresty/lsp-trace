@@ -1993,12 +1993,13 @@ func (m *Manager) finishRoundTrip(id string, owner *ownedTransport, result Round
 }
 
 type reapReconciliation struct {
-	generation uint64
-	child      Child
-	resources  managedprocess.ResourceObservation
-	running    bool
-	done       chan struct{}
-	failure    session.Failure
+	generation    uint64
+	child         Child
+	resources     managedprocess.ResourceObservation
+	readersJoined bool
+	running       bool
+	done          chan struct{}
+	failure       session.Failure
 }
 
 type runtimeSession struct {
@@ -2667,11 +2668,7 @@ func (m *Manager) failTransientIdentityStartLocked(id string, r *runtimeSession,
 	joined := !private || privateChild.cleanupJoined()
 	cleanup := session.LifecycleResult{Failure: session.LifecycleConflict}
 	if intent.Failure == "" && intent.IntentID != "" {
-		cleanup = m.algebra.CompleteLifecycleObserved(id, intent.IntentID, session.LifecycleCompletion{
-			ShutdownComplete: true, UnsafeIOAbsent: resources.Kind == managedprocess.ResourcesClosed,
-			TerminateSucceeded: death, DeathObserved: death, NoContainedSurvivors: death && joined,
-			StderrDrainComplete: joined, Reaped: death, InitializationPending: true,
-		})
+		cleanup = m.algebra.CompleteLifecycleObserved(id, intent.IntentID, retirementCompletion(teardown, resources, joined))
 	} else if intent.Failure != "" {
 		cleanup.Failure = intent.Failure
 	}
@@ -3406,13 +3403,7 @@ func (m *Manager) reconcileFailedReap(ctx context.Context, id string) session.Fa
 		observation = reconciler.ReconcileReap(joinCtx)
 	}
 	cancel()
-	complete := observation.Death.Reap.Kind == managedprocess.ReapComplete &&
-		(observation.Death.Kind == managedprocess.DeathExited || observation.Death.Kind == managedprocess.DeathSignaled)
-	// A zero value denotes a child without group supervision. Any supplied
-	// group observation, including an unavailable one, must prove empty.
-	if census := observation.Census; census != (managedprocess.GroupCensusObservation{}) {
-		complete = complete && census.Bounded && !census.NotChecked && census.Err == nil && !census.Truncated && census.Members == 0
-	}
+	complete := retirementCompletion(observation, state.resources, state.readersJoined).RetirementConfirmed()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -3626,14 +3617,16 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 	death := teardown.Death.Reap.Kind == managedprocess.ReapComplete
 	cleanExit := teardown.Death.Kind == managedprocess.DeathExited && death
 	shutdownComplete := shutdown.acknowledged && (shutdown.exitNotified || cleanExit)
-	observed := session.LifecycleCompletion{ShutdownComplete: shutdownComplete, UnsafeIOAbsent: resources.Kind == managedprocess.ResourcesClosed, TerminateSucceeded: death, DeathObserved: death, NoContainedSurvivors: death, StderrDrainComplete: true, Reaped: death, InitializationPending: true}
+	readersJoined := retired != nil || !shutdown.facts.ReaderStarted || shutdown.facts.ReaderJoined
+	observed := retirementCompletion(teardown, resources, readersJoined)
+	observed.ShutdownComplete = shutdownComplete
 	privateJoined := true
 
 	privateChild, privateWindow := child.(*privateProviderWindowChild)
 	if privateWindow {
 		privateJoined = privateChild.cleanupJoined()
-		observed.NoContainedSurvivors = privateJoined
-		observed.StderrDrainComplete = privateJoined
+		observed.UnsafeIOAbsent = observed.UnsafeIOAbsent && privateJoined
+		observed.StderrDrainComplete = observed.StderrDrainComplete && privateJoined
 	}
 
 	m.mu.Lock()
@@ -3653,7 +3646,7 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 			r.protocolOwned, r.lifecycleOwned = privateWindow, privateWindow
 			if operation.Failure == session.SessionReapIncomplete && resources.Kind == managedprocess.ResourcesClosed {
 				if _, ok := child.(reapReconciler); ok {
-					r.reap = &reapReconciliation{generation: operation.Generation, child: child, resources: resources}
+					r.reap = &reapReconciliation{generation: operation.Generation, child: child, resources: resources, readersJoined: readersJoined}
 				}
 			}
 		}

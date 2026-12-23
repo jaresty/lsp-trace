@@ -65,7 +65,7 @@ func productionCensusRunnerDependencies() censusRunnerDependencies {
 			return manager.Shutdown(context.Background())
 		},
 		newStarter: func() (sessionruntime.Starter, error) {
-			supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+			supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 			if err != nil {
 				return nil, err
 			}

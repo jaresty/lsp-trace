@@ -312,7 +312,8 @@ type liveChild struct{ release chan struct{} }
 
 func (c *liveChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	<-c.release
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	// This channel-only fixture owns no OS process; retirement follows release.
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (*liveChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed}
@@ -407,7 +408,10 @@ func TestLiveRuntimePendingAndTerminalProjection(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		terminal, terminalFailure := service.OperationStatus(accepted.OperationID)
-		if terminalFailure == FailureNone && terminal.State == Complete {
+		if terminalFailure != FailureNone || terminal.State == Failed {
+			t.Fatalf("ASSERT live pending terminal runtime projection: unexpected terminal=%+v failure=%q", terminal, terminalFailure)
+		}
+		if terminal.State == Complete {
 			t.Log("PASS ASSERT live pending terminal runtime projection")
 			return
 		}

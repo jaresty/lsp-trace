@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -122,9 +121,6 @@ func TestAlwaysLocalLifecycleListDispatch(t *testing.T) {
 }
 
 func TestAlwaysLocalTraversalManagedFakeLSPEndToEnd(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("LOCAL_DARWIN_SUPERVISION_ONLY")
-	}
 	server, manager, err := newServerRuntime(false)
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +269,7 @@ func TestCompactToolProfileProcessAdvertisementAndHiddenDispatch(t *testing.T) {
 	if strings.Contains(lines[2], "unknown canonical tool") || !strings.Contains(lines[2], `"requested_tool":"lsp_trace_v1_validate"`) {
 		t.Fatalf("ASSERT_COMPACT_HIDDEN_EXECUTE_GATEWAY_CALL: %s", lines[2])
 	}
-	if !strings.Contains(lines[3], `"name":"lsp_trace_v3_slice"`) || !strings.Contains(lines[3], `"advertised":false`) || !strings.Contains(lines[3], `"graph_v5_production"`) || !strings.Contains(lines[3], `"request.arguments.output_selector"`) {
+	if !strings.Contains(lines[3], `"name":"lsp_trace_v3_slice"`) || !strings.Contains(lines[3], `"advertised":false`) || !strings.Contains(lines[3], `"native_acquisition"`) || !strings.Contains(lines[3], `"host_artifact_store_required":true`) || !strings.Contains(lines[3], `"tool":"lsp_trace_v3_slice"`) {
 		t.Fatalf("ASSERT_COMPACT_HIDDEN_OPERATION_DESCRIPTION: %s", lines[3])
 	}
 	if !strings.Contains(lines[4], `"code":"INPUT_INVALID"`) || !strings.Contains(lines[4], `unknown canonical operation`) {

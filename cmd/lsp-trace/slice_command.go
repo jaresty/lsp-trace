@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"lsp-trace/internal/graph"
@@ -355,7 +354,7 @@ func runSlice(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if cfg.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, cfg.timeout)
@@ -386,10 +385,11 @@ func runSlice(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	conn := jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, trace)
 	stopped := false
 	stopProcess := func() {
 		if !stopped {
-			_ = proc.Stop(2 * time.Second)
+			_ = stopServerTransport(proc, conn, 2*time.Second)
 			stopped = true
 		}
 	}
@@ -405,7 +405,7 @@ func runSlice(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	client := lsp.NewClient(jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, trace))
+	client := lsp.NewClient(conn)
 	rctx, done := context.WithTimeout(ctx, cfg.requestTimeout)
 	err = client.Initialize(rctx, workspaceURI)
 	done()

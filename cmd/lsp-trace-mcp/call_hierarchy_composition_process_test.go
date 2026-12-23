@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,9 +13,6 @@ import (
 
 func callCompositionProcessFixture(t *testing.T, extraEnv ...string) (string, []string, string, string) {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("LOCAL_DARWIN_SUPERVISION_ONLY")
-	}
 	mcpBinary := buildMCPBinary(t)
 	fakeBinary := buildBinary(t, "fake-lsp-call-composition", "./cmd/fake-lsp")
 	workspace := t.TempDir()

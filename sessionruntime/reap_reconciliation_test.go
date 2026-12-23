@@ -27,7 +27,7 @@ func newReapJoinChild() *reapJoinChild {
 
 func (c *reapJoinChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.teardowns.Add(1)
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{
 		Kind: managedprocess.DeathUnknown,
 		Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed, Err: errors.New("owned wait completion unresolved")},
 	}}
@@ -44,7 +44,7 @@ func (c *reapJoinChild) ReconcileReap(ctx context.Context) managedprocess.Teardo
 	case observation := <-c.join:
 		return observation
 	case <-ctx.Done():
-		return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{
+		return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{
 			Kind: managedprocess.DeathUnknown,
 			Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed, Err: context.Cause(ctx)},
 		}}
@@ -53,7 +53,8 @@ func (c *reapJoinChild) ReconcileReap(ctx context.Context) managedprocess.Teardo
 
 func completedReapObservation() managedprocess.TeardownObservation {
 	return managedprocess.TeardownObservation{
-		Phases: []managedprocess.TeardownPhase{managedprocess.PhaseReap},
+		StderrJoined: true,
+		Phases:       []managedprocess.TeardownPhase{managedprocess.PhaseReap},
 		Death: managedprocess.DeathObservation{
 			Kind: managedprocess.DeathExited,
 			Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete},

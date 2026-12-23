@@ -180,6 +180,22 @@
     },
     "lsp-trace_internal_acquisition_Request": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "root_traversal_policy"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mode": {
+                "const": "SLICE"
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "context": {
           "$ref": "#/$defs/lsp-trace_internal_acquisition_AcquisitionContext"
@@ -201,6 +217,10 @@
         },
         "root": {
           "$ref": "#/$defs/lsp-trace_internal_acquisition_Target"
+        },
+        "root_traversal_policy": {
+          "const": "INDEPENDENT_ROOTS_V1",
+          "description": "Current native trace and slice start requested directions independently at admitted roots. Absence preserves historical traversal; null is invalid."
         },
         "self_resolution_policy": {
           "type": "string"

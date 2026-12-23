@@ -18,9 +18,6 @@ import (
 )
 
 func TestFR20GraphMatrix(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed CLI requires Darwin")
-	}
 	cli := buildBinary(t, "lsp-trace", "./cmd/lsp-trace")
 	mcp := buildMCPBinary(t)
 	server := buildBinary(t, "fr20-server", "./cmd/lsp-trace-mcp/testdata/fr20-server")

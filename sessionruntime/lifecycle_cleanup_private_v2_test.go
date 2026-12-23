@@ -31,7 +31,7 @@ func TestCleanupPrivateV2ResourcesDeathReap(t *testing.T) {
 			}
 			op, _ := shutdownLoopRun(t, c)
 			f, ok := op.CleanupObservationPrivateV2()
-			if !ok || !f.TeardownAttempted || !f.ResourceCloseAttempted || f.RetiredTransportReused || !f.StderrDrainAssumed {
+			if !ok || !f.TeardownAttempted || !f.ResourceCloseAttempted || f.RetiredTransportReused || f.StderrDrainAssumed {
 				t.Fatalf("ASSERT_CLEANUP_FACTS: %+v", f)
 			}
 			switch mode {
@@ -187,7 +187,7 @@ func TestCleanupPrivateV2PendingAcceptanceNotBypassed(t *testing.T) {
 
 func TestCleanupPrivateV2ErrorsAreContentFree(t *testing.T) {
 	secret := errors.New("raw body method comment path error must not survive")
-	f := cleanupObservationPrivateV2(LifecycleCleanupObservationPrivateV2{}, managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathUnknown, Err: secret, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed, Err: secret}}}, managedprocess.ResourceObservation{Kind: managedprocess.ResourcesCloseFailed, Err: secret}, false)
+	f := cleanupObservationPrivateV2(LifecycleCleanupObservationPrivateV2{}, managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathUnknown, Err: secret, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed, Err: secret}}}, managedprocess.ResourceObservation{Kind: managedprocess.ResourcesCloseFailed, Err: secret}, false)
 	raw, _ := json.Marshal(f)
 	if !f.ResourceError || !f.DeathError || !f.ReapError || bytes.Contains(raw, []byte(secret.Error())) {
 		t.Fatalf("ASSERT_CONTENT_FREE_CLEANUP: %s", raw)

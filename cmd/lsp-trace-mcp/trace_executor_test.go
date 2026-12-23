@@ -26,7 +26,7 @@ func (f *fakeRuntime) Metadata(string, uint64) (sessionruntime.SessionMetadata, 
 	if f.metadata.PositionEncoding != "" || f.metadata.CallHierarchySupport || f.metadata.DocumentSymbolSupport {
 		return f.metadata, ""
 	}
-	return sessionruntime.SessionMetadata{PositionEncoding: "utf-16", CallHierarchySupport: true, DocumentSymbolSupport: true}, ""
+	return sessionruntime.SessionMetadata{ServerCommand: "controlled-fixture", PositionEncoding: "utf-16", CallHierarchySupport: true, DocumentSymbolSupport: true}, ""
 }
 func (f *fakeRuntime) Records() []sessionruntime.Record {
 	selector, err := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "test", Workspace: "/w", Profile: "test", EnvironmentReference: "test"})
@@ -103,7 +103,7 @@ func TestExactSymbolAmbiguityFailsBeforeAcquisitionWithBoundedDeterministicCandi
 	}
 	a := &fakeAcquirer{}
 	e := &traceExecutor{runtime: r, acquisition: a}
-	_, f := e.Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","symbol":"Same"}`)})
+	_, f := e.Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","symbol":"Same"}`)})
 	if f == nil || f.Code != "DOCUMENT_SYMBOL_AMBIGUOUS" || len(a.requests) != 0 || len(r.methods) != 1 || r.methods[0] != "textDocument/documentSymbol" || len(f.Diagnostics) != 1 || !strings.Contains(f.Diagnostics[0], "total=10 omitted=2") || !strings.Contains(f.Diagnostics[0], "line=1,character=1") || !strings.Contains(f.Diagnostics[0], "use line/character") {
 		t.Fatalf("ASSERT_TRACE_EXACT_AMBIGUITY_PREPARE_FREE_BOUNDED: failure=%+v methods=%v requests=%d", f, r.methods, len(a.requests))
 	}
@@ -120,7 +120,7 @@ func TestV5SourceSupplySurvivesPositionAndSymbolModes(t *testing.T) {
 				r.symbols = []lsp.DocumentSymbol{symbol("Target", 1, 2)}
 			}
 			a := &supplyAcquirer{runtime: r}
-			result, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.target + `}`)})
+			result, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.target + `}`)})
 			if failure != nil || !strings.Contains(string(result.Artifact), `"source_supply":"LSP_SUPPLIED"`) || len(r.preparations) != 1 || !r.preparations[0].CaptureSupply || !a.symbol || a.position {
 				t.Fatalf("ASSERT_TRACE_%s_V5_FIRST_PREPARATION_SUPPLIES_SOURCE: failure=%v artifact=%s preparations=%+v position=%t symbol=%t", strings.ToUpper(tc.name), failure, result.Artifact, r.preparations, a.position, a.symbol)
 			}
@@ -141,7 +141,7 @@ func TestTraceRejectsMalformedExactSymbolRanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &fakeRuntime{symbols: []lsp.DocumentSymbol{{Name: "Target", Kind: 12, Range: tc.rangeValue, SelectionRange: tc.selection}}}
 			a := &fakeAcquirer{}
-			_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","symbol":"Target"}`)})
+			_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","symbol":"Target"}`)})
 			if failure == nil || failure.Code != "DOCUMENT_SYMBOL_MALFORMED_RANGE" || len(a.requests) != 0 {
 				t.Fatalf("ASSERT_TRACE_EXACT_SYMBOL_MALFORMED_RANGE_REJECTED: failure=%v requests=%d", failure, len(a.requests))
 			}
@@ -161,7 +161,7 @@ func TestTraceMetadataRejectsBeforeDocumentOrLSPActivity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &fakeRuntime{metadata: tc.metadata}
 			a := &fakeAcquirer{}
-			_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.input + `}`)})
+			_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.input + `}`)})
 			if failure == nil || failure.Code != tc.want || len(r.preparations) != 0 || len(r.methods) != 0 || len(a.requests) != 0 {
 				t.Fatalf("ASSERT_TRACE_METADATA_REJECTS_BEFORE_ACTIVITY: failure=%v preparations=%d methods=%v acquisitions=%d", failure, len(r.preparations), r.methods, len(a.requests))
 			}
@@ -173,7 +173,7 @@ func TestPositionUsesOneNativeAcquisitionWithCanonicalExplicitCustody(t *testing
 	r := &fakeRuntime{}
 	a := &fakeAcquirer{}
 	e := &traceExecutor{runtime: r, acquisition: a}
-	_, f := e.Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
+	_, f := e.Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
 	if f != nil || len(a.requests) != 1 || a.requests[0].Name != acquisitionops.SliceV3 {
 		t.Fatalf("ASSERT_TRACE_POSITION_ONE_NATIVE_EXPLICIT_CUSTODY: failure=%v requests=%+v", f, a.requests)
 	}
@@ -181,7 +181,7 @@ func TestPositionUsesOneNativeAcquisitionWithCanonicalExplicitCustody(t *testing
 	if err := json.Unmarshal(a.requests[0].Input, &in); err != nil {
 		t.Fatal(err)
 	}
-	if in.OutputVersion != "lsp-trace.graph-provenance.v5" || len(in.SeedManifest.RequiredTargets) != 0 || in.SeedManifest.Root.DownDepth != nil || in.SeedManifest.Root.UpDepth != nil || in.SeedManifest.Expansion.TopmostSiblings {
+	if in.OutputVersion != graphprovenance.NativeRecordFormat || len(in.SeedManifest.RequiredTargets) != 0 || in.SeedManifest.Root.DownDepth != nil || in.SeedManifest.Root.UpDepth != nil || in.SeedManifest.Expansion.TopmostSiblings {
 		t.Fatalf("ASSERT_TRACE_DEFAULT_DEPTH2_ZERO_SIBLINGS: %+v", in)
 	}
 	req, err := in.SeedManifest.Request(acquisitionops.SliceV3)
@@ -191,21 +191,22 @@ func TestPositionUsesOneNativeAcquisitionWithCanonicalExplicitCustody(t *testing
 }
 
 func TestRealTraceToRealAcquisitionProducesAdmittedV5ForPositionAndSymbolRepeated(t *testing.T) {
-	for _, tc := range []struct{ name, target string }{{"position", `"line":1,"character":2`}, {"symbol", `"symbol":"Target"`}} {
+	for _, tc := range []struct{ name, target string }{{"position", `"line":1,"character":2`}, {"symbol", `"symbol":"Target"`}, {"zero-depth", `"line":1,"character":2,"down_depth":0,"up_depth":0`}} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &fakeRuntime{symbols: []lsp.DocumentSymbol{symbol("Target", 1, 2)}}
 			e := &traceExecutor{runtime: r}
+			root := traceNativeRoot(t)
 			for run := 0; run < 2; run++ {
-				result, failure := e.Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.target + `}`)})
+				result, failure := e.Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: root, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go",` + tc.target + `}`)})
 				if failure != nil {
-					t.Fatalf("ASSERT_REAL_TRACE_ACQUISITION_V5_ADMITTED_%s_RUN_%d: %v", tc.name, run, failure)
+					t.Fatal(failure)
 				}
-				if _, err := graphprovenance.ValidateFor(result.Artifact, graphprovenance.Family, "v5"); err != nil {
-					t.Fatalf("ASSERT_REAL_TRACE_ACQUISITION_V5_SCHEMA_%s_RUN_%d: %v", tc.name, run, err)
+				opened, err := graphprovenance.OpenNativeRecordBytes(context.Background(), root, result.Artifact, graphprovenance.NativeRetentionLimits{}, nil)
+				if err != nil || opened.Record.Seed != nil {
+					t.Fatalf("ASSERT_REAL_TRACE_NATIVE_ADMISSION_NO_SEED: err=%v seed=%v", err, opened.Record.Seed)
 				}
-				var evidence graphprovenance.EvidenceV5
-				if err := json.Unmarshal(result.Artifact, &evidence); err != nil || evidence.SeedSpec != nil {
-					t.Fatalf("ASSERT_REAL_TRACE_NO_GENERATED_SEED_SPEC_%s_RUN_%d: err=%v evidence=%+v", tc.name, run, err, evidence.SeedSpec)
+				if tc.name == "zero-depth" && (opened.Record.Intent.Request.Root.DownDepth != 0 || opened.Record.Intent.Request.Root.UpDepth != 0) {
+					t.Fatal("explicit zero depth changed")
 				}
 			}
 		})
@@ -215,7 +216,7 @@ func TestRealTraceToRealAcquisitionProducesAdmittedV5ForPositionAndSymbolRepeate
 func TestTraceExplicitZeroDepthIsPreserved(t *testing.T) {
 	r := &fakeRuntime{}
 	a := &fakeAcquirer{}
-	_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":0,"character":0,"down_depth":0,"up_depth":0}`)})
+	_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":0,"character":0,"down_depth":0,"up_depth":0}`)})
 	if failure != nil || len(a.requests) != 1 {
 		t.Fatalf("ASSERT_TRACE_ZERO_DEPTH_PRESERVED: failure=%v requests=%d", failure, len(a.requests))
 	}

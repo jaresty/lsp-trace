@@ -58,8 +58,9 @@ func runNegativeParityRoute(t *testing.T, gateway bool, tc negativeParityCase) n
 	t.Helper()
 	fixture := newNegativeParityFixture(tc.symbols)
 	server := &mcp.Server{
-		Registry:  mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull),
-		Executors: map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: fixture.executor},
+		ArtifactStore: traceNativeRoot(t),
+		Registry:      mcp.NewRegistryWithProfile(false, mcp.ToolProfileFull),
+		Executors:     map[mcp.ExecutorFamily]mcp.Executor{mcp.TraceExecutorFamily: fixture.executor},
 	}
 	arguments := tc.directArguments
 	name := mcpcontract.TraceTool

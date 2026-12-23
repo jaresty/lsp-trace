@@ -40,7 +40,7 @@ func (c *ownedPipeChild) Close() managedprocess.ResourceObservation {
 func (c *ownedPipeChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.tears.Add(1)
 	c.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 
 type nextOwnedChild struct{ child *ownedPipeChild }
@@ -90,7 +90,7 @@ func (c *partialSupplyChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed}
 }
 func (c *partialSupplyChild) Teardown(context.Context) managedprocess.TeardownObservation {
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 
 type emptyReader struct{}

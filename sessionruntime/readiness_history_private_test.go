@@ -154,7 +154,7 @@ type historyCleanupChild struct {
 
 func (c *historyCleanupChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.teardowns++
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 
 func (c *historyCleanupChild) Close() managedprocess.ResourceObservation {

@@ -125,7 +125,7 @@ func startManagedMethodPeerWorkspace(t *testing.T, workspace string, advertised 
 	if len(modes) != 0 {
 		mode = modes[0]
 	}
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

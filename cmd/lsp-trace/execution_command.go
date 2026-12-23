@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"syscall"
 
 	executionruntime "lsp-trace/internal/execution"
 	"lsp-trace/internal/operation"
@@ -71,7 +70,7 @@ func runExecution(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 }
 
 var signalContext = func() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
 
 func runExecutionWithExecutor(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, executor operation.Executor) int {

@@ -9,7 +9,7 @@ func TestManagerOwnsIntegratedLifecyclePath(t *testing.T) {
 	const assertion = "all lifecycle decisions execute through one manager-owned session path"
 	t.Log("ASSERTION: " + assertion)
 	typeOfManager := reflect.TypeOf((*Manager)(nil))
-	for _, method := range []string{"RegisterLifecycle", "Lifecycle", "CompleteLifecycle", "DetachLifecycleCaller", "LifecycleLedger"} {
+	for _, method := range []string{"RegisterLifecycle", "Lifecycle", "CompleteLifecycleObserved", "CompleteSimulatedLifecycle", "DetachLifecycleCaller", "LifecycleLedger"} {
 		if _, ok := typeOfManager.MethodByName(method); !ok {
 			t.Fatalf("ASSERT_MANAGER_LIFECYCLE_PATH_PRESENT: missing (*Manager).%s", method)
 		}
@@ -73,7 +73,7 @@ func TestManagerLifecycleSelectionJoinDetachHistoryAndSuccession(t *testing.T) {
 	if !m.DetachLifecycleCaller("s", first.IntentID, "a", RequestTimeout) {
 		t.Fatal("ASSERT_CALLER_TIMEOUT_DETACH")
 	}
-	completed := m.CompleteLifecycle("s", first.IntentID, true, true, true)
+	completed := m.CompleteSimulatedLifecycle("s", first.IntentID, true, true, true)
 	if completed.State != Ready || completed.Generation != 5 {
 		t.Fatalf("ASSERT_RESTART_SUCCESSION_READY: %+v", completed)
 	}
@@ -103,7 +103,7 @@ func TestManagerLifecycleCompletionCommitsFailureAndInitializationOutcome(t *tes
 	m, _ := NewManager(ManagerConfig{MaxSessions: 1})
 	m.RegisterLifecycle("reap", 9, Ready, false)
 	restart := m.Lifecycle(LifecycleRequest{SessionID: "reap", Generation: 9, Operation: LifecycleRestart, CallerID: "caller"})
-	failed := m.CompleteLifecycle("reap", restart.IntentID, false, true, true)
+	failed := m.CompleteSimulatedLifecycle("reap", restart.IntentID, false, true, true)
 	status := m.Lifecycle(LifecycleRequest{SessionID: "reap", Generation: 9, Operation: LifecycleStatus})
 	if failed.Failure != SessionReapIncomplete || status.State != Poisoned || status.Generation != 9 {
 		t.Fatalf("ASSERT_AUTHORITY_COMPLETION_FAILURE_COMMITTED: failed=%+v status=%+v", failed, status)
@@ -115,7 +115,7 @@ func TestManagerLifecycleCompletionCommitsFailureAndInitializationOutcome(t *tes
 
 	m.RegisterLifecycle("init", 4, Ready, false)
 	init := m.Lifecycle(LifecycleRequest{SessionID: "init", Generation: 4, Operation: LifecycleRestart, CallerID: "caller"})
-	initFailed := m.CompleteLifecycle("init", init.IntentID, true, true, false)
+	initFailed := m.CompleteSimulatedLifecycle("init", init.IntentID, true, true, false)
 	initStatus := m.Lifecycle(LifecycleRequest{SessionID: "init", Generation: initFailed.Generation, Operation: LifecycleStatus})
 	if initFailed.Failure != InitializationFailure || initFailed.Generation != 5 || initStatus.State != Poisoned || initStatus.Generation != 5 {
 		t.Fatalf("ASSERT_AUTHORITY_INITIALIZATION_FAILURE_COMMITTED_NO_GENERATION_CORRUPTION: failed=%+v status=%+v", initFailed, initStatus)
@@ -176,7 +176,7 @@ func TestManagerLifecycleMissingIncumbentPoisonAndReapGuards(t *testing.T) {
 		m, _ := NewManager(ManagerConfig{MaxSessions: 1})
 		m.RegisterLifecycle("s", 9, Ready, false)
 		r := m.Lifecycle(LifecycleRequest{SessionID: "s", Generation: 9, Operation: LifecycleRestart, CallerID: "a"})
-		got := m.CompleteLifecycle("s", r.IntentID, tc.death, tc.reaped, true)
+		got := m.CompleteSimulatedLifecycle("s", r.IntentID, tc.death, tc.reaped, true)
 		if got.Failure != SessionReapIncomplete || got.Generation != 9 || got.State != Poisoned {
 			t.Fatalf("ASSERT_%s_REQUIRED_BEFORE_SUCCESSOR: %+v", name, got)
 		}

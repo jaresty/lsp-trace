@@ -404,9 +404,9 @@ func runProductionExperimentalHandoff(t *testing.T, ctx context.Context, root, c
 }
 
 func TestExperimentalHandoffProductionRetainedRoot(t *testing.T) {
-	const checkpoint = "sha256:998c6733f08c1afe7327d2e5a5207de25dadf86ad53215d081ff02efcc5b70ef"
-	const preparedSelector = "sha256:419dc82f0a233fe4d45f769333c0a6f604fc6c3d3fa05f3d6ce2b33f72c02862"
-	const exactReceipt = `{"schema_version":"lsp-trace.experimental-handoff-prepared-receipt.v1","status":"HANDOFF_PREPARED","private_selector":"sha256:419dc82f0a233fe4d45f769333c0a6f604fc6c3d3fa05f3d6ce2b33f72c02862","checkpoint_selector":"sha256:998c6733f08c1afe7327d2e5a5207de25dadf86ad53215d081ff02efcc5b70ef","authority":0,"accepted":false,"completeness":"UNKNOWN","custody":"CALLER_CONTROLLED_INFERENCE"}` + "\n"
+	const checkpoint = "sha256:e649079554b9f7c680102d781a6f292095ae835f137e4acab0cedc5fcbc5998d"
+	const preparedSelector = "sha256:4a663d55939023e827c3ed9cadcbbac9c53e43588aabe91df91a20a9fb9d7aeb"
+	const exactReceipt = `{"schema_version":"lsp-trace.experimental-handoff-prepared-receipt.v1","status":"HANDOFF_PREPARED","private_selector":"sha256:4a663d55939023e827c3ed9cadcbbac9c53e43588aabe91df91a20a9fb9d7aeb","checkpoint_selector":"sha256:e649079554b9f7c680102d781a6f292095ae835f137e4acab0cedc5fcbc5998d","authority":0,"accepted":false,"completeness":"UNKNOWN","custody":"CALLER_CONTROLLED_INFERENCE"}` + "\n"
 
 	t.Run("success idempotence and strict reopened projection", func(t *testing.T) {
 		rootPath, pins := copyExperimentalHandoffFixture(t)

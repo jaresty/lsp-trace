@@ -38,7 +38,7 @@ func TestPrivateStderrCause(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			deadline := time.Now().Add(time.Minute)
 			if tc.expired {
-				deadline = time.Time{}
+				deadline = time.Now().Add(-time.Second)
 			}
 			w := &privateProviderWindow{ctx: context.Background(), deadline: deadline, stderr: 8}
 			var cause string

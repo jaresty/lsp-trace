@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"lsp-trace/internal/acquisition"
 	gp "lsp-trace/internal/graphprovenance"
 	rm "lsp-trace/internal/retainedmanifest"
 	"os"
@@ -18,6 +19,9 @@ var defs map[string]any
 var raw = reflect.TypeFor[json.RawMessage]()
 
 func schema(t reflect.Type) object {
+	if t == reflect.TypeFor[acquisition.RootTraversalPolicy]() {
+		return object{"const": string(acquisition.IndependentRootsV1), "description": "Current native trace and slice start requested directions independently at admitted roots. Absence preserves historical traversal; null is invalid."}
+	}
 	if t == raw {
 		return object{}
 	}
@@ -78,6 +82,9 @@ func schema(t reflect.Type) object {
 				}
 			}
 			defs[key] = object{"type": "object", "additionalProperties": false, "properties": p, "required": required}
+			if t == reflect.TypeFor[acquisition.Request]() {
+				defs[key].(object)["allOf"] = []any{object{"if": object{"required": []string{"root_traversal_policy"}}, "then": object{"properties": object{"mode": object{"const": string(acquisition.Slice)}}}}}
+			}
 		}
 		return object{"$ref": "#/$defs/" + key}
 	}

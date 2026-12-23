@@ -51,7 +51,7 @@ func runGraphProvenanceSlice(ctx context.Context, c sliceConfig, stdout, stderr 
 	if err != nil {
 		return fail(err)
 	}
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		return fail(err)
 	}
@@ -63,7 +63,7 @@ func runGraphProvenanceSlice(ctx context.Context, c sliceConfig, stdout, stderr 
 	if started.Failure != "" {
 		return fail(fmt.Errorf("managed startup: %s", started.Failure))
 	}
-	fmt.Fprintln(stderr, "graph provenance: LOCAL_DARWIN_SUPERVISION_ONLY; analyzed source remains unverified")
+	fmt.Fprintln(stderr, "graph provenance: FOREGROUND_DIRECT_CHILD_ONLY; analyzed source remains unverified")
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

@@ -40,7 +40,7 @@ type supplyChild struct{ writer *supplyWriter }
 func (c supplyChild) Stdin() io.WriteCloser { return c.writer }
 func (supplyChild) Stdout() io.ReadCloser   { return io.NopCloser(bytes.NewReader(nil)) }
 func (supplyChild) Teardown(context.Context) managedprocess.TeardownObservation {
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (supplyChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed}

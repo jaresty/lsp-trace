@@ -359,77 +359,22 @@ def summarize_manifest(manifest, plan, base):
             'invocations': results}
 
 
-# Explicit accepted-series inventory, not inferred from RUNs or a substring selector.
-# TestOwnedLinuxFixture's ordinary parent returns PASS; it is not a native claim.
+# Current Linux CI witness: portable foreground direct-child lifecycle.
+# The helper parent alone is not a native cleanup claim. No tree census is claimed.
 LINUX_PACKAGE = 'lsp-trace/internal/managedprocess'
 LINUX_REQUIRED_ROOTS = (
-    'TestOwnedLinuxFixture',
-    'TestOwnedLinuxNativeExitFence',
-    'TestOwnedLinuxNativeCancelEscalation',
-    'TestOwnedLinuxNativeLeaderExitInheritedPipes',
-    'TestOwnedLinuxNativeBlockedWriterHistory',
-    'TestOwnedLinuxNativeWriteFailure',
-    'TestOwnedLinuxPrestartRefusal',
-    'TestLinuxExportV1OwnerDenialAndCleanup',
-    'TestLinuxExportV1OwnerPendingCharges',
-    'TestLinuxExportV1OwnerNoBudget',
-    'TestLinuxExportV1OwnerCachedAndGranted',
-    'TestOwnedLinuxSnapshotCompletionCoherent',
-    'TestOwnedLinuxFinalSignalReturnFence',
-    'TestOwnedLinuxFenceState',
-    'TestOwnedLinuxObserverWaitFence',
-    'TestOwnedLinuxObserverErrorPolicy',
-    'TestOwnedLinuxNativeBindingFailureOwnsCleanup',
-    'TestOwnedLinuxLostCustodyFence',
-    'TestOwnedLinuxSignalSerialization',
-    'TestLinuxHistoryPureExports',
-    'TestLinuxHistoryPurePending',
-    'TestLinuxHistoryPurePendingUnlocked',
-    'TestLinuxHistoryPureConcurrentExports',
-    'TestLinuxHistoryPureCompletion',
-    'TestLinuxHistoryPureClose',
-    'TestLinuxHistoryPurePhasesAndResources',
-    'TestOwnedLinuxReservedObservationLateV1',
-    'TestOwnedLinuxReconciliationRetainsUncertainty',
-    'TestOwnedLinuxReconciliationPhases',
-    'TestNativeLinuxCensusIdentityAndRecord',
-    'TestNativeLinuxCensusDirentABI',
-    'TestNativeLinuxCensusRefusalsAndBadFD',
-    'TestNativeLinuxCensusNoFollow',
-    'TestNativeLinuxCensusEngineRecord',
+    'TestForegroundLifecycleHelper',
+    'TestForegroundDirectCleanup',
+    'TestForegroundPreCanceledAndCanceled',
+    'TestForegroundOwnerHasNoPlatformSupervisor',
 )
 LINUX_REQUIRED_SUBCASES = (
-    'TestOwnedLinuxNativeExitFence/exit0',
-    'TestOwnedLinuxNativeExitFence/exit7',
-    'TestOwnedLinuxSnapshotCompletionCoherent/stdout-error',
-    'TestOwnedLinuxSnapshotCompletionCoherent/stderr-error',
-    'TestOwnedLinuxSnapshotCompletionCoherent/stderr-truncation',
-    'TestOwnedLinuxSnapshotCompletionCoherent/stdout-success',
-    'TestOwnedLinuxReservedObservationLateV1/cancel',
-    'TestOwnedLinuxReservedObservationLateV1/expired',
+    'TestForegroundDirectCleanup/eof',
+    'TestForegroundDirectCleanup/force',
 )
-LINUX_RACE_ROOTS = (
-    'TestOwnedLinuxNativeExitFence',
-    'TestOwnedLinuxNativeCancelEscalation',
-    'TestOwnedLinuxNativeLeaderExitInheritedPipes',
-    'TestOwnedLinuxNativeBlockedWriterHistory',
-    'TestOwnedLinuxNativeWriteFailure',
-    'TestOwnedLinuxNativeBindingFailureOwnsCleanup',
-    'TestOwnedLinuxSnapshotCompletionCoherent',
-    'TestOwnedLinuxFinalSignalReturnFence',
-    'TestOwnedLinuxReservedObservationLateV1',
-    'TestOwnedLinuxReconciliationRetainsUncertainty',
-    'TestOwnedLinuxReconciliationPhases',
-    'TestNativeLinuxCensusIdentityAndRecord',
-    'TestNativeLinuxCensusDirentABI',
-    'TestNativeLinuxCensusRefusalsAndBadFD',
-    'TestNativeLinuxCensusNoFollow',
-    'TestNativeLinuxCensusEngineRecord',
-)
-LINUX_RACE_SELECTOR = ('^(TestOwnedLinux(Native(ExitFence|CancelEscalation|LeaderExitInheritedPipes|'
-                       'BlockedWriterHistory|WriteFailure|BindingFailureOwnsCleanup)|SnapshotCompletionCoherent|'
-                       'FinalSignalReturnFence|ReservedObservationLateV1|Reconciliation(RetainsUncertainty|Phases))|'
-                       'TestNativeLinuxCensus(IdentityAndRecord|DirentABI|RefusalsAndBadFD|NoFollow|EngineRecord))$')
+LINUX_RACE_ROOTS = LINUX_REQUIRED_ROOTS
+LINUX_RACE_SELECTOR = ('^TestForeground(LifecycleHelper|DirectCleanup|PreCanceledAndCanceled|'
+                       'OwnerHasNoPlatformSupervisor)$')
 
 
 def read_evidence_json(base, name):

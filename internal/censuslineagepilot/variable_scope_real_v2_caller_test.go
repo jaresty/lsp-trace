@@ -671,7 +671,7 @@ func variablePreflightWithCode(ctx context.Context, path string, git variableGit
 type variableManagerFactory func() (*sessionruntime.Manager, error)
 
 func variableRealManager() (*sessionruntime.Manager, error) {
-	supervisor, e := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, e := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if e != nil {
 		return nil, e
 	}

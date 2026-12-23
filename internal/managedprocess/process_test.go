@@ -158,7 +158,7 @@ func TestTypedSurvivorAndPhasedTeardown(t *testing.T) {
 		t.Fatalf("ASSERT_P3_TYPED_SURVIVOR: %+v", survivor)
 	}
 	teardown := p.Teardown(context.Background())
-	if len(teardown.Phases) < 2 || teardown.Phases[0] != PhaseInterrupt || teardown.Phases[len(teardown.Phases)-1] != PhaseReap {
+	if len(teardown.Phases) < 2 || teardown.Phases[0] != PhaseCloseInput || teardown.Phases[len(teardown.Phases)-1] != PhaseReap {
 		t.Fatalf("ASSERT_P4_PHASED_TEARDOWN: %+v", teardown)
 	}
 	if teardown.Death.Reap.Kind != ReapComplete {

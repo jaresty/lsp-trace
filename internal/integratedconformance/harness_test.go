@@ -325,7 +325,7 @@ func TestDisabledIntegratedConformance(t *testing.T) {
 		if runtime.GOOS != "darwin" {
 			t.Skip("LOCAL_DARWIN_SUPERVISION_ONLY")
 		}
-		supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+		supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}

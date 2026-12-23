@@ -3,6 +3,7 @@ package managedprocess
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
 	"testing"
 	"testing/synctest"
@@ -21,13 +22,13 @@ func (r joinOnClose) Close() error { close(r.done); return nil }
 func TestPreparedDirectTrigger(t *testing.T) {
 	for _, want := range []string{"", "context_done"} {
 		t.Run(want, func(t *testing.T) {
-			cmd := exec.Command("/usr/bin/true")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestForegroundLifecycleHelper$")
 			if err := cmd.Run(); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Test(t, func(t *testing.T) {
 				done := make(chan struct{})
-				p := Process{cmd: cmd, localDarwin: true, privateWindow: new(privateProviderWindow), done: done, privateStderr: joinOnClose{done: done}}
+				p := Process{cmd: cmd, foreground: true, privateWindow: new(privateProviderWindow), done: done, privateStderr: joinOnClose{done: done}}
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				p.gracePeriod = 100 * time.Millisecond

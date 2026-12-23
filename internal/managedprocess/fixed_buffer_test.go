@@ -267,7 +267,7 @@ func TestFixedBufferCandidatePreEffectGuards(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			case "expired":
-				b.deadline = time.Time{}
+				b.deadline = time.Now().Add(-time.Second)
 			case "owner":
 				b.manager = &Manager{}
 			case "profile":
@@ -300,7 +300,7 @@ func TestFixedBufferReadBudgetNoRefund(t *testing.T) {
 			defer cancel()
 			b := &privateProviderWindow{ctx: ctx, deadline: time.Now().Add(time.Hour), stderr: PrivateProviderStderrReadLimit}
 			if mode == "expired" {
-				b.deadline = time.Time{}
+				b.deadline = time.Now().Add(-time.Second)
 			}
 			calls, reserved, delivered := 0, 0, 0
 			r := fixedBufferReader(func(p []byte) (int, error) {

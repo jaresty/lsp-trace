@@ -100,7 +100,8 @@ type Limits struct {
 const IdentityOnlySelfResolutionV2 = "IDENTITY_ONLY_SELF_RESOLUTION_V2"
 
 type Request struct {
-	SelfResolutionPolicy string `json:"self_resolution_policy,omitempty"`
+	RootTraversalPolicy  RootTraversalPolicy `json:"root_traversal_policy,omitempty"`
+	SelfResolutionPolicy string              `json:"self_resolution_policy,omitempty"`
 	// Native-only scheduling metadata; never accepted from a public manifest.
 	folderGroupWidth  int
 	frozenFolderOwner bool               // Issued by the live private census owner; never decoded from wire.

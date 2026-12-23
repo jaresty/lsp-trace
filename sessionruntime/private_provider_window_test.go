@@ -142,7 +142,7 @@ func (c *windowPipeChild) Teardown(context.Context) managedprocess.TeardownObser
 		<-c.release
 	}
 	_ = c.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *windowPipeChild) serve() {
 	defer close(c.done)

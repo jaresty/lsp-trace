@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -244,9 +243,6 @@ func TestPrepareBootstrapRejectsDuplicateSessionIdentity(t *testing.T) {
 }
 
 func TestBootstrapRollbackAndShutdownOwnEveryStartedSession(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("LOCAL_DARWIN_SUPERVISION_ONLY")
-	}
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	workspace := t.TempDir()
 	valid := bootstrapProcessConfig{

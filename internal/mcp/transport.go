@@ -912,10 +912,13 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		return bindEnvelope(base, tool, env)
 	}
 	artifactID := artifactSchemaID(opResult.Artifact)
+	var admittedNative *graphprovenance.NativeOpened
 	if artifactID == graphprovenance.NativeRecordSchemaID && tool.Name != "lsp_trace_v1_schema_get" {
-		if _, err := graphprovenance.OpenNativeRecordBytes(ctx, s.ArtifactStore, opResult.Artifact, graphprovenance.NativeRetentionLimits{}, nil); err != nil {
+		opened, err := graphprovenance.OpenNativeRecordBytes(ctx, s.ArtifactStore, opResult.Artifact, graphprovenance.NativeRetentionLimits{}, nil)
+		if err != nil {
 			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"native parent/dependency admission failed"}))
 		}
+		admittedNative = &opened
 	}
 	if artifactID == retainedinspection.MixedProjectionSchemaID && tool.Name != "lsp_trace_v1_schema_get" {
 		if _, err := schema.ValidateFor(opResult.Artifact, schema.FamilyMixedSourceProjection, "v1"); err != nil {
@@ -955,12 +958,12 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 	outcome, operationStatus := "COMPLETE", "SUCCEEDED"
 	partial := false
 	if tool.ExecutorFamily == TraceExecutorFamily {
-		var classifyErr error
-		partial, classifyErr = incompleteTraceV5Artifact(opResult.Artifact)
-		if classifyErr != nil {
-			env := domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"trace artifact is not a valid Graph Provenance V5 envelope with a valid native graph"})
-			return bindEnvelope(base, tool, env)
+		if admittedNative == nil {
+			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"trace requires an admitted native acquisition record"}))
 		}
+		partial = !admittedNative.Views.AcquisitionComplete || !admittedNative.Views.Graph.Summary.Complete || admittedNative.Views.Graph.Summary.Truncated
+	} else if tool.Name == "lsp_trace_v3_slice" && admittedNative != nil {
+		partial = !admittedNative.Views.AcquisitionComplete || !admittedNative.Views.Graph.Summary.Complete || admittedNative.Views.Graph.Summary.Truncated
 	} else if tool.ExecutorFamily == IncomingExecutorFamily || tool.ExecutorFamily == SliceExecutorFamily {
 		partial = incompleteTraversalArtifact(opResult.Artifact)
 	}

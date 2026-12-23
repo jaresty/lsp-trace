@@ -29,8 +29,11 @@ lsp-trace inventory source-start /tmp/source-inventory.json source.json
 ```
 
 No provider is selected, installed, or authorized automatically. Source acquisition
-runs under the caller context (the CLI installs SIGINT/SIGTERM cancellation), with
+runs under the caller context (the CLI installs explicit `os.Interrupt` cancellation where supported), with
 ordinary `server.Start -> jsonrpc.NewWithTrace -> lsp.NewClient -> Initialize`.
+SIGTERM now retains OS-default behavior and carries no application cleanup guarantee.
+The provider must stay foreground and own its descendants; lsp-trace owns only its
+exact direct child, parent pipes, Wait and joined readers. See [portable lifecycle](portable-child-lifecycle.md).
 The acquisition chain is `inventory.Owner -> inventorySourceAcquire ->
 provider.Acquire -> EnumerateWorkspaceUnbounded -> SelectedSourceFiles ->
 DiscoveryAdapter.DiscoverUnbounded -> acquisition.AcquireMixedScopeWithBoundary`.

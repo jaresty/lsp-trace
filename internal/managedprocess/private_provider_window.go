@@ -23,7 +23,7 @@ const PrivateProviderCensusReadLimit = 4096
 // grants no process, containment, funding, or production authority.
 type PrivateProviderWindowProfile struct {
 	owner                                           *Manager
-	Available, LocalDarwin                          bool
+	Available, Foreground                           bool
 	OrdinaryLinux                                   bool
 	LinuxOwnedGroupCandidate                        bool // comparable quote only; not admission
 	StderrRetention                                 int
@@ -35,7 +35,7 @@ func (m *Manager) PrivateProviderWindowProfile() PrivateProviderWindowProfile {
 	if m == nil {
 		return PrivateProviderWindowProfile{}
 	}
-	return PrivateProviderWindowProfile{owner: m, Available: m.available, LocalDarwin: m.localDarwin, OrdinaryLinux: m.ordinaryLinux, LinuxOwnedGroupCandidate: m.linuxCandidate, StderrRetention: m.options.StderrLimit, StderrReadLimit: PrivateProviderStderrReadLimit, StderrScratch: PrivateProviderStderrScratch, CensusReadLimit: PrivateProviderCensusReadLimit, GracePeriod: m.options.GracePeriod}
+	return PrivateProviderWindowProfile{owner: m, Available: m.available, Foreground: m.foreground, OrdinaryLinux: m.ordinaryLinux, LinuxOwnedGroupCandidate: m.linuxCandidate, StderrRetention: m.options.StderrLimit, StderrReadLimit: PrivateProviderStderrReadLimit, StderrScratch: PrivateProviderStderrScratch, CensusReadLimit: PrivateProviderCensusReadLimit, GracePeriod: m.options.GracePeriod}
 }
 
 // DarwinHelperEvidence describes the latest invocation to enter this bound window,
@@ -54,7 +54,7 @@ func DarwinHelperSnapshot(ctx context.Context) DarwinHelperEvidence {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.helper == nil {
-		if b.profile.LocalDarwin {
+		if b.profile.Foreground {
 			return DarwinHelperEvidence{Disposition: "not_entered_at_snapshot"}
 		}
 		return DarwinHelperEvidence{}
@@ -88,9 +88,9 @@ type privateProviderWindow struct {
 }
 
 // PrivateProviderWindowContext binds the actual backend before command creation.
-// Cleanup never renews this allowance. Unsupported platforms refuse pre-effect.
+// Cleanup never renews this allowance. Unavailable or mismatched owners refuse pre-effect.
 func (m *Manager) PrivateProviderWindowContext(ctx context.Context, p PrivateProviderWindowProfile, deadline time.Time) (context.Context, error) {
-	if ctx == nil || ctx.Err() != nil || p != m.PrivateProviderWindowProfile() || !p.Available || !p.LocalDarwin || !deadline.IsZero() && !time.Now().Before(deadline) {
+	if ctx == nil || ctx.Err() != nil || p != m.PrivateProviderWindowProfile() || !p.Available || !p.Foreground || !deadline.IsZero() && !time.Now().Before(deadline) {
 		return nil, ErrPrivateProviderWindow
 	}
 	if b := privateProviderWindowFrom(ctx); b != nil {
@@ -175,8 +175,12 @@ func (b *privateProviderWindow) copyStderr(src io.ReadCloser, dst io.Writer) err
 	return b.copyStderrObserved(src, dst, &cause)
 }
 
-func (b *privateProviderWindow) copyStderrObserved(src io.ReadCloser, dst io.Writer, cause *string) error {
-	defer src.Close()
+func (b *privateProviderWindow) copyStderrObserved(src io.ReadCloser, dst io.Writer, cause *string) (result error) {
+	defer func() {
+		if closeErr := src.Close(); closeErr != nil {
+			result = errors.Join(result, closeErr)
+		}
+	}()
 	var storage [PrivateProviderStderrScratch]byte
 	for {
 		got, err := b.readStderrObserved(src, storage[:], cause)
@@ -275,12 +279,8 @@ func (b *privateProviderWindow) censusLine(member bool) bool {
 	return true
 }
 
-func (p *Process) censusPrivateWindow() GroupCensusObservation {
-	if p.privateWindow == nil {
-		return censusLocalDarwinGroup(p.cmd.Process.Pid, 64)
-	}
-	return censusLocalDarwinGroupPrivateWindow(p.cmd.Process.Pid, p.privateWindow)
-}
+// Historical census parsing is retained for inert data tests only. The
+// foreground owner never calls it or infers an empty group from it.
 func parsePrivateCensus(src io.Reader, b *privateProviderWindow) GroupCensusObservation {
 	result := GroupCensusObservation{Limit: 64, Bounded: true, Evidence: LocalDarwinSupervisionOnly}
 	scanner := bufio.NewScanner(privateCensusReader{b, src})

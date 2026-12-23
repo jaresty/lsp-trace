@@ -46,7 +46,7 @@ func NewRunner(c Config) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: c.Limits.StderrBytes, GracePeriod: 100 * time.Millisecond})
+	m, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: c.Limits.StderrBytes, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		return nil, failure(StagePreflight, CodePolicyMismatch)
 	}

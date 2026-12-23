@@ -11,7 +11,7 @@ func TestDarwinHelperSnapshotOwnership(t *testing.T) {
 	if h := DarwinHelperSnapshot(ctx); h != (DarwinHelperEvidence{}) {
 		t.Fatal("unbound snapshot claims activity")
 	}
-	b := &privateProviderWindow{profile: PrivateProviderWindowProfile{LocalDarwin: true}, deadline: time.Now().Add(time.Minute), censusInvocations: 2}
+	b := &privateProviderWindow{profile: PrivateProviderWindowProfile{Foreground: true}, deadline: time.Now().Add(time.Minute), censusInvocations: 2}
 	ctx = context.WithValue(ctx, privateProviderWindowKey{}, b)
 	if h := DarwinHelperSnapshot(ctx); h.Disposition != "not_entered_at_snapshot" || h.DeadlineAvailable {
 		t.Fatal(h)

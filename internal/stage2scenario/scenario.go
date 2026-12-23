@@ -612,7 +612,7 @@ func (i *Interpreter) step(n int, s Step) error {
 		if e != nil {
 			return e
 		}
-		r := i.manager.CompleteLifecycle(s.Session, id, s.Death, s.Reaped, s.Ready)
+		r := i.manager.CompleteSimulatedLifecycle(s.Session, id, s.Death, s.Reaped, s.Ready)
 		got := lifecycleReference(r)
 		i.emitMCP(n, s, got)
 		if err := expect(s.Expect, got, i.bindings); err != nil {

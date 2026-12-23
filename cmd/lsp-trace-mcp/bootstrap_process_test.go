@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,19 +50,7 @@ func TestProductionBootstrapBlocksStdioUntilHostConfiguredProcessIsReady(t *test
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
-	if runtime.GOOS != "darwin" {
-		if err == nil || !strings.Contains(stderr.String(), "PROCESS_CONTAINMENT_UNAVAILABLE") {
-			t.Fatalf("%s: unsupported platform did not fail closed: err=%v stderr=%s", assertion, err, stderr.String())
-		}
-		if stdout.Len() != 0 {
-			t.Fatalf("%s: unsupported platform emitted successful stdio: %q", assertion, stdout.String())
-		}
-		if _, markerErr := os.Stat(startedMarker); !os.IsNotExist(markerErr) {
-			t.Fatalf("%s: unsupported platform started child: marker error=%v", assertion, markerErr)
-		}
-		t.Log("PASS ASSERT_PRODUCTION_BOOTSTRAP_UNSUPPORTED_PLATFORM_ZERO_EFFECTS")
-		return
-	}
+
 	if err != nil {
 		t.Fatalf("%s: process failed: %v stderr=%s", assertion, err, stderr.String())
 	}

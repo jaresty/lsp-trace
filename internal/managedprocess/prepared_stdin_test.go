@@ -16,7 +16,7 @@ func (w *failingPreparedInput) Close() error { w.calls++; return w.err }
 
 func TestPreparedStdinFirstCloseError(t *testing.T) {
 	w := &failingPreparedInput{Writer: io.Discard, err: errors.New("injected close error")}
-	p := &Process{stdin: w, localDarwin: true, privateWindow: &privateProviderWindow{}}
+	p := &Process{stdin: w, foreground: true, privateWindow: &privateProviderWindow{}}
 	p.ClosePreparedDirectStdin()
 	if w.calls != 1 {
 		t.Fatalf("early close calls = %d", w.calls)

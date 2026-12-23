@@ -126,6 +126,14 @@ func validateTargetJoins(r Result, records map[string]RequestRecord) error {
 				return errors.New("incoming-only has outgoing acquisition")
 			}
 		} else if t.Admission == Admitted {
+			if r.Request.RootTraversalPolicy == IndependentRootsV1 {
+				for _, direction := range []DirectionResult{t.Outgoing, t.Incoming} {
+					if len(direction.StartIDs) != 1 || direction.StartIDs[0] != t.Resolution.Identity.ID {
+						return errors.New("independent direction starts not admitted target root")
+					}
+				}
+				continue
+			}
 			union := append(append([]string{}, t.Outgoing.FrontierIDs...), t.Outgoing.SuccessfulEmptyIDs...)
 			union = append(union, t.Outgoing.IdentityOnlyTerminalIDs...)
 			sort.Strings(union)

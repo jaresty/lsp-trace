@@ -238,7 +238,7 @@ func (c *controlledDescribeChild) Teardown(context.Context) managedprocess.Teard
 	c.Close()
 	// Close joined the sole protocol goroutine and closed every pipe endpoint.
 	// This fixed backend creates no OS process; it is not an OS process census.
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}, Census: managedprocess.GroupCensusObservation{Limit: 1, Bounded: true, Evidence: "controlled io.Pipe joined; no OS process created"}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}, Census: managedprocess.GroupCensusObservation{Limit: 1, Bounded: true, Evidence: "controlled io.Pipe joined; no OS process created"}}
 }
 func (c *controlledDescribeChild) serve() {
 	defer close(c.done)

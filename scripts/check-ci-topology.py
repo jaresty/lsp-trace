@@ -92,8 +92,8 @@ def validate_shard_script(script):
 # Normative postchecks, not derived from the candidate under validation.
 # Preserve ownership, commands, real successful prerequisites and cancellation gates.
 SHARD_CONDITION = "success()"
-PREREQUISITE_IDS = {'Check Linux supervision race witness': 'linux_race','Run shard once and summarize': 'shard_run',
-                    'Validate Linux supervision normal witness': 'linux_normal',
+PREREQUISITE_IDS = {'Check Linux foreground direct-child race witness': 'linux_race','Run shard once and summarize': 'shard_run',
+                    'Validate Linux foreground direct-child normal witness': 'linux_normal',
                     'actions/checkout@v4': 'checkout', 'actions/setup-go@v5': 'setup_go',
                     'Validate manifest and resolve packages': 'packages', 'Install pinned gopls': 'gopls'}
 GOPLS_INSTALL_CONDITION = "!cancelled() && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.packages.outputs.needs_gopls == 'true'"
@@ -152,10 +152,10 @@ print('Linux race witness:', result['status'], result['errors'])
 raise SystemExit(0 if result['status'] == 'success' else 1)
 PY"""
 POSTCHECKS = {
-    'Validate Linux supervision normal witness': (
+    'Validate Linux foreground direct-child normal witness': (
         LINUX_NORMAL_CONDITION, LINUX_NORMAL_POSTCHECK,
         {'NORMAL_EVIDENCE': '${{ steps.shard_run.outputs.evidence }}'}),
-    'Check Linux supervision race witness': (
+    'Check Linux foreground direct-child race witness': (
         LINUX_RACE_CONDITION, LINUX_RACE_POSTCHECK,
         {'NORMAL_WITNESS': '${{ steps.linux_normal.outputs.evidence }}'}),
     'Check publication completion across process exit': (

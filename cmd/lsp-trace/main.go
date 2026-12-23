@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"lsp-trace/internal/dispatch"
@@ -116,7 +115,7 @@ const usageText = `usage:
     No automatic redirection to snapshot-native inventory. Use census --help for syntax.
 
 Trace callers or inspect live context at one position (requires a language server):
-  lsp-trace trace --workspace . --server gopls --at main.go:12:8 --format tree
+  lsp-trace trace --workspace . --server gopls --artifact-store /absolute/host-store --at main.go:12:8 --format tree
   lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
 
 Read a retained graph, render it, or compare two seed labels:
@@ -196,12 +195,12 @@ func main() {
 }
 func run(args []string) int {
 	if len(args) > 0 && args[0] == "inventory" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
 		return runInventory(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "experimental-handoff" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
 		return runExperimentalHandoff(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
@@ -488,7 +487,7 @@ See docs/cli-migration-diagnostics.md.`)
 		return runContextChurnSymbols(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "experimental-handoff" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
 		return runExperimentalHandoff(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
@@ -516,7 +515,7 @@ See docs/cli-migration-diagnostics.md.`)
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if cfg.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, cfg.timeout)
@@ -1215,8 +1214,9 @@ func execute(ctx context.Context, c config) (out graph.Result, code int) {
 	if err != nil {
 		return earlyFailure("spawn", err), 1
 	}
+	conn := jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, trace)
 	defer func() {
-		_ = proc.Stop(2 * time.Second)
+		_ = stopServerTransport(proc, conn, 2*time.Second)
 		captured := proc.Stderr()
 		if c.logLevel == "debug" && captured != "" {
 			fmt.Fprint(os.Stderr, captured)
@@ -1226,7 +1226,6 @@ func execute(ctx context.Context, c config) (out graph.Result, code int) {
 			out.Canonicalize()
 		}
 	}()
-	conn := jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, trace)
 	client := lsp.NewClient(conn)
 	req := func() (context.Context, context.CancelFunc) {
 		if c.requestTimeout == 0 {

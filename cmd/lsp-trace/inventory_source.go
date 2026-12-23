@@ -64,8 +64,9 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, refere
 	}
 	// Process cancellation unblocks writes as well as reads. Always reap before
 	// returning to the owner and releasing the CLI's mutation admission.
-	defer func() { cancel(); _ = proc.Stop(0) }()
-	client := lsp.NewClient(jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, nil))
+	conn := jsonrpc.NewWithTrace(proc.Stdout, proc.Stdin, nil)
+	defer func() { cancel(); _ = stopServerTransport(proc, conn, 0) }()
+	client := lsp.NewClient(conn)
 	if err = client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
 		return b, err
 	}

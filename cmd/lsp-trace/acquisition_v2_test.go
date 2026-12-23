@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -70,12 +69,12 @@ func TestGroupedSliceCLIRejectsBeforeAcquisition(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"unknown", []string{"--group-by", "louvain"}, "unsupported --group-by"},
-		{"ordinary-v3", []string{"--group-by", "leiden", "--acquisition-version", "v3", "--community-seed", "1", "--pagerank-top-k", "2", "--hub-top-k", "2", "--output", "graph.json"}, "requires slice acquisition v3, Graph Provenance V5"},
-		{"missing-top-k", []string{"--group-by", "leiden", "--production-v5", "--output", "graph.json"}, "positive --pagerank-top-k and --hub-top-k"},
+		{"unknown", []string{"--acquisition-version", "v3", "--group-by", "louvain"}, "unsupported --group-by"},
+		{"missing-output", []string{"--group-by", "leiden", "--acquisition-version", "v3", "--community-seed", "1", "--pagerank-top-k", "2", "--hub-top-k", "2"}, "requires slice acquisition v3, native-acquisition-record.v1"},
+		{"missing-top-k", []string{"--group-by", "leiden", "--acquisition-version", "v3", "--output", "graph.json"}, "positive --pagerank-top-k and --hub-top-k"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			version, rest, err := acquisitionVersion(tc.args)
+			version, rest, err := acquisitionVersion(append(tc.args, "--output-version", graphprovenance.NativeRecordFormat, "--artifact-store", privateNativeStore(t)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -113,9 +112,6 @@ func TestProductionV5RejectsConflictingExplicitVersions(t *testing.T) {
 }
 
 func TestProductionV5BuiltProcessExactEquivalence(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	cli := buildStartupSinkCLI(t)
 	fake := filepath.Join(t.TempDir(), "fake-lsp")
 	if out, err := exec.Command("go", "build", "-o", fake, "../fake-lsp").CombinedOutput(); err != nil {
@@ -138,10 +134,11 @@ func TestProductionV5BuiltProcessExactEquivalence(t *testing.T) {
 	if err := os.WriteFile(manifestPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	common := []string{"--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go"}
-	for _, mode := range []string{"slice", "incoming"} {
-		canonical := append([]string{mode, "--acquisition-version", "v3", "--output-version", graphprovenance.VersionV5}, common...)
-		shorthand := append([]string{mode, "--production-v5"}, common...)
+	store := privateNativeStore(t)
+	common := []string{"--artifact-store", store, "--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go"}
+	for _, mode := range []string{"slice"} {
+		canonical := append([]string{mode, "--acquisition-version", "v3", "--output-version", graphprovenance.NativeRecordFormat}, common...)
+		shorthand := append([]string{mode, "--acquisition-version=v3", "--output-version=" + graphprovenance.NativeRecordFormat}, common...)
 		run := func(args []string) []byte {
 			cmd := exec.Command(cli, args...)
 			cmd.Env = os.Environ()
@@ -154,9 +151,9 @@ func TestProductionV5BuiltProcessExactEquivalence(t *testing.T) {
 				t.Fatalf("ASSERT_LEGACY_WARNING_ONCE[%s]: %q", mode, stderr.String())
 			}
 			out := stdout.Bytes()
-			var envelope graphprovenance.EvidenceV5
-			if decodeErr := json.Unmarshal(out, &envelope); decodeErr != nil || envelope.SeedSpec != nil {
-				t.Fatalf("ASSERT_LEGACY_SEED_MANIFEST_HAS_NO_RETAINED_SEED_SPEC[%s]: decode=%v seed=%v", mode, decodeErr, envelope.SeedSpec)
+			opened := admitPublicNative(t, store, out)
+			if opened.Record.Seed != nil {
+				t.Fatal("legacy seed manifest gained seed-spec custody")
 			}
 			return append([]byte(nil), out...)
 		}
@@ -174,7 +171,7 @@ func TestProductionV5RejectsInvalidDiscoveryPatternsBeforeServerResolution(t *te
 	for _, pattern := range []string{"", "!src/**", "src/[abc.go"} {
 		var stdout, stderr bytes.Buffer
 		code := runAcquisitionVersion("slice", "v3", []string{
-			"--output-version", graphprovenance.VersionV5,
+			"--output-version", graphprovenance.NativeRecordFormat, "--artifact-store", privateNativeStore(t),
 			"--workspace", workspace,
 			"--server", filepath.Join(workspace, "must-not-be-resolved"),
 			"--from-file", ".",
@@ -205,7 +202,7 @@ func TestProductionV5SeedFileReplayFailsClosedBeforeAcquisition(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"--workspace", workspace, "--server", "/definitely/not/a/server", "--output-version", graphprovenance.VersionV5}
+			args := []string{"--workspace", workspace, "--server", "/definitely/not/a/server", "--output-version", graphprovenance.NativeRecordFormat, "--artifact-store", privateNativeStore(t)}
 			args = append(args, tc.args...)
 			var stdout, stderr strings.Builder
 			if code := runAcquisitionVersion("slice", "v3", args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
@@ -219,7 +216,7 @@ func TestProductionV5SeedFileReplayFailsClosedBeforeAcquisition(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr strings.Builder
-	args := []string{"--workspace", workspace, "--server", "/definitely/not/a/server", "--output-version", graphprovenance.VersionV5, "--seed-file", invalid}
+	args := []string{"--workspace", workspace, "--server", "/definitely/not/a/server", "--output-version", graphprovenance.NativeRecordFormat, "--artifact-store", privateNativeStore(t), "--seed-file", invalid}
 	if code := runAcquisitionVersion("slice", "v3", args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "invalid --seed-file") {
 		t.Fatalf("ASSERT_SEED_FILE_STRICT_DECODE_PREPROVIDER: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
@@ -227,9 +224,6 @@ func TestProductionV5SeedFileReplayFailsClosedBeforeAcquisition(t *testing.T) {
 
 func TestProductionV5DiscoveryWithOmissionsRejectsWithoutLoss(t *testing.T) {
 	const assertion = "ASSERT_PRODUCTION_V5_DISCOVERY_OMISSIONS_TYPED_REFUSAL"
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	cli := buildStartupSinkCLI(t)
 	fake := filepath.Join(t.TempDir(), "fake-lsp")
 	if out, err := exec.Command("go", "build", "-o", fake, "../fake-lsp").CombinedOutput(); err != nil {
@@ -239,14 +233,28 @@ func TestProductionV5DiscoveryWithOmissionsRejectsWithoutLoss(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("leaf\n\npeer\n\nNested\nhidden\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"slice", "--production-v5", "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical", "--from-file", "main.go", "--language-id", "go"}
+	store := privateNativeStore(t)
+	args := []string{"slice", "--acquisition-version=v3", "--output-version", graphprovenance.NativeRecordFormat, "--artifact-store", store, "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical", "--from-file", "main.go", "--language-id", "go"}
 	cmd := exec.Command(cli, args...)
 	cmd.Env = append(os.Environ(), "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	if err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "OUTPUT_VERSION_INCOMPATIBLE") || !strings.Contains(stderr.String(), "cannot represent acquisition omissions") {
-		t.Fatalf("%s: err=%v stdout=%s stderr=%s", assertion, err, stdout.Bytes(), stderr.String())
+	if err != nil {
+		t.Fatalf("%s: err=%v stderr=%s", assertion, err, stderr.String())
+	}
+	opened := admitPublicNative(t, store, stdout.Bytes())
+	if len(opened.Views.Omissions) == 0 {
+		t.Fatal("native omissions lost")
+	}
+	requests := map[string]bool{}
+	for _, op := range opened.Record.Operations {
+		requests[op.Observation.ID] = true
+	}
+	for _, omission := range opened.Views.Omissions {
+		if !requests[omission.RequestID] {
+			t.Fatalf("omission request missing: %+v", omission)
+		}
 	}
 }
 
@@ -266,9 +274,6 @@ func startupSinkCLIArgs(workspace, manifestPath string) []string {
 
 func TestPrivateStartupSinkBuiltCLIInitializationFailureAndOptIn(t *testing.T) {
 	const assertion = "ASSERT_FR23_PRIVATE_STARTUP_BUILT_CLI_INITIALIZATION_FAILED_PATH_FREE"
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	binary := buildStartupSinkCLI(t)
 	workspace := t.TempDir()
 	manifest := map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///private/secret.go", "line": 0, "character": 0}, "down_depth": 0, "up_depth": 0}, "required_targets": []any{}, "limits": map[string]any{"max_nodes": 1, "max_requests": 1}}
@@ -301,9 +306,6 @@ func TestPrivateStartupSinkBuiltCLIInitializationFailureAndOptIn(t *testing.T) {
 
 func TestCLIExplicitLocalV3BindingReachesMechanicalValidationBeforeProvider(t *testing.T) {
 	const assertion = "ASSERT_CLI_LOCAL_V3_BINDING_REACHES_MECHANICAL_VALIDATOR_PREPROVIDER"
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	workspace := t.TempDir()
 	manifest := map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///missing.go", "line": 0, "character": 0}, "down_depth": 0, "up_depth": 0}, "required_targets": []any{}, "limits": map[string]any{"max_nodes": 1, "max_requests": 1}}
 	manifestRaw, _ := json.Marshal(manifest)
@@ -318,7 +320,7 @@ func TestCLIExplicitLocalV3BindingReachesMechanicalValidationBeforeProvider(t *t
 	}
 	marker := filepath.Join(workspace, "provider-started")
 	var stdout, stderr strings.Builder
-	code := runAcquisitionVersion("slice", "v3", []string{"--workspace", workspace, "--server", "/bin/sh", "--server-arg", "-c", "--server-arg", "touch " + marker, "--seed-manifest", manifestPath, "--private-seed-binding-root", bindingRoot, "--private-seed-binding-selector", "binding.json"}, &stdout, &stderr)
+	code := runAcquisitionVersion("slice", "v3", []string{"--artifact-store", privateNativeStore(t), "--output-version", graphprovenance.NativeRecordFormat, "--workspace", workspace, "--server", "/bin/sh", "--server-arg", "-c", "--server-arg", "touch " + marker, "--seed-manifest", manifestPath, "--private-seed-binding-root", bindingRoot, "--private-seed-binding-selector", "binding.json"}, &stdout, &stderr)
 	t.Logf("ASSERTION: %s; code=%d stderr=%q", assertion, code, stderr.String())
 	if code != 1 || !strings.Contains(stderr.String(), seedbinding.LocatorInvalid) {
 		t.Fatalf("%s: expected mechanical taxonomy; code=%d stdout=%q stderr=%q", assertion, code, stdout.String(), stderr.String())
@@ -330,9 +332,6 @@ func TestCLIExplicitLocalV3BindingReachesMechanicalValidationBeforeProvider(t *t
 
 func TestPrivateStartupSinkBuiltCLIAbsentOptInWritesNothingAndBothFlagsRequired(t *testing.T) {
 	const assertion = "ASSERT_FR23_PRIVATE_STARTUP_BUILT_CLI_NO_DEFAULT_OUTPUT"
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	binary := buildStartupSinkCLI(t)
 	workspace, root := t.TempDir(), t.TempDir()
 	manifestPath := filepath.Join(t.TempDir(), "manifest.json")
@@ -365,10 +364,7 @@ func TestPrivateStartupSinkBuiltCLIAbsentOptInWritesNothingAndBothFlagsRequired(
 
 func newInitializedRunnerTestConfig(t *testing.T, timeout time.Duration) initializedAcquisitionRunnerConfig {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

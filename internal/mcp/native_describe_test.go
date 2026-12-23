@@ -8,6 +8,16 @@ import (
 
 func TestNativeDescribeWholeResponse(t *testing.T) {
 	r := NewRegistry(false)
+	for _, tool := range []string{"lsp_trace_v1_trace", "lsp_trace_v3_slice"} {
+		description, ok := r.DescribeOperation(tool)
+		if !ok {
+			t.Fatal(tool)
+		}
+		native, ok := description["native_acquisition"].(map[string]any)
+		if !ok || native["root_traversal_policy"] != "INDEPENDENT_ROOTS_V1" || native["depth_zero"] != "no query in that direction" || native["root_prerequisite"] == nil {
+			t.Fatalf("shared native semantics missing: %s %+v", tool, native)
+		}
+	}
 	slice, ok := r.DescribeOperation("lsp_trace_v3_slice")
 	if !ok {
 		t.Fatal("missing slice")

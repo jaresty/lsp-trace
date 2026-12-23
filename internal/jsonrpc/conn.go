@@ -58,6 +58,10 @@ func NewWithTrace(r io.Reader, w io.Writer, trace TraceFunc) *Conn {
 	return c
 }
 
+// Done closes only after the sole read loop and its trace callbacks return.
+// The transport owner must interrupt/close its input before waiting on Done.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
 func (c *Conn) Call(ctx context.Context, method string, params, result interface{}) error {
 	c.stateMu.Lock()
 	c.next++

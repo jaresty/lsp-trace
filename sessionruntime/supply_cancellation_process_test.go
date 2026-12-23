@@ -1,5 +1,3 @@
-//go:build darwin
-
 package sessionruntime
 
 import (
@@ -34,7 +32,7 @@ func TestSupplyStalledProcessHelper(t *testing.T) {
 
 func TestSupplyCancellationReapsOwnedProcess(t *testing.T) {
 	m, req, _, _ := supplyFixture(t, bytes.Repeat([]byte("x"), MaxDocumentSupplyBytes))
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 1024, GracePeriod: time.Second})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 1024, GracePeriod: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

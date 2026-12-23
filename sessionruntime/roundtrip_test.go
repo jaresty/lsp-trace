@@ -258,7 +258,7 @@ func (c *roundTripChild) Teardown(context.Context) managedprocess.TeardownObserv
 	_ = c.stdin.Close()
 	_ = c.input.Close()
 	_ = c.output.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *roundTripChild) Close() managedprocess.ResourceObservation {
 	_ = c.stdout.Close()

@@ -11,15 +11,17 @@ import (
 
 	"lsp-trace/acquisitionops"
 	"lsp-trace/internal/presentation"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/seedformat"
 )
 
 type traceConfig struct {
 	sliceConfig
-	file     string
-	profiles profileFlags
-	siblings bool
-	format   traceFormat
+	file          string
+	artifactStore string
+	profiles      profileFlags
+	siblings      bool
+	format        traceFormat
 }
 
 type traceFormat struct {
@@ -98,7 +100,7 @@ func traceHelpOptions(args []string) ([]string, bool) {
 		"server-arg": true, "server-env": true, "file": true, "symbol": true,
 		"at": true, "language-id": true, "down-depth": true, "up-depth": true,
 		"max-nodes": true, "timeout": true, "request-timeout": true, "output": true,
-		"format": true,
+		"format": true, "artifact-store": true,
 	}
 	clean := make([]string, 0, len(args))
 	help, consumeValue, options := false, false, true
@@ -134,6 +136,7 @@ func traceFlagSet(c *traceConfig, output io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	fs.SetOutput(output)
 	fs.StringVar(&c.workspace, "workspace", "", "workspace path")
+	fs.StringVar(&c.artifactStore, "artifact-store", "", "required existing owner-only host-selected native acquisition/source store")
 	fs.StringVar(&c.profiles.ConfigPath, "config", "", "profile config path")
 	fs.StringVar(&c.profiles.Name, "profile", "", "named server profile")
 	fs.StringVar(&c.command, "server", "", "language server command")
@@ -143,13 +146,13 @@ func traceFlagSet(c *traceConfig, output io.Writer) *flag.FlagSet {
 	fs.StringVar(&c.symbol, "symbol", "", "exhaustive exact managed-symbol name within --file")
 	fs.Var(&c.ats, "at", "repeatable exact target PATH:LINE:COLUMN (one-based)")
 	fs.StringVar(&c.languageID, "language-id", "", "document language id")
-	fs.IntVar(&c.downDepth, "down-depth", 2, "outgoing discovery depth")
-	fs.IntVar(&c.upDepth, "up-depth", 2, "incoming traversal depth")
+	fs.IntVar(&c.downDepth, "down-depth", 2, "outgoing depth from each admitted root independently; 0 skips this direction")
+	fs.IntVar(&c.upDepth, "up-depth", 2, "incoming depth from each admitted root independently; 0 skips this direction")
 	fs.IntVar(&c.maxNodes, "max-nodes", 100, "maximum graph nodes")
 	fs.DurationVar(&c.timeout, "timeout", 5*time.Second, "global timeout")
 	fs.DurationVar(&c.requestTimeout, "request-timeout", time.Second, "request timeout")
 	fs.StringVar(&c.output, "output", "", "output destination")
-	fs.BoolVar(&c.pretty, "pretty", false, "pretty JSON")
+	fs.BoolVar(&c.pretty, "pretty", false, "legacy formatting flag; unavailable for exact native bytes")
 	fs.BoolVar(&c.siblings, "siblings", false, "include exact topmost sibling enrichment")
 	fs.Var(&c.format, "format", "output format: json or tree (default json)")
 	return fs
@@ -191,6 +194,10 @@ func runTrace(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if c.artifactStore == "" {
+		fmt.Fprintln(stderr, "trace requires --artifact-store PATH (host-selected native acquisition/source store)")
+		return 1
+	}
 	seeds, _, err := traceSeeds(c)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -201,7 +208,7 @@ func runTrace(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	forward := []string{"--workspace", c.workspace, "--server", c.command, "--output-version", "lsp-trace.graph-provenance.v5"}
+	forward := []string{"--workspace", c.workspace, "--server", c.command, "--output-version", "lsp-trace.native-acquisition-record.v1", "--artifact-store", c.artifactStore}
 	for _, arg := range c.args {
 		forward = append(forward, "--server-arg", arg)
 	}
@@ -225,7 +232,28 @@ func runTrace(args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	return writeTraceTree(acquired.Bytes(), stdout, stderr)
+	root, err := publication.OpenRoot(c.artifactStore)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer root.Close()
+	ctx, cancel := signalContext()
+	defer cancel()
+	tree, err := presentation.RenderTraceNative(ctx, root, acquired.Bytes(), presentation.TraceV5Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "trace tree rendering failed: %v\n", err)
+		return 1
+	}
+	if err := ctx.Err(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if _, err = io.WriteString(stdout, tree); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
 }
 
 func writeTraceTree(acquired []byte, stdout, stderr io.Writer) int {

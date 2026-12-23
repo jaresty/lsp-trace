@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"lsp-trace/acquisitionops"
@@ -388,7 +387,7 @@ func runInitializedAcquisitionSession(cfg initializedAcquisitionRunnerConfig, ca
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(parent, os.Interrupt)
 	defer cancel()
 	ctx, deadlineCancel := context.WithTimeout(ctx, cfg.timeout)
 	defer deadlineCancel()
@@ -486,7 +485,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	fs.Var(&c.excludes, "exclude", "repeatable workspace-relative gitignore-style path pattern; excludes take precedence")
 	fs.Var(&seedFiles, "seed-file", "repeatable complete lsp-trace.seeds.v2 replay file (production V5 slice only)")
 	fs.StringVar(&c.languageID, "language-id", "", "runtime default document language")
-	fs.StringVar(&manifestPath, "seed-manifest", "", "versioned v2 acquisition manifest file; no inline selector/limit overrides")
+	fs.StringVar(&manifestPath, "seed-manifest", "", "versioned v2 acquisition manifest file; no inline selector/limit overrides; native slice starts each direction independently at admitted roots (depth 0 skips)")
 	fs.StringVar(&outputVersion, "output-version", "", "managed output version; native-acquisition-record.v1 or native-retained-manifest.v1 requires v3 slice and --artifact-store")
 	fs.StringVar(&artifactStorePath, "artifact-store", "", "host-pinned private immutable native acquisition and source-object store")
 	fs.StringVar(&c.output, "output", "", "immutable graph output selector")
@@ -722,7 +721,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	if err != nil {
 		return fail(err)
 	}
-	supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 	if err != nil {
 		return fail(err)
 	}

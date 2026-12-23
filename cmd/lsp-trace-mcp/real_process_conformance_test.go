@@ -174,9 +174,6 @@ func TestProductionMCPPublishedConformance(t *testing.T) {
 }
 
 func TestManagedSliceReturnsGraphV4ForReadyExternalProvider(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed fake LSP requires LocalDarwinSupervisor")
-	}
 	mcpBinary := buildMCPBinary(t)
 	fakeLSP := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	fakeProvider := buildBinary(t, "fake-relation-provider", "./cmd/lsp-trace-mcp/testdata/fake-relation-provider")
@@ -248,9 +245,6 @@ func TestManagedSliceReturnsGraphV4ForReadyExternalProvider(t *testing.T) {
 }
 
 func TestManagedIncomingReturnsGraphV4ForReadyExternalProvider(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed fake LSP requires LocalDarwinSupervisor")
-	}
 	mcpBinary := buildMCPBinary(t)
 	fakeLSP := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	fakeProvider := buildBinary(t, "fake-relation-provider", "./cmd/lsp-trace-mcp/testdata/fake-relation-provider")
@@ -298,9 +292,6 @@ func TestManagedIncomingReturnsGraphV4ForReadyExternalProvider(t *testing.T) {
 }
 
 func TestManagedNonCallsNeverReturnsEmptyToolResult(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed fake LSP requires LocalDarwinSupervisor")
-	}
 	mcpBinary := buildMCPBinary(t)
 	fakeLSP := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	fakeProvider := buildBinary(t, "fake-relation-provider", "./cmd/lsp-trace-mcp/testdata/fake-relation-provider")
@@ -526,9 +517,6 @@ func TestProductionMCPExternalEmberGlintProvider(t *testing.T) {
 }
 
 func TestProductionMCPRealProviderConformance(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("production process conformance requires supported LocalDarwinSupervisor")
-	}
 	mcpBinary := buildMCPBinary(t)
 	fakeLSP := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	fakeProvider := buildBinary(t, "fake-relation-provider", "./cmd/lsp-trace-mcp/testdata/fake-relation-provider")

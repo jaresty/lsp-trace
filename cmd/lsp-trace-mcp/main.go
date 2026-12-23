@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -522,14 +521,11 @@ func newServerRuntimeWithSeedAuthoritiesAndProfileAndArtifactStore(enableLiveLSP
 	handlers[operation.ProgramCLeiden] = operation.ProgramCLeidenHandler
 	handlers[operation.ProgramCCompose] = operation.ProgramCComposeHandler
 	handlers[operation.ProgramCInstability] = operation.ProgramCInstabilityHandler
-	var starter sessionruntime.Starter = sessionruntime.ManagedStarter{}
-	if runtime.GOOS == "darwin" {
-		supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 64 * 1024, GracePeriod: 250 * time.Millisecond})
-		if err != nil {
-			return nil, nil, err
-		}
-		starter = sessionruntime.ManagedStarter{Manager: supervisor}
+	supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 64 * 1024, GracePeriod: 250 * time.Millisecond})
+	if err != nil {
+		return nil, nil, err
 	}
+	var starter sessionruntime.Starter = sessionruntime.ManagedStarter{Manager: supervisor}
 	manager, err := sessionruntime.New(sessionruntime.Config{
 		Limits:  sessionruntime.Limits{MaxSessions: 8, MaxRequests: 128, MaxChildren: 8, MaxCancels: 128, MaxTombstones: 128, MaxObservations: 1024, MaxOperations: 128},
 		Starter: starter, ReadinessTimeout: 10 * time.Second, SeedRevisionAuthority: revision,

@@ -3,6 +3,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"lsp-trace/internal/publication"
+	"lsp-trace/internal/retainedprojectiontestfixture"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,15 +59,25 @@ func TestTraceIncompleteAndUnsupportedEnvelopeDirectCanonicalParity(t *testing.T
 	full := NewRegistryWithProfile(false, ToolProfileFull)
 	valid := map[string]any{"session_id": "s", "uri": "file:///w/a.go", "line": float64(0), "character": float64(1)}
 	for _, tc := range []struct {
-		name     string
-		artifact []byte
+		name      string
+		truncated bool
 	}{
-		{"partial", validTraceV5(t, false, false)},
-		{"truncated", validTraceV5(t, true, true)},
+		{"partial", false},
+		{"truncated", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			executor := &traceRecordingExecutor{artifact: tc.artifact}
-			server := &Server{Registry: full, Executors: map[ExecutorFamily]Executor{TraceExecutorFamily: executor}}
+			path := t.TempDir()
+			if err := os.Chmod(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			root, err := publication.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			artifact := retainedprojectiontestfixture.TraceNativeFixture(t, root, !tc.truncated, tc.truncated)
+			executor := &traceRecordingExecutor{artifact: artifact}
+			server := &Server{ArtifactStore: root, Registry: full, Executors: map[ExecutorFamily]Executor{TraceExecutorFamily: executor}}
 			for i, params := range []json.RawMessage{mustCallParams(t, mcpcontract.TraceTool, valid), mustCallParams(t, "lsp_trace_v1_execute", map[string]any{"request": map[string]any{"operation": mcpcontract.TraceTool, "arguments": valid}})} {
 				response := server.callContext(context.Background(), response{JSONRPC: "2.0", ID: float64(i + 1)}, params)
 				raw, _ := json.Marshal(response.Result)
@@ -92,7 +105,16 @@ func TestTraceIncompleteAndUnsupportedEnvelopeDirectCanonicalParity(t *testing.T
 func TestTraceMalformedV5DirectCanonicalParity(t *testing.T) {
 	full := NewRegistryWithProfile(false, ToolProfileFull)
 	valid := map[string]any{"session_id": "s", "uri": "file:///w/a.go", "line": float64(0), "character": float64(1)}
-	production := validTraceV5(t, true, false)
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := publication.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	production := retainedprojectiontestfixture.TraceNativeFixture(t, root, false, false)
 	var envelope map[string]any
 	if err := json.Unmarshal(production, &envelope); err != nil {
 		t.Fatal(err)
@@ -101,17 +123,18 @@ func TestTraceMalformedV5DirectCanonicalParity(t *testing.T) {
 		name     string
 		artifact []byte
 	}{
-		{"malformed-envelope", []byte(`{"schema_version":"lsp-trace.graph-provenance.v5"}`)},
+		{"malformed-envelope", []byte(`{"format":"lsp-trace.native-acquisition-record.v1"}`)},
+		{"retired-v5", validTraceV5(t, true, false)},
 		{"mutated-native", func() []byte {
 			mutated := mapsClone(envelope)
-			mutated["graph_v5"] = "%%%"
+			mutated["policy"] = "UNSUPPORTED"
 			raw, _ := json.Marshal(mutated)
 			return raw
 		}()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executor := &traceRecordingExecutor{artifact: tc.artifact}
-			server := &Server{Registry: full, Executors: map[ExecutorFamily]Executor{TraceExecutorFamily: executor}}
+			server := &Server{ArtifactStore: root, Registry: full, Executors: map[ExecutorFamily]Executor{TraceExecutorFamily: executor}}
 			for _, params := range []json.RawMessage{mustCallParams(t, mcpcontract.TraceTool, valid), mustCallParams(t, "lsp_trace_v1_execute", map[string]any{"request": map[string]any{"operation": mcpcontract.TraceTool, "arguments": valid}})} {
 				response := server.callContext(context.Background(), response{JSONRPC: "2.0", ID: float64(1)}, params)
 				raw, _ := json.Marshal(response.Result)
@@ -138,7 +161,7 @@ func TestTraceOperation33ProfilesSchemaAndExecuteParity(t *testing.T) {
 	if !ok || len(full.Tools()) != 41 || len(full.Advertised()) != 41 || len(compact.Tools()) != 41 || len(compact.Advertised()) != 12 {
 		t.Fatalf("ASSERT_TRACE_OPERATION_33_STABLE_AFTER_CENSUS_34: ok=%t full=%d/%d compact=%d/%d", ok, len(full.Tools()), len(full.Advertised()), len(compact.Tools()), len(compact.Advertised()))
 	}
-	if tool.InputSchemaID != mcpcontract.TraceInputID || tool.ExecutorFamily != TraceExecutorFamily || len(tool.ArtifactSchemaIDs) != 1 || tool.ArtifactSchemaIDs[0] != mcpcontract.GraphProvenanceV5ArtifactID {
+	if tool.InputSchemaID != mcpcontract.TraceInputID || tool.ExecutorFamily != TraceExecutorFamily || len(tool.ArtifactSchemaIDs) != 1 || tool.ArtifactSchemaIDs[0] != mcpcontract.NativeAcquisitionArtifactID {
 		t.Fatalf("ASSERT_TRACE_V1_SCHEMA_GRAPH_V5_INDEPENDENCE: %+v", tool)
 	}
 	for _, profile := range []ToolProfile{ToolProfileDefault, ToolProfileAdvanced, ToolProfileFull} {

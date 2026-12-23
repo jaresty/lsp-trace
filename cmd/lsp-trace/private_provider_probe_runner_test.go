@@ -119,7 +119,7 @@ func providerProbeIntegrationRunnerDeps(t *testing.T, runCore func(censusCLIOpti
 	deps, starterCalls, managerCalls := providerProbeRunnerDeps(t, runCore)
 	deps.newStarter = func() (sessionruntime.Starter, error) {
 		*starterCalls++
-		supervisor, err := managedprocess.NewLocalDarwinSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
+		supervisor, err := managedprocess.NewForegroundSupervisor(managedprocess.Options{StderrLimit: 4096, GracePeriod: 100 * time.Millisecond})
 		if err != nil {
 			return nil, err
 		}

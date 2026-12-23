@@ -95,7 +95,7 @@ func (c *c4Child) Close() managedprocess.ResourceObservation {
 func (c *c4Child) Teardown(context.Context) managedprocess.TeardownObservation {
 	c.in.Close()
 	c.out.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 
 type c4Starter struct{ child *c4Child }

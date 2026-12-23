@@ -339,8 +339,8 @@ class ExecutionEnvelopeTest(unittest.TestCase):
     def test_linux_witness_gates_use_boolean_output_and_real_setup(self):
         import re
         job = self.workflow['jobs']['test-linux']
-        normal = self.checker['step_by_name'](job, 'Validate Linux supervision normal witness')
-        race = self.checker['step_by_name'](job, 'Check Linux supervision race witness')
+        normal = self.checker['step_by_name'](job, 'Validate Linux foreground direct-child normal witness')
+        race = self.checker['step_by_name'](job, 'Check Linux foreground direct-child race witness')
         good = dict.fromkeys(('checkout', 'setup_go', 'packages', 'linux_normal'), 'success')
         good['owns_linux_supervision'] = 'true'
         def eligible(step, outcomes=good, ready='true', shard='linux-3', cancelled=False):
@@ -375,8 +375,8 @@ class ExecutionEnvelopeTest(unittest.TestCase):
         self.assertTrue(eligible(race, outcomes=dict(good, shard_run='failure')))
 
     def test_linux_witness_contract_mutants_are_rejected(self):
-        normal_name = 'Validate Linux supervision normal witness'
-        race_name = 'Check Linux supervision race witness'
+        normal_name = 'Validate Linux foreground direct-child normal witness'
+        race_name = 'Check Linux foreground direct-child race witness'
         for name in (normal_name, race_name):
             for mode in ('delete', 'duplicate', 'condition', 'mask', 'environment', 'status', 'save'):
                 with self.subTest(name=name, mode=mode):

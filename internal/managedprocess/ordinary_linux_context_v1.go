@@ -2,19 +2,11 @@ package managedprocess
 
 import (
 	"context"
-	"runtime"
 	"time"
 )
 
-// Construction alone grants no launch. Start still requires the exact prepaid
-// owner context supplied by the independently funded discovery operation.
-func OrdinaryLinuxSupportedV1() bool { return runtime.GOOS == "linux" && runtime.GOARCH == "amd64" }
-func NewOrdinaryLinuxSupervisorV1(options Options) (*Manager, error) {
-	if !OrdinaryLinuxSupportedV1() || options.StderrLimit < 0 || options.StderrLimit > PrivateProviderStderrReadLimit {
-		return nil, ErrPrivateProviderWindow
-	}
-	return &Manager{available: true, linuxCandidate: true, ordinaryLinux: true, options: normalizedOptions(options), factory: commandFromSpec}, nil
-}
+// The OS-specific constructor is retired. These V1 prepaid values remain
+// compatibility accounting data, not a current process-launch backend.
 
 // Prepublication only: exclusive startup owns this Process, before pipes or
 // goroutines. A reserved cell cannot be renewed by a second call.
@@ -40,7 +32,7 @@ func (p *Process) prepareOrdinaryCleanupV1() bool {
 // returns the same owner rather than replenishing export cells or census.
 func (m *Manager) OrdinaryLinuxPrepaidContextV1(ctx context.Context, p PrivateProviderWindowProfile, deadline time.Time, q OrdinaryLinuxQuoteV1) (context.Context, error) {
 	expected, ok := QuoteOrdinaryLinuxV1(q.Request)
-	if m == nil || ctx == nil || ctx.Err() != nil || !ok || expected != q || !m.ordinaryLinux || !m.linuxCandidate || m.localDarwin || p != m.PrivateProviderWindowProfile() || !p.Available || !p.OrdinaryLinux || uint64(p.StderrRetention) != q.Request.Input.StderrRetention {
+	if m == nil || ctx == nil || ctx.Err() != nil || !ok || expected != q || !m.ordinaryLinux || !m.linuxCandidate || m.foreground || p != m.PrivateProviderWindowProfile() || !p.Available || !p.OrdinaryLinux || uint64(p.StderrRetention) != q.Request.Input.StderrRetention {
 		return nil, ErrPrivateProviderWindow
 	}
 	d, ok := ctx.Deadline()

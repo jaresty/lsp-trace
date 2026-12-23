@@ -2,12 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"lsp-trace/internal/publication"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"lsp-trace/internal/graphprovenance"
@@ -16,13 +17,16 @@ import (
 
 func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 	const assertion = "ASSERT_FR23_V3_REAL_PROCESS_CLI_MCP_BYTE_PARITY_GENERATION_ONE"
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	cli := buildBinary(t, "lsp-trace", "./cmd/lsp-trace")
 	mcp := buildMCPBinary(t)
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	workspace := t.TempDir()
+	storePath := privateTraceStore(t)
+	store, err := publication.OpenRoot(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("leaf\n\ncaller\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,17 +50,18 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 		"execution": map[string]any{"path": fake, "directory": workspace, "environment": os.Environ()},
 	}}}
 
-	cliCommand := exec.Command(cli, "slice", "--acquisition-version", "v3", "--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go")
+	cliCommand := exec.Command(cli, "slice", "--artifact-store", storePath, "--acquisition-version", "v3", "--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go")
 	var cliStdout, cliStderr bytes.Buffer
 	cliCommand.Stdout, cliCommand.Stderr = &cliStdout, &cliStderr
 	if err := cliCommand.Run(); err != nil {
 		t.Fatalf("%s: CLI: %v stderr=%s", assertion, err, cliStderr.String())
 	}
-	responses := runMCPProcess(t, mcp, []string{"--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
+	responses := runMCPProcess(t, mcp, []string{"--artifact-store", storePath, "--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
 		callRequest(1, "lsp_trace_v3_slice", map[string]any{"session_id": "fixture", "generation": 1, "seed_manifest": manifest}),
 	})
 	call := decodeProcessCall(t, responses[0])
-	if call.env["operation_status"] != "SUCCEEDED" || call.env["artifact_schema_id"] != mcpcontract.GraphProvenanceV3ArtifactID {
+	// Zero depths leave retained frontiers; successful delivery is not complete traversal.
+	if call.env["operation_status"] != "PARTIAL" || call.env["outcome"] != "PARTIAL" || call.env["isError"] != false || call.env["artifact_schema_id"] != mcpcontract.NativeAcquisitionArtifactID {
 		t.Fatalf("%s: MCP envelope=%v", assertion, call.env)
 	}
 	mcpArtifact := inlineArtifactBytes(t, call.env)
@@ -76,7 +81,8 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 		}
 		t.Fatalf("%s: CLI bytes=%d MCP bytes=%d first_diff=%d CLI=%q MCP=%q", assertion, cliStdout.Len(), len(mcpArtifact), at, cliStdout.Bytes()[start:end], mcpArtifact[start:end])
 	}
-	if _, err := graphprovenance.ValidateFor(mcpArtifact, graphprovenance.Family, "v3"); err != nil {
+	opened, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, mcpArtifact, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil || opened.Record.Intent.Request.Context.Generation != 1 || opened.Views.AcquisitionComplete || opened.Views.Graph.Summary.Complete {
 		t.Fatalf("%s: admission: %v", assertion, err)
 	}
 	if bytes.Contains(bytes.ToLower(mcpArtifact), []byte("secret")) {
@@ -95,7 +101,7 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 	}
 	hierarchicalEnv := append(os.Environ(), "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical")
 	config["processes"].([]any)[0].(map[string]any)["execution"].(map[string]any)["environment"] = hierarchicalEnv
-	cliCommand = exec.Command(cli, "slice", "--acquisition-version", "v3", "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical", "--seed-manifest", manifestPath, "--language-id", "go")
+	cliCommand = exec.Command(cli, "slice", "--artifact-store", storePath, "--acquisition-version", "v3", "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical", "--seed-manifest", manifestPath, "--language-id", "go")
 	cliCommand.Env = hierarchicalEnv
 	cliStdout.Reset()
 	cliStderr.Reset()
@@ -103,38 +109,39 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 	if err := cliCommand.Run(); err != nil {
 		t.Fatalf("ASSERT_MANAGED_V5_REAL_PROCESS_CLI_MCP_EXACT_BYTES: CLI: %v stderr=%s", err, cliStderr.String())
 	}
-	responses = runMCPProcess(t, mcp, []string{"--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
+	responses = runMCPProcess(t, mcp, []string{"--artifact-store", storePath, "--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
 		callRequest(1, "lsp_trace_v3_slice", map[string]any{"session_id": "fixture", "generation": 1, "seed_manifest": manifest}),
 	})
 	call = decodeProcessCall(t, responses[0])
 	mcpArtifact = inlineArtifactBytes(t, call.env)
-	if call.env["operation_status"] != "SUCCEEDED" || call.env["artifact_schema_id"] != mcpcontract.GraphProvenanceV4ArtifactID || !bytes.Equal(cliStdout.Bytes(), mcpArtifact) {
+	if call.env["operation_status"] != "PARTIAL" || call.env["outcome"] != "PARTIAL" || call.env["isError"] != false || call.env["artifact_schema_id"] != mcpcontract.NativeAcquisitionArtifactID || !bytes.Equal(cliStdout.Bytes(), mcpArtifact) {
 		t.Fatalf("ASSERT_FR23_OMITTED_V4_REAL_PROCESS_CLI_MCP_EXACT_BYTES: envelope=%v equal=%v stderr=%s", call.env, bytes.Equal(cliStdout.Bytes(), mcpArtifact), cliStderr.String())
 	}
-	if _, err := graphprovenance.ValidateFor(mcpArtifact, graphprovenance.Family, "v4"); err != nil {
-		t.Fatalf("ASSERT_FR23_V4_REAL_PROCESS_VALID: %v", err)
-	}
-	var v4 graphprovenance.EvidenceV4
-	if err := json.Unmarshal(mcpArtifact, &v4); err != nil || len(v4.Acquisition.Omissions) == 0 {
-		t.Fatalf("ASSERT_FR23_V4_VISIBLE_OMISSION: omissions=%d err=%v", len(v4.Acquisition.Omissions), err)
+	opened, err = graphprovenance.OpenNativeRecordBytes(context.Background(), store, mcpArtifact, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil || len(opened.Views.Omissions) == 0 {
+		t.Fatalf("ASSERT_NATIVE_VISIBLE_OMISSIONS: err=%v omissions=%+v", err, opened.Views.Omissions)
 	}
 	requests := map[string]bool{}
-	for _, request := range v4.Acquisition.Requests {
-		requests[request.ID] = true
+	for _, op := range opened.Record.Operations {
+		requests[op.Observation.ID] = true
 	}
-	if !requests[v4.Acquisition.Omissions[0].RequestID] || bytes.Contains(bytes.ToLower(mcpArtifact), []byte("secret")) {
-		t.Fatal("ASSERT_FR23_V4_REFERENCED_REQUEST_AND_SECRET_REJECTION")
+	for _, omission := range opened.Views.Omissions {
+		if !requests[omission.RequestID] {
+			t.Fatalf("omission missing request: %+v", omission)
+		}
 	}
-	t.Logf("PASS ASSERT_FR23_OMITTED_V4_REAL_PROCESS_CLI_MCP_EXACT_BYTES: bytes=%d omissions=%d", len(mcpArtifact), len(v4.Acquisition.Omissions))
+	if bytes.Contains(bytes.ToLower(mcpArtifact), []byte("secret")) {
+		t.Fatal("secret marker present")
+	}
 
 	legacyCLI := exec.Command(cli, "slice", "--acquisition-version", "v3", "--output-version", graphprovenance.VersionV3, "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=hierarchical", "--seed-manifest", manifestPath, "--language-id", "go")
 	legacyCLI.Env = hierarchicalEnv
 	var legacyOut, legacyErr bytes.Buffer
 	legacyCLI.Stdout, legacyCLI.Stderr = &legacyOut, &legacyErr
-	if err := legacyCLI.Run(); err == nil || legacyOut.Len() != 0 || !bytes.Contains(legacyErr.Bytes(), []byte("cannot represent topmost-sibling acquisition omissions")) {
+	if err := legacyCLI.Run(); err == nil || legacyOut.Len() != 0 || !bytes.Contains(legacyErr.Bytes(), []byte("embedded mixed output retired")) {
 		t.Fatalf("ASSERT_FR23_EXPLICIT_V3_OMISSION_PRERUNTIME_REFUSAL_CLI: err=%v stdout=%s stderr=%s", err, legacyOut.Bytes(), legacyErr.Bytes())
 	}
-	responses = runMCPProcess(t, mcp, []string{"--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
+	responses = runMCPProcess(t, mcp, []string{"--artifact-store", storePath, "--bootstrap-config", writeBootstrapJSON(t, config)}, []map[string]any{
 		callRequest(1, "lsp_trace_v3_slice", map[string]any{"session_id": "fixture", "generation": 1, "seed_manifest": manifest, "output_version": graphprovenance.VersionV3}),
 	})
 	rpcError, _ := responses[0]["error"].(map[string]any)

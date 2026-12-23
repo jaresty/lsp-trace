@@ -127,7 +127,7 @@ jobs:
           telemetry_dir=$(mktemp -d "$RUNNER_TEMP/go-test-${{ matrix.shard.id }}-XXXXXX")
           echo "evidence=$telemetry_dir" >> "$GITHUB_OUTPUT"
           exec python3 scripts/run-ci-shard.py --platform "$PLATFORM" --shard "${{ matrix.shard.id }}" --revision "$GITHUB_SHA" --output "$telemetry_dir"
-      - name: Validate Linux supervision normal witness
+      - name: Validate Linux foreground direct-child normal witness
         id: linux_normal
         if: ${{ !cancelled() && env.PLATFORM == 'linux' && steps.packages.outputs.owns_linux_supervision == 'true' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' }}
         env:
@@ -150,7 +150,7 @@ jobs:
           print('Linux normal witness:', result['status'], result['errors'])
           raise SystemExit(0 if result['status'] == 'success' else 1)
           PY
-      - name: Check Linux supervision race witness
+      - name: Check Linux foreground direct-child race witness
         id: linux_race
         if: ${{ !cancelled() && env.PLATFORM == 'linux' && steps.packages.outputs.owns_linux_supervision == 'true' && steps.checkout.outcome == 'success' && steps.setup_go.outcome == 'success' && steps.packages.outcome == 'success' && steps.linux_normal.outcome == 'success' && steps.linux_normal.outputs.race_ready == 'true' }}
         env:

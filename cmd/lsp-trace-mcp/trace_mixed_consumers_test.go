@@ -47,22 +47,19 @@ func (r *mixedOtherDocumentRuntime) RoundTrip(ctx context.Context, q sessionrunt
 }
 func TestPublicMixedPreparedRootDelegatesOtherDocument(t *testing.T) {
 	r := &mixedOtherDocumentRuntime{}
-	result, failure := (&traceExecutor{runtime: r}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
+	store := traceNativeRoot(t)
+	result, failure := (&traceExecutor{runtime: r}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: store, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	var e graphprovenance.EvidenceV5
-	if err := json.Unmarshal(result.Artifact, &e); err != nil {
-		t.Fatal(err)
-	}
-	var carrier graphprovenance.EvidenceV2
-	if err := json.Unmarshal(e.MixedAcquisition.Bytes, &carrier); err != nil {
+	opened, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, result.Artifact, graphprovenance.NativeRetentionLimits{}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	root, other := 0, 0
-	for _, s := range carrier.Supplies {
-		if s.Receipt != nil {
-			switch s.Receipt.URI {
+	for _, op := range opened.Record.Operations {
+		if s := op.Observation.Source; s != nil {
+			switch s.URI {
 			case "file:///w/a.go":
 				root++
 			case "file:///w/b.go":
@@ -73,7 +70,8 @@ func TestPublicMixedPreparedRootDelegatesOtherDocument(t *testing.T) {
 	if root != 1 || other != 1 {
 		t.Fatalf("expected exact root and delegated non-root supplies: root=%d other=%d preparations=%+v", root, other, r.preparations)
 	}
-	for _, rec := range carrier.Acquisition.Requests {
+	for _, op := range opened.Record.Operations {
+		rec := op.Observation
 		if rec.Method == "source/prepareDocument" && rec.Outcome != "SUCCESS" {
 			t.Fatalf("non-root preparation refused: %+v", rec)
 		}
@@ -83,7 +81,7 @@ func TestPublicMixedPreparedRootDelegatesOtherDocument(t *testing.T) {
 func TestPlainMixedV4AndClosedV5SnapshotAdmission(t *testing.T) {
 	r := &fakeRuntime{}
 	a := &fakeAcquirer{}
-	_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
+	_, failure := (&traceExecutor{runtime: r, acquisition: a}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: traceNativeRoot(t), Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
 	if failure != nil || len(a.requests) != 1 {
 		t.Fatalf("fixture: %v", failure)
 	}
@@ -91,27 +89,24 @@ func TestPlainMixedV4AndClosedV5SnapshotAdmission(t *testing.T) {
 	if err := json.Unmarshal(a.requests[0].Input, &in); err != nil {
 		t.Fatal(err)
 	}
-	in.ProductionV5 = false
-	in.OutputVersion = graphprovenance.VersionV4
-	raw, _ := json.Marshal(in)
-	result, failure := acquisitionops.NewExecutor(r).Execute(context.Background(), operation.Request{Name: acquisitionops.SliceV3, Input: raw})
-	if failure != nil {
-		t.Fatal(failure)
+	historical, _ := historicalMixedTraceFixture(t)
+	if _, err := graphprovenance.ValidateFor(historical, graphprovenance.Family, "v4"); err != nil {
+		t.Fatal(err)
 	}
 	var e graphprovenance.EvidenceV4
-	if err := json.Unmarshal(result.Artifact, &e); err != nil || e.Acquisition.Policy != acquisition.MixedRelationPolicy {
+	if err := json.Unmarshal(historical, &e); err != nil || e.Acquisition.Policy != acquisition.MixedRelationPolicy {
 		t.Fatalf("plain V4 did not retain mixed acquisition: %v", err)
 	}
-	for _, version := range []string{graphprovenance.VersionV5, v5sourcesnapshot.Version} {
+	for _, version := range []string{graphprovenance.VersionV4, graphprovenance.VersionV5, v5sourcesnapshot.Version} {
 		in.OutputVersion = version
-		raw, _ = json.Marshal(in)
+		raw, _ := json.Marshal(in)
 		r.methods = nil
 		r.preparations = nil
 		_, failure = acquisitionops.NewExecutor(r).Execute(context.Background(), operation.Request{Name: acquisitionops.SliceV3, Input: raw})
 		if failure == nil || len(r.methods) != 0 || len(r.preparations) != 0 {
 			t.Fatalf("unqualified output acquired evidence: version=%s failure=%v", version, failure)
 		}
-		if version == graphprovenance.VersionV5 && !strings.Contains(failure.Error(), "closed seed custody") {
+		if version == graphprovenance.VersionV5 && !strings.Contains(failure.Error(), "embedded mixed output is retired") {
 			t.Fatalf("ordinary V5 custody boundary changed: %v", failure)
 		}
 		if version == v5sourcesnapshot.Version && failure.Code != "OUTPUT_VERSION_INCOMPATIBLE" {
@@ -122,10 +117,16 @@ func TestPlainMixedV4AndClosedV5SnapshotAdmission(t *testing.T) {
 
 func TestPublicMixedV5DirectGraphOnlyConsumersReject(t *testing.T) {
 	r := &fakeRuntime{}
-	result, failure := (&traceExecutor{runtime: r}).Execute(context.Background(), operation.Request{Name: traceOperation, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
+	store := traceNativeRoot(t)
+	native, failure := (&traceExecutor{runtime: r}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: store, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
 	if failure != nil {
 		t.Fatal(failure)
 	}
+	if _, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, native.Artifact, graphprovenance.NativeRetentionLimits{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, historical := historicalMixedTraceFixture(t)
+	result := operation.Result{Artifact: historical}
 	var e graphprovenance.EvidenceV5
 	if err := json.Unmarshal(result.Artifact, &e); err != nil || e.MixedProfile != graphprovenance.MixedProfileV5 || e.MixedAcquisition == nil {
 		t.Fatalf("public mixed trace lost profile: %v", err)

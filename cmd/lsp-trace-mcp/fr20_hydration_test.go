@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,9 +19,6 @@ import (
 // Actual public producer -> offline consumer. The wire fixture is synthetic;
 // the provenance envelope is the original CLI output, never a fabricated graph.
 func TestFR20HydrationIntegration(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed public CLI requires Darwin supervisor")
-	}
 	for k, v := range map[string]string{"GOPROXY": "off", "GOSUMDB": "off", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off"} {
 		t.Setenv(k, v)
 	}

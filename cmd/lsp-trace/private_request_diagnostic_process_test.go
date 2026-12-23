@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,13 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
+	"lsp-trace/internal/presentation"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/requestlifecycle"
 )
 
@@ -239,9 +240,6 @@ func TestManagedV5ZeroExactRelationsIsExplicitSuccessfulOutcome(t *testing.T) {
 	if builtProcessFixtureOverallTimeoutMS <= managedV5SemanticRequestTimeoutMS || builtProcessFixtureOverallTimeoutMS >= int((30*time.Second)/time.Millisecond) {
 		t.Fatalf("ASSERT_MANAGED_V5_FIXTURE_OVERALL_BUDGET_BOUNDS: overall_timeout_ms=%d request_timeout_ms=%d", builtProcessFixtureOverallTimeoutMS, managedV5SemanticRequestTimeoutMS)
 	}
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
-	}
 	cli := buildFR23Binary(t, "lsp-trace", "./cmd/lsp-trace")
 	fake := buildFR23Binary(t, "fake-lsp", "./cmd/fake-lsp")
 	workspace := t.TempDir()
@@ -261,7 +259,8 @@ func TestManagedV5ZeroExactRelationsIsExplicitSuccessfulOutcome(t *testing.T) {
 	if err := os.WriteFile(manifestPath, manifestRaw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(cli, "slice", "--acquisition-version", "v3", "--output-version", graphprovenance.VersionV5, "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=mismatch", "--seed-manifest", manifestPath, "--language-id", "go")
+	store := privateNativeStore(t)
+	cmd := exec.Command(cli, "slice", "--acquisition-version", "v3", "--artifact-store", store, "--output-version", graphprovenance.NativeRecordFormat, "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=mismatch", "--seed-manifest", manifestPath, "--language-id", "go")
 	cmd.Env = append(os.Environ(), "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=mismatch")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -271,19 +270,13 @@ func TestManagedV5ZeroExactRelationsIsExplicitSuccessfulOutcome(t *testing.T) {
 	if strings.Contains(stderr.String(), "topmost sibling expansion produced no exact relations") {
 		t.Fatalf("ASSERT_MANAGED_V5_ZERO_EXACT_RELATIONS_NOT_ERROR: %s", stderr.String())
 	}
-	if _, err := graphprovenance.ValidateFor(stdout.Bytes(), graphprovenance.Family, "v5"); err != nil {
-		t.Fatalf("ASSERT_MANAGED_V5_ZERO_EXACT_RELATIONS_VALID_V5: %v", err)
-	}
-	var envelope graphprovenance.EvidenceV5
-	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	native, err := base64.StdEncoding.DecodeString(envelope.GraphV5)
+	root, err := publication.OpenRoot(store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var result graph.Result
-	if err := json.Unmarshal(native, &result); err != nil {
+	defer root.Close()
+	result, err := presentation.AdmitTraceNativeGraph(context.Background(), root, stdout.Bytes())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Invocation.Expansion.TopmostSiblingOutcome != graph.TopmostSiblingNoExactRelations {
@@ -295,9 +288,6 @@ func TestFR23BuiltCLIPrivateRequestFailureDiagnostic(t *testing.T) {
 	const requestTimeoutMS = fr23SemanticRequestTimeoutMS
 	if builtProcessFixtureOverallTimeoutMS <= requestTimeoutMS || builtProcessFixtureOverallTimeoutMS >= int((30*time.Second)/time.Millisecond) {
 		t.Fatalf("ASSERT_FR23_FIXTURE_OVERALL_BUDGET_BOUNDS: overall_timeout_ms=%d request_timeout_ms=%d", builtProcessFixtureOverallTimeoutMS, requestTimeoutMS)
-	}
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed process CLI uses Darwin supervisor")
 	}
 	cli := buildFR23Binary(t, "lsp-trace", "./cmd/lsp-trace")
 	fake := buildFR23Binary(t, "fake-lsp", "./cmd/fake-lsp")
@@ -318,7 +308,8 @@ func TestFR23BuiltCLIPrivateRequestFailureDiagnostic(t *testing.T) {
 		t.Fatal(err)
 	}
 	privatePath := filepath.Join(privateRoot, "private.json")
-	args := []string{"slice", "--acquisition-version", "v3", "--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go", "--private-request-diagnostic-root", privateRoot, "--private-request-diagnostic-selector", "private.json"}
+	store := privateNativeStore(t)
+	args := []string{"slice", "--acquisition-version", "v3", "--artifact-store", store, "--output-version", graphprovenance.NativeRecordFormat, "--workspace", workspace, "--server", fake, "--seed-manifest", manifestPath, "--language-id", "go", "--private-request-diagnostic-root", privateRoot, "--private-request-diagnostic-selector", "private.json"}
 	cmd := exec.Command(cli, args...)
 	cmd.Env = append(os.Environ(), "LSP_TRACE_FAKE_LSP_HANG_PREPARE=1")
 	var stdout, stderr bytes.Buffer
@@ -327,9 +318,7 @@ func TestFR23BuiltCLIPrivateRequestFailureDiagnostic(t *testing.T) {
 	if err := runFR23WithScheduledFake(t, cmd); err != nil {
 		t.Fatalf("ASSERT_FR23_PRIVATE_BUILT_CLI_RUN: %v stderr=%s", err, stderr.String())
 	}
-	if _, err := graphprovenance.ValidateFor(stdout.Bytes(), graphprovenance.Family, "v3"); err != nil {
-		t.Fatalf("ASSERT_FR23_PRIVATE_PUBLIC_V3_UNCHANGED: %v", err)
-	}
+	_ = admitPublicNative(t, store, stdout.Bytes())
 	if strings.Contains(strings.ToLower(stderr.String()), "timeout") || strings.Contains(strings.ToLower(stderr.String()), "private.json") {
 		t.Fatalf("ASSERT_FR23_PRIVATE_PUBLIC_STDERR_GENERIC: %s", stderr.String())
 	}

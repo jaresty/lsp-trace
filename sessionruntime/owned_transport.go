@@ -15,7 +15,7 @@ import (
 // Its child is captured at admission, never looked up again during teardown.
 // Starter-provided wire children must interrupt outstanding pipe I/O on Close
 // or Teardown. The managed process implements this with owned pipes and its
-// existing process/group kill-and-reap path. Arbitrary uninterruptible Reader /
+// foreground direct-child kill-and-reap path. Arbitrary uninterruptible Reader /
 // Writer implementations are not supported by this runtime ownership contract.
 type ownedTransport struct {
 	child     Child
@@ -42,12 +42,14 @@ func (o *ownedTransport) run(ctx context.Context, io func() error) error {
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- io() }()
+	go func() { defer close(done); done <- io() }()
 	select {
 	case err := <-done:
+		<-done // Join the completion close, not just the buffered result.
 		return err
 	case <-ctx.Done():
 		o.retire()
+		<-done
 		<-done
 		return ctx.Err()
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,6 @@ func TestPrivateProviderWindowSelf(t *testing.T) {
 	os.Exit(0)
 }
 func TestPrivateProviderWindowManagedSelfJoinedReapCensus(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("PRIVATE_WINDOW_DARWIN_SELF_UNAVAILABLE: compile-only on this platform")
-	}
 	m := newHermeticManager(Options{StderrLimit: 1024, GracePeriod: 10 * time.Millisecond})
 	deadline := time.Now().Add(8 * time.Second)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -42,7 +38,7 @@ func TestPrivateProviderWindowManagedSelfJoinedReapCensus(t *testing.T) {
 		t.Fatal("ASSERT_WINDOW_SOLE_REAP_JOIN")
 	}
 	reconciled := p.ReconcileReap(ctx)
-	if !reconciled.Census.NotChecked || reconciled.Census.Bounded || reconciled.Census.Err == nil || reconciled.Death.Reap.Kind != ReapComplete {
+	if !reconciled.Census.NotChecked || reconciled.Census.Bounded || !reconciled.DirectChildJoined || reconciled.Death.Reap.Kind != ReapComplete {
 		t.Fatalf("ASSERT_WINDOW_POST_REAP_CENSUS: %+v", reconciled.Census)
 	}
 	if p.Close().Kind != ResourcesClosed {

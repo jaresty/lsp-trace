@@ -187,7 +187,7 @@ func (c *b4ID1Child) Teardown(context.Context) managedprocess.TeardownObservatio
 	_ = c.stdin.Close()
 	_ = c.input.Close()
 	_ = c.output.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *b4ID1Child) Close() managedprocess.ResourceObservation {
 	_ = c.stdout.Close()

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +18,6 @@ import (
 )
 
 func TestBuiltFakeLSPSeedAdmissionLifecycle(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("LOCAL_DARWIN_SUPERVISION_ONLY")
-	}
 	fake := buildBinary(t, "fake-lsp-seed", "./cmd/fake-lsp")
 	for _, tc := range []struct {
 		name, mode, providerVersion string

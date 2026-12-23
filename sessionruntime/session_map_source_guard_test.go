@@ -65,7 +65,7 @@ func sessionMapSourceGuard(source []byte) error {
 		}, before: []string{
 			"if private { m.mu.Lock()", "if m.sessions[id] != r", "return result",
 			"death := teardown.Death.Reap.Kind == managedprocess.ReapComplete", "joined := !private || privateChild.cleanupJoined()",
-			"cleanup = m.algebra.CompleteLifecycleObserved", "NoContainedSurvivors: death && joined", "StderrDrainComplete: joined",
+			"cleanup = m.algebra.CompleteLifecycleObserved", "retirementCompletion(teardown, resources, joined)",
 		}},
 		"failTransientIdentityStartLocked/install/id/2": {before: []string{
 			"if private { m.mu.Lock()", "if m.sessions[id] != r", "result.transientFailure.Cleanup = session.LifecycleConflict", "return result",

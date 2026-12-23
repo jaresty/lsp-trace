@@ -13,14 +13,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
 func TestMixedReferenceBuiltCLIAndMCPDirectExecute(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("managed CLI supervisor requires Darwin")
-	}
 	cli := buildBinary(t, "lsp-trace", "./cmd/lsp-trace")
 	mcp := buildMCPBinary(t)
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")

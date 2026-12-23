@@ -62,13 +62,13 @@ type nopWriteCloserPrivateV2 struct{ io.Writer }
 func (nopWriteCloserPrivateV2) Close() error { return nil }
 
 func TestShutdownRawProcessMetadataPrivateV2(t *testing.T) {
-	f := cleanupObservationPrivateV2(LifecycleCleanupObservationPrivateV2{}, managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{
+	f := cleanupObservationPrivateV2(LifecycleCleanupObservationPrivateV2{}, managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{
 		Stderr:         managedprocess.StderrObservation{Bytes: []byte("WITHHELD_FIXTURE_TEXT"), Truncated: true},
 		StdoutDelivery: managedprocess.StreamDeliveryObservation{Err: errors.New("WITHHELD_FIXTURE_TEXT"), Category: "WITHHELD_FIXTURE_TEXT"},
 		StderrDelivery: managedprocess.StreamDeliveryObservation{Err: errors.New("WITHHELD_FIXTURE_TEXT"), Category: "CLOSED"},
 	}}, managedprocess.ResourceObservation{}, false)
 	raw, _ := json.Marshal(f)
-	if bytes.Contains(raw, []byte("WITHHELD_FIXTURE_TEXT")) || f.StderrCapturedBytes != 21 || !f.StderrTruncated || !f.StdoutDeliveryError || !f.StderrDeliveryError || f.StdoutDeliveryCategory != "" || f.StderrDeliveryCategory != "CLOSED" || f.ProcessIOPrivateV2Availability != "OBSERVED_FIELDS_ONLY" || !f.StderrDrainAssumed {
+	if bytes.Contains(raw, []byte("WITHHELD_FIXTURE_TEXT")) || f.StderrCapturedBytes != 21 || !f.StderrTruncated || !f.StdoutDeliveryError || !f.StderrDeliveryError || f.StdoutDeliveryCategory != "" || f.StderrDeliveryCategory != "CLOSED" || f.ProcessIOPrivateV2Availability != "OBSERVED_FIELDS_ONLY" || f.StderrDrainAssumed || f.StderrDrainObserved {
 		t.Fatalf("ASSERT_RAW_PROCESS_CONTENT_FREE: %s", raw)
 	}
 }

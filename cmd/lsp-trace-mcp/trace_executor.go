@@ -101,6 +101,12 @@ func (e *traceExecutor) Execute(parent context.Context, op operation.Request) (o
 	if (in.Line == nil) != (in.Character == nil) || (in.Symbol == "") == !positionSelected {
 		return fail(operation.FailureInvalidInput, fmt.Errorf("exactly one target mode is required: symbol or line/character"))
 	}
+	if op.ArtifactStore == nil {
+		return fail(operation.FailureInvalidInput, fmt.Errorf("trace requires a host-configured artifact store"))
+	}
+	if err := op.ArtifactStore.ValidatePrivate(); err != nil {
+		return fail(operation.FailureInvalidInput, err)
+	}
 	resolvedID, generation, sf := incomingops.ResolveSession(e.runtime, in.SessionID, in.Generation)
 	if sf != "" {
 		return fail(string(sf), nil)
@@ -156,7 +162,7 @@ func (e *traceExecutor) Execute(parent context.Context, op operation.Request) (o
 		targets[i] = acquisitionops.Target{ID: id, Locator: acquisition.Locator{URI: in.URI, Line: &line, Character: &character, LanguageID: in.LanguageID}, DownDepth: in.DownDepth, UpDepth: in.UpDepth}
 	}
 	manifest := acquisitionops.Manifest{SchemaVersion: acquisitionops.ManifestVersion, CoordinateConvention: "zero-based-session", Root: targets[0], RequiredTargets: targets[1:], Expansion: acquisitionops.Expansion{TopmostSiblings: in.TopmostSiblings}, Limits: acquisitionops.Limits{MaxNodes: in.MaxNodes, TimeoutMS: in.TimeoutMS, RequestTimeoutMS: in.RequestTimeoutMS}}
-	request := acquisitionops.Input{SessionID: resolvedID, Generation: generation, SeedManifest: manifest, OutputVersion: "lsp-trace.graph-provenance.v5"}
+	request := acquisitionops.Input{SessionID: resolvedID, Generation: generation, SeedManifest: manifest, OutputVersion: "lsp-trace.native-acquisition-record.v1"}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return fail(operation.FailureInternal, err)
@@ -199,7 +205,7 @@ func explicitSeedSpec(runtime traceRuntime, id string, generation uint64, in inp
 		return nil, "", fmt.Errorf("trace URI is outside managed workspace")
 	}
 	path := filepath.ToSlash(rel)
-	file := seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Seeds: make([]seedformat.Seed, len(positions))}
+	file := seedformat.File{SchemaVersion: seedformat.Version, CoordinateConvention: seedformat.CoordinateConvention, Defaults: seedformat.Defaults{DownDepth: in.DownDepth, UpDepth: in.UpDepth}, Seeds: make([]seedformat.Seed, len(positions))}
 	for i, p := range positions {
 		label := fmt.Sprintf("trace-%03d", i)
 		if i == 0 {

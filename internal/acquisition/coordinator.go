@@ -131,6 +131,9 @@ func validateRequest(r Request, grouped bool) error {
 // logicalScope removes only the legacy grouped target/node quota. The typed
 // executor owns the full target set and accounts nodes without budget admission.
 func validateRequestKind(r Request, grouped, logicalScope bool) error {
+	if r.RootTraversalPolicy != "" && (r.RootTraversalPolicy != IndependentRootsV1 || r.Mode != Slice) {
+		return errors.New("unsupported root traversal policy")
+	}
 	if r.SelfResolutionPolicy != "" && (r.SelfResolutionPolicy != IdentityOnlySelfResolutionV2 || r.Mode != Slice) {
 		return errors.New("unsupported self-resolution policy")
 	}
@@ -1371,7 +1374,8 @@ func (c *runner) traverse(d Direction) {
 			continue
 		}
 		starts := []string{t.Resolution.Identity.ID}
-		if d == IncomingDirection && c.result.Request.Mode == Slice {
+		// Absent policy is the historical slice derivation, retained for replay.
+		if d == IncomingDirection && c.result.Request.Mode == Slice && c.result.Request.RootTraversalPolicy == "" {
 			starts = append(append([]string{}, t.Outgoing.FrontierIDs...), t.Outgoing.SuccessfulEmptyIDs...)
 			starts = append(starts, t.Outgoing.IdentityOnlyTerminalIDs...)
 		}

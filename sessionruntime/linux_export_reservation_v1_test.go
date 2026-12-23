@@ -48,7 +48,7 @@ func (c *exportReapChildV1) ReconcileReapGrantedV1(ctx context.Context, _ uint64
 	case <-ctx.Done():
 	case <-c.release:
 	}
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathUnknown, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathUnknown, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapFailed}}}
 }
 func runtimeExportFixtureV1() (*Manager, *exportReapChildV1) {
 	c := &exportReapChildV1{entered: make(chan struct{}), release: make(chan struct{})}
