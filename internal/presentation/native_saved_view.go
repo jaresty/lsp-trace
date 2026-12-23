@@ -126,16 +126,7 @@ func (v *NativeTraceView) report(ctx context.Context) (NativeInspection, error) 
 		Parent: NativeParentIdentity{Format: graphprovenance.NativeRecordFormat, ID: v.parent.ID, ByteLength: v.parent.Bytes}, ExactBytesDigest: v.exactDigest, RequestedScope: opened.Record.Intent.Request,
 		CompletionSemantics: string(opened.Record.Intent.Request.CompletionPolicy), Completion: opened.Views.RequestCompletion,
 		AnalyzedVersion: nativeAnalyzedVersion(opened), Nodes: g.Nodes, Calls: g.Edges, Definitions: opened.Views.Definitions,
-		References: []NativeReference{}, Siblings: g.SiblingCandidates, MethodEvidence: nativeTraceFacets(opened), Evidence: []NativeEvidenceCoordinate{},
-	}
-	for _, ref := range opened.Views.References {
-		row := NativeReference{RequestID: ref.RequestID, Ordinal: ref.Ordinal, SourceURI: ref.SourceURI, SourceRange: ref.SourceRange, TargetNodeID: ref.TargetNodeID, BoundSourceNodeID: ref.BoundSourceNodeID, BindingRequests: ref.BindingRequests, BindingResolution: ref.BindingResolution}
-		if ref.Gap != "" {
-			// Same bounded category as the completion owner's reference blocker;
-			// no interpretation of provider-authored Gap text.
-			row.GapClass = "REFERENCES_UNAVAILABLE"
-		}
-		report.References = append(report.References, row)
+		References: nativeReferences(opened.Views.References), Siblings: g.SiblingCandidates, MethodEvidence: nativeTraceFacets(opened), Evidence: []NativeEvidenceCoordinate{},
 	}
 	if report.Completion == nil {
 		report.CompletionSemantics = "HISTORICAL_ACQUISITION_V1"
@@ -150,6 +141,19 @@ func (v *NativeTraceView) report(ctx context.Context) (NativeInspection, error) 
 		return NativeInspection{}, err
 	}
 	return report, nil
+}
+
+// Shared presentation projection for tree and JSON; completion stays owner-derived.
+func nativeReferences(refs []acquisition.ReferenceOccurrence) []NativeReference {
+	rows := []NativeReference{}
+	for _, ref := range refs {
+		row := NativeReference{RequestID: ref.RequestID, Ordinal: ref.Ordinal, SourceURI: ref.SourceURI, SourceRange: ref.SourceRange, TargetNodeID: ref.TargetNodeID, BoundSourceNodeID: ref.BoundSourceNodeID, BindingRequests: ref.BindingRequests, BindingResolution: ref.BindingResolution}
+		if ref.Gap != "" {
+			row.GapClass = "REFERENCES_UNAVAILABLE"
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func nativeAnalyzedVersion(opened graphprovenance.NativeOpened) string {

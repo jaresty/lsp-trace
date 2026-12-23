@@ -25,6 +25,8 @@ type TraceV5Options struct {
 	requestCompletion *acquisition.RequestCompletion
 	requestedDepths   map[string][2]int
 	nativeHistorical  bool
+	references        []NativeReference
+	referenceTargets  map[string]string
 	// Targets may only select exact node IDs already retained as authoritative
 	// targets. Names, locators, and arbitrary retained nodes are rejected.
 	Targets             []string
@@ -182,6 +184,11 @@ func RenderTraceNative(ctx context.Context, root *publication.Root, raw []byte, 
 
 func renderOpenedTraceNative(ctx context.Context, opened graphprovenance.NativeOpened, opts TraceV5Options) (string, error) {
 	g := nativeTraceGraph(opened)
+	opts.references = nativeReferences(opened.Views.References)
+	opts.referenceTargets = map[string]string{}
+	for _, row := range opened.Record.Operations {
+		opts.referenceTargets[row.Observation.ID] = row.Observation.TargetID
+	}
 	opts.requestCompletion = opened.Views.RequestCompletion
 	opts.nativeHistorical = opts.requestCompletion == nil
 	opts.requestedDepths = map[string][2]int{}
@@ -268,15 +275,28 @@ func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyz
 					}
 				}
 				for _, blocker := range direction.Blockers {
-					fmt.Fprintf(&out, "  Incomplete work: %s; %s blocker=%s request=%s method=%s\n", blocker.Code, name, blocker.Code, blocker.RequestID, blocker.Method)
+					fmt.Fprintf(&out, "  Incomplete work: %s; %s blocker=%s request=%s method=%s target=%s node=%s\n", blocker.Code, name, blocker.Code, blocker.RequestID, blocker.Method, target.TargetID, traceNodeLabel(nodes, blocker.NodeID, g.Invocation.WorkspaceURI))
 				}
 			}
 			for _, blocker := range target.Blockers {
 				fmt.Fprintf(&out, "  blocker=%s method=%s\n", blocker.Code, blocker.Method)
 			}
 		}
+		referenceGaps := map[string][]NativeReference{}
+		for _, ref := range opts.references {
+			if ref.GapClass != "" {
+				referenceGaps[ref.RequestID] = append(referenceGaps[ref.RequestID], ref)
+			}
+		}
 		for _, blocker := range opts.requestCompletion.Blockers {
-			fmt.Fprintf(&out, "request_blocker=%s request=%s method=%s\n", blocker.Code, blocker.RequestID, blocker.Method)
+			fmt.Fprintf(&out, "request_blocker=%s request=%s method=%s", blocker.Code, blocker.RequestID, blocker.Method)
+			if refs := referenceGaps[blocker.RequestID]; blocker.Code == "REFERENCES_UNAVAILABLE" && len(refs) > 0 {
+				formatReferenceCoordinates(&out, refs[0], opts.referenceTargets[blocker.RequestID], nodes, g.Invocation.WorkspaceURI)
+				referenceGaps[blocker.RequestID] = refs[1:]
+			} else {
+				fmt.Fprintf(&out, " node=%s", traceNodeLabel(nodes, blocker.NodeID, g.Invocation.WorkspaceURI))
+			}
+			fmt.Fprintln(&out)
 		}
 	} else {
 		fmt.Fprintf(&out, "status: %s\n", traceV5StatusFromGraph(g))
@@ -331,6 +351,7 @@ func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyz
 		formatTraceRelations(&out, g.Invocation.WorkspaceURI, "direct outgoing", outgoing[id], opts, facet(id, "callHierarchy/outgoingCalls"))
 		if len(facets) > 0 {
 			fmt.Fprintf(&out, "  definition: %s\n  references: %s\n", facet(id, "textDocument/definition"), facet(id, "textDocument/references"))
+			formatReferenceSummary(&out, id, facet(id, "textDocument/references"), opts, nodes, g.Invocation.WorkspaceURI)
 		}
 	}
 	return out.String(), nil
@@ -450,6 +471,7 @@ func lessTraceRange(a, b graph.Range) bool {
 func formatTraceRelations(out *strings.Builder, workspace, heading string, relations []traceV5TargetRelation, opts TraceV5Options, facet string) {
 	visible := make([]traceV5TargetRelation, 0, len(relations))
 	collapsedPeers := map[string]traceNodeClass{}
+	collapsed := []traceV5TargetRelation{}
 	collapsedRelations, testPeers, externalPeers := 0, map[string]struct{}{}, map[string]struct{}{}
 	for _, rel := range relations {
 		class := classifyTraceNode(rel.peer, workspace)
@@ -458,6 +480,7 @@ func formatTraceRelations(out *strings.Builder, workspace, heading string, relat
 			visible = append(visible, rel)
 			continue
 		}
+		collapsed = append(collapsed, rel)
 		collapsedRelations++
 		collapsedPeers[rel.peer.ID] = class
 		if class.external {
@@ -480,7 +503,7 @@ func formatTraceRelations(out *strings.Builder, workspace, heading string, relat
 		}
 		return visible[i].edge.RelationID < visible[j].edge.RelationID
 	})
-	if len(visible) == 0 {
+	if len(visible) == 0 && len(collapsed) == 0 {
 		if facet == "" {
 			fmt.Fprintln(out, "    none")
 		} else {
@@ -498,6 +521,24 @@ func formatTraceRelations(out *strings.Builder, workspace, heading string, relat
 	}
 	if collapsedRelations > 0 {
 		fmt.Fprintf(out, "    collapsed peer nodes: %d\n", len(collapsedPeers))
+		fmt.Fprintln(out, "    grouped members (all retained direct relations; no caller names omitted):")
+		sort.Slice(collapsed, func(i, j int) bool {
+			if lessTraceNode(collapsed[i].peer, collapsed[j].peer) {
+				return true
+			}
+			if lessTraceNode(collapsed[j].peer, collapsed[i].peer) {
+				return false
+			}
+			return collapsed[i].edge.RelationID < collapsed[j].edge.RelationID
+		})
+		for _, rel := range collapsed {
+			fmt.Fprintf(out, "      member: %s@%s\n", rel.peer.Name, formatNodeLocation(workspace, rel.peer))
+			sites := append([]graph.Range(nil), rel.edge.CallSites...)
+			sort.Slice(sites, func(i, j int) bool { return lessTraceRange(sites[i], sites[j]) })
+			for _, site := range sites {
+				fmt.Fprintf(out, "        call-site: %s:%s\n", displayURI(rel.caller.URI, workspace), formatRange(site))
+			}
+		}
 		fmt.Fprintf(out, "    collapsed direct relations: %d\n", collapsedRelations)
 		if len(testPeers) > 0 {
 			fmt.Fprintf(out, "    test peer nodes: %d\n", len(testPeers))

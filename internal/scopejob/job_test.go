@@ -76,8 +76,20 @@ func TestScopeJobLargeClosedScopeAndReadback(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	child, e := root.OpenPrivateChild("scope-"+r.JobID, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer child.Close()
 	var bytes uint64
 	for _, entry := range entries {
+		metadata, e := child.RecognizePublicationMetadata(entry.Name())
+		if e != nil {
+			t.Fatal(e)
+		}
+		if metadata {
+			continue
+		}
 		info, e := entry.Info()
 		if e != nil {
 			t.Fatal(e)

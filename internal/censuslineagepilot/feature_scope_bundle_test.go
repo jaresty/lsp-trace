@@ -105,9 +105,15 @@ func TestScopeBundleCompleteProductionAndReopen(t *testing.T) {
 				t.Fatal("head alias")
 			}
 			for _, path := range o.paths[:2] {
-				entries, err := os.ReadDir(path)
-				if err != nil || len(entries) != len(o.plan.state.objects)+1 {
-					t.Fatalf("copies/meta storage: %d %v", len(entries), err)
+				root, err := publication.OpenRoot(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var names []string
+				err = root.VisitApplicationNamesBounded(uint64(len(o.plan.state.objects)+1), func(name string) error { names = append(names, name); return nil })
+				err = errors.Join(err, root.Close())
+				if err != nil || len(names) != len(o.plan.state.objects)+1 {
+					t.Fatalf("copies/meta storage: %v %v", names, err)
 				}
 			}
 		})

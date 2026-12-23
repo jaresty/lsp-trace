@@ -101,11 +101,8 @@ func TestADR0011ChainTwoEqualManagedLocations(t *testing.T) {
 	if got, err := PublishReferences(targetRoot, substitutedTarget, symbol, refs, e); err == nil || got != nil {
 		t.Fatalf("ASSERT_ADR0011_CHAIN_TARGET_REPLAY_BEFORE_METHOD: receipt=%+v err=%v", got, err)
 	}
-	entriesBefore, err := os.ReadDir(targetDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entriesBefore) != 1 {
+	entriesBefore := applicationNames(t, targetRoot)
+	if len(entriesBefore) != 1 || entriesBefore[0] != separateTarget.Selector {
 		t.Fatalf("ASSERT_ADR0011_CHAIN_TARGET_REPLAY_BEFORE_METHOD: unexpected publications=%d", len(entriesBefore))
 	}
 	for _, tc := range []struct {

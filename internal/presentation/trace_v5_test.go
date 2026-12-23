@@ -73,6 +73,8 @@ func TestRenderTraceV5SummaryAndDefaultCollapse(t *testing.T) {
 		"completeness_scope: SERVER_REPORTED_CALL_HIERARCHY",
 		"direct incoming: 2",
 		"collapsed peer nodes: 2",
+		"member: C@c_test.go:1:1",
+		"call-site: c_test.go:6:5-6:7",
 		"collapsed direct relations: 2",
 		"test peer nodes: 1",
 		"external/outside-workspace peer nodes: 1",

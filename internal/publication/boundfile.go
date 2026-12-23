@@ -138,8 +138,12 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Namespace admission precedes any target install. Preserve its original
+	// error ordering and cause while making this pre-install boundary observable.
+	emitBoundFileTrace(trace, "OPEN_VALIDATE", "NAMESPACE_ADMISSION_STARTED", true)
 	unlock, err := mutableNamespaceLock(ctx, root, selector)
 	if err != nil {
+		emitBoundFileTrace(trace, "OPEN_VALIDATE", "NAMESPACE_ADMISSION_FAILED", false)
 		return nil, err
 	}
 	defer unlock()

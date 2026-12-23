@@ -27,7 +27,7 @@ func TestRunPrivateAttachedReferences(t *testing.T) {
 		count     int
 	}{{"empty", "[]", 2}, {"equal-locations", "[" + attachedLocation + "," + attachedLocation + "]", 6}} {
 		t.Run(tc.name, func(t *testing.T) {
-			root, dir := journalRoot(t)
+			root, _ := journalRoot(t)
 			raw := json.RawMessage(tc.raw)
 			identity := privateIdentity(key, raw)
 			eval, final, err := RunPrivateAttachedReferences(root, key, raw, identity)
@@ -39,9 +39,16 @@ func TestRunPrivateAttachedReferences(t *testing.T) {
 			if err != nil || len(events) != tc.count || ReplayReferenceTransitionJournal(root, final, owner) != nil {
 				t.Fatalf("invalid replay/count: %v %d", err, len(events))
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil || len(entries) != tc.count {
-				t.Fatalf("immutable prefix count: %v %d", err, len(entries))
+			entries := applicationNames(t, root)
+			if len(entries) != tc.count {
+				t.Fatalf("immutable prefix count: %d", len(entries))
+			}
+			for n := 1; n <= len(events); n++ {
+				want := journalBytes(owner, events[:n]...)
+				got, err := publication.ReadVerifiedBoundFile(root, referenceTransitionJournalSelector(want), referenceTransitionMaxBytes)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatal("immutable prefix identity/content", err)
+				}
 			}
 			final[0] ^= 1
 			stored, err := publication.ReadVerifiedBoundFile(root, referenceTransitionJournalSelector(journalBytes(owner, events...)), referenceTransitionMaxBytes)

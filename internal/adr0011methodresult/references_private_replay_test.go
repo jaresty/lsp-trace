@@ -40,8 +40,17 @@ func TestReplayPrivateAttachedJournal(t *testing.T) {
 			if e != nil || len(after) != len(before) {
 				t.Fatal("ASSERT_REPLAY_NO_WRITES")
 			}
-			if len(before) > 1 {
-				if e = os.Remove(filepath.Join(dir, before[0].Name())); e != nil {
+			owner := referenceTransitionOwner{identity.Transaction, identity.RequestKey, identity.Invocation, identity.ResponseRead, identity.RawSelector, identity.RawDigest}
+			events, e := decodeReferenceTransitionPrefix(final, owner)
+			if e != nil || len(events) < 2 {
+				t.Fatal("journal prefix fixture", e)
+			}
+			if len(applicationNames(t, root)) != len(events) {
+				t.Fatal("journal record count")
+			}
+			{
+				first := referenceTransitionJournalSelector(journalBytes(owner, events[:1]...))
+				if e = os.Remove(filepath.Join(dir, first)); e != nil {
 					t.Fatal(e)
 				}
 				if ReplayPrivateAttachedJournal(root, []byte(raw), key, identity, final) == nil {

@@ -9,7 +9,7 @@ import (
 	"lsp-trace/internal/presentation"
 )
 
-const renderUsage = "usage: lsp-trace render SELECTOR_OR_ARTIFACT [--artifact-store ROOT] [--format auto|tree|json|summary|mermaid] [--detail compact|full]\n  saved native: explicit --artifact-store ROOT; auto/tree is the scoped tree, json is a derived report, not exact parent bytes. No provider or source workspace is used.\n  legacy graph: auto is summary; tree/summary/mermaid retain legacy rendering."
+const renderUsage = "usage: lsp-trace render SELECTOR_OR_ARTIFACT [--artifact-store ROOT] [--format auto|tree|json|summary|mermaid] [--detail compact|full]\n  saved native: explicit --artifact-store ROOT; auto/tree is the scoped tree, json is a derived report, not exact parent bytes. No provider or source workspace is used. Grouped callers include member names/locations; references distinguish observations from symbol bindings.\n  legacy graph: auto is summary; tree/summary/mermaid retain legacy rendering."
 
 func runRender(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)

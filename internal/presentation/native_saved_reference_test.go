@@ -35,6 +35,23 @@ func TestSavedNativeReferenceJSONCauseBoundary(t *testing.T) {
 					t.Fatal("original retained cause missing")
 				}
 			}
+			tree, err := view.Tree(context.Background(), TraceV5Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(tree, "reference locations: OBSERVED_NONEMPTY") || !strings.Contains(tree, "source-symbol bindings: bound=") {
+				t.Fatalf("reference observation/binding distinction missing: %s", tree)
+			}
+			if status != "RESOLVED" {
+				for _, want := range []string{"ordinal=0", "binding_resolution=" + status, "request=" + retained.RequestID, "binding_requests=" + strings.Join(retained.BindingRequests, ","), "status: PARTIAL within requested scope"} {
+					if !strings.Contains(tree, want) {
+						t.Fatalf("missing %q: %s", want, tree)
+					}
+				}
+			}
+			if strings.Contains(tree, retainedprojectiontestfixture.NativeReferenceMarker) {
+				t.Fatal("tree contains raw provider cause")
+			}
 			raw, err := view.JSON(context.Background())
 			if err != nil {
 				t.Fatal(err)

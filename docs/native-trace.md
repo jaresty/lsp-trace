@@ -88,6 +88,37 @@ supported contracts. Do not add `--seed`, `--all-seeds`, `--ancillary` or
 native workflow instead of treating native `format` as a malformed selector.
 Native manifests and derived reports are not silently converted to native parents.
 
+### Reading callers and reference bindings without JSON joins
+
+The default saved-native tree includes every retained direct caller/callee member,
+including test-file and outside-workspace groups. Grouping is a presentation
+classification, not omission: each member shows its symbol name, declaration
+location and retained call-site ranges. Locations in tree output are one-based;
+JSON coordinates remain zero-based. No expansion flag or `--detail` is required
+(`--detail` remains legacy-only). For example:
+
+```sh
+lsp-trace render saved.json --artifact-store /absolute/original-store --format tree
+lsp-trace inspect saved.json --artifact-store /absolute/original-store
+```
+
+`reference locations: OBSERVED_NONEMPTY` means locations were observed, not that
+their source symbols were bound. The adjacent `source-symbol bindings` count
+separates bound and unresolved occurrences. Each occurrence and each reference
+blocker identifies its original observation request, ordinal, target/node,
+location range, observed binding-resolution status and binding request IDs.
+Request IDs address retained observation/evidence coordinates; repeated blocker
+entries are not necessarily distinct failed provider requests. Names come from
+the admitted graph, not failure reasons. Required binding failures still make
+aggregate completion PARTIAL.
+
+`OBSERVED_EMPTY` means the scoped query observed no locations. `UNAVAILABLE`,
+`NOT_OBSERVED` and `NOT_REQUESTED` do not become empty merely because there are
+zero retained locations. A missing binding-resolution observation is labeled
+`NOT_OBSERVED`, not guessed from error text. None of these views establishes
+current or global caller/reference completeness, and none reopens workspace
+source or starts a provider.
+
 ### Starting at a declaration with no calls
 
 An exact symbol can retain a one-node, zero-edge trace. This requires the provider

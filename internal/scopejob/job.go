@@ -560,7 +560,9 @@ func inspectNames(ctx context.Context, root *publication.Root, id string, limit,
 }
 func inspectOwnedNames(ctx context.Context, root *publication.Root, id string, limit, claims, segments uint64, stopped bool) error {
 	var found uint64
-	err := root.VisitNamesBounded(limit, func(name string) error {
+	// Validate and distinguish publication bookkeeping without charging it as
+	// an application packet or admitting unknown application entries.
+	err := root.VisitApplicationNamesBounded(limit, func(name string) error {
 		if e := ctx.Err(); e != nil {
 			return e
 		}

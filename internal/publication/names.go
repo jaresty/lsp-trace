@@ -14,6 +14,35 @@ func (r *Root) VisitNamesBounded(limit uint64, visit func(string) error) (err er
 	if limit == 0 || limit > 1<<25 || visit == nil {
 		return errors.New("invalid directory inspection limit")
 	}
+	return r.visitNamesBounded(limit, visit)
+}
+
+// VisitApplicationNamesBounded excludes only validated publication metadata.
+// The elected limit still covers every other entry, including unknown names.
+// At most one additional physical entry (the stable CAS lock) is visited.
+// VisitNamesBounded deliberately retains its raw all-entry semantics.
+func (r *Root) VisitApplicationNamesBounded(limit uint64, visit func(string) error) error {
+	if limit == 0 || limit > 1<<25 || visit == nil {
+		return errors.New("invalid directory inspection limit")
+	}
+	var seen uint64
+	return r.visitNamesBounded(limit+1, func(name string) error {
+		metadata, err := r.RecognizePublicationMetadata(name)
+		if err != nil {
+			return err
+		}
+		if metadata {
+			return nil
+		}
+		if seen == limit {
+			return errors.New("directory inspection limit exceeded")
+		}
+		seen++
+		return visit(name)
+	})
+}
+
+func (r *Root) visitNamesBounded(limit uint64, visit func(string) error) (err error) {
 	if err := r.ValidatePrivate(); err != nil {
 		return err
 	}
