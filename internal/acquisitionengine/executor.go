@@ -458,6 +458,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	// before context identity and acquisition; old retained intent is never rewritten.
 	if mixedPublic {
 		req.RootTraversalPolicy = acquisition.IndependentRootsV1
+		req.CompletionPolicy = acquisition.RequestScopeV1
 	}
 	req.TopmostSiblings = in.SeedManifest.Expansion.TopmostSiblings
 	if in.SessionID == "" || in.Generation == 0 {
@@ -766,6 +767,8 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	return operation.Result{Artifact: encoded, PresentationInput: bytes.Clone(raw), LogicalDigest: presentation.PartitionSHA256, CustodyReceipt: custodyReceipt}, nil
 }
 
+// boundedTraversalComplete is historical private-census accounting only.
+// Public native completion is derived by acquisition after connection accounting.
 func boundedTraversalComplete(result acquisition.Result) bool {
 	if result.Graph.Summary.Truncated {
 		return false

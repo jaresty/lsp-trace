@@ -62,10 +62,6 @@ func CaptureV5WithSeedSpec(native []byte, sessionID string, generation uint64, q
 }
 
 func captureV5(native []byte, sessionID string, generation uint64, query manageddiagnostic.QueryResult, seedSpec []byte, source ...*EvidenceV2) ([]byte, error) {
-	return captureV5Profile(native, sessionID, generation, query, seedSpec, nil, source...)
-}
-
-func captureV5Profile(native []byte, sessionID string, generation uint64, query manageddiagnostic.QueryResult, seedSpec []byte, mixed *MixedAcquisitionV5, source ...*EvidenceV2) ([]byte, error) {
 	if sessionID == "" || generation == 0 {
 		return nil, errors.New("V5 exact session and generation required")
 	}
@@ -96,9 +92,6 @@ func captureV5Profile(native []byte, sessionID string, generation uint64, query 
 	}
 	sum := sha256.Sum256(native)
 	e := EvidenceV5{SchemaVersion: VersionV5, SessionID: sessionID, Generation: generation, GraphV5: base64.StdEncoding.EncodeToString(native), GraphV5SHA256: fmt.Sprintf("sha256:%x", sum), GraphV5SchemaID: GraphV5SchemaID, SourcePolicy: PolicyV2, Supplies: []SupplyReceiptV2{}, Captures: []Receipt{}, Bindings: []BindingV2{}, Diagnostics: d}
-	if mixed != nil {
-		e.MixedProfile, e.MixedAcquisition = MixedProfileV5, mixed
-	}
 	if seedSpec != nil {
 		seedSum := sha256.Sum256(seedSpec)
 		e.SeedSpec = &SeedSpecEvidence{SchemaVersion: "lsp-trace.seeds.v2", Encoding: "canonical-json", Bytes: append([]byte(nil), seedSpec...), SHA256: fmt.Sprintf("sha256:%x", seedSum)}

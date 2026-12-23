@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -489,7 +490,12 @@ func TestInspectRejectsUnknownSeedAndTamperedSelector(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, stderr, code = captureRun(t, []string{"inspect", selector, "--seed", "chosen"})
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "exact-byte integrity mismatch") {
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "CUSTODY_INVALID") {
 		t.Fatalf("ASSERT_INSPECT_SELECTOR_CUSTODY_FAILS_CLOSED: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	_, err = loadInspectArtifactWithCustody(selector)
+	var classified *savedResultError
+	if !errors.As(err, &classified) || classified.Cause == nil || !strings.Contains(classified.Cause.Error(), "exact-byte integrity mismatch") {
+		t.Fatalf("ASSERT_INSPECT_SELECTOR_CUSTODY_CAUSE_PRESERVED: %v", err)
 	}
 }

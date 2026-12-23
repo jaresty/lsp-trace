@@ -3,29 +3,19 @@ package main
 import (
 	"bytes"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestRenderCommandDirectSelectorParityAndReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	artifact := filepath.Join(dir, "artifact.json")
-	if err := os.WriteFile(artifact, []byte(presentationFixture), 0600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before, paths := inspectFixture(t)
+	artifact, selector, _ := strings.Cut(paths, "\x00")
 	var directOut, selectorOut, stderr bytes.Buffer
-	old := renderLoadArtifact
-	renderLoadArtifact = func(path string) ([]byte, error) { return os.ReadFile(artifact) }
-	defer func() { renderLoadArtifact = old }()
 	if code := runRender([]string{artifact, "--format", "summary"}, &directOut, &stderr); code != 0 {
 		t.Errorf("FAIL ASSERT_RENDER_ACCEPTS_ARTIFACT_OR_SELECTOR: code=%d stderr=%s", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := runRender([]string{"selector.json", "--format", "summary"}, &selectorOut, &stderr); code != 0 {
+	if code := runRender([]string{selector, "--format", "summary"}, &selectorOut, &stderr); code != 0 {
 		t.Errorf("FAIL ASSERT_RENDER_ACCEPTS_ARTIFACT_OR_SELECTOR: selector code=%d stderr=%s", code, stderr.String())
 	}
 	if directOut.String() != selectorOut.String() {

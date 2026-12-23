@@ -21,6 +21,10 @@ const traceV5PresentationMarker = "lsp-trace presentation only — derived view;
 
 // TraceV5Options controls presentation of retained target-centered graph output.
 type TraceV5Options struct {
+	// Set only by native admission, never by a caller-provided completion claim.
+	requestCompletion *acquisition.RequestCompletion
+	requestedDepths   map[string][2]int
+	nativeHistorical  bool
 	// Targets may only select exact node IDs already retained as authoritative
 	// targets. Names, locators, and arbitrary retained nodes are rejected.
 	Targets             []string
@@ -94,7 +98,11 @@ func AdmitTraceNativeGraph(ctx context.Context, root *publication.Root, raw []by
 
 func nativeTraceGraph(opened graphprovenance.NativeOpened) graph.Result {
 	g := opened.Views.Graph
-	g.Summary.Complete = g.Summary.Complete && opened.Views.AcquisitionComplete
+	if opened.Views.RequestCompletion != nil {
+		g.Summary.Complete = opened.Views.RequestCompletion.Status == acquisition.CompletionComplete
+	} else {
+		g.Summary.Complete = g.Summary.Complete && opened.Views.AcquisitionComplete
+	}
 	admittedNodes := map[string]bool{}
 	for _, n := range g.Nodes {
 		admittedNodes[n.ID] = true
@@ -165,12 +173,23 @@ func nativeSiblingOutcome(opened graphprovenance.NativeOpened) string {
 // RenderTraceNative admits and replays the native record through its shared owner.
 // No legacy carrier is reconstructed and no SOURCE_BODY-role objects are fetched.
 func RenderTraceNative(ctx context.Context, root *publication.Root, raw []byte, opts TraceV5Options) (string, error) {
-	opened, err := graphprovenance.OpenNativeRecordBytes(ctx, root, raw, graphprovenance.NativeRetentionLimits{}, nil)
+	view, err := OpenTraceNative(ctx, root, raw, nil)
 	if err != nil {
 		return "", err
 	}
+	return view.Tree(ctx, opts)
+}
+
+func renderOpenedTraceNative(ctx context.Context, opened graphprovenance.NativeOpened, opts TraceV5Options) (string, error) {
 	g := nativeTraceGraph(opened)
-	tree, err := renderTraceGraph(g, g.Targets, graph.Unknown, graph.Unknown, graphprovenance.NativeRecordQualification, opts, nativeTraceFacets(opened))
+	opts.requestCompletion = opened.Views.RequestCompletion
+	opts.nativeHistorical = opts.requestCompletion == nil
+	opts.requestedDepths = map[string][2]int{}
+	for _, target := range opened.Views.Targets {
+		opts.requestedDepths[target.Requested.ID] = [2]int{target.Requested.DownDepth, target.Requested.UpDepth}
+	}
+	analyzed := nativeAnalyzedVersion(opened)
+	tree, err := renderTraceGraph(g, g.Targets, graph.Unknown, analyzed, graphprovenance.NativeRecordQualification, opts, nativeTraceFacets(opened))
 	if err != nil {
 		return "", err
 	}
@@ -225,7 +244,46 @@ func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyz
 
 	var out strings.Builder
 	fmt.Fprintln(&out, traceV5PresentationMarker)
-	fmt.Fprintf(&out, "status: %s\n", traceV5StatusFromGraph(g))
+	if opts.requestCompletion != nil {
+		fmt.Fprintf(&out, "status: %s within requested scope\ncompletion_semantics: %s\n", opts.requestCompletion.Status, opts.requestCompletion.Policy)
+		for _, target := range opts.requestCompletion.Targets {
+			if depths, ok := opts.requestedDepths[target.TargetID]; ok {
+				fmt.Fprintf(&out, "requested_scope %s: outgoing depth%d%s; incoming depth%d%s\n", target.TargetID, depths[0], depthQualification(depths[0]), depths[1], depthQualification(depths[1]))
+			}
+			fmt.Fprintf(&out, "request_target %s: resolution=%s outgoing=%s incoming=%s connection=%s\n", target.TargetID, target.Resolution, target.Outgoing.Status, target.Incoming.Status, target.Connection)
+			for i, direction := range []acquisition.DirectionCompletion{target.Outgoing, target.Incoming} {
+				name := "outgoing"
+				if i == 1 {
+					name = "incoming"
+				}
+				for _, boundary := range direction.Boundaries {
+					fmt.Fprintf(&out, "  Boundary: depth%d node not expanded; %s %s node=%s\n", boundary.Depth, name, boundary.Cause, boundary.NodeID)
+				}
+				for _, observation := range direction.Observations {
+					if c := observation.Candidates; c != nil {
+						fmt.Fprintf(&out, "  %s distinct_valid_nonself_endpoints request=%s reused=%t observed=%d admitted=%d omitted_MAX_NODES=%d\n", name, observation.RequestID, observation.Reused, c.Observed, c.Admitted, c.OmittedMaxNodes)
+						if c.OmittedMaxNodes > 0 {
+							fmt.Fprintf(&out, "  Incomplete work: MAX_NODES traversal resource LIMIT; known omitted candidates=%d request=%s reused=%t\n", c.OmittedMaxNodes, observation.RequestID, observation.Reused)
+						}
+					}
+				}
+				for _, blocker := range direction.Blockers {
+					fmt.Fprintf(&out, "  Incomplete work: %s; %s blocker=%s request=%s method=%s\n", blocker.Code, name, blocker.Code, blocker.RequestID, blocker.Method)
+				}
+			}
+			for _, blocker := range target.Blockers {
+				fmt.Fprintf(&out, "  blocker=%s method=%s\n", blocker.Code, blocker.Method)
+			}
+		}
+		for _, blocker := range opts.requestCompletion.Blockers {
+			fmt.Fprintf(&out, "request_blocker=%s request=%s method=%s\n", blocker.Code, blocker.RequestID, blocker.Method)
+		}
+	} else {
+		fmt.Fprintf(&out, "status: %s\n", traceV5StatusFromGraph(g))
+		if opts.nativeHistorical {
+			fmt.Fprintln(&out, "completion_semantics: HISTORICAL_ACQUISITION_V1")
+		}
+	}
 	fmt.Fprintf(&out, "nodes: %d\nedges: %d\nterminals: %d\ncycles: %d\n", g.Summary.NodeCount, g.Summary.EdgeCount, g.Summary.TerminalCount, g.Summary.CycleCount)
 	fmt.Fprintf(&out, "traversal_complete: %t\ntruncated: %t\n", g.Summary.Complete, g.Summary.Truncated)
 	fmt.Fprintf(&out, "source_graph_complete: %s\n", valueOrUnknown(graph.Unknown))
@@ -233,10 +291,28 @@ func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyz
 	fmt.Fprintf(&out, "dependency_completeness: %s\n", valueOrUnknown(dependency))
 	fmt.Fprintf(&out, "analyzed_version: %s\n", valueOrUnknown(analyzed))
 	fmt.Fprintf(&out, "source_policy: %s\n", valueOrUnknown(policy))
-	fmt.Fprintln(&out, "COMPLETE means bounded traversal complete only; it never means workspace or source complete")
-	formatBoundaries(&out, "terminals", g.Terminals)
-	formatBoundaries(&out, "frontier", g.Frontier)
-	formatDiagnostics(&out, g.Diagnostics)
+	if opts.requestCompletion != nil {
+		fmt.Fprintln(&out, "COMPLETE means requested work complete within declared scope, including requested connections; depth boundaries are intentional, not proof of all program calls")
+	} else {
+		fmt.Fprintln(&out, "COMPLETE means bounded traversal complete only; it never means workspace or source complete")
+	}
+	if opts.requestCompletion == nil {
+		formatBoundaries(&out, "terminals", g.Terminals)
+		formatBoundaries(&out, "frontier", g.Frontier)
+		formatDiagnostics(&out, g.Diagnostics)
+	} else {
+		// Historical scheduling diagnostics are not a second current verdict.
+		// Keep non-accounting diagnostic coordinates, not free-form provider text.
+		diagnostics := []graph.Diagnostic{}
+		for _, d := range g.Diagnostics {
+			if d.Message == "MULTI_TARGET_ACQUISITION_PARTIAL: consult coordinator accounting" {
+				continue
+			}
+			d.Message = "retained diagnostic details available in original evidence"
+			diagnostics = append(diagnostics, d)
+		}
+		formatDiagnostics(&out, diagnostics)
+	}
 	if len(targetIDs) == 0 {
 		fmt.Fprintln(&out, "targets: none")
 		return out.String(), nil

@@ -104,8 +104,8 @@ func TestMixedV5EnvelopeLimitUnchanged(t *testing.T) {
 	}
 }
 
-func TestMixedV4V5ExactCarrierAndProjection(t *testing.T) {
-	r, carrier, in := mixedEnvelopeFixture(t)
+func TestMixedV4ExactCarrierAndReplay(t *testing.T) {
+	r, _, _ := mixedEnvelopeFixture(t)
 	v4, err := CaptureV4(r, unavailableDiagnostics())
 	if err != nil {
 		t.Fatal(err)
@@ -140,23 +140,37 @@ func TestMixedV4V5ExactCarrierAndProjection(t *testing.T) {
 	if len(r.Targets[0].Outgoing.Expansions[0].Methods) != 2 || len(r.Targets[1].Incoming.Expansions[0].Methods) != 2 {
 		t.Fatal("missing mixed method outcomes")
 	}
-	raw, err := CaptureMixedV5(carrier, "session", 1, unavailableDiagnostics(), nil, in)
+}
+
+// Admission remains live. This fixed artifact is independent of the removed
+// producer and is never presented as a supported current acquisition output.
+func TestHistoricalMixedV5AdmissionAndProjection(t *testing.T) {
+	raw, err := os.ReadFile("testdata/historical-mixed-v5.json")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "4730b6cbe6aca69b90c12030fc479148bf4e4b51233a5930d2c3205892583563" {
+		t.Fatal("historical fixture identity changed")
 	}
 	var five EvidenceV5
 	if err = json.Unmarshal(raw, &five); err != nil {
 		t.Fatal(err)
 	}
-	if five.MixedProfile != MixedProfileV5 || !bytes.Equal(five.MixedAcquisition.Bytes, carrier) {
-		t.Fatal("mixed carrier bytes changed")
+	if five.MixedProfile != MixedProfileV5 || five.MixedAcquisition == nil {
+		t.Fatal("historical profile absent")
 	}
+	carrier, in := five.MixedAcquisition.Bytes, five.MixedAcquisition.Enrichment
 	native, _ := base64.StdEncoding.DecodeString(five.GraphV5)
 	var s EvidenceV2
 	if err = json.Unmarshal(carrier, &s); err != nil {
 		t.Fatal(err)
 	}
 	workspace, _ := mixedWorkspaceV5(s.WorkspaceURI)
+	r := s.Acquisition
+	r.Graph.SiblingCandidates, err = acquisition.ReplaySiblingCandidatesForProjection(r)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected, err := ProjectGraphV5(r, workspace, in)
 	if err != nil || !bytes.Equal(native, expected) {
 		for i := 0; i < len(native) && i < len(expected); i++ {

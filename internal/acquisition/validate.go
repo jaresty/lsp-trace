@@ -169,6 +169,16 @@ func validateResultForPolicyWithOwner(r Result, policy string, owner SymbolOrigi
 			result    DirectionResult
 		}{{Outgoing, t.Outgoing}, {IncomingDirection, t.Incoming}} {
 			out := d.result
+			depth := t.Requested.UpDepth
+			if d.direction == Outgoing {
+				depth = t.Requested.DownDepth
+			}
+			if r.Request.CompletionPolicy == RequestScopeV1 && depth == 0 && t.Admission == Admitted {
+				if out.Status != ExpansionNotApplicable || len(out.Expansions) != 0 || len(out.FrontierIDs) != 0 || len(out.SuccessfulEmptyIDs) != 0 || len(out.IdentityOnlyTerminalIDs) != 0 || len(out.Layers) != 0 {
+					return errors.New("zero-depth direction fabricated observations")
+				}
+				continue
+			}
 			if len(out.Expansions) > 0 && out.Status != aggregate(out.Expansions) {
 				return errors.New("expansion aggregate mismatch")
 			}

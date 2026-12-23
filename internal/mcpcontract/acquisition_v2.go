@@ -185,7 +185,7 @@ func acquisitionV2InputSchema() map[string]any {
 	locator["oneOf"] = []any{map[string]any{"required": []string{"symbol"}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []string{"line"}}, map[string]any{"required": []string{"character"}}}}}, map[string]any{"required": []string{"line", "character"}, "not": map[string]any{"required": []string{"symbol"}}}}
 	target := object(map[string]any{"id": text(), "locator": locator, "down_depth": integer(64), "up_depth": integer(64)}, "id", "locator")
 	for _, name := range []string{"down_depth", "up_depth"} {
-		target["properties"].(map[string]any)[name].(map[string]any)["description"] = "For current native slice, starts independently at this admitted root; zero performs no query. Shared budgets and cancellation apply. Historical routes retain their original semantics."
+		target["properties"].(map[string]any)[name].(map[string]any)["description"] = "For current native slice, starts independently at this admitted root; zero is NOT_REQUESTED. COMPLETE means requested work within scope, including requested connections. Depth boundaries complete; actual resource omissions or required D/R/CALLS failures are PARTIAL. Historical routes retain their original semantics."
 	}
 	limits := map[string]any{}
 	for k, max := range map[string]uint64{"max_nodes": 10000, "max_requests": 100000, "max_evidence_bytes": 64 << 20, "max_path_work": 100000000, "timeout_ms": 60000, "request_timeout_ms": 60000, "max_response_bytes": 16 << 20, "max_messages": 4096} {

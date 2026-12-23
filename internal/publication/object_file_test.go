@@ -257,7 +257,7 @@ func TestOrdinaryObjectConfiguredRefusal(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(r.Path(), storageLedgerName), []byte("marker"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := PublishObjectFileContext(context.Background(), r, "item", []byte("x"), acceptObject); !errors.Is(e, ErrStorageIntegrity) {
+	if _, e := PublishObjectFileContext(context.Background(), r, "item", []byte("x"), acceptObject); !errors.Is(e, ErrStoragePolicy) {
 		t.Fatalf("configured bypass: %v", e)
 	}
 }

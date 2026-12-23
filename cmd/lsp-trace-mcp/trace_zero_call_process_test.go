@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graphprovenance"
@@ -29,38 +31,62 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, "peer.go")
-	if err := os.WriteFile(path, []byte("package fixture\n\nfunc Peer() {}\n"), 0600); err != nil {
+	fixtureSource := "package fixture\n\nfunc Peer() {}\n\n"
+	for i := 0; i < 31; i++ {
+		fixtureSource += fmt.Sprintf("func Callee%02d() {}\n", i)
+	}
+	if err := os.WriteFile(path, []byte(fixtureSource), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name        string
-		locations   bool
-		unavailable string
-		incoming    bool
-		down        int
+		name           string
+		locations      bool
+		unavailable    string
+		incoming       bool
+		down           int
+		fixture        string
+		endpoints, cap int
 	}{
-		{"observed-empty-both", true, "", true, 1},
-		{"definition-unavailable", false, "", true, 1},
-		{"incoming-unavailable", true, "incoming", true, 1},
-		{"outgoing-unavailable", true, "outgoing", true, 1},
-		{"incoming-only-depth-zero", false, "", true, 0},
+		{name: "observed-empty-both", locations: true, incoming: true, down: 1},
+		{name: "definition-unavailable", incoming: true, down: 1},
+		{name: "incoming-unavailable", locations: true, unavailable: "incoming", incoming: true, down: 1},
+		{name: "outgoing-unavailable", locations: true, unavailable: "outgoing", incoming: true, down: 1},
+		{name: "incoming-only-depth-zero", incoming: true},
+		{name: "root-zero", locations: true},
+		{name: "depth-boundary", locations: true, down: 1, fixture: "boundary", endpoints: 1, cap: 16},
+		{name: "node-cap", locations: true, down: 1, fixture: "cap", endpoints: 31, cap: 16},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			direct := map[bool][]byte{}
+			up := 0
+			if tc.incoming {
+				up = 1
+			}
+			omitted := 0
+			if tc.cap > 0 && tc.endpoints+1 > tc.cap {
+				omitted = tc.endpoints + 1 - tc.cap
+			}
+			complete := tc.locations && tc.unavailable == "" && omitted == 0
 			for _, route := range []string{"cli-json", "cli-tree", "mcp-direct", "mcp-gateway", "cli-slice", "mcp-slice-direct", "mcp-slice-gateway"} {
 				t.Run(route, func(t *testing.T) {
 					isSlice := strings.Contains(route, "slice")
-					manifest := map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": fileuri.FromPath(path), "symbol": "Peer", "language_id": "go"}, "down_depth": tc.down, "up_depth": 1}, "required_targets": []any{}}
+					manifest := map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": fileuri.FromPath(path), "symbol": "Peer", "language_id": "go"}, "down_depth": tc.down, "up_depth": up}, "required_targets": []any{}}
+					if tc.cap > 0 {
+						manifest["limits"] = map[string]any{"max_nodes": tc.cap}
+					}
 					storePath := privateTraceStore(t)
 					logPath := filepath.Join(t.TempDir(), "methods.log")
 					locations := "0"
 					if tc.locations {
 						locations = "1"
 					}
-					fixtureEnv := []string{"LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=" + locations, "LSP_TRACE_FAKE_LSP_UNAVAILABLE_CALLS=" + tc.unavailable, "LSP_TRACE_FAKE_LSP_TRACE=" + logPath}
+					fixtureEnv := []string{"LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=" + locations, "LSP_TRACE_FAKE_LSP_UNAVAILABLE_CALLS=" + tc.unavailable, "LSP_TRACE_FAKE_LSP_TRACE=" + logPath, "LSP_TRACE_FAKE_LSP_COMPLETION=" + tc.fixture}
 					var raw, tree []byte
 					if strings.HasPrefix(route, "cli-") {
-						args := []string{"trace", "--workspace", workspace, "--artifact-store", storePath, "--server", fake, "--file", "peer.go", "--symbol", "Peer", "--down-depth", strconv.Itoa(tc.down), "--up-depth", "1", "--language-id", "go"}
+						args := []string{"trace", "--workspace", workspace, "--artifact-store", storePath, "--server", fake, "--file", "peer.go", "--symbol", "Peer", "--down-depth", strconv.Itoa(tc.down), "--up-depth", strconv.Itoa(up), "--language-id", "go"}
+						if tc.cap > 0 {
+							args = append(args, "--max-nodes", strconv.Itoa(tc.cap))
+						}
 						if isSlice {
 							manifestRaw, _ := json.Marshal(manifest)
 							manifestPath := filepath.Join(t.TempDir(), "seeds.json")
@@ -91,7 +117,10 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 						}
 					} else {
 						config := map[string]any{"version": 1, "processes": []any{map[string]any{"alias": "fixture", "language_id": "go", "profile": map[string]any{"trust_domain": "public-acquisition", "workspace": workspace, "profile": "cli", "environment_reference": "cli"}, "execution": map[string]any{"path": fake, "directory": workspace, "environment": append(os.Environ(), fixtureEnv...)}}}}
-						args := map[string]any{"session_id": "fixture", "generation": 1, "uri": fileuri.FromPath(path), "symbol": "Peer", "down_depth": tc.down, "up_depth": 1, "language_id": "go"}
+						args := map[string]any{"session_id": "fixture", "generation": 1, "uri": fileuri.FromPath(path), "symbol": "Peer", "down_depth": tc.down, "up_depth": up, "language_id": "go"}
+						if tc.cap > 0 {
+							args["max_nodes"] = tc.cap
+						}
 						tool := mcpcontract.TraceTool
 						if isSlice {
 							tool = "lsp_trace_v3_slice"
@@ -113,7 +142,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 							}
 						}
 						want := "PARTIAL"
-						if tc.locations && tc.unavailable == "" {
+						if complete {
 							want = "COMPLETE"
 						}
 						if env["outcome"] != want || env["artifact_schema_id"] != mcpcontract.NativeAcquisitionArtifactID {
@@ -158,13 +187,23 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if opened.Record.Intent.Request.Context.Generation != 1 || len(opened.Views.Targets) != 1 || len(opened.Views.Graph.Nodes) != 1 || len(opened.Views.Graph.Edges) != 0 || opened.Views.Graph.Nodes[0].Name != "Peer" || opened.Views.Targets[0].Admission != acquisition.Admitted {
+					if opened.Record.Intent.Request.Context.Generation != 1 || len(opened.Views.Targets) != 1 || len(opened.Views.Graph.Nodes) != 1+tc.endpoints-omitted || len(opened.Views.Graph.Edges) != tc.endpoints-omitted || opened.Views.Targets[0].Admission != acquisition.Admitted {
 						t.Fatalf("retained isolated root: %+v", opened.Views)
 					}
-					if opened.Record.Intent.Request.RootTraversalPolicy != acquisition.IndependentRootsV1 {
+					if opened.Record.Intent.Request.RootTraversalPolicy != acquisition.IndependentRootsV1 || opened.Record.Intent.Request.CompletionPolicy != acquisition.RequestScopeV1 {
 						t.Fatal("shared independent-root intent missing")
 					}
-					if opened.Record.Intent.Request.Root.DownDepth != tc.down || opened.Record.Intent.Request.Root.UpDepth != 1 {
+					identityRequest := opened.Record.Intent.Request
+					actualIdentity := identityRequest.Context.ID
+					identityRequest.Context.ID = ""
+					identityBytes, err := json.Marshal(identityRequest)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if actualIdentity != fmt.Sprintf("public-acquisition-v2:%x", sha256.Sum256(identityBytes)) {
+						t.Fatal("completion policy was not selected before context identity")
+					}
+					if opened.Record.Intent.Request.Root.DownDepth != tc.down || opened.Record.Intent.Request.Root.UpDepth != up {
 						t.Fatal("explicit depth changed")
 					}
 					facets := map[string]acquisition.MethodOutcome{}
@@ -187,8 +226,17 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 								if facet.Status != acquisition.Unsupported {
 									t.Fatalf("unavailable facet promoted: %+v", facet)
 								}
-							} else if facet.Status != acquisition.SuccessEmpty {
-								t.Fatalf("expected observed-empty: %+v", facet)
+							} else {
+								wantFacet := acquisition.SuccessEmpty
+								if direction == "outgoing" && tc.endpoints > 0 {
+									wantFacet = acquisition.SuccessNonempty
+									if omitted > 0 {
+										wantFacet = acquisition.Partial
+									}
+								}
+								if facet.Status != wantFacet {
+									t.Fatalf("observed facet: %+v want=%s", facet, wantFacet)
+								}
 							}
 						}
 					}
@@ -205,7 +253,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 						if obs.Method == "source/prepareDocument" {
 							supplies++
 						}
-						if strings.HasPrefix(obs.Method, "callHierarchy/") && obs.Outcome == "SUCCESS" {
+						if strings.HasPrefix(obs.Method, "callHierarchy/") && obs.Outcome == "SUCCESS" && tc.endpoints == 0 {
 							if !obs.Attempted || !obs.CaptureComplete || op.Protocol == nil {
 								t.Fatalf("empty call lacks complete attempted observation: %+v", obs)
 							}
@@ -218,8 +266,29 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					if supplies != 1 {
 						t.Fatalf("duplicate source supply: %d", supplies)
 					}
-					complete := tc.locations && tc.unavailable == ""
-					if opened.Views.AcquisitionComplete != complete {
+					report := opened.Views.RequestCompletion
+					if report == nil || (report.Status == acquisition.CompletionComplete) != complete {
+						t.Fatalf("request completion: %+v", report)
+					}
+					if tc.down == 0 && report.Targets[0].Outgoing.Status != acquisition.CompletionNotRequested {
+						t.Fatal("zero outgoing was requested")
+					}
+					if up == 0 && report.Targets[0].Incoming.Status != acquisition.CompletionNotRequested {
+						t.Fatal("zero incoming was requested")
+					}
+					if tc.endpoints > 0 {
+						counts := report.Targets[0].Outgoing.Observations[0].Candidates
+						if report.Targets[0].Outgoing.Observations[0].CallsEvidence != acquisition.SuccessNonempty {
+							t.Fatal("complete CALLS observation conflated with endpoint admission")
+						}
+						if counts == nil || counts.Observed != tc.endpoints || counts.Admitted != tc.endpoints-omitted || counts.OmittedMaxNodes != omitted {
+							t.Fatalf("actual distinct candidate losses: %+v", counts)
+						}
+						if len(report.Targets[0].Outgoing.Boundaries) != tc.endpoints-omitted {
+							t.Fatal("depth boundary attribution lost")
+						}
+					}
+					if tc.endpoints == 0 && opened.Views.AcquisitionComplete != complete {
 						t.Fatalf("acquisition completeness=%v want=%v", opened.Views.AcquisitionComplete, complete)
 					}
 					methodsRaw, err := os.ReadFile(logPath)
@@ -275,6 +344,13 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					publicCompletion, err := json.Marshal(opened.Views.RequestCompletion)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(rendered, "HARMLESS_PROVIDER_DETAIL_4634") || bytes.Contains(publicCompletion, []byte("HARMLESS_PROVIDER_DETAIL_4634")) {
+						t.Fatal("provider detail relayed by public derived presentation")
+					}
 					if tree != nil && !bytes.Equal(tree, []byte(rendered)) {
 						t.Fatal("public tree is not exact native-derived presentation")
 					}
@@ -282,8 +358,14 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					if complete {
 						status = "COMPLETE"
 					}
-					if !strings.Contains(rendered, "status: "+status+"\n") {
+					if !strings.Contains(rendered, "status: "+status+" within requested scope\n") {
 						t.Fatalf("tree completeness: %s", rendered)
+					}
+					if strings.Contains(rendered, "MULTI_TARGET_ACQUISITION_PARTIAL") {
+						t.Fatal("historical partiality contradicts current view")
+					}
+					if !strings.Contains(rendered, "outgoing depth"+strconv.Itoa(tc.down)) || !strings.Contains(rendered, "incoming depth"+strconv.Itoa(up)) {
+						t.Fatal("requested scope missing beside status")
 					}
 					if !strings.Contains(rendered, "TARGET Peer") {
 						t.Fatal("tree lost isolated root")
@@ -291,9 +373,12 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					for _, direction := range []string{"incoming", "outgoing"} {
 						status := "OBSERVED_EMPTY"
 						if (direction == "incoming" && !tc.incoming) || (direction == "outgoing" && tc.down == 0) {
-							status = "NOT_OBSERVED"
+							status = "NOT_REQUESTED"
 						} else if tc.unavailable == direction {
 							status = "UNAVAILABLE"
+						}
+						if direction == "outgoing" && tc.endpoints > 0 {
+							continue
 						}
 						if !strings.Contains(rendered, "direct "+direction+": "+status) {
 							t.Fatalf("facet presentation %s=%s: %s", direction, status, rendered)
@@ -330,7 +415,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer func() {
-							if err := os.WriteFile(path, []byte("package fixture\n\nfunc Peer() {}\n"), 0600); err != nil {
+							if err := os.WriteFile(path, []byte(fixtureSource), 0600); err != nil {
 								t.Error(err)
 							}
 						}()
@@ -351,10 +436,27 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 							t.Fatalf("source-free presentation: %v", err)
 						}
 					}()
+					if route == "cli-json" && (tc.name == "depth-boundary" || tc.name == "observed-empty-both") {
+						assertStoredCompletionPolicy(t, root, raw, opened)
+					}
 					if route == "cli-json" && (tc.name == "definition-unavailable" || tc.name == "observed-empty-both") {
 						assertStoredNativePolicyMutations(t, root, raw, opened, tc.name == "definition-unavailable")
 					}
-					t.Logf("root=Peer generation=1 nodes=1 edges=0 policy=%s source-free-replay=PASS facets=%+v methods=%v", opened.Record.Intent.Request.RootTraversalPolicy, facets, methods)
+					if route == "cli-json" && tc.name == "depth-boundary" {
+						for _, op := range opened.Record.Operations {
+							if op.Protocol == nil {
+								continue
+							}
+							if err := os.Remove(filepath.Join(storePath, strings.TrimPrefix(op.Protocol.Identity.Digest, "sha256:"))); err != nil {
+								t.Fatal(err)
+							}
+							if _, err := graphprovenance.OpenNativeRecordBytes(context.Background(), root, raw, graphprovenance.NativeRetentionLimits{}, nil); err == nil {
+								t.Fatal("missing required protocol admitted a fabricated report")
+							}
+							break
+						}
+					}
+					t.Logf("root=Peer generation=1 nodes=%d edges=%d policy=%s completion=%s source-free-replay=PASS facets=%+v methods=%v", len(opened.Views.Graph.Nodes), len(opened.Views.Graph.Edges), opened.Record.Intent.Request.RootTraversalPolicy, report.Status, facets, methods)
 				})
 			}
 		})

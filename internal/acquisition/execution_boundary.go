@@ -249,7 +249,11 @@ func (c *runner) runSchedule() error {
 	if err := c.acquireEvidence(); err != nil {
 		return err
 	}
-	return c.connect()
+	if err := c.connect(); err != nil {
+		return err
+	}
+	c.result.finalizeRequestCompletion()
+	return nil
 }
 
 func legacyOperationValue(method string, value any) OperationValue {

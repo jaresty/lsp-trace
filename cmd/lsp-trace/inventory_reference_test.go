@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
 	"testing"
 
 	inv "lsp-trace/inventory"
@@ -28,7 +30,12 @@ func TestInventoryReferenceHelpValidationBoundary(t *testing.T) {
 }
 
 // This peer is the ordinary controlled stdio peer, never a configured provider.
-func TestInventoryReferenceCLI(t *testing.T) {
+func TestInventoryReferenceCLI(t *testing.T) { inventoryReferenceCLIStorage(t, false) }
+
+func TestInventoryReferenceSubmitCLI(t *testing.T) { inventoryReferenceCLIStorage(t, true) }
+
+func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
+	t.Helper()
 	dir := t.TempDir()
 	workspace := filepath.Join(dir, "workspace")
 	root := filepath.Join(dir, "artifacts")
@@ -114,7 +121,35 @@ func TestInventoryReferenceCLI(t *testing.T) {
 	if !found {
 		t.Fatal("reference root missing after workspace removal")
 	}
-	call("export-references", path, string(v.Run))
+	exported := call("export-references", path, string(v.Run))
+	if submit {
+		// Every CLI call reopens fresh host capabilities. The original workspace
+		// is already gone; neither selected reading nor submission uses a provider.
+		if exported.References == nil {
+			t.Fatal("configured reference export absent")
+		}
+		answer := inv.Answer{Description: json.RawMessage(`{"verdict":"COMPLETE","target_role":"configured storage witness","consumer_need":{"status":"UNRESOLVED","value":""},"provided_behavior":{"value":"retained source behavior","consumer_relative":false},"boundary_contribution":"controlled storage fixture","limitations":["no production qualification"]}`)}
+		raw, e := json.Marshal(answer)
+		if e != nil {
+			t.Fatal(e)
+		}
+		answerPath := filepath.Join(dir, "answer.json")
+		if e = os.WriteFile(answerPath, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+		call("submit", path, string(v.Run), string(index.Next.ID), strconv.FormatUint(uint64(index.Next.Revision), 10), "controlled-author", answerPath)
+		selected, e := json.Marshal(inv.Selection{Evidence: []inv.EvidenceRef{index.Next.Evidence}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(selectionPath, selected, 0600); e != nil {
+			t.Fatal(e)
+		}
+		checked := call("read", path, string(v.Run), selectionPath)
+		if len(checked.Items) != 1 || checked.Items[0].Candidate == nil || checked.Items[0].Reviewed != nil {
+			t.Fatal("configured submit/reopen lost provisional candidate")
+		}
+	}
 	stored, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

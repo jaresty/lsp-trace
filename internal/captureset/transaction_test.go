@@ -177,6 +177,8 @@ func TestPublishCaptureSetFinalCompetitorHasOneWinner(t *testing.T) {
 			success++
 		} else if r.Code == publication.CodeTargetExists {
 			exists++
+		} else {
+			t.Errorf("unexpected publication failure code=%s err=%v", r.Code, r.Err)
 		}
 	}
 	if success != 1 || exists != 1 {

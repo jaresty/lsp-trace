@@ -62,7 +62,8 @@ func validateTargetJoins(r Result, records map[string]RequestRecord) error {
 			if r.Request.Mode == Incoming {
 				initial = t.Incoming
 			}
-			if len(initial.StartIDs) != 1 || initial.StartIDs[0] != t.Resolution.Identity.ID || len(initial.Expansions) == 0 {
+			zeroDepth := r.Request.CompletionPolicy == RequestScopeV1 && t.Requested.DownDepth == 0
+			if len(initial.StartIDs) != 1 || initial.StartIDs[0] != t.Resolution.Identity.ID || (!zeroDepth && len(initial.Expansions) == 0) {
 				return errors.New("admitted seed lacks initial directional accounting")
 			}
 		}

@@ -5,11 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"lsp-trace/internal/ancillaryinspection"
 	"lsp-trace/internal/captureset"
-	"lsp-trace/internal/graph"
 	"lsp-trace/internal/inspection"
 	"lsp-trace/internal/schema"
 )
@@ -36,7 +34,7 @@ func validateAllSeedAccounting(projection inspectAllProjection) error {
 	return inspection.ValidateAllSeedAccounting(projection)
 }
 
-const inspectUsage = "usage: lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds) [--json]\n       lsp-trace inspect CAPTURE_SET_SELECTOR --private-capture-set-root ABSOLUTE_ROOT [--json]\n       lsp-trace inspect SELECTOR_OR_ARTIFACT --all-seeds --ancillary [--page] [--cursor TOKEN] --json\n       lsp-trace inspect REQUEST.json --hydrated --retained-projection-v2 --artifact-store ROOT [--publication-root ROOT] --json\n       lsp-trace inspect ARTIFACT --hydrated [--node ID | --relation ID | --sibling-relation ID] [options]\n       lsp-trace inspect SELECTOR --hydrated (--publication-root ROOT | --artifact-store ROOT | --private-root ROOT --enable-private-paths) --artifact-schema-id ID --artifact-digest sha256:HEX --artifact-generation g-HEX --artifact-byte-length N [options]"
+const inspectUsage = "usage: lsp-trace inspect INPUT --artifact-store ROOT [--json] (saved native: tree or explicitly derived JSON; no provider/source workspace)\nLegacy graph/source modes (not native saved results):\nusage: lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds) [--json]\n       lsp-trace inspect CAPTURE_SET_SELECTOR --private-capture-set-root ABSOLUTE_ROOT [--json]\n       lsp-trace inspect SELECTOR_OR_ARTIFACT --all-seeds --ancillary [--page] [--cursor TOKEN] --json\n       lsp-trace inspect REQUEST.json --hydrated --retained-projection-v2 --artifact-store ROOT [--publication-root ROOT] --json\n       lsp-trace inspect ARTIFACT --hydrated [--node ID | --relation ID | --sibling-relation ID] [options]\n       lsp-trace inspect SELECTOR --hydrated (--publication-root ROOT | --artifact-store ROOT | --private-root ROOT --enable-private-paths) --artifact-schema-id ID --artifact-digest sha256:HEX --artifact-generation g-HEX --artifact-byte-length N [options]"
 
 func runInspect(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
@@ -63,12 +61,15 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 1
 	}
-	legacyVisited, hydratedVisited, privateCaptureSetVisited := false, false, false
+	legacyVisited, hydratedVisited, privateCaptureSetVisited, storeVisited := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "seed" || f.Name == "all-seeds" {
 			legacyVisited = true
 		}
-		if hydratedFlag(f.Name) {
+		if f.Name == "artifact-store" {
+			storeVisited = true
+		}
+		if hydratedFlag(f.Name) && f.Name != "artifact-store" {
 			hydratedVisited = true
 		}
 		if f.Name == "private-capture-set-root" {
@@ -92,7 +93,7 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if privateCaptureSetVisited {
-		if *privateCaptureSetRoot == "" || legacyVisited || hydratedVisited || hydrated.enabled || *ancillary || fs.NArg() != 0 {
+		if *privateCaptureSetRoot == "" || legacyVisited || hydratedVisited || storeVisited || hydrated.enabled || *ancillary || fs.NArg() != 0 {
 			fmt.Fprintln(stderr, "inspect capture-set: INVALID_INPUT: private capture-set inspection requires only SELECTOR, --private-capture-set-root ABSOLUTE_ROOT, and optional --json")
 			return 1
 		}
@@ -143,15 +144,37 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "inspect: INVALID_INPUT: focused options require --hydrated or --ancillary")
 		return 1
 	}
-	if (*seedLabel == "") == !*allSeeds || fs.NArg() != 0 {
+	if fs.NArg() != 0 {
 		fmt.Fprintln(stderr, inspectUsage)
 		return 1
 	}
-	data, err := loadInspectArtifact(input)
+	ctx, cancel := signalContext()
+	defer cancel()
+	saved, err := loadSavedResult(ctx, input, hydrated.artifactStore, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "inspect: %v\n", err)
 		return 1
 	}
+	if saved.native != nil {
+		if legacyVisited {
+			fmt.Fprintln(stderr, "inspect: UNSUPPORTED_VIEW: omit legacy --seed/--all-seeds; saved native inspection uses the retained requested scope")
+			return 1
+		}
+		format := "tree"
+		if *jsonOutput {
+			format = "json"
+		}
+		if err := writeSavedNative(ctx, saved.native, format, stdout); err != nil {
+			fmt.Fprintf(stderr, "inspect: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if (*seedLabel == "") == !*allSeeds {
+		fmt.Fprintln(stderr, inspectUsage)
+		return 1
+	}
+	data := saved.input.artifact
 	var projection any
 	if *allSeeds {
 		projection, err = inspection.ProjectAllSeeds(data)
@@ -184,44 +207,13 @@ type inspectArtifactLoad struct {
 	selectorGeneration string
 }
 
-func loadInspectArtifact(path string) ([]byte, error) {
-	loaded, err := loadInspectArtifactWithCustody(path)
-	return loaded.artifact, err
-}
-
 func loadInspectArtifactWithCustody(path string) (inspectArtifactLoad, error) {
-	input, err := os.ReadFile(path)
+	loaded, err := resolveSavedInput(path)
 	if err != nil {
 		return inspectArtifactLoad{}, err
 	}
-	var header struct {
-		SchemaVersion string `json:"schema_version"`
-	}
-	if err := json.Unmarshal(input, &header); err != nil {
-		return inspectArtifactLoad{}, fmt.Errorf("malformed input: %w", err)
-	}
-	if header.SchemaVersion != "" {
-		version := ""
-		switch header.SchemaVersion {
-		case graph.SchemaVersionV3:
-			version = "v3"
-		case graph.SchemaVersionV5:
-			version = "v5"
-		default:
-			return inspectArtifactLoad{}, fmt.Errorf("inspection requires %s or %s", graph.SchemaVersionV3, graph.SchemaVersionV5)
-		}
-		if _, err := schema.Validate(input, version); err != nil {
-			return inspectArtifactLoad{}, err
-		}
-		return inspectArtifactLoad{artifact: input}, nil
-	}
-
-	loaded, _, err := loadValidatedCustodiedGeneration(path)
-	if err != nil {
+	if err := validateSavedLegacy(loaded); err != nil {
 		return inspectArtifactLoad{}, err
 	}
-	if _, err := schema.Validate(loaded.artifact, "v3"); err != nil {
-		return inspectArtifactLoad{}, err
-	}
-	return inspectArtifactLoad{artifact: loaded.artifact, selectorGeneration: loaded.generation}, nil
+	return loaded, nil
 }

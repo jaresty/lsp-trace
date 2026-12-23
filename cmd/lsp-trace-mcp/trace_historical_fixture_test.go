@@ -15,7 +15,7 @@ import (
 )
 
 // Historical encoding fixture only: no public executor requests retired output.
-func historicalMixedTraceFixture(t *testing.T) ([]byte, []byte) {
+func historicalMixedV4TraceFixture(t *testing.T) []byte {
 	t.Helper()
 	ctx := context.Background()
 	workspace := t.TempDir()
@@ -41,13 +41,5 @@ func historicalMixedTraceFixture(t *testing.T) ([]byte, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	carrier, err := graphprovenance.CaptureV2(ctx, r, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v5, err := graphprovenance.CaptureMixedV5(carrier, "fixture", 1, manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable}, nil, graphprovenance.V5Enrichment{ServerCommand: "historical-fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v4, v5
+	return v4
 }

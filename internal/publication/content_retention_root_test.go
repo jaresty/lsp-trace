@@ -48,7 +48,7 @@ func TestContentRetentionRootLateExistsHiddenParentClose(t *testing.T) {
 	testHookBoundFileSourceClose = func() error { sourceCloses++; return nil }
 	testHookBoundFileRootClose = func() error { parentCloses++; return sentinel }
 	receipt, err := root.Publish(context.Background(), id, raw)
-	if !installed || sourceCloses != 1 || parentCloses != 1 {
+	if !installed || sourceCloses != 1 || parentCloses != 2 {
 		t.Fatal("fault path not exercised", installed, sourceCloses, parentCloses)
 	}
 	if receipt != nil || !errors.Is(err, os.ErrExist) {

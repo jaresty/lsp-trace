@@ -20,7 +20,6 @@ import (
 var ErrStalePredecessor = errors.New("bound file stale predecessor")
 var ErrLockSubstitution = errors.New("bound file CAS lock substitution")
 var ErrBoundFileBusy = errors.New("bound file CAS lock busy")
-var ErrBoundFileQuotaBusy = errors.New("bound file namespace quota lock busy")
 
 const (
 	CASOutcomeNotCommitted                = "NOT_COMMITTED"
@@ -59,19 +58,18 @@ func CompareAndReplaceBoundFileWithLockWait(ctx context.Context, root *Root, sel
 	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait)
 }
 
-// CompareAndReplaceBoundFileWithNamespaceLockWait bounds CAS admission and,
-// independently, the quota lock for the final namespace replacement. Neither
-// bound covers storage scans, other quota acquisitions, or synchronous I/O.
-// A zero wait uses caller cancellation only for both lock acquisitions.
+// CompareAndReplaceBoundFileWithNamespaceLockWait bounds admission to the shared
+// mutable parent namespace lock, not synchronous I/O. A zero wait selects only
+// caller cancellation. There is no numerical storage-accounting lock.
 func CompareAndReplaceBoundFileWithNamespaceLockWait(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, wait time.Duration) (*CompareAndReplaceReceipt, error) {
 	if wait < 0 {
 		return nil, errors.New("invalid bound file namespace lock wait")
 	}
-	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait, wait)
+	return compareAndReplaceBoundFile(ctx, root, selector, predecessor, raw, verify, nil, wait)
 }
 
 // readExisting is an invocation-local observation seam; production always reads
-// through the held publication root while owning its existing CAS lock.
+// through the held publication root; final revalidation owns the CAS lock.
 func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string, predecessor BoundFilePredecessor, raw []byte, verify func([]byte) error, readExisting func(string, int64) ([]byte, error), lockWait ...time.Duration) (result *CompareAndReplaceReceipt, returnErr error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return nil, errors.New("bound file CAS unsupported platform")
@@ -79,23 +77,18 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if root == nil || raw == nil || verify == nil || root.ValidatePrivate() != nil {
+	if root == nil || raw == nil || verify == nil {
+		return nil, errors.New("invalid bound file CAS request")
+	}
+	if err := RefuseStrictStorage(root); err != nil {
+		return nil, err
+	}
+	if root.ValidatePrivate() != nil {
 		return nil, errors.New("invalid bound file CAS request")
 	}
 	if _, err := capabilityTarget(root, selector); err != nil {
 		return nil, err
 	}
-	var namespaceWait time.Duration
-	namespaceLockSelected := len(lockWait) == 2
-	if namespaceLockSelected {
-		namespaceWait = lockWait[1]
-		lockWait = lockWait[:1]
-	}
-	unlock, err := root.casLock(ctx, selector, lockWait...)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	if readExisting == nil {
 		readExisting = root.ReadSelectorWithAbsence
 	}
@@ -121,41 +114,24 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := retainStorageRetirement(ctx, root, uint64(len(existing))); err != nil {
+	// The preliminary observation is not authority to replace. Hold the shared
+	// mutable namespace lock through staging, final predecessor check and rename.
+	unlock, err := root.casLock(ctx, selector, lockWait...)
+	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	temp := selector + fmt.Sprintf(".%d.tmp", time.Now().UnixNano())
-	if ctx.Value(preparationQuotaLockWaitKey{}) != nil {
-		defer boundFileQuotaFixture(root, selector, "claim-staging-quota-busy")()
-	}
-	receipt, err := publishBoundFileWithContext(ctx, root, temp, raw, verify, nil)
+	receipt, err := publishBoundFileInNamespace(ctx, root, temp, raw, verify, nil)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return &CompareAndReplaceReceipt{BoundFileReceipt: receipt, Committed: false, Outcome: CASOutcomeNotCommitted}, err
 	}
-	// Serialize namespace reduction with quota scans too: a scanner must not
-	// mistake a concurrently renamed owned temporary for an unknown IO failure.
-	if namespaceLockSelected {
-		defer boundFileQuotaFixture(root, selector, "owner-link-quota-busy")()
-	}
-	if wait := preparationQuotaLockWait(ctx); wait > 0 {
-		namespaceWait = wait
-	}
-	namespace, err := reserveStorage(ctx, root, 0, namespaceWait)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if qe := namespace.Complete(returnErr == nil); qe != nil {
-			returnErr = errors.Join(returnErr, qe)
-		}
-	}()
-	// Final predecessor validation belongs to the same storage critical section
-	// as rename. The earlier CAS-lock observation does not exclude cooperating
-	// RemovePrivateFile/PublishBoundFile writers. Never use the scheduling seam
-	// here: reread actual current bytes through the bounded pinned-root reader.
+	// Final predecessor validation and rename share the mutable parent lock with
+	// RemovePrivateFile/PublishBoundFile. The initial unlocked observation is not
+	// replacement authority. Reread actual bytes, not the scheduling seam.
 	// BEGIN FINAL_STORAGE_PREDECESSOR_CHECK
 	current, currentErr := root.ReadSelectorWithAbsence(selector, int64(readLimit))
 	matches := currentErr == nil && !predecessor.Absent && predecessor.Selector == selector &&
@@ -167,13 +143,13 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 		return &CompareAndReplaceReceipt{BoundFileReceipt: receipt, Outcome: CASOutcomeNotCommitted}, err
 	}
 	if !matches {
-		// Keep both the published temporary and the conservative retirement
-		// reservation. No cleanup/refund or post-rename callback is authorized.
+		// Keep the published temporary. No replacement or post-rename callback
+		// is authorized after a stale predecessor.
 		return &CompareAndReplaceReceipt{BoundFileReceipt: receipt, Outcome: CASOutcomeNotCommitted}, ErrStalePredecessor
 	}
 	// The public predecessor is content-addressed, not inode-addressed. An
-	// intervening equal-content inode is safe: its verified actual length is
-	// exactly the retirement amount already reserved by this invocation.
+	// intervening equal-content inode is safe only after exact length and bytes
+	// have been independently revalidated in the final critical section.
 	// END FINAL_STORAGE_PREDECESSOR_CHECK
 	renameCommitted, directoryStatus, err := renameBoundFileSibling(root, temp, selector)
 	if err != nil && !renameCommitted {
@@ -203,12 +179,11 @@ func compareAndReplaceBoundFile(ctx context.Context, root *Root, selector string
 func (r *Root) casLock(ctx context.Context, selector string, lockWait ...time.Duration) (func(), error) {
 	parentFD, _, err := boundParentFD(r, selector)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("CAS parent descriptor: %w", err)
 	}
 	lockFD, err := openStableCASLock(parentFD, r.info)
 	if err != nil {
-		_ = closeBoundRootFD(parentFD)
-		return nil, err
+		return nil, errors.Join(fmt.Errorf("CAS lock descriptor: %w", err), closeBoundRootFD(parentFD))
 	}
 	var waitEnd time.Time
 	for {
@@ -292,7 +267,12 @@ func renameBoundFileSibling(root *Root, tempSelector, finalSelector string) (boo
 }
 
 func openStableCASLock(parentFD int, rootInfo os.FileInfo) (int, error) {
-	fd, err := unix.Openat(parentFD, ".lsp-trace-candidate-publication.lock", unix.O_RDWR|unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
+	// Establish one stable inode, then open an existing winner without another
+	// create operation. Never unlink or replace a competing lock.
+	fd, err := unix.Openat(parentFD, ".lsp-trace-candidate-publication.lock", unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
+	if errors.Is(err, unix.EEXIST) {
+		fd, err = unix.Openat(parentFD, ".lsp-trace-candidate-publication.lock", unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	}
 	if err != nil {
 		return -1, err
 	}

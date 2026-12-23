@@ -20,15 +20,32 @@ const ContentRetentionObjectLimit int64 = 2 << 20
 type ContentRetentionRoot struct{ observed *ObservedRoot }
 
 func OpenContentRetentionRoot(ctx context.Context, path string) (*ContentRetentionRoot, error) {
+	if ctx == nil {
+		return nil, ErrObservedRootAdmission
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Reject configured strict wrappers before native acquisition; recheck the
+	// pinned capability below so this preflight is not an authority substitute.
+	if err := RefuseUnaccountedStorage(path); err != nil {
+		return nil, err
+	}
 	root, err := OpenObservedRoot(ctx, path)
 	if err != nil {
 		return nil, err
 	}
+	if err := RefuseStrictStorage(root.root); err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
 	return &ContentRetentionRoot{root}, nil
 }
 func (r *ContentRetentionRoot) ValidatePrivate() error {
-	if r == nil || r.observed == nil {
+	if r == nil || r.observed == nil || r.observed.root == nil {
 		return ErrObservedRootAdmission
+	}
+	if err := RefuseStrictStorage(r.observed.root); err != nil {
+		return err
 	}
 	return r.observed.ValidatePrivate()
 }

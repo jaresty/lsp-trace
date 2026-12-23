@@ -17,7 +17,7 @@ func TestReplayResultDependencyInventory(t *testing.T) {
 		"Request": "intent input", "Policy": "intent input", "Requests": "ordered observations input",
 		"PathProjection": "derived policy constant", "Graph": "derived", "Targets": "derived; legacy adapter extracts cache/path stops only",
 		"References": "derived", "Definitions": "derived", "DefinitionGaps": "derived", "Supplies": "derived occurrences",
-		"EdgeObservations": "derived", "Omissions": "derived", "Usage": "derived", "AcquisitionComplete": "derived",
+		"EdgeObservations": "derived", "Omissions": "derived", "Usage": "derived", "AcquisitionComplete": "derived legacy accounting", "RequestCompletion": "derived after path accounting; never persisted",
 	}
 	typ := reflect.TypeFor[Result]()
 	for i := 0; i < typ.NumField(); i++ {

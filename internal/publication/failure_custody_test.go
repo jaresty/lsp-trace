@@ -114,7 +114,7 @@ func TestExactReportedCandidateSizePublishesWithoutResidue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "artifact.bundle" {
+	if len(entries) != 2 || entries[0].Name() != ".lsp-trace-candidate-publication.lock" || entries[1].Name() != "artifact.bundle" {
 		t.Fatalf("ASSERT_NORMAL_PATH_NO_TEMP_RESIDUE: %v", entries)
 	}
 }
@@ -143,7 +143,7 @@ func TestFailAfterTempBeforeInstallCleansTempAndLeavesFinalAbsent(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
+	if len(entries) != 1 || entries[0].Name() != ".lsp-trace-candidate-publication.lock" {
 		t.Fatalf("ASSERT_FAIL_AFTER_TEMP_NO_RESIDUE: %v", entries)
 	}
 }

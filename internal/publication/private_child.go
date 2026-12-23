@@ -14,6 +14,9 @@ func (r *Root) OpenPrivateChild(name string, fresh bool) (out *Root, err error) 
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 		return nil, ErrBoundFilePolicy
 	}
+	if err = RefuseStrictStorage(r); err != nil {
+		return nil, err
+	}
 	if err = r.ValidatePrivate(); err != nil {
 		return nil, err
 	}
@@ -42,7 +45,7 @@ func (r *Root) OpenPrivateChild(name string, fresh bool) (out *Root, err error) 
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	out = &Root{path: filepath.Join(r.path, name), file: f, handle: child, info: before, storageExpected: r.storageExpected}
+	out = &Root{path: filepath.Join(r.path, name), file: f, handle: child, info: before}
 	info, statErr := child.Stat(".")
 	if statErr != nil || !os.SameFile(before, info) {
 		err = errors.Join(ErrBoundFilePolicy, statErr)
@@ -67,6 +70,9 @@ func (r *Root) OpenPrivateChild(name string, fresh bool) (out *Root, err error) 
 func (r *Root) RemoveEmptyPrivateChild(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 		return ErrBoundFilePolicy
+	}
+	if err := RefuseStrictStorage(r); err != nil {
+		return err
 	}
 	if err := r.ValidatePrivate(); err != nil {
 		return err

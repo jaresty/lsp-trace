@@ -1,6 +1,12 @@
-# Mixed V4/V5 compatibility checkpoint
+# Historical mixed V4/V5 compatibility checkpoint
 
-## Scope
+## Current boundary after producer retirement
+
+The text and verification below describe the 2026-12-22 checkpoint, not a current public output route. The embedded `CaptureMixedV5` producer has been removed. Current public trace/slice production uses native acquisition records and native retained references. Historical mixed-V5 admission (`validateForV5` → `validateMixedV5`), the paired schema fields, classic V5, V4, and shared native projection/custody helpers remain supported; their retirement is a separate decision.
+
+Historical admission and graph-only rejection tests use the fixed `internal/graphprovenance/testdata/historical-mixed-v5.json` fixture, constructed independently of the removed producer. The shared mixed acquisition fixture remains for native tests. The old producer test named below was split into `TestMixedV4ExactCarrierAndReplay` and `TestHistoricalMixedV5AdmissionAndProjection`; the command consumer rejection test is now `TestHistoricalMixedV5GraphOnlyConsumersReject`. These names do not revise the historical test record below.
+
+## Historical scope
 
 This repair retains public mixed acquisition rather than reverting it to CALLS-only traversal. V4 admits the existing mixed acquisition fields under a closed schema and retains deterministic replay validation. V5 declares `MIXED_RELATION_ACQUISITION_V2_V1` and carries exact admitted V2 bytes, including definitions, references, gaps, omissions, requests, and targets. The optional profile and carrier must appear together.
 

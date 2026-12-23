@@ -21,6 +21,19 @@ import (
 // the historical scheduler could not have produced. Neither authenticates a producer.
 func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw []byte, opened graphprovenance.NativeOpened, absentDiffers bool) {
 	t.Helper()
+	// Root-policy compatibility is a historical-policy test. Publish and admit
+	// an explicit historical control before changing root scheduling alone.
+	if opened.Record.Intent.Request.CompletionPolicy != "" {
+		raw = bytes.Replace(raw, []byte(`"completion_policy":"REQUEST_SCOPE_V1",`), nil, 1)
+		stored, err := publication.StoreObjectContext(context.Background(), root, graphprovenance.NativeRecordPrefix, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, err = graphprovenance.OpenNativeRecord(context.Background(), root, stored, graphprovenance.NativeRetentionLimits{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	field := []byte(`"root_traversal_policy":"INDEPENDENT_ROOTS_V1",`)
 	if bytes.Count(raw, field) != 1 || len(opened.Views.Targets) != 1 {
 		t.Fatal("policy fixture shape changed")

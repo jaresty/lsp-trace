@@ -48,7 +48,10 @@ func writeCLIContext(ctx context.Context, w io.Writer, data []byte) error {
 	if err := presentationDecision(ctx, "delivery"); err != nil {
 		return err
 	}
-	_, err := w.Write(data)
+	n, err := w.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
 	observePresentation(ctx, "delivered")
 	if err == nil {
 		err = ctx.Err()

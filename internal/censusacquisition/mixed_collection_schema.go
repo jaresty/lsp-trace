@@ -107,7 +107,7 @@ func mixedTypeSchemaVersion(t reflect.Type, identity bool, reached ...bool) (any
 			// These existing collection versions predate native independent roots.
 			// Keep their exact schemas/pins and reject the new field rather than
 			// silently changing the meaning of historical collections.
-			if t == reflect.TypeOf(ac.Request{}) && f.Name == "RootTraversalPolicy" {
+			if t == reflect.TypeOf(ac.Request{}) && (f.Name == "RootTraversalPolicy" || f.Name == "CompletionPolicy") {
 				continue
 			}
 			// Frozen V1 excludes exactly the new opt-in field, not all optional fields.

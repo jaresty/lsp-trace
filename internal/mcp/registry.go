@@ -929,7 +929,9 @@ func (r *Registry) DescribeOperation(name string) (map[string]any, bool) {
 	if native, ok := description["native_acquisition"].(map[string]any); ok {
 		native["root_traversal_policy"] = "INDEPENDENT_ROOTS_V1"
 		native["direction_start"] = "each requested direction starts independently at every admitted declared root; shared budgets and whole-context cancellation still apply"
-		native["depth_zero"] = "no query in that direction"
+		native["depth_zero"] = "NOT_REQUESTED; no query or depth frontier in that direction; not proof of no calls"
+		native["completion_policy"] = "REQUEST_SCOPE_V1"
+		native["completion"] = "COMPLETE means requested work within declared scope, including requested connections; depth boundaries are intentional, actual resource omissions and unavailable required D/R/CALLS are PARTIAL. Evidence availability and analyzed-version qualification are separate. Object/read SIZE LIMITS and traversal resource LIMITS are not requested DEPTH scope. Public blocker codes are stable categories; detailed causes remain in retained evidence. Cancellation may refuse delivery. Historical absent-policy records retain historical semantics."
 		native["root_prerequisite"] = "provider must resolve and prepare a call-hierarchy root; arbitrary declarations are not guaranteed"
 	}
 	if tool.Name == "lsp_trace_v3_incoming" {

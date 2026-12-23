@@ -16,7 +16,7 @@ const BoundFileMechanism = "exact_fd_atomic_no_replace"
 // ReadBoundFile intentionally retains its existing behavior.
 var (
 	ErrBoundFilePolicy = errors.New("bound file policy violation")
-	ErrBoundFileLimit  = errors.New("bound file limit exceeded")
+	ErrBoundFileLimit  = errors.New("object/read SIZE LIMIT exceeded")
 )
 
 var testHookBoundFileAfterVerify func()
@@ -134,10 +134,26 @@ func PublishBoundFileWithTrace(root *Root, selector string, raw []byte, verify f
 func validBoundPublicationSize(length uint64) bool {
 	return length < uint64(1<<63-1) && length < uint64(^uint(0)>>1)
 }
-func publishBoundFileWithContext(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (receipt *BoundFileReceipt, returnErr error) {
+func publishBoundFileWithContext(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (*BoundFileReceipt, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	unlock, err := mutableNamespaceLock(ctx, root, selector)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return publishBoundFileInNamespace(ctx, root, selector, raw, verify, trace)
+}
+
+// Called only while the parent namespace lock is held by publication or CAS.
+func publishBoundFileInNamespace(ctx context.Context, root *Root, selector string, raw []byte, verify func([]byte) error, trace BoundFileTrace) (receipt *BoundFileReceipt, returnErr error) {
 	if root == nil || raw == nil || verify == nil || StorageReservedSelector(selector) {
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "INVALID_REQUEST", false)
 		return nil, errors.New("invalid bound file request")
+	}
+	if err := RefuseStrictStorage(root); err != nil {
+		return nil, err
 	}
 	if err := root.ValidatePrivate(); err != nil {
 		emitBoundFileTrace(trace, "OPEN_VALIDATE", "PRIVATE_INVALID", false)
@@ -146,15 +162,6 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 	if !validBoundPublicationSize(uint64(len(raw))) {
 		return nil, ErrBoundFileLimit
 	}
-	quota, quotaErr := reserveMaterializedStorage(ctx, root, uint64(len(raw)))
-	if quotaErr != nil {
-		return nil, quotaErr
-	}
-	defer func() {
-		if qe := quota.Complete(returnErr == nil && receipt != nil && receipt.CloseStatus == CloseComplete && receipt.DirectorySyncStatus == DirectorySyncComplete && receipt.VerificationStatus == "VERIFIED"); qe != nil {
-			returnErr = errors.Join(returnErr, qe)
-		}
-	}()
 	emitBoundFileTrace(trace, "OPEN_VALIDATE", "PRIVATE_VALID", true)
 	t, err := capabilityTarget(root, selector)
 	if err != nil {
@@ -196,7 +203,7 @@ func publishBoundFileWithContext(ctx context.Context, root *Root, selector strin
 		emitBoundFileTrace(trace, "TEMP", "UNSUPPORTED", false)
 		return nil, errExactFDUnsupported
 	}
-	published, directoryStatus, closeStatus, err := publishExactFD(root, selector, raw, verify, trace, quota)
+	published, directoryStatus, closeStatus, err := publishExactFD(root, selector, raw, verify, trace)
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,6 @@ import (
 
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/graph"
-	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/seedbinding"
 )
 
@@ -97,30 +96,6 @@ func ProjectGraphV5(result acquisition.Result, workspace string, in V5Enrichment
 	}
 	g.Canonicalize()
 	return json.Marshal(g)
-}
-
-// CaptureMixedV5 accepts the exact admitted CaptureV2 serialization. The complete
-// carrier is retained, including D/R, gaps, omissions and request outcomes.
-func CaptureMixedV5(carrier []byte, sessionID string, generation uint64, query manageddiagnostic.QueryResult, seedSpec []byte, enrichment V5Enrichment) ([]byte, error) {
-	s, err := admitMixedCarrierV5(carrier, sessionID, generation)
-	if err != nil {
-		return nil, err
-	}
-	workspace, err := mixedWorkspaceV5(s.WorkspaceURI)
-	if err != nil {
-		return nil, err
-	}
-	native, err := projectMixedGraphV5(s.Acquisition, workspace, enrichment)
-	if err != nil {
-		return nil, err
-	}
-	if seedSpec != nil {
-		if err = validateSeedSpecBytes(seedSpec); err != nil {
-			return nil, err
-		}
-	}
-	m := &MixedAcquisitionV5{SchemaID: AcquisitionV2SchemaID, Bytes: bytes.Clone(carrier), SHA256: digest(VersionV5+":mixed-acquisition", carrier), Enrichment: enrichment}
-	return captureV5Profile(native, sessionID, generation, query, seedSpec, m, s)
 }
 
 func projectMixedGraphV5(result acquisition.Result, workspace string, enrichment V5Enrichment) ([]byte, error) {

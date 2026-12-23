@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestPlainMixedV4AndClosedV5SnapshotAdmission(t *testing.T) {
 	if err := json.Unmarshal(a.requests[0].Input, &in); err != nil {
 		t.Fatal(err)
 	}
-	historical, _ := historicalMixedTraceFixture(t)
+	historical := historicalMixedV4TraceFixture(t)
 	if _, err := graphprovenance.ValidateFor(historical, graphprovenance.Family, "v4"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestPlainMixedV4AndClosedV5SnapshotAdmission(t *testing.T) {
 	}
 }
 
-func TestPublicMixedV5DirectGraphOnlyConsumersReject(t *testing.T) {
+func TestHistoricalMixedV5GraphOnlyConsumersReject(t *testing.T) {
 	r := &fakeRuntime{}
 	store := traceNativeRoot(t)
 	native, failure := (&traceExecutor{runtime: r}).Execute(context.Background(), operation.Request{Name: traceOperation, ArtifactStore: store, Input: []byte(`{"session_id":"s","generation":1,"uri":"file:///w/a.go","line":1,"character":2}`)})
@@ -125,11 +126,14 @@ func TestPublicMixedV5DirectGraphOnlyConsumersReject(t *testing.T) {
 	if _, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, native.Artifact, graphprovenance.NativeRetentionLimits{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	_, historical := historicalMixedTraceFixture(t)
+	historical, err := os.ReadFile("../../internal/graphprovenance/testdata/historical-mixed-v5.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	result := operation.Result{Artifact: historical}
 	var e graphprovenance.EvidenceV5
 	if err := json.Unmarshal(result.Artifact, &e); err != nil || e.MixedProfile != graphprovenance.MixedProfileV5 || e.MixedAcquisition == nil {
-		t.Fatalf("public mixed trace lost profile: %v", err)
+		t.Fatalf("historical admission fixture lost profile: %v", err)
 	}
 	if _, err := graphprovenance.ValidateFor(result.Artifact, graphprovenance.Family, "v5"); err != nil {
 		t.Fatal(err)

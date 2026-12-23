@@ -961,9 +961,9 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 		if admittedNative == nil {
 			return bindEnvelope(base, tool, domainErrorEnvelope(tool.Name, requestID, "OUTPUT_VALIDATION_FAILED", []string{"trace requires an admitted native acquisition record"}))
 		}
-		partial = !admittedNative.Views.AcquisitionComplete || !admittedNative.Views.Graph.Summary.Complete || admittedNative.Views.Graph.Summary.Truncated
+		partial = nativeRequestPartial(admittedNative)
 	} else if tool.Name == "lsp_trace_v3_slice" && admittedNative != nil {
-		partial = !admittedNative.Views.AcquisitionComplete || !admittedNative.Views.Graph.Summary.Complete || admittedNative.Views.Graph.Summary.Truncated
+		partial = nativeRequestPartial(admittedNative)
 	} else if tool.ExecutorFamily == IncomingExecutorFamily || tool.ExecutorFamily == SliceExecutorFamily {
 		partial = incompleteTraversalArtifact(opResult.Artifact)
 	}

@@ -14,18 +14,17 @@ func (f installedReadFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestStoredObjectPublicationVerificationCancellationDuringRead(t *testing.T) {
 	_, root := checkedReadRoot(t)
-	// This guard observes the retained configured-store publication backend.
-	if err := ConfigureStorage(context.Background(), root, DefaultStorageBytes); err != nil {
+	// Observe the actual ordinary object descriptor read.
+	if _, err := PublishObjectFileContext(context.Background(), root, "keep", []byte("borrowed-root-live"), func([]byte) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	checkedReadPublish(t, root, "keep", []byte("borrowed-root-live"))
 	raw := bytes.Repeat([]byte("x"), 65537)
 	expected := StoredObject{DigestForTest(raw)[7:], len(raw)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	reads, readBytes := 0, 0
-	saved := testHookBoundFileVerificationReader
-	testHookBoundFileVerificationReader = func(r io.Reader) io.Reader {
+	saved := testHookObjectReader
+	testHookObjectReader = func(r io.Reader) io.Reader {
 		return installedReadFunc(func(p []byte) (int, error) {
 			reads++
 			// A real descriptor read, bounded to one byte. No wall-clock race or
@@ -39,8 +38,9 @@ func TestStoredObjectPublicationVerificationCancellationDuringRead(t *testing.T)
 			return n, err
 		})
 	}
-	t.Cleanup(func() { testHookBoundFileVerificationReader = saved })
+	t.Cleanup(func() { testHookObjectReader = saved })
 	got, err := StoreObjectContext(ctx, root, "chunk-", raw)
+	testHookObjectReader = saved
 	if reads != 1 || readBytes != 1 {
 		t.Errorf("installed read boundary: reads=%d bytes=%d, want 1/1", reads, readBytes)
 	}

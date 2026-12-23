@@ -126,7 +126,7 @@ func TestTraceProcessFormatJSONParityAndTreePresentation(t *testing.T) {
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if treeCode != 0 || treeErr != "" || treeOut != expected || !strings.Contains(treeOut, "status: PARTIAL\nnodes: 0") || !strings.Contains(treeOut, "targets: none") || methodCount(methods, "initialize") != 1 || methodCount(methods, "textDocument/prepareCallHierarchy") != 1 {
+	if treeCode != 0 || treeErr != "" || treeOut != expected || !strings.Contains(treeOut, "status: PARTIAL within requested scope\n") || !strings.Contains(treeOut, "nodes: 0\n") || !strings.Contains(treeOut, "completion_semantics: REQUEST_SCOPE_V1\n") || !strings.Contains(treeOut, "targets: none") || methodCount(methods, "initialize") != 1 || methodCount(methods, "textDocument/prepareCallHierarchy") != 1 {
 		t.Fatalf("ASSERT_TRACE_TREE_ACCEPTED_RENDERER_PARTIAL_ZERO_NODE_ONE_ACQUISITION: code=%d stderr=%q tree=%q expected=%q methods=%q", treeCode, treeErr, treeOut, expected, methods)
 	}
 }

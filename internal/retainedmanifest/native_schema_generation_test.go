@@ -19,6 +19,9 @@ var defs map[string]any
 var raw = reflect.TypeFor[json.RawMessage]()
 
 func schema(t reflect.Type) object {
+	if t == reflect.TypeFor[acquisition.CompletionPolicy]() {
+		return object{"const": string(acquisition.RequestScopeV1), "description": "Completion of requested work, including connection search. Depth boundaries are intentional; actual lost work is partial. Absence retains historical completion semantics; null is invalid."}
+	}
 	if t == reflect.TypeFor[acquisition.RootTraversalPolicy]() {
 		return object{"const": string(acquisition.IndependentRootsV1), "description": "Current native trace and slice start requested directions independently at admitted roots. Absence preserves historical traversal; null is invalid."}
 	}
@@ -83,7 +86,10 @@ func schema(t reflect.Type) object {
 			}
 			defs[key] = object{"type": "object", "additionalProperties": false, "properties": p, "required": required}
 			if t == reflect.TypeFor[acquisition.Request]() {
-				defs[key].(object)["allOf"] = []any{object{"if": object{"required": []string{"root_traversal_policy"}}, "then": object{"properties": object{"mode": object{"const": string(acquisition.Slice)}}}}}
+				defs[key].(object)["allOf"] = []any{
+					object{"if": object{"required": []string{"root_traversal_policy"}}, "then": object{"properties": object{"mode": object{"const": string(acquisition.Slice)}}}},
+					object{"if": object{"required": []string{"completion_policy"}}, "then": object{"required": []string{"root_traversal_policy"}, "properties": object{"mode": object{"const": string(acquisition.Slice)}, "root_traversal_policy": object{"const": string(acquisition.IndependentRootsV1)}}}},
+				}
 			}
 		}
 		return object{"$ref": "#/$defs/" + key}

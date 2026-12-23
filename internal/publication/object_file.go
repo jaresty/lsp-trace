@@ -32,35 +32,9 @@ func (r *Root) ValidateDirectory() error {
 	return nil
 }
 
-// ConfiguredObjectStore keeps configured namespaces on their legacy accounting
-// route, including an expectation retained before a marker disappears. This
-// conservative discovery is not a quota reservation or a portability claim.
-func (r *Root) ConfiguredObjectStore() (bool, error) {
-	if err := r.ValidateDirectory(); err != nil {
-		return false, err
-	}
-	if r.storageExpected || storageNamespaceExpected(r.path) {
-		return true, nil
-	}
-	canonical, err := filepath.EvalSymlinks(r.path)
-	if err != nil {
-		return false, errors.Join(ErrStorageIntegrity, err)
-	}
-	return storageNamespaceExpected(canonical), nil
-}
-
-// ValidateObjectStore admits ordinary directories and preserves private
-// admission for configured legacy stores only.
-func (r *Root) ValidateObjectStore() error {
-	configured, err := r.ConfiguredObjectStore()
-	if err != nil {
-		return err
-	}
-	if configured {
-		return r.ValidatePrivate()
-	}
-	return nil
-}
+// ValidateObjectStore performs non-mutating namespace preflight; local privacy
+// is not required, and retired accounting stores are unsupported.
+func (r *Root) ValidateObjectStore() error { return RefuseStrictStorage(r) }
 
 var ErrObjectFileContent = errors.New("object file conflicts with exact content")
 
@@ -74,6 +48,10 @@ type ObjectFileReceipt struct {
 // Synchronous package-test observation/failure boundary. Production uses nil.
 // Tests using this hook must not run in parallel.
 var testHookObjectFile func(string) error
+
+// Wraps the actual opened descriptor for bounded-read cancellation tests. It is
+// not used for staging or admission and is nil in production.
+var testHookObjectReader func(io.Reader) io.Reader
 
 func objectBoundary(ctx context.Context, stage string) error {
 	if ctx == nil {
@@ -116,16 +94,6 @@ func (r objectStageReader) Read(p []byte) (int, error) {
 func objectName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:") && filepath.IsLocal(name) && !StorageReservedSelector(name)
 }
-func ordinaryObjectRoot(root *Root) error {
-	configured, err := root.ConfiguredObjectStore()
-	if err != nil {
-		return err
-	}
-	if configured {
-		return ErrStorageIntegrity
-	}
-	return nil
-}
 
 // ReadObjectFileExactContext reads a regular flat object from the pinned root.
 // The declared size is integrity, not an application quota. Symlinks are not
@@ -137,13 +105,17 @@ func ReadObjectFileExactContext(ctx context.Context, root *Root, name string, si
 // ReadObjectFileContext additionally enforces an elected positive byte limit;
 // zero means no application limit. Exact size remains independently required.
 func ReadObjectFileContext(ctx context.Context, root *Root, name string, size, limit int64) (out []byte, err error) {
+	return readObjectFileAdmitted(ctx, root, name, size, limit)
+}
+
+func readObjectFileAdmitted(ctx context.Context, root *Root, name string, size, limit int64) (out []byte, err error) {
 	if err = objectBoundary(ctx, "read-start"); err != nil {
 		return nil, err
 	}
 	if !objectName(name) || size < 0 || !validBoundPublicationSize(uint64(size)) {
 		return nil, ErrBoundFilePolicy
 	}
-	if err = ordinaryObjectRoot(root); err != nil {
+	if err = root.ValidateObjectStore(); err != nil {
 		return nil, err
 	}
 	before, err := root.handle.Lstat(name)
@@ -179,6 +151,10 @@ func ReadObjectFileContext(ctx context.Context, root *Root, name string, size, l
 	if held.Size() != size {
 		return nil, ErrBoundFileLength
 	}
+	var reader io.Reader = f
+	if testHookObjectReader != nil {
+		reader = testHookObjectReader(reader)
+	}
 	var b bytes.Buffer
 	buf := make([]byte, 32*1024)
 	remaining := size + 1
@@ -186,7 +162,10 @@ func ReadObjectFileContext(ctx context.Context, root *Root, name string, size, l
 		if err = objectBoundary(ctx, "read-chunk"); err != nil {
 			return nil, err
 		}
-		n, e := f.Read(buf[:min(int64(len(buf)), remaining)])
+		n, e := reader.Read(buf[:min(int64(len(buf)), remaining)])
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return nil, errors.Join(e, cancelErr)
+		}
 		if n > 0 {
 			b.Write(buf[:n])
 			remaining -= int64(n)
@@ -215,13 +194,13 @@ func ReadObjectFileContext(ctx context.Context, root *Root, name string, size, l
 // directory-sync claim, or rollback promise is made. Cleanup errors are fatal
 // even when a complete final object remains installed.
 func PublishObjectFileContext(ctx context.Context, root *Root, name string, raw []byte, verify func([]byte) error) (receipt *ObjectFileReceipt, err error) {
-	if err = objectBoundary(ctx, "publish-start"); err != nil {
-		return nil, err
-	}
 	if !objectName(name) || verify == nil || !validBoundPublicationSize(uint64(len(raw))) {
 		return nil, ErrBoundFilePolicy
 	}
-	if err = ordinaryObjectRoot(root); err != nil {
+	if err = objectBoundary(ctx, "publish-start"); err != nil {
+		return nil, err
+	}
+	if err = root.ValidateObjectStore(); err != nil {
 		return nil, err
 	}
 	var nonce [16]byte
@@ -295,7 +274,7 @@ func PublishObjectFileContext(ctx context.Context, root *Root, name string, raw 
 	if err != nil {
 		return nil, err
 	}
-	got, err := ReadObjectFileExactContext(ctx, root, name, int64(len(raw)))
+	got, err := readObjectFileAdmitted(ctx, root, name, int64(len(raw)), 0)
 	if err != nil {
 		return nil, err
 	}

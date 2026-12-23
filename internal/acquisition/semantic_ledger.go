@@ -71,6 +71,7 @@ type SemanticLedger struct {
 // SemanticViews is a derived view, not the persisted carrier. It exposes no
 // historical serialization charge, including no misleading zero-byte charge.
 type SemanticViews struct {
+	RequestCompletion                        *RequestCompletion
 	Graph                                    graph.Result
 	Targets                                  []TargetResult
 	References                               []ReferenceOccurrence
@@ -265,8 +266,9 @@ func ReplaySemanticLedger(ledger SemanticLedger) (SemanticViews, error) {
 	if err = c.result.Graph.ValidateReferences(); err != nil {
 		return SemanticViews{}, err
 	}
+	c.result.finalizeRequestCompletion()
 	v := c.result
-	return SemanticViews{Graph: v.Graph, Targets: v.Targets, References: v.References, Definitions: v.Definitions, DefinitionGaps: v.DefinitionGaps, EdgeObservations: v.EdgeObservations, Omissions: v.Omissions, AcquisitionComplete: v.AcquisitionComplete, Nodes: v.Usage.Nodes, Attempts: v.Usage.Requests, PrepareProbes: v.Usage.PrepareProbes, PathWork: v.Usage.PathWork}, nil
+	return SemanticViews{RequestCompletion: v.RequestCompletion, Graph: v.Graph, Targets: v.Targets, References: v.References, Definitions: v.Definitions, DefinitionGaps: v.DefinitionGaps, EdgeObservations: v.EdgeObservations, Omissions: v.Omissions, AcquisitionComplete: v.AcquisitionComplete, Nodes: v.Usage.Nodes, Attempts: v.Usage.Requests, PrepareProbes: v.Usage.PrepareProbes, PathWork: v.Usage.PathWork}, nil
 }
 func (p *semanticReplay) beforeQuery(c *runner, target, id string, d Direction) {
 	key := string(d) + ":" + target

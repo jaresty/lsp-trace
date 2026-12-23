@@ -100,6 +100,7 @@ type Limits struct {
 const IdentityOnlySelfResolutionV2 = "IDENTITY_ONLY_SELF_RESOLUTION_V2"
 
 type Request struct {
+	CompletionPolicy     CompletionPolicy    `json:"completion_policy,omitempty"`
 	RootTraversalPolicy  RootTraversalPolicy `json:"root_traversal_policy,omitempty"`
 	SelfResolutionPolicy string              `json:"self_resolution_policy,omitempty"`
 	// Native-only scheduling metadata; never accepted from a public manifest.
@@ -185,13 +186,16 @@ type MethodOutcome struct {
 	Reason    string          `json:"reason,omitempty"`
 }
 type Expansion struct {
-	Methods   []MethodOutcome `json:"methods,omitempty"`
-	NodeID    string          `json:"node_id"`
-	Depth     int             `json:"depth"`
-	Status    ExpansionStatus `json:"status"`
-	RequestID string          `json:"request_id,omitempty"`
-	Cached    bool            `json:"cached"`
-	Reason    string          `json:"reason,omitempty"`
+	// Derived scheduler accounting, reconstructed from observations, never persisted.
+	completionCandidates *CallCandidates `json:"-"`
+	completionCauses     []string        `json:"-"`
+	Methods              []MethodOutcome `json:"methods,omitempty"`
+	NodeID               string          `json:"node_id"`
+	Depth                int             `json:"depth"`
+	Status               ExpansionStatus `json:"status"`
+	RequestID            string          `json:"request_id,omitempty"`
+	Cached               bool            `json:"cached"`
+	Reason               string          `json:"reason,omitempty"`
 }
 type DirectionResult struct {
 	Status             ExpansionStatus    `json:"status"`
@@ -252,6 +256,9 @@ type Omission struct {
 // ReferenceOccurrence is oriented from the returned occurrence to the queried
 // symbol. Binding is independent: the location remains observed without it.
 type ReferenceOccurrence struct {
+	// BindingResolution is the resolution owner's derived status, not a new
+	// persisted authority or an interpretation of the free-form Gap cause.
+	BindingResolution ResolutionStatus `json:"-"`
 	RequestID         string
 	Ordinal           int
 	SourceURI         string
@@ -268,6 +275,8 @@ type DefinitionGap struct {
 	BindingRequests []string
 }
 type Result struct {
+	// Derived after path accounting; never another persisted result authority.
+	RequestCompletion   *RequestCompletion           `json:"-"`
 	References          []ReferenceOccurrence        `json:"references_symbol,omitempty"`
 	DefinitionGaps      []DefinitionGap              `json:"definition_gaps,omitempty"`
 	Definitions         []graph.DefinitionOccurrence `json:"resolves_to_definition,omitempty"`

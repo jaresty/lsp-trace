@@ -14,7 +14,7 @@ func TestNativeDescribeWholeResponse(t *testing.T) {
 			t.Fatal(tool)
 		}
 		native, ok := description["native_acquisition"].(map[string]any)
-		if !ok || native["root_traversal_policy"] != "INDEPENDENT_ROOTS_V1" || native["depth_zero"] != "no query in that direction" || native["root_prerequisite"] == nil {
+		if !ok || native["root_traversal_policy"] != "INDEPENDENT_ROOTS_V1" || native["depth_zero"] != "NOT_REQUESTED; no query or depth frontier in that direction; not proof of no calls" || native["completion_policy"] != "REQUEST_SCOPE_V1" || !strings.Contains(native["completion"].(string), "requested connections") || native["root_prerequisite"] == nil {
 			t.Fatalf("shared native semantics missing: %s %+v", tool, native)
 		}
 	}

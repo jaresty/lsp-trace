@@ -76,7 +76,7 @@ func traceInputSchema() map[string]any {
 	}
 	props := map[string]any{"session_id": text(), "generation": integer(1, ^uint64(0)), "uri": text("uri"), "symbol": text(), "line": integer(0, 4294967295), "character": integer(0, 4294967295), "language_id": text(), "down_depth": integer(0, 64), "up_depth": integer(0, 64), "max_nodes": integer(1, 10000), "timeout_ms": integer(1, 60000), "request_timeout_ms": integer(1, 60000), "topmost_siblings": map[string]any{"type": "boolean"}, "detail": map[string]any{"type": "string", "enum": []any{"compact", "full"}}, "output_selector": text()}
 	for _, name := range []string{"down_depth", "up_depth"} {
-		props[name].(map[string]any)["description"] = "Depth from each admitted root independently of the opposite direction; zero performs no query. Shared budgets and cancellation apply."
+		props[name].(map[string]any)["description"] = "Depth from each admitted root independently of the opposite direction; zero is NOT_REQUESTED. COMPLETE means requested work within scope; intentional depth boundaries complete, actual omissions or required D/R/CALLS failures are PARTIAL. Shared budgets and cancellation apply."
 	}
 	props["symbol"].(map[string]any)["description"] = "Exact document symbol accepted by the provider as a call-hierarchy root; not arbitrary-variable support."
 	base := map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": []any{"session_id", "uri"}}

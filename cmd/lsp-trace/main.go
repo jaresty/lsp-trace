@@ -118,6 +118,11 @@ Trace callers or inspect live context at one position (requires a language serve
   lsp-trace trace --workspace . --server gopls --artifact-store /absolute/host-store --at main.go:12:8 --format tree
   lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
 
+Open saved native evidence offline (no provider/source workspace; use its explicit host store):
+  lsp-trace render saved.json --artifact-store /absolute/host-store --format tree
+  lsp-trace inspect saved.json --artifact-store /absolute/host-store --json
+  JSON inspection is a derived report, not the exact native parent bytes.
+
 Read a retained graph, render it, or compare two seed labels:
   lsp-trace inspect GRAPH --all-seeds --json > inspection.json
   lsp-trace render GRAPH --format tree

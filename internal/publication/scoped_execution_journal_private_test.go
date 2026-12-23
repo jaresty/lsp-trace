@@ -34,6 +34,110 @@ func executionJournalFixturePrivate(t *testing.T) (*ContentRetentionRoot, *Scope
 	}
 	return r, j, path
 }
+func TestConfiguredScopedJournalsRefuseBeforeEffects(t *testing.T) {
+	path, seed, _ := observedRootFixture(t)
+	// Empty this owned fixture before configuring; no populated-store adoption.
+	if err := os.Remove(filepath.Join(path, seed)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	retained, err := OpenContentRetentionRoot(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retained.Close()
+	journal, err := retained.OpenScopedExecutionJournalPrivate(scopedExecutionHeadPrefixPrivate + strings.Repeat("a", 64) + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	root, err := OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = os.WriteFile(filepath.Join(path, storageLedgerName), []byte("opaque retired marker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("claim")
+	id := DigestForTest(raw)
+	before, err := os.ReadFile(filepath.Join(path, storageLedgerName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := []struct {
+		name string
+		run  func() error
+	}{
+		{"constructor", func() error {
+			v, e := OpenContentRetentionRoot(ctx, path)
+			if v != nil {
+				t.Fatal("constructor returned capability")
+			}
+			return e
+		}},
+		{"journal-constructor", func() error {
+			v, e := retained.OpenScopedExecutionJournalPrivate(journal.selector)
+			if v != nil {
+				t.Fatal("journal constructor returned capability")
+			}
+			return e
+		}},
+		{"compare-absent", func() error {
+			v, e := journal.CompareAbsent(ctx, raw)
+			if v != nil {
+				t.Fatal("compare absent receipt")
+			}
+			return e
+		}},
+		{"materialized-compare-absent", func() error {
+			v, e := compareScopedExecutionPrivate(ctx, journal, raw, defaultScopedExecutionOpsPrivate())
+			if v != nil {
+				t.Fatal("internal compare absent receipt")
+			}
+			return e
+		}},
+		{"bundle-receipt", func() error {
+			v, e := retained.PublishScopeBundleReceipt(ctx, id, raw)
+			if v != nil {
+				t.Fatal("bundle receipt")
+			}
+			return e
+		}},
+		{"bundle-head", func() error {
+			v, e := retained.CompareScopeBundleHead(ctx, id, nil, raw, func([]byte) error { t.Fatal("bundle verifier ran"); return nil })
+			if v != nil {
+				t.Fatal("bundle CAS receipt")
+			}
+			return e
+		}},
+		{"content", func() error {
+			v, e := retained.Publish(ctx, id, raw)
+			if v != nil {
+				t.Fatal("content receipt")
+			}
+			return e
+		}},
+	}
+	for _, call := range calls {
+		t.Run(call.name, func(t *testing.T) {
+			e := call.run()
+			var policy *StoragePolicyError
+			if !errors.Is(e, ErrStoragePolicy) || !errors.As(e, &policy) {
+				t.Fatal("typed policy refusal lost", e)
+			}
+			after, e := os.ReadFile(filepath.Join(path, storageLedgerName))
+			if e != nil || !bytes.Equal(before, after) {
+				t.Fatal("refusal changed accounting", e)
+			}
+			entries, e := os.ReadDir(path)
+			if e != nil || len(entries) != 1 {
+				t.Fatal("refusal created namespace", entries, e)
+			}
+		})
+	}
+}
+
 func TestScopedExecutionJournalPrivateAtomicAndRestart(t *testing.T) {
 	r, j, path := executionJournalFixturePrivate(t)
 	ctx := context.Background()
@@ -53,6 +157,12 @@ func TestScopedExecutionJournalPrivateAtomicAndRestart(t *testing.T) {
 	raw, err := restarted.Load(ctx)
 	if err != nil || string(raw) != "exact claimed bytes" {
 		t.Fatalf("%q %v", raw, err)
+	}
+	// Unlike immutable object publication, compare-absent never upgrades an
+	// identical retry to success. Preserve this unconfigured native contract.
+	receipt, err = restarted.CompareAbsent(ctx, raw)
+	if receipt == nil || receipt.Committed || err != ErrStalePredecessor {
+		t.Fatal("identical compare-absent retry accepted", receipt, err)
 	}
 	receipt, err = restarted.CompareAbsent(ctx, []byte("overwrite"))
 	if receipt == nil || receipt.Committed || err != ErrStalePredecessor {

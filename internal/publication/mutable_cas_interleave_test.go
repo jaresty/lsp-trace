@@ -8,21 +8,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 func assertCASRepairLocksReleased(t *testing.T, r *Root) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	q, e := ReserveStorage(ctx, r, 0)
-	if e != nil {
-		t.Error("STORAGE_LOCK_LEAK", e)
-	} else if e = q.Complete(true); e != nil {
-		t.Error(e)
-	}
-	// Probe independently even if storage acquisition/classification failed.
+	// Probe the independent native CAS lock only for unconfigured strict roots.
 	casCtx, casCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer casCancel()
 	unlock, e := r.casLock(casCtx, "head")
@@ -34,32 +27,10 @@ func assertCASRepairLocksReleased(t *testing.T, r *Root) {
 	}
 }
 
-// Preserve the review's separate product-gap observation; safety repair must
-// not silently reset/reclaim conservative retirement or change status reads.
-func TestStorageQuotaCASNoReclamation(t *testing.T) {
-	r := quotaRoot(t, 128<<10)
-	raw := bytes.Repeat([]byte("x"), 4096)
-	if _, e := PublishBoundFile(r, "head", raw, func([]byte) error { return nil }); e != nil {
-		t.Fatal(e)
-	}
-	n := 0
-	for ; n < 32; n++ {
-		_, e := CompareAndReplaceBoundFile(context.Background(), r, "head", BoundFilePredecessor{Selector: "head", Digest: DigestForTest(raw), ByteLength: uint64(len(raw))}, raw, func([]byte) error { return nil })
-		if e != nil {
-			t.Fatal(e)
-		}
-	}
-	a, b := quotaStatus(t, r), quotaStatus(t, r)
-	if *a != *b || n != 32 || a.FileBytes != 8192 || a.RetirementReservedBytes != 32*4096 || a.UncertainReservedBytes != 0 || a.AvailableBytes != 0 {
-		t.Fatal("NO_RECLAMATION_CONTRACT_CHANGED", n, a, b)
-	}
-	t.Logf("NO_RECLAMATION_PRESERVED successful_replacements=%d retired=%d named=%d", n, a.RetirementReservedBytes, a.FileBytes)
-}
-
 func TestStorageQuotaCASFinalPredecessorCases(t *testing.T) {
 	for _, kind := range []string{"changed-same-length", "appeared", "disappeared", "same-content-new-inode"} {
 		t.Run(kind, func(t *testing.T) {
-			r := quotaRoot(t, 2<<20)
+			r := repairOpenRoot(t, repairPrivateDir(t, t.TempDir(), "strict"))
 			other, e := OpenRoot(r.Path())
 			if e != nil {
 				t.Fatal(e)
@@ -137,18 +108,11 @@ func TestStorageQuotaCASFinalPredecessorCases(t *testing.T) {
 				if e != nil || receipt == nil || !receipt.Committed || callbacks != 3 {
 					t.Fatal("CONTENT_CAS_COMPATIBILITY", receipt, e, callbacks)
 				}
-				v := quotaStatus(t, r)
-				if v.RetirementReservedBytes != 8192 {
-					t.Fatal("EQUAL_CONTENT_INODE_RETIREMENT", v)
-				}
 				for _, f := range readers {
 					got := make([]byte, len(old))
 					if _, e = f.ReadAt(got, 0); e != nil || !bytes.Equal(got, old) {
 						t.Fatal("old inode unreadable", e)
 					}
-				}
-				if v.FileBytes+8192 > v.Limit {
-					t.Fatal("live content exceeded", v)
 				}
 			} else {
 				if e != ErrStalePredecessor || receipt == nil || receipt.Committed || receipt.Outcome != CASOutcomeNotCommitted || callbacks != 2 {
@@ -171,7 +135,7 @@ func TestStorageQuotaCASFinalPredecessorCases(t *testing.T) {
 func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 	for _, kind := range []string{"success", "final-callback-failure", "cancel-before-final-lock"} {
 		t.Run(kind, func(t *testing.T) {
-			r := quotaRoot(t, 2<<20)
+			r := repairOpenRoot(t, repairPrivateDir(t, t.TempDir(), "strict"))
 			other, e := OpenRoot(r.Path())
 			if e != nil {
 				t.Fatal(e)
@@ -205,9 +169,9 @@ func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 					wait := &quotaLockObservedContext{Context: base, blocked: make(chan struct{})}
 					cancelled := make(chan error, 1)
 					go func() {
-						q, e := ReserveStorage(wait, other, 0)
-						if q != nil {
-							e = errors.Join(e, q.Complete(true))
+						unlock, e := other.casLock(wait, "head")
+						if unlock != nil {
+							unlock()
 						}
 						cancelled <- e
 					}()
@@ -220,14 +184,14 @@ func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 					if settled && (!errors.Is(ce, context.Canceled) || errors.Is(ce, context.DeadlineExceeded)) {
 						t.Error("FINAL_LOCK_CANCEL_CLASSIFICATION", ce)
 					}
-					// This second real reservation queues the writer while CAS holds
-					// the final flock. Always exercise it, even if classification failed.
+					// The shared mutable parent CAS lock queues this writer until
+					// the current CAS returns; numerical accounting guards are retired.
 					queued := &quotaLockObservedContext{Context: writerCtx, blocked: make(chan struct{})}
 					concurrent = make(chan error, 1)
 					go func() {
-						q, e := ReserveStorage(queued, other, 0)
-						if q != nil {
-							e = errors.Join(e, q.Complete(true))
+						unlock, e := other.casLock(queued, "head")
+						if unlock != nil {
+							unlock()
 						}
 						if e == nil {
 							_, e = other.RemovePrivateFile("head")
@@ -268,9 +232,9 @@ func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 			}
 			assertCASRepairLocksReleased(t, r)
 			if kind == "cancel-before-final-lock" {
-				// The caller context now also governs the staging observation;
-				// cancellation must stop before publishing that temporary.
-				if !errors.Is(e, context.Canceled) || receipt != nil || calls != 1 {
+				// Unconfigured native staging can already exist, but cancellation
+				// must report NOT_COMMITTED and leave the predecessor unchanged.
+				if !errors.Is(e, context.Canceled) || receipt == nil || receipt.Committed || receipt.Outcome != CASOutcomeNotCommitted || receipt.BoundFileReceipt == nil || receipt.VerificationStatus != "COMMITTED_VERIFICATION_FAILED" || calls != 1 {
 					t.Fatal("CANCEL_COMMIT_OR_CALLBACK", receipt, e, calls)
 				}
 				got, e := r.ReadSelector("head", 3)
@@ -296,7 +260,7 @@ func TestStorageQuotaCASFinalLockCancellationAndCleanup(t *testing.T) {
 // schedules interposition AFTER a real bounded read and returns those exact
 // bytes. It cannot fabricate the predecessor used by final revalidation.
 func TestStorageQuotaCASMixedWriterLiveReaders(t *testing.T) {
-	r := quotaRoot(t, 128<<10)
+	r := repairOpenRoot(t, repairPrivateDir(t, t.TempDir(), "strict"))
 	old := []byte("a")
 	large := bytes.Repeat([]byte("b"), 30000)
 	other, e := OpenRoot(r.Path())
@@ -361,11 +325,24 @@ func TestStorageQuotaCASMixedWriterLiveReaders(t *testing.T) {
 			if e != nil || !os.SameFile(currentInfo, readerInfo) {
 				t.Fatal("interposed inode retired despite stale refusal", e)
 			}
-			v := quotaStatus(t, r)
-			if v.RetirementReservedBytes != 2 || v.UncertainReservedBytes != 0 || v.FileBytes != 4096+30000+1 {
-				t.Fatal("STALE_REFUSAL_REFUNDED_OR_LOST_TEMP", v)
+			entries, e := os.ReadDir(r.Path())
+			if e != nil {
+				t.Fatal(e)
 			}
-			t.Logf("MIXED_WRITER_STALE_BEFORE_RENAME named=%d live_unlinked=0 retirement=%d temporary_retained=1 exact_error_identity=true", v.FileBytes, v.RetirementReservedBytes)
+			temps := 0
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), "head.") && strings.HasSuffix(entry.Name(), ".tmp") {
+					temps++
+					b, e := os.ReadFile(filepath.Join(r.Path(), entry.Name()))
+					if e != nil || !bytes.Equal(b, next) {
+						t.Fatal("stale CAS temporary lost", e)
+					}
+				}
+			}
+			if temps != 1 {
+				t.Fatal("expected retained verified temporary", temps)
+			}
+			t.Log("MIXED_WRITER_STALE_BEFORE_RENAME live_unlinked=0 temporary_retained=1 exact_error_identity=true")
 			return
 		}
 		if receipt == nil || !receipt.Committed {
@@ -384,10 +361,6 @@ func TestStorageQuotaCASMixedWriterLiveReaders(t *testing.T) {
 		}
 		unlinked += uint64(len(got))
 	}
-	v := quotaStatus(t, r)
-	t.Logf("INTERLEAVE live_unlinked_readers=%d retired=%d observed=%d actual_live_content=%d limit=%d available=%d", unlinked, v.RetirementReservedBytes, v.FileBytes, v.FileBytes+unlinked, v.Limit, v.AvailableBytes)
-	if v.FileBytes+unlinked > v.Limit {
-		t.Fatalf("COOPERATING_CONTENT_QUOTA_EXCEEDED: live=%d limit=%d", v.FileBytes+unlinked, v.Limit)
-	}
+	t.Logf("INTERLEAVE live_unlinked_readers=%d", unlinked)
 	t.Fatal("CHANGED_PREDECESSOR_WAS_NOT_REFUSED")
 }

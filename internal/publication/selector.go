@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -35,7 +36,7 @@ var ErrRootPrivacy = errors.New("publication root must be a private owner-only d
 var ErrRootOwner = errors.New("publication root must be owned by the current effective user")
 
 type Root struct {
-	storageExpected bool
+	storageObserved atomic.Bool
 	path            string
 	file            *os.File
 	handle          *os.Root
@@ -87,18 +88,21 @@ func OpenRoot(path string) (*Root, error) {
 	// retain that expectation even if its marker subsequently disappears.
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		handle.Close()
-		file.Close()
-		return nil, errors.Join(ErrStorageIntegrity, err)
+		return nil, errors.Join(ErrBoundFilePolicy, err, handle.Close(), file.Close())
 	}
 	canonicalInfo, err := os.Lstat(canonical)
 	if err != nil || !os.SameFile(info, canonicalInfo) {
-		handle.Close()
-		file.Close()
-		return nil, errors.Join(ErrStorageIntegrity, err)
+		return nil, errors.Join(ErrBoundFilePolicy, err, handle.Close(), file.Close())
 	}
-	expected := storageNamespaceExpected(path) || storageNamespaceExpected(canonical)
-	return &Root{path: path, file: file, handle: handle, info: info, storageExpected: expected}, nil
+	r := &Root{path: path, file: file, handle: handle, info: info}
+	if err := RefuseStrictStorage(r); err != nil {
+		var policy *StoragePolicyError
+		if errors.As(err, &policy) {
+			policy.beforeEffects = true
+		}
+		return nil, errors.Join(err, r.Close())
+	}
+	return r, nil
 }
 
 func (r *Root) Close() error {
@@ -320,16 +324,6 @@ func targetLock(key string) *sync.Mutex {
 
 func failure(stage, code string, cleanup, renamed bool, cause error) Result {
 	return Result{Failure: &Failure{Stage: stage, Code: code, Cleanup: cleanup, AtomicRename: renamed, cause: cause}}
-}
-
-// A completion failure withholds success, but cannot undo an already-known
-// namespace install or erase the failure that preceded completion.
-func withStorageCompletion(result Result, err error) Result {
-	if err == nil {
-		return result
-	}
-	committed := result.Receipt != nil || result.Failure != nil && result.Failure.AtomicRename
-	return failure("storage", CodePublicationFailed, false, committed, errors.Join(result.Err(), err))
 }
 
 type target struct {
@@ -563,15 +557,12 @@ func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Res
 		return cancelled()
 	}
 	if StorageReservedSelector(req.Selector) {
-		return failure("storage", CodePublicationFailed, true, false, ErrStorageIntegrity)
+		return failure("storage", CodePublicationFailed, true, false, ErrBoundFilePolicy)
 	}
-	quota, err := reserveMaterializedStorage(ctx, req.Root, uint64(len(req.Bytes)))
-	if err != nil {
+	if err := RefuseStrictStorage(req.Root); err != nil {
 		return failure("storage", CodePublicationFailed, true, false, err)
 	}
 	defer func() {
-		// Account for installed orphan bytes even when success is withheld.
-		result = withStorageCompletion(result, quota.Complete(installed))
 		if ctx.Err() != nil {
 			result = cancelled()
 		}

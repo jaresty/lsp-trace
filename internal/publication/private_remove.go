@@ -21,7 +21,10 @@ type PrivateRemoval struct {
 // for those independently before asserting a retention deadline.
 func (r *Root) RemovePrivateFile(selector string) (result PrivateRemoval, returnErr error) {
 	if StorageReservedSelector(selector) {
-		return PrivateRemoval{}, ErrStorageIntegrity
+		return PrivateRemoval{}, ErrBoundFilePolicy
+	}
+	if err := RefuseStrictStorage(r); err != nil {
+		return PrivateRemoval{}, err
 	}
 	if err := r.ValidatePrivate(); err != nil {
 		return PrivateRemoval{}, err
@@ -45,22 +48,13 @@ func (r *Root) RemovePrivateFile(selector string) (result PrivateRemoval, return
 		return PrivateRemoval{}, errors.New("private regular selector required")
 	}
 	if before.Size() < 0 {
-		return PrivateRemoval{}, ErrStorageIntegrity
+		return PrivateRemoval{}, ErrBoundFilePolicy
 	}
-	ctx := context.Background()
-	err = retainStorageRetirement(ctx, r, uint64(before.Size()))
+	unlock, err := mutableNamespaceLock(context.Background(), r, selector)
 	if err != nil {
 		return PrivateRemoval{}, err
 	}
-	namespace, err := ReserveStorage(ctx, r, 0)
-	if err != nil {
-		return PrivateRemoval{}, err
-	}
-	defer func() {
-		if qe := namespace.Complete(returnErr == nil); qe != nil {
-			returnErr = errors.Join(returnErr, qe)
-		}
-	}()
+	defer unlock()
 	lock := targetLock(targetLockKey(parentInfo, t.name))
 	lock.Lock()
 	defer lock.Unlock()

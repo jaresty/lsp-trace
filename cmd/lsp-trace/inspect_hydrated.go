@@ -125,6 +125,9 @@ func runInspectHydrated(input string, o *hydratedOptions, jsonOutput bool, stdou
 	if err != nil {
 		return fail(err)
 	}
+	if _, native, _ := savedNativeFormat(raw); native {
+		return fail(savedFailure("UNSUPPORTED_VIEW", "saved native evidence: omit --hydrated and use inspect INPUT --artifact-store ROOT --json", nil))
+	}
 	r.Input = string(raw)
 	used := len(raw)
 	limit -= len(raw)

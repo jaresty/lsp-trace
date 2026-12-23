@@ -162,6 +162,7 @@ func replayRecordsWithMetadata(in ReplayInput, owner SymbolOriginal, supplies ma
 	if err := replayPathAccounting(&c.result, rc.Err() != nil, in.PathStop); err != nil {
 		return ReplayedAcquisition{}, err
 	}
+	c.result.finalizeRequestCompletion()
 	return ReplayedAcquisition{Result: c.result, Siblings: c.result.Graph.SiblingCandidates}, nil
 }
 
@@ -171,6 +172,9 @@ func replayRecordResultWithOwner(r Result, owner SymbolOriginal) (Result, error)
 		return Result{}, err
 	}
 	replayed := out.Result
+	if !sameJSON(r.RequestCompletion, replayed.RequestCompletion) {
+		return Result{}, errors.New("request completion differs from deterministic replay")
+	}
 	if r.PathProjection != replayed.PathProjection || len(r.Targets) != len(replayed.Targets) {
 		return Result{}, errors.New("replay projection or target count mismatch")
 	}

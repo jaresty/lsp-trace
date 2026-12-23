@@ -131,6 +131,9 @@ func validateRequest(r Request, grouped bool) error {
 // logicalScope removes only the legacy grouped target/node quota. The typed
 // executor owns the full target set and accounts nodes without budget admission.
 func validateRequestKind(r Request, grouped, logicalScope bool) error {
+	if r.CompletionPolicy != "" && (r.CompletionPolicy != RequestScopeV1 || r.Mode != Slice || r.RootTraversalPolicy != IndependentRootsV1 || grouped || logicalScope || r.frozenQueryPrivate()) {
+		return errors.New("unsupported completion policy")
+	}
 	if r.RootTraversalPolicy != "" && (r.RootTraversalPolicy != IndependentRootsV1 || r.Mode != Slice) {
 		return errors.New("unsupported root traversal policy")
 	}
@@ -233,6 +236,8 @@ type neighbor struct {
 	edge graph.Edge
 }
 type queryResult struct {
+	completionCandidates *CallCandidates
+	completionCauses     []string
 	identityOnlyTerminal bool
 	executionIDs         []string // typed local projection provenance, never legacy records
 	methods              []MethodOutcome
@@ -1140,6 +1145,9 @@ func (c *runner) locationNeighbors(target, id string, d Direction, item lsp.Call
 				bindingTarget.referenceSelection = &lsp.Range{Start: lsp.Position(loc.Range.Start), End: lsp.Position(loc.Range.End)}
 			}
 			resolution := c.resolve(bindingTarget)
+			if ref != nil {
+				ref.BindingResolution = resolution.Status
+			}
 			match := resolution.Prepared
 			if resolution.Status != Resolved || match == nil {
 				gap(resolution.Reason, resolution.RequestIDs)
@@ -1285,6 +1293,10 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 			q.status = SuccessNonempty
 		}
 		sort.SliceStable(candidates, func(i, j int) bool { return node(candidates[i].item).ID < node(candidates[j].item).ID })
+		if c.result.Request.CompletionPolicy == RequestScopeV1 {
+			q.completionCandidates = &CallCandidates{}
+		}
+		counted := map[string]bool{}
 		for _, n := range candidates {
 			bad := n.edge.CallSites == nil || graph.ValidateItem(node(n.item).Item) != nil || !canonicalURI(n.item.URI) || n.item.Kind < 1 || n.item.Kind > 26
 			for _, r := range n.edge.CallSites {
@@ -1295,6 +1307,7 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 			if bad {
 				q.status = Partial
 				q.reason = "INVALID_SERVER_RESPONSE"
+				q.completionCauses = append(q.completionCauses, q.reason)
 				continue
 			}
 			if c.result.Policy == definitionProbePolicy && !c.result.Request.queryAllowedPrivate(n.item.URI) {
@@ -1302,10 +1315,23 @@ func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
 				q.reason = FrozenQueryStopPrivate
 				continue
 			}
+			endpoint := node(n.item).ID
+			count := q.completionCandidates != nil && endpoint != id && !counted[endpoint]
+			if count {
+				counted[endpoint] = true
+				q.completionCandidates.Observed++
+			}
 			if !c.admit(n.item) {
 				q.status = Partial
 				q.reason = "MAX_NODES"
+				q.completionCauses = append(q.completionCauses, q.reason)
+				if count {
+					q.completionCandidates.OmittedMaxNodes++
+				}
 				continue
+			}
+			if count {
+				q.completionCandidates.Admitted++
 			}
 			// Endpoint admission precedes edge retention, including cache admission.
 			c.result.Graph.Edges = graph.MergeEdge(c.result.Graph.Edges, n.edge)
@@ -1382,6 +1408,14 @@ func (c *runner) traverse(d Direction) {
 		sort.Strings(starts)
 		starts = unique(starts)
 		out.StartIDs = starts
+		limit := t.Requested.UpDepth
+		if d == Outgoing {
+			limit = t.Requested.DownDepth
+		}
+		if c.result.Request.CompletionPolicy == RequestScopeV1 && limit == 0 {
+			out.Status = ExpansionNotApplicable
+			continue
+		}
 		for _, id := range starts {
 			depths[i][id] = 0
 			queues[i] = append(queues[i], queued{id, 0})
@@ -1425,6 +1459,8 @@ func (c *runner) traverse(d Direction) {
 				observed, cached := c.query(t.Requested.ID, q.id, d)
 				c.operationDirection, c.operationDepth = "", 0
 				e.Methods = observed.methods
+				e.completionCandidates = observed.completionCandidates
+				e.completionCauses = observed.completionCauses
 				e.Status = observed.status
 				e.RequestID = observed.requestID
 				e.Cached = cached

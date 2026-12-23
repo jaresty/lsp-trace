@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"lsp-trace/internal/acquisition"
+	syntax "lsp-trace/internal/adr0011methodsyntax"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/manageddiagnostic"
@@ -25,7 +26,18 @@ func TraceNativeSiblingFixture(t *testing.T, root *publication.Root, failed bool
 	return traceNativeFixture(t, root, false, false, true, failed)
 }
 
+// NativeReferenceMarker is harmless synthetic provider detail for view tests.
+const NativeReferenceMarker = "HARMLESS_REFERENCE_DETAIL_B1"
+
+func TraceNativeReferenceFixture(t *testing.T, root *publication.Root, status string) []byte {
+	return traceNativeReferenceFixture(t, root, false, false, false, false, status)
+}
+
 func traceNativeFixture(t *testing.T, root *publication.Root, incomplete, truncated, topmost, failedSymbols bool) []byte {
+	return traceNativeReferenceFixture(t, root, incomplete, truncated, topmost, failedSymbols, "")
+}
+
+func traceNativeReferenceFixture(t *testing.T, root *publication.Root, incomplete, truncated, topmost, failedSymbols bool, referenceStatus string) []byte {
 	t.Helper()
 	ctx := context.Background()
 	uri := "file:///fixture/code.go"
@@ -36,7 +48,32 @@ func traceNativeFixture(t *testing.T, root *publication.Root, incomplete, trunca
 			if failedSymbols {
 				return nil, errors.New("controlled document-symbol failure")
 			}
+			if referenceStatus != "" {
+				return json.Marshal([]lsp.DocumentSymbol{{Name: item.Name, Kind: item.Kind, Range: item.Range, SelectionRange: item.SelectionRange}})
+			}
 		case "textDocument/prepareCallHierarchy":
+			var p lsp.PrepareCallHierarchyParams
+			if err := json.Unmarshal(w.Params, &p); err != nil {
+				t.Fatal(err)
+			}
+			if referenceStatus != "" && p.TextDocument.URI != uri {
+				other := item
+				other.URI = p.TextDocument.URI
+				switch referenceStatus {
+				case "FAILED":
+					return nil, errors.New(NativeReferenceMarker)
+				case "UNSUPPORTED":
+					return nil, errors.New("json-rpc error -32601: " + NativeReferenceMarker)
+				case "AMBIGUOUS":
+					second := other
+					second.Range.End.Character--
+					return json.Marshal([]lsp.CallHierarchyItem{other, second})
+				case "RESOLVED":
+					return json.Marshal([]lsp.CallHierarchyItem{other})
+				default:
+					t.Fatal("unknown reference fixture status")
+				}
+			}
 			if incomplete {
 				return nil, errors.New("controlled prepare failure")
 			}
@@ -63,9 +100,22 @@ func traceNativeFixture(t *testing.T, root *publication.Root, incomplete, trunca
 		maxNodes = 1
 	}
 	q := acquisition.Request{RootTraversalPolicy: acquisition.IndependentRootsV1, Mode: acquisition.Slice, TopmostSiblings: topmost, Context: acquisition.AcquisitionContext{ID: "matrix", SessionID: "fixture", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 2, UpDepth: 2}, Limits: acquisition.Limits{MaxNodes: maxNodes, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
-	acquired, replay, err := acquisition.AcquireNativeReplay(ctx, client, q, func(context.Context, acquisition.AcquisitionContext, acquisition.Supply, string, lsp.Position, int, int) (acquisition.DefinitionObservation, error) {
-		pair, _ := json.Marshal(struct{ ResultBase64 []byte }{[]byte("[]")})
-		return acquisition.DefinitionObservation{Pair: pair}, nil
+	if referenceStatus != "" {
+		q.Root.UpDepth = 1
+		q.Root.DownDepth = 0
+		q.CompletionPolicy = acquisition.RequestScopeV1
+	}
+	acquired, replay, err := acquisition.AcquireNativeReplay(ctx, client, q, func(_ context.Context, _ acquisition.AcquisitionContext, _ acquisition.Supply, method string, _ lsp.Position, _, _ int) (acquisition.DefinitionObservation, error) {
+		result := []byte("[]")
+		if referenceStatus != "" && method == "textDocument/references" {
+			result, _ = json.Marshal([]lsp.Location{{URI: "file:///fixture/reference.go", Range: &item.SelectionRange}})
+		}
+		pair, _ := json.Marshal(struct{ ResultBase64 []byte }{result})
+		locations, failure := syntax.ParseRaw(method, result, 1000)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return acquisition.DefinitionObservation{Pair: pair, Locations: locations}, nil
 	}, graphprovenance.AdmitManagedReplaySupply)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +129,7 @@ func traceNativeFixture(t *testing.T, root *publication.Root, incomplete, trunca
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !incomplete && !truncated && !failedSymbols && (!opened.Views.AcquisitionComplete || len(opened.Views.Graph.Edges) != 0) {
+	if referenceStatus == "" && !incomplete && !truncated && !failedSymbols && (!opened.Views.AcquisitionComplete || len(opened.Views.Graph.Edges) != 0) {
 		t.Fatal("fixture is not successful empty traversal")
 	}
 

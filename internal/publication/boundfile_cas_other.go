@@ -36,6 +36,9 @@ func DigestForTest(raw []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func CompareAndReplaceBoundFile(context.Context, *Root, string, BoundFilePredecessor, []byte, func([]byte) error) (*CompareAndReplaceReceipt, error) {
+func CompareAndReplaceBoundFile(_ context.Context, root *Root, _ string, _ BoundFilePredecessor, _ []byte, _ func([]byte) error) (*CompareAndReplaceReceipt, error) {
+	if err := RefuseStrictStorage(root); err != nil {
+		return nil, err
+	}
 	return nil, errors.New("bound file CAS unsupported platform")
 }

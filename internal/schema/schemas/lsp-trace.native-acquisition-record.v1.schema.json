@@ -194,9 +194,33 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "required": [
+              "completion_policy"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mode": {
+                "const": "SLICE"
+              },
+              "root_traversal_policy": {
+                "const": "INDEPENDENT_ROOTS_V1"
+              }
+            },
+            "required": [
+              "root_traversal_policy"
+            ]
+          }
         }
       ],
       "properties": {
+        "completion_policy": {
+          "const": "REQUEST_SCOPE_V1",
+          "description": "Completion of requested work, including connection search. Depth boundaries are intentional; actual lost work is partial. Absence retains historical completion semantics; null is invalid."
+        },
         "context": {
           "$ref": "#/$defs/lsp-trace_internal_acquisition_AcquisitionContext"
         },

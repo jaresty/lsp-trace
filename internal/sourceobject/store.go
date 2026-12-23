@@ -135,37 +135,12 @@ func (s *Store) PublishContext(ctx context.Context, raw []byte) (out Identity, e
 		}
 		return nil
 	}
-	configured, err := s.root.ConfiguredObjectStore()
+	_, err = publication.PublishObjectFileContext(ctx, s.root, selector(id), envelope, verify)
 	if err != nil {
-		return Identity{}, classifyCustody(err)
-	}
-	if !configured {
-		_, err := publication.PublishObjectFileContext(ctx, s.root, selector(id), envelope, verify)
-		if err != nil {
-			if errors.Is(err, publication.ErrObjectFileContent) || errors.Is(err, publication.ErrBoundFileLength) {
-				return Identity{}, fail(CodeCorrupt, err)
-			}
-			return Identity{}, classifyCustody(err)
+		if errors.Is(err, publication.ErrObjectFileContent) || errors.Is(err, publication.ErrBoundFileLength) {
+			return Identity{}, fail(CodeCorrupt, err)
 		}
-		return id, nil
-	}
-	// Configured stores deliberately retain legacy accounting/publication.
-	receipt, err := publication.PublishBoundFile(s.root, selector(id), envelope, verify)
-	if err == nil {
-		if receipt == nil || receipt.VerificationStatus != "VERIFIED" {
-			return Identity{}, fail(CodeCorrupt, errors.New("committed source object verification failed"))
-		}
-		return id, nil
-	}
-	if !errors.Is(err, os.ErrExist) {
 		return Identity{}, classifyCustody(err)
-	}
-	existing, getErr := s.Get(id)
-	if getErr != nil {
-		return Identity{}, getErr
-	}
-	if existing.Identity != id || !bytes.Equal(existing.Bytes, raw) {
-		return Identity{}, fail(CodeCorrupt, errors.New("content identity already has different bytes"))
 	}
 	return id, nil
 }
@@ -190,23 +165,11 @@ func (s *Store) GetContext(ctx context.Context, id Identity) (out Object, err er
 	if err := s.checkIdentity(id); err != nil {
 		return Object{}, err
 	}
-	var raw []byte
-	configured, err := s.root.ConfiguredObjectStore()
-	if err != nil {
-		return Object{}, classifyCustody(err)
+	limit := int64(0)
+	if !s.unbounded {
+		limit = s.envelopeLimit()
 	}
-	if !configured {
-		limit := int64(0)
-		if !s.unbounded {
-			limit = s.envelopeLimit()
-		}
-		raw, err = publication.ReadObjectFileContext(ctx, s.root, selector(id), int64(id.ByteLength)+int64(headerBytes+envelopeHashBytes), limit)
-	} else if s.unbounded {
-		expected := int64(id.ByteLength) + int64(headerBytes+envelopeHashBytes)
-		raw, err = publication.ReadVerifiedBoundFileExactContext(ctx, s.root, selector(id), expected)
-	} else {
-		raw, err = publication.ReadVerifiedBoundFile(s.root, selector(id), s.envelopeLimit())
-	}
+	raw, err := publication.ReadObjectFileContext(ctx, s.root, selector(id), int64(id.ByteLength)+int64(headerBytes+envelopeHashBytes), limit)
 	if err != nil {
 		return Object{}, classifyStoredRead(err)
 	}
@@ -292,18 +255,45 @@ func decode(raw []byte, maxBytes int64) (Object, error) {
 	return Object{Identity: identity(body), Bytes: body}, nil
 }
 
+// pureReadAbsence admits only an error tree whose leaves all describe absence.
+// A joined close/cancellation/integrity failure is operational uncertainty, not
+// proof of stable object absence. Wrappers and original typed causes survive.
+func pureReadAbsence(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !pureReadAbsence(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return pureReadAbsence(wrapped.Unwrap())
+	}
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func classifyStoredRead(err error) error {
 	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return fail(CodeMissing, err)
-	case errors.Is(err, os.ErrPermission):
-		return fail(CodePermission, err)
-	case errors.Is(err, publication.ErrBoundFileLength):
+	case errors.Is(err, publication.ErrBoundFilePolicy), errors.Is(err, publication.ErrStoragePolicy):
+		return fail(CodePolicy, err)
+	case errors.Is(err, publication.ErrBoundFileLength), errors.Is(err, publication.ErrObjectFileContent):
 		return fail(CodeCorrupt, err)
 	case errors.Is(err, publication.ErrBoundFileLimit):
 		return fail(CodeLimit, err)
-	case errors.Is(err, publication.ErrBoundFilePolicy):
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return fail(CodePolicy, err)
+	case errors.Is(err, os.ErrPermission):
+		return fail(CodePermission, err)
+	case pureReadAbsence(err):
+		return fail(CodeMissing, err)
 	default:
 		return fail(CodePolicy, fmt.Errorf("source object read failed: %w", err))
 	}

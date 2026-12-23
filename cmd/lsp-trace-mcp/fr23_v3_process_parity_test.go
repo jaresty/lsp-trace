@@ -60,8 +60,8 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 		callRequest(1, "lsp_trace_v3_slice", map[string]any{"session_id": "fixture", "generation": 1, "seed_manifest": manifest}),
 	})
 	call := decodeProcessCall(t, responses[0])
-	// Zero depths leave retained frontiers; successful delivery is not complete traversal.
-	if call.env["operation_status"] != "PARTIAL" || call.env["outcome"] != "PARTIAL" || call.env["isError"] != false || call.env["artifact_schema_id"] != mcpcontract.NativeAcquisitionArtifactID {
+	// Successful root-only acquisition completes the request; neither direction was requested.
+	if call.env["operation_status"] != "SUCCEEDED" || call.env["outcome"] != "COMPLETE" || call.env["isError"] != false || call.env["artifact_schema_id"] != mcpcontract.NativeAcquisitionArtifactID {
 		t.Fatalf("%s: MCP envelope=%v", assertion, call.env)
 	}
 	mcpArtifact := inlineArtifactBytes(t, call.env)
@@ -82,7 +82,7 @@ func TestFR23V3RealProcessCLIAndMCPByteParityGenerationOne(t *testing.T) {
 		t.Fatalf("%s: CLI bytes=%d MCP bytes=%d first_diff=%d CLI=%q MCP=%q", assertion, cliStdout.Len(), len(mcpArtifact), at, cliStdout.Bytes()[start:end], mcpArtifact[start:end])
 	}
 	opened, err := graphprovenance.OpenNativeRecordBytes(context.Background(), store, mcpArtifact, graphprovenance.NativeRetentionLimits{}, nil)
-	if err != nil || opened.Record.Intent.Request.Context.Generation != 1 || opened.Views.AcquisitionComplete || opened.Views.Graph.Summary.Complete {
+	if err != nil || opened.Record.Intent.Request.Context.Generation != 1 || opened.Views.RequestCompletion == nil || opened.Views.RequestCompletion.Status != "COMPLETE" || opened.Views.RequestCompletion.Targets[0].Outgoing.Status != "NOT_REQUESTED" || opened.Views.RequestCompletion.Targets[0].Incoming.Status != "NOT_REQUESTED" {
 		t.Fatalf("%s: admission: %v", assertion, err)
 	}
 	if bytes.Contains(bytes.ToLower(mcpArtifact), []byte("secret")) {
