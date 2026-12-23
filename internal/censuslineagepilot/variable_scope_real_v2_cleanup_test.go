@@ -72,8 +72,15 @@ func TestVariableCallerV2JoinedAsyncStop(t *testing.T) {
 			}
 			cleanup := out.report.Cleanup
 			encoded, _ := json.Marshal(cleanup)
-			if !bytes.Contains(encoded, []byte(`"LifecyclePrivateV2"`)) || !bytes.Contains(encoded, []byte(`"ShutdownRead":"MATCHED_SUCCESS"`)) || !bytes.Contains(encoded, []byte(`"StderrDrainAssumed":true`)) {
+			if !bytes.Contains(encoded, []byte(`"LifecyclePrivateV2"`)) || !bytes.Contains(encoded, []byte(`"ShutdownRead":"MATCHED_SUCCESS"`)) || !bytes.Contains(encoded, []byte(`"StderrDrainObserved":true`)) || !bytes.Contains(encoded, []byte(`"StderrDrainAssumed":false`)) || !bytes.Contains(encoded, []byte(`"StderrReaderJoined":false`)) {
 				t.Fatalf("ASSERT_PRIVATE_V2_CLEANUP_REPORT: missing content-free lifecycle metadata: %s", encoded)
+			}
+			// No stderr reader exists in this no-process fixture. Its actual server
+			// loop must nevertheless have retired before reporting joined cleanup.
+			select {
+			case <-child.done:
+			default:
+				t.Fatal("server loop not joined before cleanup report")
 			}
 			if starts.Load() != 1 || cleanup.StopCalls != 1 || cleanup.ShutdownCalls != 1 || cleanup.TerminalReads != 1 || !cleanup.ShutdownJoined || !cleanup.TerminalFound || child.shutdownRequests.Load() != 1 || child.teardowns.Load() != 1 || !child.closed.Load() || child.writesAfterClose.Load() != 0 {
 				t.Fatalf("ASSERT_JOINED_CLEANUP_EXACT_ONCE: starts=%d shutdown=%d teardown=%d after-close=%d cleanup=%+v", starts.Load(), child.shutdownRequests.Load(), child.teardowns.Load(), child.writesAfterClose.Load(), cleanup)

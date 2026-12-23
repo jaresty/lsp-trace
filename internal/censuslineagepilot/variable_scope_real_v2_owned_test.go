@@ -367,6 +367,7 @@ func (c *variableOwnedChild) Teardown(context.Context) managedprocess.TeardownOb
 		<-c.teardownRelease
 	}
 	c.Close()
+	<-c.done
 	death, reap := managedprocess.DeathExited, managedprocess.ReapComplete
 	switch c.kind {
 	case "exit-write":
@@ -378,7 +379,7 @@ func (c *variableOwnedChild) Teardown(context.Context) managedprocess.TeardownOb
 	case "reap-unknown":
 		reap = ""
 	}
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: death, Reap: managedprocess.ReapObservation{Kind: reap}}}
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: death, Reap: managedprocess.ReapObservation{Kind: reap}}}
 }
 func (c *variableOwnedChild) serve() {
 	defer close(c.done)

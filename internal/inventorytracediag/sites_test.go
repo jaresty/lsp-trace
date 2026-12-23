@@ -13,34 +13,7 @@ type currentSite struct {
 	region                                             bool
 }
 
-var mixedSites = []currentSite{
-	{fn: "ExecuteMixedInputV2", code: "Execute", ctx: "ctx", region: true, next: "execution, cancel := context.WithDeadline(ctx, q.Start.Deadline)"},
-	{fn: "ExecuteMixedInputV2", code: "LeaseCallback", ctx: "base", region: true, prev: "checkpoints.enter()"},
-	{fn: "ExecuteMixedInputV2", code: "DeferredFinish", ctx: "ctx", next: "_, finishErr := q.Manager.FinishPrivateProviderWindow(window)"},
-	{fn: "ExecuteMixedInputV2", code: "DeferredFinishDone", ctx: "ctx", prev: "operation.abortFixed()"},
-	{fn: "ExecuteMixedInputV2", code: "CaptureRefused", ctx: "base", guard: "e != nil", next: "return e", prior: "checkpoints.captured(captureResult)"},
-	{fn: "ExecuteMixedInputV2", code: "NativeCallsRefused", ctx: "base", guard: "e != nil", next: "return e", prior: "checkpoints.called(e)"},
-	{fn: "ExecuteMixedInputV2", code: "IssueRefused", ctx: "base", guard: "e != nil", prior: "checkpoints.issued(e)"},
-	{fn: "ExecuteMixedInputV2", code: "LedgerUnavailable", ctx: "ctx", guard: `out.Dispositions[method] == "UNAVAILABLE"`, next: "return fail(ErrPrivateMixedInputUnavailableV2)"},
-	{fn: "ExecuteMixedInputV2", code: "LedgerEmpty", ctx: "ctx", guard: "len(out.Ledger) == 0", next: "return fail(ErrPrivateMixedInputEmptyV2)"},
-	{fn: "ExecuteMixedInputV2", code: "Confirmed", ctx: "ctx", prev: "out.sourceConfirmed = true"},
-}
-var managedSites = []currentSite{
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "Issue", ctx: "ctx", region: true, prev: "@first"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "OwnedDeadlineRefused", ctx: "ctx", guard: "!q.Deadline.Equal(v.Deadline)", next: "return ErrPrivateManagedGrouping"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "OwnedIdentityRefused", ctx: "ctx", guard: "v.Workspace != q.Session.Workspace || v.Query.SessionID != q.Session.SessionID || v.Query.Generation != q.Session.Generation || v.Query.URI != q.URI || v.Query.OccurrenceID != q.OccurrenceID || v.Query.Line != q.Line || v.Query.Character != q.Character || v.Revision != q.Revision || v.Privacy != q.Privacy", next: "return ErrPrivateManagedGrouping"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "OwnedTargetRefused", ctx: "ctx", guard: "err != nil || target != v.Target || v.Symbol.Source == nil || v.Query.SourceDigest != v.Symbol.Source.SHA256 || v.Query.SourceDigest != privateGroupingDigest(v.Source)", next: "return ErrPrivateManagedGrouping"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "BindOwnedRefused", ctx: "ctx", guard: "err := bindGroupingProducerSourceV1(q.Operation, h, detached, v.Query.SourceDigest); err != nil", next: "return err"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "QueryBytesRefused", ctx: "ctx", guard: "err != nil", next: "return err", prior: "queryOriginal, err := privateGroupingQueryBytes(v)"},
-	{fn: "privateGroupingBuild", code: "Build", ctx: "context.Background()", region: true, prev: "@first"},
-	{fn: "issuePrivateManagedGroupingOwnedV1", code: "BuildRefused", ctx: "ctx", guard: "err != nil", next: `return fmt.Errorf("private grouping build: %w", err)`, prior: "out.sourceQueryOriginal = queryOriginal"},
-	{fn: "privateGroupingBuild", code: "TypedCallsRefused", ctx: "context.Background()", guard: "err != nil", next: "return PrivateManagedGroupingInput{}, err", prior: "typed, err := programcadmission.PrepareTypedInput(programcadmission.TypedInputRequest{Kinds: q.Kinds, Calls: q.Calls})"},
-	{fn: "privateGroupingBuild", code: "TypedMethodsRefused", ctx: "context.Background()", guard: "err != nil", next: "return PrivateManagedGroupingInput{}, err", prior: "typed, err := programcadmission.PrepareTypedInput(programcadmission.TypedInputRequest{Methods: methods, EnableMethods: true, Kinds: q.Kinds, Calls: q.Calls})"},
-	{fn: "privateGroupingAssemble", code: "Assemble", ctx: "context.Background()", region: true, prev: "@first"},
-	{fn: "privateGroupingAssemble", code: "ProjectionRefused", ctx: "context.Background()", guard: "err != nil", next: "return PrivateManagedGroupingInput{}, err", prior: "projection, err := programcadmission.PreparePrivateLeidenProjection(out.TypedInput)"},
-	{fn: "privateGroupingAssemble", code: "BuildInputRefused", ctx: "context.Background()", guard: "err != nil", next: "return PrivateManagedGroupingInput{}, err", priorCall: "referencegrouping.BuildInput"},
-	{fn: "privateGroupingAssemble", code: "ParseAdmitRefused", ctx: "context.Background()", guard: "err != nil", next: "return PrivateManagedGroupingInput{}, err", prior: "out.Input, err = referencegrouping.ParseAndAdmit(artifact.CanonicalBytes(), out.Predecessors, privateGroupingParseLimits())"},
-}
+// Retired mixed/managed inventory composition sites are not current contracts.
 var providerSites = []currentSite{
 	{fn: "runPrivateProviderWindowReadiness", code: "ReadinessRegion", ctx: "parent", region: true, prev: "@first"},
 	{fn: "runPrivateProviderWindowReadiness", code: "ReadinessRefused", ctx: "parent", next: "owner.retire()", prev: "@first"},
@@ -146,15 +119,15 @@ func currentSiteOK(f *ast.File, s currentSite) bool {
 }
 func TestTraceSiteDiscriminators(t *testing.T) {
 	disabled(t)
-	s := mixedSites[0]
-	bad := parseCurrent(t, []byte(`package p;import "lsp-trace/internal/inventorytracediag";func ExecuteMixedInputV2(){ _ = inventorytracediag.Execute }`))
+	s := providerSites[0]
+	bad := parseCurrent(t, []byte(`package p;import "lsp-trace/internal/inventorytracediag";func runPrivateProviderWindowReadiness(){ _ = inventorytracediag.ReadinessRegion }`))
 	if currentSiteOK(bad, s) {
 		t.Fatal("CURRENT_SITE_SELECTOR_ONLY_ACCEPTED")
 	}
 }
 func TestTraceCurrentSites(t *testing.T) {
 	disabled(t)
-	groups := [][]currentSite{mixedSites, managedSites, providerSites, referenceSites}
+	groups := [][]currentSite{providerSites, referenceSites}
 	for i, sites := range groups {
 		src, e := os.ReadFile(filepath.Join("../..", currentPaths[i]))
 		if e != nil {
@@ -173,7 +146,7 @@ func TestTraceCurrentSites(t *testing.T) {
 // reference, or detached into a different function. Mutations are AST inputs only.
 func TestTraceCurrentSitePerturbations(t *testing.T) {
 	disabled(t)
-	groups := [][]currentSite{mixedSites, managedSites, providerSites, referenceSites}
+	groups := [][]currentSite{providerSites, referenceSites}
 	for i, sites := range groups {
 		src, e := os.ReadFile(filepath.Join("../..", currentPaths[i]))
 		if e != nil {

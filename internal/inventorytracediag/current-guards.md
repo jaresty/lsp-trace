@@ -1,4 +1,14 @@
-# Current diagnostic source contracts — preparation23
+# Current diagnostic guards after inventory composition retirement
+
+The `inventorysuccessor` package is retired. Its mixed/managed assembly, forwarding, cleanup, six-return association and their mutation assertions no longer describe a current executable owner. They are removed, not renamed onto another route or counted as passing. `TestRetiredInventoryCompositionStaysAbsent` guards the retired package boundary.
+
+Current default guards retain the actual `sessionruntime/private_provider_window.go` and `referencegrouping/input.go` diagnostic sites, exact site mutations, diagnostic erasure grammar, no trace/task ownership, closed codes/masks and disabled no-op behavior. The helper remains imported by these live owners, so this package is not removed. Native admission/source binding and explicit delivery-budget behavior remain independently tested in graphprovenance, acquisition, programcadmission and the public CLI/MCP suites; this static package does not substitute for those tests.
+
+## Historical preparation23 description (not current coverage)
+
+The following records the former test composition. References to the removed inventory files and their former guards are historical, not current qualification.
+
+# Diagnostic source contracts — preparation23
 
 These default tests are static source validators and disabled diagnostic unit checks. They do not activate runtime tracing, execute providers, establish runtime noninterference, or reproduce a campaign. They do not expose a production/public validation API.
 

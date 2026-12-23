@@ -10,7 +10,8 @@ import (
 // privateBindingBudget is a closed-shape upper bound, not an encoder or an
 // admission path. It reads only the sealed owner's existing values. All arithmetic
 // is ceiling-checked before multiplying/adding; traversal stops on exhaustion.
-// The companion closed-shape test pins every transitive field, tag and method set.
+// Companion tests exercise delivery bounds and defensive cloning; private native
+// metadata is not part of this legacy serialized binding surface.
 type privateBindingBudget struct {
 	total uint64
 	ok    bool

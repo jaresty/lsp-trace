@@ -171,7 +171,7 @@ func TestTraceDiagnosticSyntax(t *testing.T) {
 			t.Errorf("ASSERT_TRACE_DIAGNOSTIC_SYNTAX discriminator body=%s want=%v", s.body, s.want)
 		}
 	}
-	for _, path := range currentPaths[:4] {
+	for _, path := range currentPaths[:2] {
 		src, e := os.ReadFile(filepath.Join("../..", path))
 		if e != nil {
 			t.Fatal(e)

@@ -150,7 +150,7 @@ func TestScopedRehearsalPurposeEntrypointWiringPrivate(t *testing.T) {
 					name = f.Sel.Name
 				}
 				switch name {
-				case "OpenScopedRehearsalPrivate", "NewLocalDarwinSupervisor", "New", "Start", "BeginReadiness", "WaitReadiness", "executeScopedRehearsalPrivate", "executeScopedPartialRehearsalPrivate":
+				case "OpenScopedRehearsalPrivate", "NewForegroundSupervisor", "New", "Start", "BeginReadiness", "WaitReadiness", "executeScopedRehearsalPrivate", "executeScopedPartialRehearsalPrivate":
 					if call.Pos() < continuation.Body.Pos() || call.End() > continuation.Body.End() {
 						t.Fatalf("ASSERT_STARTUP_OUTSIDE_PURPOSE_GATE %s", name)
 					}
@@ -158,7 +158,7 @@ func TestScopedRehearsalPurposeEntrypointWiringPrivate(t *testing.T) {
 				}
 				return true
 			})
-			if seen["OpenScopedRehearsalPrivate"] != 1 || seen["Start"] != 1 || seen["NewLocalDarwinSupervisor"] != 1 || seen["executeScopedRehearsalPrivate"]+seen["executeScopedPartialRehearsalPrivate"] != 1 {
+			if seen["OpenScopedRehearsalPrivate"] != 1 || seen["Start"] != 1 || seen["NewForegroundSupervisor"] != 1 || seen["executeScopedRehearsalPrivate"]+seen["executeScopedPartialRehearsalPrivate"] != 1 {
 				t.Fatal("ASSERT_REAL_STARTUP_CONTINUATION", seen)
 			}
 		})

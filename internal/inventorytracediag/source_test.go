@@ -14,8 +14,6 @@ import (
 
 // Current coverage is deliberately independent of the archived historical pins.
 var currentPaths = []string{
-	"internal/inventorysuccessor/private_mixed_input_operation_v2.go",
-	"internal/inventorysuccessor/private_managed_input_operation_v2.go",
 	"sessionruntime/private_provider_window.go",
 	"internal/referencegrouping/input.go",
 	"internal/inventorytracediag/trace.go",
@@ -227,7 +225,7 @@ func TestTraceNoOwnership(t *testing.T) {
 }
 func TestTraceDiagnosticErasureSyntax(t *testing.T) {
 	disabled(t)
-	for _, path := range currentPaths[:4] {
+	for _, path := range currentPaths[:2] {
 		src, e := os.ReadFile(filepath.Join("../..", path))
 		if e != nil {
 			t.Fatal(e)

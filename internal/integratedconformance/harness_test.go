@@ -42,13 +42,14 @@ var exactGaps = []string{
 }
 
 type processChild struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr *bounded
-	done   chan struct{}
-	death  managedprocess.DeathObservation
-	once   sync.Once
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	stderr   *bounded
+	done     chan struct{}
+	death    managedprocess.DeathObservation
+	once     sync.Once
+	closeErr error
 }
 
 type bounded struct {
@@ -101,16 +102,32 @@ func (s *execStarter) Start(ctx context.Context, _ managedprocess.Spec) (session
 		return nil, managedprocess.StartObservation{Kind: managedprocess.StartFailed, Err: err}
 	}
 	stderr := &bounded{limit: s.stderrLimit}
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
+	stderrRead, stderrWrite, err := os.Pipe()
+	if err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
 		return nil, managedprocess.StartObservation{Kind: managedprocess.StartFailed, Err: err}
 	}
+	cmd.Stderr = stderrWrite
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = stderrRead.Close()
+		_ = stderrWrite.Close()
+		return nil, managedprocess.StartObservation{Kind: managedprocess.StartFailed, Err: err}
+	}
+	_ = stderrWrite.Close() // Only the direct child retains the writer.
+	stderrDone := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(stderr, stderrRead)
+		stderrDone <- errors.Join(copyErr, stderrRead.Close())
+	}()
 	child := &processChild{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
+		stderrErr := <-stderrDone
 		child.death = managedprocess.DeathObservation{Kind: managedprocess.DeathExited, ExitCode: cmd.ProcessState.ExitCode(), Err: err, Stderr: stderr.snapshot(), Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete, Evidence: evidenceCeiling}, Evidence: evidenceCeiling}
+		child.death.StderrDelivery.Err = stderrErr
 		close(child.done)
 	}()
 	s.mu.Lock()
@@ -126,7 +143,7 @@ func (p *processChild) Teardown(ctx context.Context) managedprocess.TeardownObse
 	phases := []managedprocess.TeardownPhase{managedprocess.PhaseInterrupt}
 	select {
 	case <-p.done:
-		return managedprocess.TeardownObservation{Phases: append(phases, managedprocess.PhaseReap), Death: p.death}
+		return managedprocess.TeardownObservation{DirectChildJoined: true, StderrJoined: true, Phases: append(phases, managedprocess.PhaseReap), Death: p.death}
 	default:
 	}
 	_ = p.cmd.Process.Signal(os.Interrupt)
@@ -142,12 +159,19 @@ func (p *processChild) Teardown(ctx context.Context) managedprocess.TeardownObse
 		_ = p.cmd.Process.Kill()
 		<-p.done
 	}
-	return managedprocess.TeardownObservation{Phases: append(phases, managedprocess.PhaseReap), Death: p.death}
+	return managedprocess.TeardownObservation{DirectChildJoined: true, StderrJoined: true, Phases: append(phases, managedprocess.PhaseReap), Death: p.death}
 }
 
 func (p *processChild) Close() managedprocess.ResourceObservation {
-	p.once.Do(func() { _ = p.stdin.Close(); _ = p.stdout.Close() })
-	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed, Evidence: evidenceCeiling}
+	p.once.Do(func() {
+		// exec.Cmd.Wait closes its StdoutPipe; already-closed is benign here.
+		for _, closer := range []io.Closer{p.stdin, p.stdout} {
+			if err := closer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				p.closeErr = errors.Join(p.closeErr, err)
+			}
+		}
+	})
+	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed, Err: p.closeErr, Evidence: evidenceCeiling}
 }
 
 func (p *processChild) wait() managedprocess.DeathObservation { <-p.done; return p.death }
@@ -334,7 +358,7 @@ func TestDisabledIntegratedConformance(t *testing.T) {
 			t.Fatal(err)
 		}
 		started := manager.Start(context.Background(), sessionruntime.StartRequest{Profile: profile(t, t.TempDir()), Process: managedprocess.Spec{Path: fake, Dir: repositoryRoot(t)}})
-		if started.Failure != "" || started.State != session.Initializing || started.Generation != 1 || started.Start.Evidence != localDarwinEvidence {
+		if started.Failure != "" || started.State != session.Initializing || started.Generation != 1 || started.Start.Evidence != managedprocess.ForegroundChildOnly {
 			t.Fatalf("ASSERT_LOCAL_DARWIN_START_CORRELATED_READY: start=%+v", started)
 		}
 		pending := manager.BeginReadiness(context.Background(), started.SessionID, started.Generation, time.Now().Add(5*time.Second))
@@ -753,55 +777,8 @@ func TestDisabledIntegratedConformance(t *testing.T) {
 		t.Log("PASS ASSERT_EXACT_CROSS_SEAM_GAPS")
 	})
 
-	t.Run("ASSERT_PACKAGE_OWNERSHIP_ONLY", func(t *testing.T) {
-		rejectPerturbation(t, "ASSERT_PACKAGE_OWNERSHIP_ONLY")
-		root := repositoryRoot(t)
-		cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all")
-		cmd.Dir = root
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if line == "" {
-				continue
-			}
-			path := strings.TrimSpace(line[2:])
-			if excludesADR0007OwnershipPath(path) {
-				continue
-			}
-			owned := ownsADR0007ProductionPath(path) || ownsFR20FR21Path(path) || ownsC15CurrentPath(path) || path == "cmd/lsp-trace/private_request_diagnostic_process_test.go" || path == "sessionruntime/sessionruntime.go" || path == "sessionruntime/sessionruntime_test.go" || path == "sessionruntime/transient_identity_test.go" || path == "sessionruntime/document_supply_behavior_test.go" || path == "sessionruntime/adr0011_c17_documents_acquired_red_private_test.go" || path == "sessionruntime/roundtrip_test.go" || path == "sessionruntime/local_darwin_integration_test.go" ||
-				path == "internal/session/manager.go" || path == "internal/session/manager_test.go" || path == "internal/adr0011acquisition/synthetic_source_pin_review_test.go" || strings.HasPrefix(path, "internal/runtimeprofile/") || path == "sessionruntime/derive_workspace_test.go" ||
-				path == "internal/inventorysuccessor/coordinator.go" || path == "internal/inventorysuccessor/coordinator_test.go" || path == "internal/inventoryworkflow/qualification_subject.go" || path == "internal/inventoryworkflow/qualification_subject_surface_test.go" || path == "internal/inventoryworkflow/workflow_production_test.go" ||
-				path == "cmd/fake-lsp/main.go" || path == "cmd/fake-lsp/main_test.go" || path == "lifecycleops/executor.go" || path == "lifecycleops/executor_test.go" || path == "lifecycleops/lifecycleops.go" || path == "lifecycleops/lifecycleops_test.go" ||
-				path == "README.md" || path == "GRAPH-V5-MANAGED-REPAIR.md" || path == "docs/PROVIDERS.md" || path == "docs/RELEASING.md" || path == "docs/cli-migration-diagnostics.md" || path == "scripts/check-docs.sh" || path == "docs/adr/0003-always-local-stage2.md" || path == "docs/adr/0003-persistent-mcp-language-server-sessions.md" || path == "docs/adr/0006-transient-live-structural-analysis.md" || path == "docs/adr/0007-optional-local-semantic-feature-index.md" || path == "docs/adr/0008-dehydrated-structural-evidence-and-deterministic-source-projection.md" || path == "docs/qualification/adr0007-adr0008-source-projection-plan.md" || path == "docs/qualification/adr0008-cross-mode-fixture-plan.md" || path == "qualification/adr0008-source-projection-matrix.v1.json" || strings.HasPrefix(path, "internal/sourceprojection/") || strings.HasPrefix(path, "internal/sourceprojectionv2/") || strings.HasPrefix(path, "internal/sourceprojectionv3/") || strings.HasPrefix(path, "internal/sourceposition/") || strings.HasPrefix(path, "internal/regexlocator/") ||
-				path == "cmd/lsp-trace/main.go" || path == "cmd/lsp-trace/main_test.go" || strings.HasPrefix(path, "cmd/lsp-trace/context_command") || strings.HasPrefix(path, "cmd/lsp-trace/context_delta_command") || strings.HasPrefix(path, "cmd/lsp-trace/context_churn") || path == "cmd/lsp-trace/cli_diagnostic.go" || path == "cmd/lsp-trace/cli_diagnostic_test.go" || path == "cmd/lsp-trace/census_command.go" || path == "cmd/lsp-trace/census_command_test.go" || path == "cmd/lsp-trace/census_runner.go" || path == "cmd/lsp-trace/census_runner_test.go" || path == "cmd/lsp-trace/census_assembly.go" || path == "cmd/lsp-trace/census_assembly_test.go" || path == "cmd/lsp-trace/census_core.go" || path == "cmd/lsp-trace/census_core_test.go" || path == "cmd/lsp-trace/census_discovery_adapter.go" || path == "cmd/lsp-trace/census_discovery_adapter_test.go" || path == "cmd/lsp-trace/discovery_filter.go" || strings.HasPrefix(path, "internal/census/") || strings.HasPrefix(path, "internal/censusacquisition/") || strings.HasPrefix(path, "internal/discoveryfilter/") || path == "cmd/lsp-trace/fake_server_test.go" || path == "cmd/lsp-trace/graph_provenance_test.go" || path == "cmd/lsp-trace/trace_command.go" || path == "cmd/lsp-trace/trace_command_test.go" || path == "cmd/lsp-trace/trace_process_test.go" || path == "cmd/lsp-trace/slice_command.go" || path == "fr1-typescript-call-hierarchy.claim.md" || path == "fr1.1-managed-language-id.claim.md" || strings.HasPrefix(path, "qualification/retained/fr1.1-managed-language-id/") || path == "cmd/lsp-trace/execution_command.go" || path == "cmd/lsp-trace/execution_command_test.go" || path == "cmd/lsp-trace/render_command.go" || path == "cmd/lsp-trace/render_command_test.go" || path == "cmd/lsp-trace/custody_command.go" || path == "cmd/lsp-trace/custody_command_test.go" || strings.HasPrefix(path, "internal/presentation/") ||
-				path == "cmd/lsp-trace/SKILL.md" || path == "cmd/lsp-trace/references/transport-routing.md" || path == "cmd/lsp-trace-mcp/census_candidate_qualification_test.go" || strings.HasPrefix(path, "cmd/lsp-trace-mcp/context_symbol_churn_") || path == "cmd/lsp-trace-mcp/live_real_census_smoke_harness_test.go" || path == "cmd/lsp-trace-mcp/live_real_census_smoke_test.go" || path == "cmd/lsp-trace-mcp/census_executor.go" || path == "cmd/lsp-trace-mcp/census_executor_test.go" || path == "cmd/lsp-trace-mcp/census_runtime.go" || path == "cmd/lsp-trace-mcp/census_runtime_test.go" || path == "cmd/lsp-trace-mcp/census_publication.go" || path == "cmd/lsp-trace-mcp/census_publication_test.go" || path == "cmd/lsp-trace-mcp/census_completion.go" || path == "cmd/lsp-trace-mcp/census_completion_test.go" || path == "cmd/lsp-trace-mcp/census_mcp_binding.go" || path == "cmd/lsp-trace-mcp/census_mcp_binding_test.go" || strings.HasPrefix(path, "internal/censusresult/") || path == "internal/graphkernel/analytics.go" || path == "internal/graphkernel/analytics_test.go" || path == "cmd/lsp-trace-mcp/main.go" || path == "cmd/lsp-trace-mcp/main_test.go" || path == "cmd/lsp-trace-mcp/runtime_trace.go" || path == "cmd/lsp-trace-mcp/bootstrap.example.v1.json" || path == "cmd/lsp-trace-mcp/bootstrap_discovery_test.go" || path == "cmd/lsp-trace-mcp/provider_collector.go" || path == "cmd/lsp-trace-mcp/provider_lifecycle_composition.go" || path == "cmd/lsp-trace-mcp/provider_lifecycle_composition_test.go" || path == "cmd/lsp-trace-mcp/process_integration_test.go" || path == "cmd/lsp-trace-mcp/public_analytics_v2_schema_process_test.go" || path == "cmd/lsp-trace-mcp/slice_selector_contract_process_test.go" || path == "cmd/lsp-trace-mcp/real_process_conformance_test.go" || path == "cmd/lsp-trace-mcp/testdata/fake-relation-provider/main.go" || path == "cmd/lsp-trace-mcp/bootstrap.go" || path == "cmd/lsp-trace-mcp/bootstrap_test.go" || path == "cmd/lsp-trace-mcp/bootstrap_process_test.go" || path == "cmd/lsp-trace-mcp/bootstrap_provider.go" || path == "cmd/lsp-trace-mcp/bootstrap_provider_test.go" || path == "bootstrap-provider-declarations.claim.md" ||
-				strings.HasPrefix(path, "internal/liveprojection/") || strings.HasPrefix(path, "internal/utf16position/") || strings.HasPrefix(path, "internal/mcp/adr0008_") || path == "internal/mcp/registry.go" || path == "internal/mcp/registry_test.go" || strings.HasPrefix(path, "internal/mcp/advertised_schema") || path == "internal/mcp/operation42_red_test.go" || path == "internal/mcp/census_operation34_test.go" || path == "internal/mcp/trace_operation33_test.go" || strings.HasPrefix(path, "internal/mcp/structural_context") || strings.HasPrefix(path, "internal/mcp/structural_delta_") || strings.HasPrefix(path, "internal/mcp/context_churn_") || strings.HasPrefix(path, "internal/mcp/context_symbol_churn_") || strings.HasPrefix(path, "cmd/lsp-trace-mcp/structural_context_executor") || path == "internal/mcp/compact_profile_test.go" || path == "internal/mcp/feedback_stage1_test.go" || path == "internal/mcp/fr23_public_v3_red_test.go" || path == "internal/mcp/public_analytics_v2_test.go" || path == "internal/mcp/retained_calls_v2_test.go" || path == "internal/mcp/bootstrap_discovery_test.go" || path == "internal/mcp/normalized_provider_contract_test.go" || path == "internal/mcp/transport.go" || path == "internal/mcp/transport_test.go" || path == "internal/mcp/slice_selector_contract_test.go" || path == "internal/mcp/execution_transport_test.go" || path == "internal/mcp/execute_gateway_test.go" ||
-				path == "internal/stage2scenario/testdata/schemas/stage2-ledger-v1.schema.json" || path == "internal/operation/types.go" || path == "internal/operation/custody_test.go" || path == "internal/operation/verify.go" || path == "internal/operation/verify_test.go" || path == "internal/operation/normalized_provider_schema_test.go" || path == "mcp-transport.claim.md" ||
-				path == "internal/schema/denominator.go" || path == "internal/schema/denominator_test.go" || path == "internal/schema/family_test.go" || path == "internal/schema/schema.go" || path == "internal/schema/validation_core.go" || path == "internal/schema/compiled_cache.go" || path == "internal/schema/schemas/lsp-trace.source-denominator.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.inspect-ancillary.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.graph.v4.schema.json" || path == "schema/schemas/lsp-trace.execution.v1.schema.json" ||
-				path == "internal/lsp/types.go" || path == "internal/graph/reconcile.go" || path == "internal/graph/reconcile_test.go" || path == "internal/graph/relations.go" || path == "internal/graph/relations_test.go" || path == "internal/graph/result.go" || path == "internal/graph/v3.go" || path == "internal/graph/preflight_native_v3.go" || path == "internal/graph/evidence_bundle_test.go" || path == "internal/graph/v5_multiple_sibling_test.go" || path == "internal/graphprovenance/v2.go" || path == "internal/graph/snapshot_identity.go" || path == "internal/graph/snapshot_identity_test.go" || path == "internal/graph/schemas/normalized-relations.v1.schema.json" ||
-				path == "internal/source/receipt.go" || path == "internal/source/receipt_test.go" || path == "internal/source/discovery.go" || path == "internal/source/discovery_test.go" || path == "internal/source/discovery_receipt_bridge.go" || path == "internal/source/discovery_receipt_bridge_test.go" || path == "internal/source/snapshot_trust_bridge.go" || path == "internal/source/snapshot_trust_bridge_test.go" ||
-				path == "internal/execution/manifest_decision_bridge.go" || path == "internal/execution/manifest_decision_bridge_test.go" || strings.HasPrefix(path, "internal/publication/") ||
-				path == "internal/provider/runtime.go" || path == "internal/provider/collector.go" || path == "internal/provider/collector_test.go" || path == "internal/provider/semantic_binding.go" || path == "internal/provider/semantic_binding_test.go" || path == "internal/provider/revision_verifier.go" || path == "internal/provider/revision_bound_custody_test.go" || path == "internal/provider/provisioning.go" || path == "internal/provider/admission.go" || path == "internal/provider/admission_test.go" || path == "internal/provider/inventory.go" || path == "internal/provider/inventory_test.go" || path == "internal/mcp/provider_inventory_test.go" || path == "configured-provider-inventory.claim.md" || path == "generic-provider-conformance.claim.md" || strings.HasPrefix(path, "internal/providerconformance/") || path == "cmd/lsp-trace/provider_conformance_command.go" || path == "cmd/lsp-trace/provider_conformance_command_test.go" || path == "schema/schemas/lsp-trace.provider-conformance-request.v1.schema.json" || path == "schema/schemas/lsp-trace.provider-conformance-report.v1.schema.json" || path == "schema/schemas/lsp-trace.provider-collector-request.v1.schema.json" || path == "schema/schemas/lsp-trace.provider-observations.v1.schema.json" || strings.HasPrefix(path, "internal/mcpcontract/") || strings.HasPrefix(path, "incomingops/") || strings.HasPrefix(path, "sliceops/") || strings.HasPrefix(path, "internal/slicer/") || strings.HasPrefix(path, "internal/traverse/") || path == "dangling-seed-membership-normalization.claim.md" || strings.HasPrefix(path, "internal/execution/") || strings.HasPrefix(path, "internal/observationadapter/") || path == "observation-adaptation.claim.md" || path == "frozen-glint-qualification.claim.md" || strings.HasPrefix(path, "qualification/provider-qualification/") || strings.HasPrefix(path, "qualification/retained/provider-qualification/") || strings.HasPrefix(path, "qualification/retained/b05/") || strings.HasPrefix(path, "internal/integratedconformance/") || strings.HasPrefix(path, "internal/transientstructural/") || strings.HasPrefix(path, "internal/transientstructuraldelta/") || strings.HasPrefix(path, "internal/transientstructuralresult/") ||
-				path == ".gitignore" || path == ".goreleaser.yaml" || path == "go.mod" || path == "go.sum" || path == "THIRD_PARTY_NOTICES" || strings.HasPrefix(path, "internal/schema/") || path == "scripts/assert-core-archive-boundary.sh" || path == "scripts/prepare-representative-qualification.py" || path == "scripts/test-representative-qualification-preflight.py" || path == ".github/workflows/ci.yml" || path == "external-package-boundary.claim.md" || strings.HasPrefix(path, "providers/ember-glint/") || strings.HasPrefix(path, "providers/source-constrained-synthetic/") || strings.HasPrefix(path, "qualification/source-constrained-synthetic/") || strings.HasPrefix(path, "qualification/retained/source-constrained-synthetic/") || strings.HasPrefix(path, "qualification/retained/target-b05-synthetic/") ||
-				path == "cmd/lsp-trace-mcp/b05_frame6_qualification_test.go" || path == "scripts/qualify-external-provider.sh" || path == "scripts/qualify-b05-frame6.sh" || path == "scripts/build-b05-frame6-matrix.py" || path == "scripts/build-b05-qualification-evidence-v3.py" || path == "scripts/test-b05-qualification.sh" || path == "schema/schemas/lsp-trace.immutable-evidence-manifest.v1.schema.json" || path == "schema/schemas/lsp-trace.b05-qualification-evidence.v3.schema.json" || path == "schema/schemas/lsp-trace.b05-release-selection.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.immutable-evidence-manifest.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.b05-qualification-evidence.v3.schema.json" || path == "internal/schema/schemas/lsp-trace.b05-release-selection.v1.schema.json" || path == "scripts/release-check.sh" || path == "scripts/check-ci.sh" || path == "scripts/check-installed-pi-mcp-adapter-canary.sh" || path == "scripts/installed-pi-direct-tools-slice-selector-canary.ts" || path == "qualification/B05.md" || strings.HasPrefix(path, "internal/b05qualification/") || strings.HasPrefix(path, "qualification/external-provider/") || strings.HasPrefix(path, "qualification/retained/external-provider/") || path == "internal/provider/external_provider_production_test.go" || path == "internal/qualificationpolicy/production_release_policy_test.go" ||
-				path == "caller-mcp-ledger.md" || path == "caller-omitted-module-resolution.claim.md" || path == "docs/PROVIDERS.md" || path == "docs/RELEASING.md" || path == "scripts/qualify-caller-project-javascript.sh" || path == "scripts/test-caller-project-javascript-qualification.sh" || strings.HasPrefix(path, "qualification/caller-project-javascript/") || strings.HasPrefix(path, "qualification/retained/caller-project-javascript/") ||
-				path == "internal/retainedcalls/preflight_v2.go" || path == "internal/retainedcalls/v2_admission_test.go" || path == "internal/retainedcalls/v2_contract_test.go" || path == "internal/retainedcalls/v2_test.go" ||
-				path == "cmd/lsp-trace/retained_calls.go" || path == "cmd/lsp-trace/inspect_command.go" || path == "cmd/lsp-trace/inspect_command_test.go" || path == "cmd/lsp-trace/inspect_capture_set.go" || path == "cmd/lsp-trace/inspect_hydrated.go" || path == "cmd/lsp-trace/inspect_hydrated_test.go" || path == "cmd/lsp-trace-mcp/hydrated_public_test.go" || strings.HasPrefix(path, "internal/operation/inspect_hydrated") || path == "docs/retained-calls.md" || path == "docs/hydrated-evidence.md" ||
-				strings.HasPrefix(path, "internal/targetpacket/") || strings.HasPrefix(path, "internal/retainedprojectiontestfixture/") || strings.HasPrefix(path, "internal/retainedrelations/") || strings.HasPrefix(path, "internal/vcssymbolsidecar/") || strings.HasPrefix(path, "internal/v5sourcesnapshot/") || strings.HasPrefix(path, "internal/v5sourcesnapshotv2/") || strings.HasPrefix(path, "internal/v5sourcesnapshotv3/") || strings.HasPrefix(path, "internal/v5sourcesnapshotv4/") || strings.HasPrefix(path, "internal/v5sourcesnapshotv5/") || strings.HasPrefix(path, "internal/v5sourcesnapshotv6/") || strings.HasPrefix(path, "internal/hydratedevidence/") || strings.HasPrefix(path, "internal/hydratedinspection/") || strings.HasPrefix(path, "internal/retainedinspection/") || strings.HasPrefix(path, "internal/retainedoperation/") || strings.HasPrefix(path, "internal/retainedreplay/") || strings.HasPrefix(path, "internal/retainedmanifest/") || strings.HasPrefix(path, "internal/retainedlifecycle/") || strings.HasPrefix(path, "internal/retainedresolver/") || strings.HasPrefix(path, "internal/passageverification/") || path == "qualification/retained-passage-verification-core-4b98a4e.md" || path == "cmd/lsp-trace/verify_passage.go" || path == "cmd/lsp-trace/verify_passage_test.go" || path == "cmd/lsp-trace/schema_commands.go" || path == "schema/schemas/lsp-trace.passage-verification.v1.schema.json" || path == "docs/SEMANTICS.md" || path == "docs/mcp-advertisement-profiles.md" || path == "docs/adr/0007-append-only-transient-structural-delta.md" ||
-				path == "internal/seedformat/QUALIFICATION.md" || path == "internal/seedformat/schema.go" || path == "internal/seedformat/schema.json" || path == "internal/seedformat/seedformat.go" || path == "internal/seedformat/seedformat_test.go" || path == "cmd/lsp-trace/production_discovery.go" ||
-				path == "internal/mcp/adr0004_profile_contract_test.go" || path == "internal/mcp/retained_calls_test.go" || path == "internal/operation/retained_calls.go" || path == "internal/operation/schema_handlers.go" || path == "internal/operation/retained_calls_version_test.go" || path == "internal/schema/schemas/lsp-trace.retained-relations.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.graph-v5-source-snapshot.v1.schema.json" || path == "schema/schemas/lsp-trace.graph-v5-source-snapshot.v1.schema.json" ||
-				strings.HasPrefix(path, "cmd/adr0007-source-text-search-v4-contract-validate/") || strings.HasPrefix(path, "internal/adr0007v4contractvalidator/") || strings.HasPrefix(path, "traceops/") || strings.HasPrefix(path, "structuralcontextsymbolops/") || path == "cmd/lsp-trace/references/live-tracing.md" || path == "cmd/lsp-trace-mcp/trace_executor.go" || path == "cmd/lsp-trace-mcp/trace_executor_test.go" || path == "cmd/lsp-trace-mcp/trace_transport_parity_test.go" || path == "cmd/lsp-trace-mcp/trace_negative_transport_parity_test.go" || path == "cmd/lsp-trace-mcp/trace_transport_parity_matrix_test.go" || strings.HasPrefix(path, "internal/captureset/") || strings.HasPrefix(path, "internal/capturesetinspection/") || strings.HasPrefix(path, "internal/censuschunking/") || path == "docs/adr/0005-internal-capture-set-publication-custody.md" || strings.HasPrefix(path, "internal/programc/") || strings.HasPrefix(path, "internal/programcadmission/") || strings.HasPrefix(path, "internal/referencegrouping/") || strings.HasPrefix(path, "internal/programcrepresentative/") || strings.HasPrefix(path, "internal/programcpresentation/") || strings.HasPrefix(path, "internal/programctestfixture/") || path == "internal/mcp/program_c_instability_test.go" || path == "internal/mcpcontract/program_c_instability.go" || path == "internal/operation/program_c_instability.go" || path == "cmd/lsp-trace/program_c_instability.go" || path == "cmd/lsp-trace/program_c_instability_test.go" || strings.HasPrefix(path, "internal/communityregister/") || path == "cmd/lsp-trace/aggregate_communities.go" || path == "cmd/lsp-trace/community_register_test.go" || path == "docs/technical-community-register.md" || path == "schema/schemas/lsp-trace.technical-community-register.v1.schema.json" || path == "internal/mcp/program_c_leiden_test.go" || path == "internal/mcpcontract/program_c_leiden.go" || path == "internal/operation/program_c_leiden.go" || path == "cmd/lsp-trace/program_c_leiden.go" || path == "cmd/lsp-trace/program_c_leiden_test.go" || strings.HasPrefix(path, "internal/programccompose/") || path == "internal/mcp/program_c_compose_test.go" || path == "internal/mcpcontract/program_c_compose.go" || path == "internal/operation/program_c_compose.go" || path == "cmd/lsp-trace/program_c_compose.go" || path == "cmd/lsp-trace/program_c_compose_test.go" || path == "schema/schemas/lsp-trace.community-presentation.v1.schema.json" || path == "scripts/check-program-c-profiles.py" || path == "scripts/test-program-c-profiles.py" || path == "scripts/check-composite-leiden-admission.sh" || path == "qualification/program-c/composite-leiden-admission-v1.md" || path == "scripts/qualify-program-c-ember-callback-flow.py" || path == "scripts/test-program-c-ember-callback-flow.py" || path == "scripts/qualify-program-c-ember-state-flow.py" || path == "scripts/test-program-c-ember-state-flow.py" || path == "scripts/qualify-program-c-ui-lifecycle.mjs" || path == "scripts/test-program-c-ui-lifecycle.mjs" || path == "qualification/program-c/profile-qualification-receipt.v1.schema.json" || path == "qualification/program-c/profile-qualification.tsv" || path == "qualification/program-c/callback-flow-v1-typescript-ember-ember-glint-1.0.3.receipt.json" || path == "qualification/program-c/state-flow-v1-typescript-ember-ember-glint-1.0.3.receipt.json" || path == "qualification/program-c/ui-lifecycle-v1-typescript-ember-ember-glint-1.0.3.receipt.json" || path == "qualification/program-c/gate-i-receipts.tsv" || path == "qualification/program-c/gate-i-i-01-all-profiles.receipt.txt" || path == "schema/schemas/lsp-trace.program-c-profile-qualification-receipt.v1.schema.json" || path == "internal/schema/schemas/lsp-trace.program-c-profile-qualification-receipt.v1.schema.json" || path == "schema/schemas/lsp-trace.community-boundary.v1.schema.json"
-			if !owned {
-				t.Errorf("unowned path %q", path)
-			}
-		}
-		if t.Failed() {
-			return
-		}
-		t.Log("PASS ASSERT_PACKAGE_OWNERSHIP_ONLY")
-	})
+	// Historical worktree ownership is reviewed only by the explicit-baseline
+	// historical_write_set_test.go; behavioral integration stays unconditional.
 
 	t.Run("ASSERT_REFERENCE_NOT_PRODUCTION_AUTHORITY", func(t *testing.T) {
 		rejectPerturbation(t, "ASSERT_REFERENCE_NOT_PRODUCTION_AUTHORITY")
@@ -993,7 +970,8 @@ func (*cleanStarter) Start(context.Context, managedprocess.Spec) (sessionruntime
 type cleanChild struct{}
 
 func (cleanChild) Teardown(context.Context) managedprocess.TeardownObservation {
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete, Evidence: evidenceCeiling}}}
+	// This fixture starts no process, goroutine, reader, or transport.
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete, Evidence: evidenceCeiling}}}
 }
 func (cleanChild) Close() managedprocess.ResourceObservation {
 	return managedprocess.ResourceObservation{Kind: managedprocess.ResourcesClosed, Evidence: evidenceCeiling}

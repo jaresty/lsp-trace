@@ -29,7 +29,7 @@ func testPrivateRoot(t testing.TB) (*publication.Root, string) {
 
 func testCandidateBytes(t testing.TB) (censuscontinuation.CandidateGroupArtifact, []byte) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "continuationhost", "testdata", "candidate-group-private-v2.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "continuationhost", "testdata", "candidate-group-current-v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

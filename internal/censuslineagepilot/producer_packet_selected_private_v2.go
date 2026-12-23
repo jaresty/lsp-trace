@@ -180,20 +180,23 @@ func (v ValidatedBatchPrivateV2) ViewPrivateV2() (SelectedBatchViewPrivateV2, er
 
 // Clone plain validated metadata without serialization, canonicalization, or
 // changing nil/empty slices, ordered duplicates, RawMessage lexemes or typed graph
-// fields. Request's only private field is immutable restrict-only query metadata;
-// it is copied as a value, never traversed or reconstructed as a capability.
+// fields. Acquisition-owned private metadata is cloned by its typed owner,
+// never reflectively traversed or reconstructed as a capability.
 func cloneValidatedMetadataPrivateV2(v reflect.Value) (reflect.Value, error) {
+	switch value := v.Interface().(type) {
+	case acquisition.Supply:
+		return reflect.ValueOf(value.CloneMetadataPrivate()), nil
+	case acquisition.Request:
+		return reflect.ValueOf(value.CloneMetadataPrivate()), nil
+	case acquisition.Target:
+		return reflect.ValueOf(value.CloneMetadataPrivate()), nil
+	}
 	switch v.Kind() {
 	case reflect.Struct:
 		out := reflect.New(v.Type()).Elem()
-		out.Set(v)
-		_, request := v.Interface().(acquisition.Request)
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).PkgPath != "" {
-				if !request || v.Type().Field(i).Name != "frozenQueryDeclarationPrivateV2" {
-					return reflect.Value{}, ErrInvalid
-				}
-				continue
+				return reflect.Value{}, ErrInvalid
 			}
 			c, err := cloneValidatedMetadataPrivateV2(v.Field(i))
 			if err != nil {

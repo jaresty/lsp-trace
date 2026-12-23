@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"lsp-trace/internal/custodyevidence"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/schema"
 	"lsp-trace/internal/source"
 	"lsp-trace/internal/strictjson"
@@ -106,22 +107,33 @@ func RelativeURI(workspaceURI, uri string) (string, string) {
 	if u.Scheme != "file" {
 		return "", "VIRTUAL_URI"
 	}
-	if u.Host != "" || !path.IsAbs(u.Path) || path.Clean(u.Path) != u.Path || strings.ContainsAny(u.Path, "\\\x00:") || (&url.URL{Scheme: "file", Path: u.Path}).String() != uri {
+	target, err := fileuri.RetainedURIPath(uri)
+	if err != nil || !receiptURIPath(target) {
 		return "", "INVALID_URI"
 	}
-	root, err := url.Parse(workspaceURI)
-	if err != nil {
+	root, err := fileuri.RetainedURIPath(workspaceURI)
+	if err != nil || !receiptURIPath(root) {
 		return "", "INVALID_URI"
 	}
-	prefix := strings.TrimSuffix(root.Path, "/") + "/"
-	if !strings.HasPrefix(u.Path, prefix) {
+	prefix := strings.TrimSuffix(root, "/") + "/"
+	if !strings.HasPrefix(target, prefix) {
 		return "", "OUTSIDE_SCOPE"
 	}
-	name := strings.TrimPrefix(u.Path, prefix)
+	name := strings.TrimPrefix(target, prefix)
 	if name == "" {
 		return "", "OUTSIDE_SCOPE"
 	}
 	return name, ""
+}
+
+// receiptURIPath preserves the receipt contract's colon restriction except for
+// the drive separator in a canonical retained local-drive URI. Comparison never
+// depends on the current host or asserts filesystem aliases.
+func receiptURIPath(p string) bool {
+	if len(p) >= 4 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' && p[3] == '/' {
+		p = p[3:]
+	}
+	return !strings.Contains(p, ":")
 }
 
 // Capture owns only graph-referenced reads through the host-selected workspace.

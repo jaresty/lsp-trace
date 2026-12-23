@@ -242,7 +242,7 @@ func cloneConstituentReferences(in []ConstituentReference) []ConstituentReferenc
 func cloneSupplies(in []graphprovenance.SupplyReceiptV2) []graphprovenance.SupplyReceiptV2 {
 	out := append([]graphprovenance.SupplyReceiptV2(nil), in...)
 	for i := range out {
-		out[i].Observation.Observation = cloneRaw(in[i].Observation.Observation)
+		out[i].Observation = in[i].Observation.CloneMetadataPrivate()
 		if in[i].Receipt != nil {
 			r := cloneReceipt(*in[i].Receipt)
 			out[i].Receipt = &r

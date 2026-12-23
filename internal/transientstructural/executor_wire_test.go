@@ -31,17 +31,19 @@ type structuralWire struct {
 	methods          []string
 	preparePositions []string
 	responses        map[string]json.RawMessage
+	done             chan struct{}
 }
 
 func newStructuralWire(uri string, responses map[string]json.RawMessage) *structuralWire {
 	in, stdin := io.Pipe()
 	stdout, out := io.Pipe()
-	wire := &structuralWire{in: in, stdin: stdin, out: out, stdout: stdout, uri: uri, responses: responses}
+	wire := &structuralWire{in: in, stdin: stdin, out: out, stdout: stdout, uri: uri, responses: responses, done: make(chan struct{})}
 	go wire.serve()
 	return wire
 }
 
 func (w *structuralWire) serve() {
+	defer close(w.done)
 	reader := lspwire.NewReader(w.in, lspwire.DefaultLimits())
 	writer := lspwire.NewWriter(w.out, lspwire.DefaultLimits())
 	for {
@@ -147,7 +149,8 @@ func (w *structuralWire) Teardown(context.Context) managedprocess.TeardownObserv
 	_ = w.stdin.Close()
 	_ = w.in.Close()
 	_ = w.out.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	<-w.done
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (w *structuralWire) Close() managedprocess.ResourceObservation {
 	_ = w.stdout.Close()

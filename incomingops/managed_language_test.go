@@ -22,18 +22,20 @@ type managedLanguageChild struct {
 	stdin  *io.PipeWriter
 	output *io.PipeWriter
 	stdout *io.PipeReader
+	done   chan struct{}
 	frames chan lspwire.Message
 }
 
 func newManagedLanguageChild() *managedLanguageChild {
 	input, stdin := io.Pipe()
 	stdout, output := io.Pipe()
-	child := &managedLanguageChild{input: input, stdin: stdin, output: output, stdout: stdout, frames: make(chan lspwire.Message, 8)}
+	child := &managedLanguageChild{input: input, stdin: stdin, output: output, stdout: stdout, frames: make(chan lspwire.Message, 8), done: make(chan struct{})}
 	go child.serve()
 	return child
 }
 
 func (c *managedLanguageChild) serve() {
+	defer close(c.done)
 	reader := lspwire.NewReader(c.input, lspwire.DefaultLimits())
 	writer := lspwire.NewWriter(c.output, lspwire.DefaultLimits())
 	for {
@@ -58,7 +60,9 @@ func (c *managedLanguageChild) Stdout() io.ReadCloser { return c.stdout }
 func (c *managedLanguageChild) Teardown(context.Context) managedprocess.TeardownObservation {
 	_ = c.stdin.Close()
 	_ = c.output.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	_ = c.input.Close()
+	<-c.done
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (c *managedLanguageChild) Close() managedprocess.ResourceObservation {
 	_ = c.stdout.Close()

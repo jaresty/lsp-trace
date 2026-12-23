@@ -67,6 +67,7 @@ type targetWire struct {
 	notices           int
 	responseAttempted bool
 	responseWritten   bool
+	done              chan struct{}
 	responseFinished  chan struct{}
 	closed            int
 	teardowns         int
@@ -75,10 +76,11 @@ type targetWire struct {
 func newTargetWire(plan targetWirePlan) *targetWire {
 	serverIn, hostStdin := io.Pipe()
 	hostStdout, serverOut := io.Pipe()
-	return &targetWire{serverIn: serverIn, hostStdin: hostStdin, serverOut: serverOut, hostStdout: hostStdout, plan: plan, responseFinished: make(chan struct{})}
+	return &targetWire{serverIn: serverIn, hostStdin: hostStdin, serverOut: serverOut, hostStdout: hostStdout, plan: plan, responseFinished: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (w *targetWire) serve(uri string) {
+	defer close(w.done)
 	reader := lspwire.NewReader(w.serverIn, lspwire.DefaultLimits())
 	writer := lspwire.NewWriter(w.serverOut, lspwire.DefaultLimits())
 	for {
@@ -153,7 +155,8 @@ func (w *targetWire) Teardown(context.Context) managedprocess.TeardownObservatio
 	_ = w.hostStdin.Close()
 	_ = w.serverIn.Close()
 	_ = w.serverOut.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	<-w.done
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 
 func (w *targetWire) snapshot() (methods []string, notices, closeCount, teardownCount int, responseAttempted, responseWritten bool) {

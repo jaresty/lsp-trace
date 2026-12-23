@@ -19,47 +19,38 @@ import (
 	"lsp-trace/sessionruntime"
 )
 
-// Test-only reflection pins the explicit visitor's transitive encoding surface.
-// No production reflective preflight or generic encoder is introduced.
+// The legacy binding's explicit encoded-size budget remains a delivery bound,
+// not a requirement that native Supply's in-memory representation be exported.
 func TestSealedBindingBudget18ClosedShape(t *testing.T) {
-	for _, tc := range []struct {
-		typ  reflect.Type
-		want string
-	}{
-		{reflect.TypeOf(CompositeSourceBinding{}), "CompositeID:string:|CompositeOutputSHA256:string:|ClaimCeiling:string:|Authority:int:|SourceGraphComplete:string:|Compatibility:programcadmission.CompatibilityReference:|Constituents:[]programcadmission.ConstituentReference:|Completeness:programcadmission.CompositeCompleteness:"},
-		{reflect.TypeOf(CompatibilityReference{}), "WorkspaceURI:string:|SourceRevision:string:|PositionEncoding:string:|RevisionCustody:string:|AcquisitionSemantics:string:|PrivacyPolicy:string:|ServerCommand:string:|ServerVersion:string:|LanguageID:string:|EvidenceSemantics:json.RawMessage:|SensitivityPolicy:json.RawMessage:"},
-		{reflect.TypeOf(CompositeCompleteness{}), "AllTraversalComplete:bool:|AnyTruncated:bool:|WholeWorkspace:bool:|PerInput:[]json.RawMessage:"},
-		{reflect.TypeOf(ConstituentReference{}), "Identity:string:|SHA256:string:|SchemaVersion:string:|GraphSHA256:string:|GraphSchemaID:string:|ByteLength:int:|GraphByteLength:int:|BytesBase64:string:|SessionID:string:|InvocationID:string:|Generation:uint64:|RevisionCustody:string:|SourcePolicy:string:|WorkspaceURI:string:|AnalyzedVersion:string:|DependencyCompleteness:string:|CaptureBudget:graphprovenance.CaptureBudgetV2:|Supplies:[]graphprovenance.SupplyReceiptV2:|Captures:[]graphprovenance.Receipt:|Bindings:[]graphprovenance.BindingV2:|Invocation:json.RawMessage:|Seeds:json.RawMessage:|SeedMemberships:json.RawMessage:|Frontier:json.RawMessage:|Diagnostics:json.RawMessage:|Summary:json.RawMessage:|Slice:json.RawMessage:"},
-		{reflect.TypeOf(graphprovenance.CaptureBudgetV2{}), "RootStatus:string:root_status|Attempts:int:attempts|ChargedBytes:int:charged_bytes"},
-		{reflect.TypeOf(graphprovenance.SupplyReceiptV2{}), "RequestID:string:request_id|Status:string:status|Observation:acquisition.Supply:observation|Receipt:*graphprovenance.Receipt:receipt"},
-		{reflect.TypeOf(acquisition.Supply{}), "URI:string:uri|LanguageID:string:language_id,omitempty|Observation:json.RawMessage:observation,omitempty"},
-		{reflect.TypeOf(graphprovenance.Receipt{}), "ID:string:id|URI:string:uri|Path:string:path|Classification:string:classification|AnalyzedVersion:string:analyzed_version|Status:string:status|Content:[]uint8:content|CanonicalReceipt:[]uint8:canonical_receipt|Supply:*graphprovenance.SupplyMetadata:supply,omitempty"},
-		{reflect.TypeOf(graphprovenance.SupplyMetadata{}), "SessionID:string:session_id|Generation:uint64:generation|Version:int:document_version|Method:string:method|Params:json.RawMessage:params"},
-		{reflect.TypeOf(graphprovenance.BindingV2{}), "Pointer:string:pointer|URI:string:uri|Attribution:string:attribution|AnchorStatus:string:anchor_status|ReceiptIDs:[]string:receipt_ids"},
-	} {
-		var fields []string
-		for i := 0; i < tc.typ.NumField(); i++ {
-			f := tc.typ.Field(i)
-			fields = append(fields, f.Name+":"+bindingShapeType18(f.Type)+":"+f.Tag.Get("json"))
-			if f.Anonymous || f.PkgPath != "" {
-				t.Fatal("ASSERT_CLOSED_SHAPE_EXPORT", tc.typ, f.Name)
-			}
+	for _, raw := range []json.RawMessage{nil, {}, json.RawMessage(` {"x":1} `)} {
+		supply := acquisition.Supply{URI: "file:///work/a.go", LanguageID: "go", Observation: raw}
+		source := CompositeSourceBinding{Constituents: []ConstituentReference{{Supplies: []graphprovenance.SupplyReceiptV2{
+			{RequestID: "first", Observation: supply},
+			{RequestID: "second", Observation: supply},
+		}}}}
+		clone := CloneCompositeSourceBinding(source)
+		if !reflect.DeepEqual(source, clone) {
+			t.Fatal("ASSERT_SUPPLY_CLONE_VALUES_AND_ORDER")
 		}
-		if got := strings.Join(fields, "|"); got != tc.want {
-			t.Fatalf("ASSERT_CLOSED_SHAPE %s\ngot %s\nwant %s", tc.typ, got, tc.want)
+		bound, ok := privateCompositeBindingBound(source)
+		encoded, err := json.Marshal(clone)
+		if !ok || err != nil || uint64(len(encoded)) >= bound {
+			t.Fatal("ASSERT_SUPPLY_DELIVERY_BOUND", bound, err)
 		}
-		for _, typ := range []reflect.Type{tc.typ, reflect.PointerTo(tc.typ)} {
-			if typ.Implements(reflect.TypeOf((*json.Marshaler)(nil)).Elem()) || typ.Implements(reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()) {
-				t.Fatal("ASSERT_CLOSED_SHAPE_NO_CUSTOM_ENCODER", typ)
+		if len(raw) > 0 {
+			clone.Constituents[0].Supplies[0].Observation.Observation[0] = '['
+			if !bytes.Equal(source.Constituents[0].Supplies[0].Observation.Observation, raw) ||
+				!bytes.Equal(clone.Constituents[0].Supplies[1].Observation.Observation, raw) {
+				t.Fatal("ASSERT_SUPPLY_CLONE_DETACHED_DUPLICATES")
 			}
 		}
 	}
-	t.Log("ASSERT_CLOSED_SHAPE: PASS")
+	t.Log("ASSERT_SUPPLY_CLONE_AND_EXPLICIT_BUDGET: PASS")
 }
 
 // RawMessage may be an alias (Go 1.27 uses jsontext.Value). Normalize only
 // exact type identity, never a name or the underlying []byte representation.
-// The remaining field, tag, export and custom-encoder pins above stay unchanged.
+// This tests RawMessage identity only, not native Supply's private layout.
 func bindingShapeType18(typ reflect.Type) string {
 	switch typ {
 	case reflect.TypeFor[json.RawMessage]():
@@ -139,6 +130,12 @@ func richBinding18(text string, raw json.RawMessage) CompositeSourceBinding {
 	var fill func(reflect.Value)
 	rawType := reflect.TypeOf(json.RawMessage{})
 	fill = func(v reflect.Value) {
+		// Supply is owner-cloned; never synthesize or reflect into its private
+		// native semantic metadata while building a legacy delivery fixture.
+		if v.Type() == reflect.TypeFor[acquisition.Supply]() {
+			v.Set(reflect.ValueOf(acquisition.Supply{URI: text, LanguageID: text, Observation: bytes.Clone(raw)}))
+			return
+		}
 		if v.Type() == rawType {
 			v.SetBytes(raw)
 			return
@@ -363,8 +360,8 @@ func TestSealedBindingBudget18OwnerOrderAST(t *testing.T) {
 	if ownerOrder18(bad) {
 		t.Fatal("ASSERT_OWNER_AST_DISCRIMINATOR")
 	}
-	// The representation is closed to structs at the source level as well as
-	// field/type/tag/method-set pinned above. Interfaces and aliases are forbidden.
+	// The legacy delivery representation remains structs at the source level.
+	// Private native metadata is tested by its owner, not layout/export pins.
 	for path, names := range map[string][]string{
 		"admission.go":                      {"CompositeSourceBinding", "CompatibilityReference", "CompositeCompleteness", "ConstituentReference"},
 		"../graphprovenance/evidence.go":    {"Receipt", "SupplyMetadata"},

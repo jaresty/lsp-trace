@@ -84,7 +84,7 @@ func TestCandidateGroupStoreRejectsImmutableCollision(t *testing.T) {
 }
 
 func TestCandidateGroupStoreRetainedPrivateV2ExactPublicationRetrievalAndReadback(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "candidate-group-private-v2.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "candidate-group-current-v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,9 +92,11 @@ func TestCandidateGroupStoreRetainedPrivateV2ExactPublicationRetrievalAndReadbac
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantID = "sha256:c38ca11da73c48e901de6e9d03a6deb441ac4379af4589b29a7a6292b89a4b6f"
-	const wantDigest = "sha256:89d57f2c5328f2f6d40df7e519bf6d835ede7dc0f8106bf87726f066b7021cd7"
-	if artifact.ID() != wantID || artifact.ResourceProfileID != censuscontinuation.CandidateGroupPrivateV2ProfileID || artifact.ResourceProfileDigest != censuscontinuation.CandidateGroupPrivateV2ProfileDigest || Digest(raw) != wantDigest || len(raw) != 39381 {
+	// Current producer fixture has its own pins; the historical bytes and pins
+	// remain separately checked in censuscontinuation.
+	const wantID = "sha256:21f752e2e5e37079addff726d69083a9ccc1686951fe3fadadf8f02ad29e6cec"
+	const wantDigest = "sha256:8ebbca89121ac2c6e485a2070c30ca22b192e56c56aa71b7ac439d3790657c83"
+	if artifact.ID() != wantID || artifact.ResourceProfileID != censuscontinuation.CandidateGroupPrivateV2ProfileID || artifact.ResourceProfileDigest != censuscontinuation.CandidateGroupPrivateV2ProfileDigest || Digest(raw) != wantDigest || len(raw) != 15662 {
 		t.Fatalf("ASSERT_RETAINED_V2_FROZEN_IDENTITY: artifact=%+v digest=%s length=%d", artifact, Digest(raw), len(raw))
 	}
 	root, _ := testRoot(t)
@@ -106,8 +108,8 @@ func TestCandidateGroupStoreRetainedPrivateV2ExactPublicationRetrievalAndReadbac
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantSelector = "continuations/candidate-groups/artifacts/c38ca11da73c48e901de6e9d03a6deb441ac4379af4589b29a7a6292b89a4b6f"
-	if receipt != (CandidateGroupPublicationReceipt{ArtifactID: wantID, Selector: wantSelector, Digest: wantDigest, ByteLength: 39381}) {
+	const wantSelector = "continuations/candidate-groups/artifacts/21f752e2e5e37079addff726d69083a9ccc1686951fe3fadadf8f02ad29e6cec"
+	if receipt != (CandidateGroupPublicationReceipt{ArtifactID: wantID, Selector: wantSelector, Digest: wantDigest, ByteLength: 15662}) {
 		t.Fatalf("ASSERT_RETAINED_V2_PRIVATE_RECEIPT: %+v", receipt)
 	}
 	got, err := store.GetCandidateGroup(context.Background(), wantID)

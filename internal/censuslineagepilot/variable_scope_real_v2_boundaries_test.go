@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,16 +29,32 @@ func TestVariableCallerV2ExecuteOnceRequiresValidatedConfig(t *testing.T) {
 	variableEmpty(t, c)
 }
 
+var updateVariablePlaceholder = flag.Bool("update-variable-placeholder", false, "regenerate canonical placeholder encoding through its typed config; never execute it")
+
 func TestVariableCallerV2CanonicalPlaceholder(t *testing.T) {
 	b, e := os.ReadFile("private_variable_scope_v2.example.json")
 	if e != nil {
 		t.Fatal(e)
 	}
 	var c variableCallerConfig
-	if e = variableJSON(b, &c); e != nil {
+	if e = variableJSON(b, &c); e != nil && (!*updateVariablePlaceholder || e.Error() != "noncanonical config JSON") {
 		t.Fatal("canonical example shape", e)
 	}
 	round, e := json.Marshal(c)
+	if e == nil && *updateVariablePlaceholder {
+		var strict variableCallerConfig
+		if err := variableJSON(round, &strict); err != nil {
+			t.Fatal("regenerated placeholder strict admission", err)
+		}
+		if variableValidate(c) == nil {
+			t.Fatal("refuse regeneration of executable config")
+		}
+		if e = os.WriteFile("private_variable_scope_v2.example.json", round, 0600); e != nil {
+			t.Fatal(e)
+		}
+		t.Logf("canonical placeholder regenerated: old=%d new=%d bytes", len(b), len(round))
+		b = round
+	}
 	if e != nil || !bytes.Equal(round, b) {
 		t.Fatal("exact canonical example")
 	}

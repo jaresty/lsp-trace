@@ -37,6 +37,13 @@ func TestScopeProducerPrivateV2EveryPolicyBoundRequired(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				s := base
 				reflect.ValueOf(&s.EffectivePolicy).Elem().FieldByIndex(indices).SetInt(0)
+				if name == "Discovery/MaxPrepareCandidates" {
+					// Discovery's integer zero means no additional preparation quota.
+					if _, err := FreezeScopePrivateV2(context.Background(), s); err != nil {
+						t.Fatal("ASSERT_V2_OPTIONAL_PREPARE_QUOTA_ABSENT", err)
+					}
+					return
+				}
 				if _, err := FreezeScopePrivateV2(context.Background(), s); err == nil {
 					t.Fatal("ASSERT_V2_NO_HIDDEN_POLICY_DEFAULT", name)
 				}
@@ -44,6 +51,14 @@ func TestScopeProducerPrivateV2EveryPolicyBoundRequired(t *testing.T) {
 		}
 	}
 	visit(reflect.TypeOf(base.EffectivePolicy), nil, "")
+	for _, quota := range []int{0, 1} {
+		s := base
+		s.EffectivePolicy.Discovery.MaxPrepareCandidates = quota
+		_, err := FreezeScopePrivateV2(context.Background(), s)
+		if err != nil {
+			t.Fatalf("optional preparation quota %d: %v", quota, err)
+		}
+	}
 }
 func TestScopeProducerPrivateV2ForeignStatePreflight(t *testing.T) {
 	otherSpec, otherManager, otherID, _ := producerFixturePrivateV2(t, 1, 0)

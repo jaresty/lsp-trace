@@ -32,12 +32,13 @@ type provenanceWire struct {
 	mu        sync.Mutex
 	texts     []string
 	callsMode string
+	done      chan struct{}
 }
 
 func newProvenanceWire(uri string, mode ...string) *provenanceWire {
 	in, stdin := io.Pipe()
 	stdout, out := io.Pipe()
-	w := &provenanceWire{in: in, stdin: stdin, out: out, stdout: stdout, uri: uri}
+	w := &provenanceWire{in: in, stdin: stdin, out: out, stdout: stdout, uri: uri, done: make(chan struct{})}
 	if len(mode) > 0 {
 		w.callsMode = mode[0]
 	}
@@ -45,6 +46,7 @@ func newProvenanceWire(uri string, mode ...string) *provenanceWire {
 	return w
 }
 func (w *provenanceWire) serve() {
+	defer close(w.done)
 	reader := lspwire.NewReader(w.in, lspwire.DefaultLimits())
 	writer := lspwire.NewWriter(w.out, lspwire.DefaultLimits())
 	for {
@@ -106,7 +108,8 @@ func (w *provenanceWire) Teardown(context.Context) managedprocess.TeardownObserv
 	_ = w.stdin.Close()
 	_ = w.in.Close()
 	_ = w.out.Close()
-	return managedprocess.TeardownObservation{Death: managedprocess.DeathObservation{Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
+	<-w.done
+	return managedprocess.TeardownObservation{NoOSProcessJoined: true, Death: managedprocess.DeathObservation{Kind: managedprocess.DeathExited, Reap: managedprocess.ReapObservation{Kind: managedprocess.ReapComplete}}}
 }
 func (w *provenanceWire) Close() managedprocess.ResourceObservation {
 	_ = w.stdout.Close()

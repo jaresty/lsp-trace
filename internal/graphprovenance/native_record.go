@@ -213,7 +213,7 @@ func captureNativeRecord(ctx context.Context, root *publication.Root, input Nati
 		if receipt.Classification != PostTraversal || receipt.Supply != nil {
 			return out, errors.New("post-traversal observation is not a supply")
 		}
-		if err = validateReceiptV2(workspace, receipt); err != nil {
+		if err = validateReceiptV2(input.WorkspaceURI, receipt); err != nil {
 			return out, err
 		}
 		p := NativePostObservation{URI: receipt.URI, Path: receipt.Path, Classification: receipt.Classification, AnalyzedVersion: receipt.AnalyzedVersion, Status: receipt.Status}
@@ -319,7 +319,7 @@ func validateNativeMetadata(r NativeRecord, limits NativeRetentionLimits) error 
 	if c := r.Enrichment.Custody; c != nil && c.Provenance != seedbinding.VerifiedHost && c.Provenance != seedbinding.CallerAssertedLocal {
 		return errors.New("unknown native custody assertion")
 	}
-	workspace, err := mixedWorkspaceV5(r.WorkspaceURI)
+	_, err := mixedWorkspaceV5(r.WorkspaceURI)
 	if err != nil {
 		return err
 	}
@@ -380,7 +380,7 @@ func validateNativeMetadata(r NativeRecord, limits NativeRetentionLimits) error 
 		}
 	}
 	for _, p := range r.PostTraversal {
-		name, status := RelativeURI(workspace, p.URI)
+		name, status := RelativeURI(r.WorkspaceURI, p.URI)
 		if p.Classification != PostTraversal || p.AnalyzedVersion != Unverified || p.Path != name {
 			return errors.New("invalid post-traversal classification/scope")
 		}
