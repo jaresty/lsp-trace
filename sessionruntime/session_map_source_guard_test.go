@@ -54,7 +54,7 @@ func sessionMapSourceGuard(source []byte) error {
 			"if admission := m.algebra.Admit(id, 0); admission.Kind != session.AdmissionFree",
 			"return m.failTransientIdentityStartLocked(id, r, session.ResourceExhausted, observed)",
 			"return m.failTransientIdentityStartLocked(id, r, identityFailure, observed)",
-			"r.transientIdentity = transientIdentity", "r.diagnosticGeneration = m.newDiagnosticGeneration(attemptID, id, 1)",
+			"r.transientIdentity = transientIdentity", "r.diagnosticGeneration, r.diagnosticFailure = m.newDiagnosticGeneration(attemptID, id, 1)",
 		}},
 		"failTransientIdentityStartLocked/install/id/1": {ancestors: []string{"private"}, before: []string{
 			"intent := m.algebra.Lifecycle", "privateChild, private := r.process.(*privateProviderWindowChild)",

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"lsp-trace/internal/manageddiagnostic"
-	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/session"
 )
 
@@ -29,14 +28,14 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 	tests := []struct {
 		name        string
 		mode        string
-		begin       func(*Manager, StartResult) (ReadinessSnapshot, func())
+		begin       func(*Manager, StartResult, context.Context) (ReadinessSnapshot, func())
 		wantFailure session.Failure
 	}{
 		{
 			name: "caller cancellation",
 			mode: "hang",
-			begin: func(m *Manager, started StartResult) (ReadinessSnapshot, func()) {
-				ctx, cancel := context.WithCancel(context.Background())
+			begin: func(m *Manager, started StartResult, parent context.Context) (ReadinessSnapshot, func()) {
+				ctx, cancel := context.WithCancel(parent)
 				pending := m.BeginReadiness(ctx, started.SessionID, started.Generation, time.Now().Add(time.Second))
 				return pending, cancel
 			},
@@ -45,8 +44,8 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 		{
 			name: "readiness deadline",
 			mode: "hang",
-			begin: func(m *Manager, started StartResult) (ReadinessSnapshot, func()) {
-				pending := m.BeginReadiness(context.Background(), started.SessionID, started.Generation, time.Unix(1, 0))
+			begin: func(m *Manager, started StartResult, parent context.Context) (ReadinessSnapshot, func()) {
+				pending := m.BeginReadiness(parent, started.SessionID, started.Generation, time.Unix(1, 0))
 				return pending, func() {}
 			},
 			wantFailure: session.InitializationTimeout,
@@ -54,8 +53,8 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 		{
 			name: "cleanup error",
 			mode: "cleanup-error",
-			begin: func(m *Manager, started StartResult) (ReadinessSnapshot, func()) {
-				ctx, cancel := context.WithCancel(context.Background())
+			begin: func(m *Manager, started StartResult, parent context.Context) (ReadinessSnapshot, func()) {
+				ctx, cancel := context.WithCancel(parent)
 				pending := m.BeginReadiness(ctx, started.SessionID, started.Generation, time.Now().Add(time.Second))
 				return pending, cancel
 			},
@@ -64,8 +63,8 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 		{
 			name: "already exited",
 			mode: "already-exited",
-			begin: func(m *Manager, started StartResult) (ReadinessSnapshot, func()) {
-				ctx, cancel := context.WithCancel(context.Background())
+			begin: func(m *Manager, started StartResult, parent context.Context) (ReadinessSnapshot, func()) {
+				ctx, cancel := context.WithCancel(parent)
 				pending := m.BeginReadiness(ctx, started.SessionID, started.Generation, time.Now().Add(time.Second))
 				return pending, cancel
 			},
@@ -81,7 +80,8 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 				t.Fatal(err)
 			}
 			started := m.Start(context.Background(), StartRequest{Profile: profile(t)})
-			pending, trigger := test.begin(m, started)
+			ctx, _ := diagnosticTestScope(t, m, started.DiagnosticGeneration)
+			pending, trigger := test.begin(m, started, ctx)
 			trigger()
 			terminal, found := m.WaitReadiness(context.Background(), pending.ID)
 			if !found || terminal.Failure != test.wantFailure {
@@ -91,12 +91,10 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 			if teardowns != 1 || closes != 1 {
 				t.Fatalf("ASSERT_RUNTIME_READINESS_SINGLE_CLEANUP_OWNER: teardown=%d close=%d", teardowns, closes)
 			}
-			if !manageddiagnostic.EventRepresentationSupported() {
-				return
-			}
-			snapshot, ok := m.DiagnosticSnapshotFor(started.AttemptID, terminal.DiagnosticOperation)
-			if !ok || !snapshot.Events.Closed {
-				t.Fatalf("ASSERT_RUNTIME_READINESS_READER_JOINED: ok=%t snapshot=%+v", ok, snapshot)
+			set := diagnosticTestSnapshot(t, m, string(started.AttemptID), started.DiagnosticGeneration, terminal.DiagnosticOperation)
+			snapshot := set.Operations()[0]
+			if !snapshot.Events.Closed {
+				t.Fatal("readiness source not closed")
 			}
 			lateIndex, terminalIndex := -1, -1
 			for i, event := range snapshot.Events.Events {
@@ -111,45 +109,5 @@ func TestReadinessCancellationCleanupHasSingleOwnerAndJoinsReader(t *testing.T) 
 				t.Fatalf("ASSERT_RUNTIME_READINESS_READER_JOINED_BEFORE_DIAGNOSTIC_FINALIZATION: late=%d terminal=%d events=%+v", lateIndex, terminalIndex, snapshot.Events.Events)
 			}
 		})
-	}
-}
-
-func TestDiagnosticCompletedHistoryContinuouslyBounded(t *testing.T) {
-	if !manageddiagnostic.EventRepresentationSupported() {
-		t.Skip("owned diagnostic history representation is not qualified on this platform")
-	}
-	owner, failure := newManagerDiagnosticOwner()
-	if failure != "" {
-		t.Fatal(failure)
-	}
-	m := &Manager{
-		limits:                   Limits{MaxOperations: 3, MaxObservations: 4},
-		diagnostics:              manageddiagnostic.NewStore(manageddiagnostic.Bounds{MaxRecords: 1, MaxBytes: 1024}),
-		diagnosticOperations:     make(map[DiagnosticOperationHandle]diagnosticOperation),
-		managerDiagnosticOwner:   owner,
-		privateDiagnosticHistory: new(privateDiagnosticHistory),
-	}
-	g := m.newDiagnosticGeneration("attempt", "session", 1)
-	type pending struct {
-		h DiagnosticOperationHandle
-		c *manageddiagnostic.EventCollector
-	}
-	pendingOps := make([]pending, 4)
-	for i := range pendingOps {
-		pendingOps[i].h, pendingOps[i].c = m.newDiagnosticOperation(g, managedprocess.Identity{})
-	}
-	for _, op := range pendingOps {
-		m.completeDiagnosticOperation(op.h, op.c, diagnosticEventTerminalResponse)
-	}
-	for i := 0; i < 1000000; i++ {
-		h, c := m.newDiagnosticOperation(g, managedprocess.Identity{})
-		m.completeDiagnosticOperation(h, c, diagnosticEventTerminalResponse)
-		if len(m.diagnosticOrder) > m.limits.MaxOperations || len(m.diagnosticOperations) > m.limits.MaxOperations {
-			t.Fatalf("ASSERT_RUNTIME_HISTORY_CONTINUOUS_BOUND: iteration=%d order=%d map=%d", i, len(m.diagnosticOrder), len(m.diagnosticOperations))
-		}
-	}
-	const created = 4 + 1000000
-	if want := uint64(created - m.limits.MaxOperations); m.diagnosticEvictions != want {
-		t.Fatalf("ASSERT_RUNTIME_HISTORY_EXACT_EVICTION_COUNT: got=%d want=%d", m.diagnosticEvictions, want)
 	}
 }

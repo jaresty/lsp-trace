@@ -27,7 +27,6 @@ import (
 	"lsp-trace/internal/programcpresentation"
 	"lsp-trace/internal/projectionfailure"
 	"lsp-trace/internal/publication"
-	"lsp-trace/internal/requestlifecycle"
 	"lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/retainedresolver"
 	"lsp-trace/internal/runtimeprofile"
@@ -344,6 +343,7 @@ type initializedAcquisitionRunnerConfig struct {
 	readinessTimeout             time.Duration
 	diagnosticRoot               string
 	diagnosticSelector           string
+	requestDiagnostics           bool // explicit event consumer, not startup aggregate logging
 	stderr                       io.Writer
 	observeStart                 func(sessionruntime.StartResult)
 	observeStop                  func(session.LifecycleResult)
@@ -426,6 +426,16 @@ func runInitializedAcquisitionSession(cfg initializedAcquisitionRunnerConfig, ca
 			}
 		}
 	}()
+	if cfg.requestDiagnostics {
+		scoped, scope, err := cfg.manager.WithDiagnosticScope(ctx, started.DiagnosticGeneration, nil)
+		if err != nil {
+			return fail(fmt.Errorf("private request diagnostic scope unavailable: %w", err))
+		}
+		ctx = scoped
+		// Abandon on every callback/readiness/error exit. Active producers keep
+		// their storage until real finish; the registered runtime cleanup joins.
+		defer scope.Abandon()
+	}
 	pending := cfg.manager.BeginReadiness(ctx, started.SessionID, started.Generation, time.Now().Add(cfg.effectiveReadinessTimeout()))
 	ready, ok := cfg.manager.WaitReadiness(ctx, pending.ID)
 	if !ok || ready.State != sessionruntime.ReadinessReady {
@@ -764,6 +774,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	}
 	runnerConfig := productionInitializedAcquisitionRunnerConfig(effective.Limits.Timeout, effective.Limits.RequestTimeout)
 	runnerConfig.manager = manager
+	runnerConfig.requestDiagnostics = requestDiagnosticsRequested
 	runnerConfig.start = sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: c.languageID, SeedBinding: binding, ProviderIdentity: providerIdentity, Process: managedprocess.Spec{Path: command, Args: c.args, Dir: workspace, Env: append(os.Environ(), c.env...)}}
 	runnerConfig.diagnosticRoot, runnerConfig.diagnosticSelector, runnerConfig.stderr = diagnosticRoot, diagnosticSelector, stderr
 	return runInitializedAcquisitionSession(runnerConfig, func(ctx context.Context, managed initializedAcquisitionSession) int {
@@ -850,24 +861,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			if !requestDiagnosticsRequested {
 				return
 			}
-			handles := privateRuntime.diagnosticHandles()
-			sourceSet, certified := manager.DiagnosticSnapshotSetFor(runtime.attemptID, runtime.diagnosticGeneration, handles, requestlifecycle.MaxRecords)
-			var privateErr error
-			reason := "SOURCE_UNCERTIFIED"
-			if !certified {
-				privateErr = fmt.Errorf("private lifecycle source unavailable")
-			} else {
-				reason = "PROJECTION_REJECTED"
-				privateRaw, projectionErr := requestlifecycle.ProjectRuntime(sourceSet, public, "")
-				privateErr = projectionErr
-				if privateErr == nil {
-					reason = "PUBLICATION_REJECTED"
-					privateErr = manageddiagnostic.PublishHardened(requestDiagnosticRoot, requestDiagnosticSelector, privateRaw, func(raw []byte) error {
-						_, verifyErr := requestlifecycle.Verify(raw, public)
-						return verifyErr
-					})
-				}
-			}
+			reason, privateErr := runtime.finalizeLifecycleDiagnostic(public, requestDiagnosticRoot, requestDiagnosticSelector)
 			if privateErr != nil {
 				fmt.Fprintln(stderr, "private request diagnostics unavailable:", reason)
 				if reason == "PUBLICATION_REJECTED" {
@@ -917,29 +911,14 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 		if failed != nil {
 			projectionFailure := outputVersion == graphprovenance.VersionV5 && failed.Code == "OUTPUT_VALIDATION_FAILED" && failed.Err != nil && failed.Err.Error() == "topmost sibling expansion produced no exact relations"
 			if requestDiagnosticsRequested && projectionFailure {
-				failureDiagnosticPublished := false
-				failureDiagnosticStage := "PUBLIC_ARTIFACT_UNAVAILABLE"
-				var failurePublicationErr error
-				handles := privateRuntime.diagnosticHandles()
-				sourceSet, certified := manager.DiagnosticSnapshotSetFor(runtime.attemptID, runtime.diagnosticGeneration, handles, projectionfailure.MaxRecords)
-				if certified {
-					privateRaw, projectionErr := projectionfailure.Project(sourceSet, projectionfailure.Request{
-						Operation: mode + "-v3", RequestPolicy: requestPolicy,
-						Stage: "GRAPH_PROVENANCE_V5_PROJECTION", Code: failed.Code, MismatchReason: "NO_EXACT_TOPMOST_SIBLING_RELATIONS",
-					})
-					if projectionErr == nil {
-						failureDiagnosticStage = "PRIVATE_PUBLICATION_REJECTED"
-						projectionErr = manageddiagnostic.PublishHardened(requestDiagnosticRoot, requestDiagnosticSelector, privateRaw, projectionfailure.Validate)
-						failurePublicationErr = projectionErr
-					} else {
-						failureDiagnosticStage = "PRIVATE_PROJECTION_REJECTED"
-					}
-					failureDiagnosticPublished = projectionErr == nil
-				}
-				if !failureDiagnosticPublished {
+				failureDiagnosticStage, diagnosticErr := runtime.finalizeProjectionFailureDiagnostic(projectionfailure.Request{
+					Operation: mode + "-v3", RequestPolicy: requestPolicy,
+					Stage: "GRAPH_PROVENANCE_V5_PROJECTION", Code: failed.Code, MismatchReason: "NO_EXACT_TOPMOST_SIBLING_RELATIONS",
+				}, requestDiagnosticRoot, requestDiagnosticSelector)
+				if diagnosticErr != nil {
 					fmt.Fprintf(stderr, "private request diagnostics unavailable: %s; PUBLIC_ARTIFACT_UNAVAILABLE; lifecycle diagnostics require successful public artifact bytes for integrity binding\n", failureDiagnosticStage)
-					if failurePublicationErr != nil {
-						fmt.Fprintln(stderr, "private diagnostic publication remediation:", failurePublicationErr)
+					if failureDiagnosticStage == "PRIVATE_PUBLICATION_REJECTED" {
+						fmt.Fprintln(stderr, "private diagnostic publication remediation:", diagnosticErr)
 					}
 				}
 			} else if len(result.Artifact) > 0 {

@@ -143,6 +143,42 @@ func TestVariableCallerHostCompositeReceipt(t *testing.T) {
 	t.Log("HOST_STRICT_EXIT: PASS")
 }
 
+func TestVariableCallerHostNullExitReceipt(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, path, _ := variableAutomaticConfig(t, 1)
+	base := filepath.Dir(path)
+	control, payloads := filepath.Join(base, "control"), filepath.Join(base, "payloads")
+	for _, p := range []string{control, payloads} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ordinary valid JSON of the wrong type, not a missing outcome file.
+	if err := os.WriteFile(filepath.Join(control, "exit.json"), []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, filepath.Join(repo, "scripts/tests/private_variable_v2_owned_host.py"), filepath.Join(repo, "scripts/private-variable-v2-host-handoff.py"), c.Automation.Directory, payloads)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err == nil || ctx.Err() != nil || !bytes.Contains(out, []byte("invalid owned supervisor exit receipt")) || bytes.Contains(out, []byte("owned host deadline")) {
+		t.Fatalf("present null must refuse promptly: err=%v context=%v output=%s", err, ctx.Err(), out)
+	}
+	for _, p := range []string{filepath.Join(control, "stop.json"), filepath.Join(c.Automation.Directory, "terminal.json")} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected fixture output %s: %v", p, err)
+		}
+	}
+}
+
 func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 	python, e := exec.LookPath("python3")
 	if e != nil {
@@ -154,7 +190,10 @@ func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 	}
 	helper := filepath.Join(repo, "scripts/private-variable-v2-host-handoff.py")
 	emulator := filepath.Join(repo, "scripts/tests/private_variable_v2_owned_host.py")
-	for _, fixture := range []struct{ batches, exit int }{{1, 0}, {3, 0}, {1, 7}} {
+	for _, fixture := range []struct {
+		batches, exit int
+		early         bool
+	}{{1, 0, false}, {3, 0, false}, {1, 7, false}, {1, 23, true}} {
 		n, exit := fixture.batches, fixture.exit
 		t.Run(fmt.Sprintf("batches%d-exit%d", n, exit), func(t *testing.T) {
 			c, path, _ := variableAutomaticConfig(t, n)
@@ -179,6 +218,9 @@ func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 			// the exact existing entry flags. This fixture routes them to the owned seam.
 			worker := filepath.Join(base, "worker")
 			script := []byte("#!/bin/sh\n'" + binary + "' '-test.run=^TestVariableCallerHostWorker$' -test.count=1 -test.v\ncode=$?\nif [ $code -ne 0 ]; then exit $code; fi\nexit " + strconv.Itoa(exit) + "\n")
+			if fixture.early {
+				script = []byte("#!/bin/sh\nprintf 'CONTROLLED_EARLY_WORKER_FAILURE\\n' >&2\nexit 23\n")
+			}
 			if e = os.WriteFile(worker, script, 0700); e != nil {
 				t.Fatal(e)
 			}
@@ -200,12 +242,15 @@ func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 				}
 			}()
 			launch := exec.CommandContext(ctx, python, helper, "launch", "--config", path, "--config-sha256", pilot.Digest(cfg), "--worker", worker, "--worker-sha256", pilot.Digest(script), "--control", control)
+			launchedAt := time.Now()
 			out, e := launch.CombinedOutput()
 			if e != nil {
 				t.Fatalf("host launch: %v %s", e, out)
 			}
-			if e = host.Wait(); e != nil {
-				t.Fatalf("owned host: %v %s", e, hostOut.String())
+			hostErr := host.Wait()
+			hostElapsed := time.Since(launchedAt)
+			if !fixture.early && hostErr != nil {
+				t.Fatalf("owned host: %v %s", hostErr, hostOut.String())
 			}
 			for {
 				if _, e = os.Stat(filepath.Join(control, "exit.json")); e == nil {
@@ -222,6 +267,25 @@ func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 				t.Fatal(e)
 			}
 			output, e := os.ReadFile(filepath.Join(control, "worker-output.txt"))
+			if fixture.early {
+				if hostErr == nil || hostElapsed >= 5*time.Second || e != nil ||
+					!bytes.Equal(exitRaw, []byte(`{"ExitCode":23,"Stopped":false,"Joined":true}`)) ||
+					!bytes.Contains(output, []byte("CONTROLLED_EARLY_WORKER_FAILURE")) ||
+					!strings.Contains(hostOut.String(), "ExitCode=23 Stopped=False Joined=True") ||
+					!strings.Contains(hostOut.String(), "CONTROLLED_EARLY_WORKER_FAILURE") ||
+					strings.Contains(hostOut.String(), "owned host deadline") ||
+					strings.Contains(hostOut.String(), "OWNED_HOST_TERMINAL_PASS") {
+					t.Fatalf("HOST_EARLY_EXIT_PROMPT: FAIL elapsed=%s err=%v receipt=%s host=%s worker=%s", hostElapsed, hostErr, exitRaw, hostOut.String(), output)
+				}
+				if _, err := os.Stat(filepath.Join(c.Automation.Directory, "terminal.json")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("HOST_EARLY_EXIT_PROMPT: FAIL fabricated terminal", err)
+				}
+				if _, err := os.Stat(filepath.Join(control, "stop.json")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("HOST_EARLY_EXIT_PROMPT: FAIL unexpected stop request", err)
+				}
+				t.Logf("HOST_EARLY_EXIT_PROMPT: PASS elapsed=%s receipt=%s diagnostics preserved; supervisor alone joined", hostElapsed, exitRaw)
+				return
+			}
 			if e != nil || !bytes.Contains(output, []byte("HOST_ORIGINAL_OWNER_PAIR: PASS")) {
 				t.Fatalf("original worker failed: %s %v", output, e)
 			}
@@ -263,6 +327,15 @@ func TestVariableCallerHandoffOwnedProcesses(t *testing.T) {
 				if completionErr == nil {
 					t.Fatal("HOST_LATE_EXIT_REJECTED: FAIL paired success masked nonzero exit")
 				}
+				// Both artifacts are now available before this read-only emulator
+				// starts. The terminal must win here; composite success still fails.
+				recheck := exec.CommandContext(ctx, python, emulator, helper, c.Automation.Directory, payloads)
+				recheck.Env = []string{"PATH=/usr/bin:/bin"}
+				terminalOut, err := recheck.CombinedOutput()
+				if err != nil || !bytes.Contains(terminalOut, []byte("OWNED_HOST_TERMINAL_PASS")) {
+					t.Fatalf("HOST_AVAILABLE_TERMINAL_PRECEDENCE: FAIL %v %s", err, terminalOut)
+				}
+				t.Log("HOST_AVAILABLE_TERMINAL_PRECEDENCE: PASS terminal handled with joined exit 7 already present")
 				t.Logf("HOST_LATE_EXIT_REJECTED: PASS paired bytes and original PASS preserved; exit=%s", exitRaw)
 			} else {
 				if completionErr != nil {

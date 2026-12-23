@@ -38,22 +38,20 @@ and accounting guarantees, **not** a bound on all standard-library temporary
 allocation, RSS or native transport/process behavior. No reservation, copy site,
 body limit, accounting profile or schema changed.
 
-## Independent diagnostic contract
+## Diagnostic representation qualification retired
 
-`manageddiagnostic` admits the reviewed representation only on Go1.27.4,
-Darwin/arm64. Its version/platform predicate is explicitly testable. The separate
-manager/history diagnostic version predicate no longer follows the encoder
-version. All exact layout conjunctions, fixed charges and portable unsupported
-behavior remain.
+The diagnostic collector/history layout model and its version/platform gates,
+fixed charges and B4 transfer assertions have been removed. They are not current
+qualification requirements. Acquisition scopes now own ordinary diagnostic
+storage, independently of B4 custody and its encoder representation contract.
+No-scope operation evidence is not allocated; optional capture limits are
+explicit rather than inherited from runtime defaults.
 
-Measured on the actual local toolchain: event entry 40 bytes/alignment 8;
-snapshot header 48/8; manager owner 24608/8; history 542744/8; combined fixed
-manager backing 567352 bytes. Exact offsets are tested. Old/neighbor versions,
-other platforms and architectures remain refused. Pure tests cover admission,
-refusal before allocation, exact/plus-one capacity, slot reuse, generation
-exhaustion, bounded immutable terminal state, first-terminal races, alias refusal
-and atomic transfer. These do not establish native descendant cleanup or a
-production lifecycle join. Linux binaries were compiled, never run.
+The earlier phase's aggregate test counts below remain historical results, not
+qualification of the replacement diagnostic owner. Current owner, scope,
+Stop/fresh-Start, Restart and finalizer tests establish their own bounded claims.
+This retirement changes neither the encoder contract above nor the native and
+hosted qualification limits elsewhere in this document.
 
 ## Existing hosted root-batching eligibility
 

@@ -2071,7 +2071,10 @@ func TestPrivateOwnedMethodPairLeaseCopiedHandlesDrainAndRelease(t *testing.T) {
 }
 
 func TestPrivateOwnedMethodPairLeaseCallbackReentersManagerAndAccount(t *testing.T) {
-	m := newC15DiagnosticManager(t)
+	m, err := New(diagnosticStartupTestConfig(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := mustPrivateB4ByteAccountV2(t)
 	owner, failure := newPrivateB4OwnedMethodPairOwner(a, OwnedMethodPair{Params: []byte("p"), Result: []byte("r")})
 	if failure != "" {

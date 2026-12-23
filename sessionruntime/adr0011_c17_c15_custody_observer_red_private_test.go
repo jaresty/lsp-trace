@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"lsp-trace/internal/lspwire"
-	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/session"
 )
 
@@ -216,7 +215,6 @@ type privateC15ExpectedEvent struct {
 
 type privateC15RuntimeFixture struct {
 	name              string
-	diagnostic        bool
 	targetSites       map[string]int
 	extraOperations   []privateC15ExpectedEvent
 	expectedOrder     []privateC15ExpectedEvent
@@ -276,13 +274,12 @@ func privateC15ProductionFixtureLifecycle() map[privateC15ExpectedEvent]int {
 		"c15.owner.11.caller-request-frame": 1, "c15.owner.14.successor-prefetch": 1,
 		"c15.owner.04.manager-source-ingress-table": 1, "c15.owner.05.per-source-ingress-state": 1,
 		"c15.copy.03.prepared-source-content": 1, "c15.copy.07.transaction-source-bytes": 1,
-		"c15.owner.25.diagnostic-event-backing": 1, "c15.copy.26.diagnostic-metadata-strings": 1,
 		"c15.owner.13.outbound-canonical-frame": 1, "c15.copy.12.encoded-request-body": 1,
 		"c15.owner.15.successor-header": 1, "c15.owner.16.successor-consume-scratch": 2,
 		"c15.owner.17.successor-body": 1, "c15.copy.18.original-response-frame": 1,
 		"c15.owner.22.result-token-replacement": 1, "c15.copy.23.decoded-message-clone": 1,
 		"c15.copy.34.owned-pair-params": 1, "c15.copy.35.owned-pair-result": 1,
-		"c15.owner.27.fixed-diagnostic-history": 1, "c15.copy.39.final-capture-request-frame": 1,
+		"c15.copy.39.final-capture-request-frame":  1,
 		"c15.copy.40.final-capture-request-params": 1, "c15.copy.41.final-capture-response-frame": 1,
 		"c15.copy.42a.final-capture-target-slice": 1, "c15.copy.42b.final-capture-source-bytes": 1,
 	}
@@ -314,7 +311,7 @@ func privateC15NormalizeExpectedEvent(event privateC15ObservedEvent) privateC15E
 	return privateC15ExpectedEvent{siteID: event.SiteID, kind: kind, terminal: event.Terminal}
 }
 
-func TestADR0011C17C15ObserverAccepted44RuntimeFixtureMatrix(t *testing.T) {
+func TestADR0011C17C15ObserverCurrent41RuntimeFixtureMatrix(t *testing.T) {
 	fixtures := []privateC15RuntimeFixture{
 		{
 			name: "account owner copy alias transfer terminal",
@@ -414,37 +411,28 @@ func TestADR0011C17C15ObserverAccepted44RuntimeFixtureMatrix(t *testing.T) {
 			},
 		},
 		{
-			name:       "production private transaction, source, successor, capture, diagnostic, and server-request paths",
-			diagnostic: true,
+			name: "production private transaction, source, successor, capture, and server-request paths",
 			targetSites: privateC15ExpectedSiteCounts(
 				"c15.owner.01.v2-transaction-table", "c15.owner.04.manager-source-ingress-table", "c15.owner.05.per-source-ingress-state", "c15.owner.08.source-descriptor-transfer",
 				"c15.owner.09.request-frame-capture-charge", "c15.owner.10.request-frame-retained-charge", "c15.owner.11.caller-request-frame",
 				"c15.owner.13.outbound-canonical-frame", "c15.owner.14.successor-prefetch", "c15.owner.15.successor-header",
 				"c15.owner.16.successor-consume-scratch", "c15.owner.17.successor-body", "c15.owner.22.result-token-replacement",
-				"c15.owner.25.diagnostic-event-backing", "c15.owner.27.fixed-diagnostic-history",
 				"c15.alias.43.borrowed-lexical-result", "c15.alias.44.borrowed-capture-values", "c15.alias.45a.server-request-id-token",
 				"c15.copy.03.prepared-source-content", "c15.copy.06.source-lease-handle-slice", "c15.copy.07.transaction-source-bytes",
 				"c15.copy.12.encoded-request-body", "c15.copy.18.original-response-frame", "c15.copy.21.exact-result-token",
-				"c15.copy.23.decoded-message-clone", "c15.copy.26.diagnostic-metadata-strings", "c15.copy.37.persistent-capture-params",
+				"c15.copy.23.decoded-message-clone", "c15.copy.37.persistent-capture-params",
 				"c15.copy.39.final-capture-request-frame", "c15.copy.40.final-capture-request-params", "c15.copy.41.final-capture-response-frame",
 				"c15.copy.42a.final-capture-target-slice", "c15.copy.42b.final-capture-source-bytes",
 				"c15.copy.45b.unsupported-response-body", "c15.copy.45c.unsupported-response-header",
 			),
 			derivedLifecycle: privateC15ProductionFixtureLifecycle,
-			expectedCreated:  31,
+			expectedCreated:  28,
 			unreachedSiteKeys: []string{
 				"c15.alias.45a.server-request-id-token", "c15.copy.21.exact-result-token",
 				"c15.copy.45b.unsupported-response-body", "c15.copy.45c.unsupported-response-header",
 			},
 			run: func(t *testing.T, observer privateB4C15Observer) {
 				f := newFullP1Fixture(t)
-				f.m.diagnostics = manageddiagnostic.NewStore(manageddiagnostic.Bounds{MaxRecords: 4, MaxBytes: 1 << 20})
-				diagnosticOwner, failure := newManagerDiagnosticOwner()
-				if failure != "" {
-					t.Fatalf("BLOCKED_NOT_RED manager diagnostic owner failure=%s", failure)
-				}
-				f.m.managerDiagnosticOwner = diagnosticOwner
-				f.m.privateDiagnosticHistory = new(privateDiagnosticHistory)
 				f.req.CaptureOwnedMethodPair = true
 				if failure := installPrivateB4C15BatchObserverForTest(f.m, f.req.SessionID, f.req.Generation, privateC15BatchObserverFromLegacy(observer)); failure != "" {
 					t.Fatalf("BLOCKED_NOT_RED manager observer install failure=%s", failure)
@@ -463,9 +451,12 @@ func TestADR0011C17C15ObserverAccepted44RuntimeFixtureMatrix(t *testing.T) {
 		},
 	}
 
-	mapped := make(map[string]bool, len(privateB4C15ProductionSites))
-	for _, row := range privateB4C15ProductionSites {
-		mapped[row.siteID] = true
+	// These sites are required by native acquisition's actual custody behavior,
+	// not by the retired registry/catalog metadata relation.
+	contract := currentPrivateB4C15Mapping(t)
+	mapped := make(map[string]bool, len(contract.Rows))
+	for _, row := range contract.Rows {
+		mapped[row.SiteID] = true
 	}
 	expectedUnion := make(map[string]bool, len(mapped))
 	for _, fixture := range fixtures {
@@ -476,16 +467,13 @@ func TestADR0011C17C15ObserverAccepted44RuntimeFixtureMatrix(t *testing.T) {
 			expectedUnion[siteID] = true
 		}
 	}
-	if len(expectedUnion) != 44 || len(expectedUnion) != len(mapped) {
-		t.Fatalf("ASSERT_C17_C15_RUNTIME_MATRIX_EXACT_44 fixtures=%d expected=%d mapped=%d", len(fixtures), len(expectedUnion), len(mapped))
+	if len(expectedUnion) != 41 || len(expectedUnion) != len(mapped) {
+		t.Fatalf("ASSERT_C17_C15_RUNTIME_MATRIX_CURRENT_41 fixtures=%d expected=%d mapped=%d", len(fixtures), len(expectedUnion), len(mapped))
 	}
 
 	for _, fixture := range fixtures {
 		fixture := fixture
 		t.Run(fixture.name, func(t *testing.T) {
-			if fixture.diagnostic {
-				requireC15DiagnosticRepresentation(t)
-			}
 			ledger := newPrivateC15ObservedLedger()
 			fixture.run(t, ledger.observe)
 			expectedEvents := privateC15ExpectedLifecycle(fixture)
@@ -890,9 +878,8 @@ func newPrivateC15ObserverLifecycleManager(t *testing.T, limits Limits, starter 
 		readinessIDs: make(map[string]string), readinessTimeout: time.Second, now: now,
 		workerDone: make(chan struct{}, 1), gitWorktreeList: boundedGitWorktreeList,
 		startupAttemptNonce: nonce, transientIdentityRandom: rand.Reader, readinessHistoryRandom: rand.Reader,
-		transientIdentities: make(map[string]struct{}), diagnosticOperations: make(map[DiagnosticOperationHandle]diagnosticOperation),
-		privateB4SourceIngress: sourceIngress, managerDiagnosticOwner: new(managerDiagnosticOwner),
-		privateDiagnosticHistory: new(privateDiagnosticHistory),
+		transientIdentities: make(map[string]struct{}), diagnosticOwner: newDiagnosticOperationOwner(),
+		privateB4SourceIngress: sourceIngress,
 	}
 }
 
@@ -1239,17 +1226,17 @@ func TestADR0011C17C15ObserverConcurrentExactOnceDeterministic(t *testing.T) {
 	}
 }
 
-func TestADR0011C17C15ObserverAccepted44ExactCheckedAdjacentASTGuards(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+func TestADR0011C17C15ObserverCurrent41ExactCheckedAdjacentASTGuards(t *testing.T) {
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	verification, err := privateC15VerifyPersistedMapping(repo, mapping, privateC15SemanticContracts, nil)
 	if err != nil {
 		t.Fatalf("ASSERT_C17_C15_PERSISTED_RESOLVED_AGREEMENT: %v", err)
 	}
-	if len(verification.Resolved) != 44 || verification.UniqueKeys != 44 || verification.PersistedRows != 44 {
-		t.Fatalf("ASSERT_C17_C15_SEMANTIC_EXACT44 resolved=%d keys=%d persisted=%d", len(verification.Resolved), verification.UniqueKeys, verification.PersistedRows)
+	if len(verification.Resolved) != 41 || verification.UniqueKeys != 41 || verification.PersistedRows != 41 {
+		t.Fatalf("ASSERT_C17_C15_SEMANTIC_CURRENT41 resolved=%d keys=%d persisted=%d", len(verification.Resolved), verification.UniqueKeys, verification.PersistedRows)
 	}
-	t.Logf("C15 raw standalone marker uses=%d (diagnostic only; semantic denominator=44; alias43/44 are distinguished by canonical role/call selectors)", verification.RawMarkerUses)
+	t.Logf("C15 raw standalone marker uses=%d (diagnostic only; current semantic denominator=41; alias43/44 are distinguished by canonical role/call selectors)", verification.RawMarkerUses)
 }
 
 func privateC15HasCanonicalCheckedObserverGuard(fset *token.FileSet, src []byte, file *ast.File, row privateB4C15MappingRow) bool {

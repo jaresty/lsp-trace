@@ -562,11 +562,16 @@ func TestPrivateB4C17DiagnosticsExcludedAndDefaultOffPreserved(t *testing.T) {
 		}
 		fillPrivateB4C17Capability(t, profile, 1)
 		before := profile.eventSnapshot()
-		manager := newC15DiagnosticManager(t)
-		generation := manager.newDiagnosticGeneration("attempt", "session", 1)
-		handle, collector := manager.newPrivateB4DiagnosticOperation(generation, managedprocess.Identity{}, bytesAccount)
+		manager, generation := diagnosticScopeFixture(t)
+		ctx, _ := diagnosticTestScope(t, manager, generation)
+		byteBefore := bytesAccount.snapshot()
+		handle, collector := manager.newDiagnosticOperation(ctx, generation, managedprocess.Identity{})
 		manager.describeDiagnosticOperation(handle, "method", "file:///diagnostic.go", SessionMetadata{})
 		manager.completeDiagnosticOperation(handle, collector, diagnosticEventTerminalResponse)
+		collector.FinishProducer()
+		if bytesAccount.snapshot() != byteBefore {
+			t.Fatal("diagnostics charged B4 bytes")
+		}
 		if after := profile.eventSnapshot(); after != before {
 			t.Fatalf("ASSERT_C17_DIAGNOSTICS_EXCLUDED before=%+v after=%+v", before, after)
 		}

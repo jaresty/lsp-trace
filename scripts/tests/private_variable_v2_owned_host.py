@@ -20,7 +20,9 @@ try:
 finally:
     os.close(base_fd)
 fd = h.directory(mailbox)
+control_fd = None
 try:
+    control_fd = h.directory(str(base / 'control'))
     sequence = 1
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -31,6 +33,33 @@ try:
                 raise ValueError('owned terminal failed')
             print('OWNED_HOST_TERMINAL_PASS', flush=True)
             break
+        # The existing supervisor alone owns wait/stop/join. Its checked receipt
+        # is an outcome, unlike a PID file, missing request or stale name listing.
+        receipt_present = True
+        try:
+            exited = h.decode(h.read(control_fd, 'exit.json', 64 << 10))
+        except FileNotFoundError:
+            receipt_present = False
+        if receipt_present:
+            # A terminal may have appeared after the first mailbox listing.
+            # Let its ordinary validation run; the Go composite guard separately
+            # adjudicates the joined exit (including the expected late exit 7).
+            if 'terminal.json' in os.listdir(fd):
+                continue
+            if (not isinstance(exited, dict)
+                    or list(exited) != ['ExitCode', 'Stopped', 'Joined']
+                    or not isinstance(exited['ExitCode'], int)
+                    or isinstance(exited['ExitCode'], bool)
+                    or not isinstance(exited['Stopped'], bool)
+                    or exited['Joined'] is not True):
+                raise ValueError('invalid owned supervisor exit receipt')
+            try:
+                output = h.read(control_fd, 'worker-output.txt', 1 << 20)
+            except FileNotFoundError:
+                output = b''  # The supervisor omits the file for empty output.
+            raise ValueError(f'owned worker terminated before mailbox completion: '
+                             f'ExitCode={exited["ExitCode"]} Stopped={exited["Stopped"]} '
+                             f'Joined={exited["Joined"]}; output={output.decode("utf-8", errors="replace")}')
         if f'request-{sequence:06d}.json' not in names:
             time.sleep(0.005)
             continue
@@ -101,4 +130,6 @@ try:
     else:
         raise ValueError('owned host deadline')
 finally:
+    if control_fd is not None:
+        os.close(control_fd)
     os.close(fd)

@@ -238,6 +238,29 @@ func (m *Manager) RegisterLifecycle(sessionID string, generation uint64, state S
 	m.appendLifecycle(sessionID, generation, "register", "", "", state, "", "")
 }
 
+// RetireStoppedLifecycle ends a runtime incarnation after its owner has joined
+// cleanup. The exact terminal intent, not numeric generation alone, authorizes
+// removal. The lifecycle ledger and global intent sequence remain historical.
+func (m *Manager) RetireStoppedLifecycle(sessionID string, generation uint64, intentID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.lifecycles[sessionID]
+	if s == nil || s.generation != generation || s.state != Stopped || !s.reaped || s.incumbent != nil || len(s.history) == 0 {
+		return false
+	}
+	last := s.history[len(s.history)-1]
+	if intentID == "" || last.id != intentID || last.kind != StopIntent || !last.terminal || last.result.Failure != "" {
+		return false
+	}
+	if live := m.live[sessionID]; live != nil && live.reserved {
+		return false
+	}
+	m.appendLifecycle(sessionID, generation, "retire", intentID, "", Stopped, StopIntent, "")
+	delete(m.lifecycles, sessionID)
+	delete(m.live, sessionID)
+	return true
+}
+
 func (m *Manager) Lifecycle(request LifecycleRequest) (result LifecycleResult) {
 	defer func() { result = classifyLifecycleResult(result) }()
 	m.mu.Lock()

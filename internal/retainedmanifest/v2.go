@@ -187,6 +187,15 @@ func CheckMetadataV2(raw []byte) (ManifestV2, error) {
 	if err := strictjson.RejectDuplicates(raw); err != nil {
 		return m, err
 	}
+	var header struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return m, err
+	}
+	if header.SchemaVersion != VersionV2 {
+		return m, errors.New("unsupported retained manifest schema")
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {

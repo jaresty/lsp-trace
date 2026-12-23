@@ -2,7 +2,6 @@ package sessionruntime
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -14,14 +13,6 @@ import (
 	"testing"
 )
 
-const (
-	privateB4C15MappingSHA256     = "34a8ffa1bbc26775c42a2329f5ca9652444e6832ba790a3cc8673f4b15c4ffd1"
-	privateB4C15CandidateCount    = 3805
-	privateB4C15CandidateSHA256   = "13d45a61cb9ad2e5dad8d944458a9b7f459c9a2cd0336cb76700fa801599ca6e"
-	privateB4C15DispositionSHA256 = "cde6aa72034acf743c582cec56ff778470f8f258bde0ecdc4398653f3de10e04"
-	privateB4C15OwnerOpsSHA256    = "6834dc9a157ac944e3141cb85783c36251f92d383c838c205b063a1ac37014ff"
-)
-
 type privateB4C15OperationMapping struct {
 	Counts struct {
 		Owner, Alias, Copy, Total int
@@ -29,77 +20,24 @@ type privateB4C15OperationMapping struct {
 	Rows []privateB4C15MappingRow `json:"rows"`
 }
 
+// Only fields consumed by current source and functional custody assertions.
 type privateB4C15MappingRow struct {
-	SiteID, Class, LogicalSeam, Path, Enclosing, OperationKind, Fingerprint string
-	AccountOperation, Boundary, Capacity, Failure, NilDefaultOff            string
-	ASTDigest, BindingFunction, AdjacencyRelation                           string
-	AdjacencyIndex                                                          int
-}
-
-type privateB4C15Candidate struct{ ID, Digest, Kind, Display string }
-
-func TestPrivateB4C15OfflineCatalogAndCompactProductionContract(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
-	candidates := readPrivateB4C15TSV(t, "candidates.tsv", 2, privateB4C15CandidateSHA256)
-	rows := readPrivateB4C15TSV(t, "classifications.tsv", 5, privateB4C15DispositionSHA256)
-	owners := readPrivateB4C15TSV(t, "owner-operations.tsv", 7, privateB4C15OwnerOpsSHA256)
-	if len(candidates) != privateB4C15CandidateCount || len(rows) != privateB4C15CandidateCount {
-		t.Fatalf("ASSERT_C15_CANDIDATE_CATALOG descriptors=%d rows=%d", len(candidates), len(rows))
-	}
-	owned := 0
-	mapped := map[string]bool{}
-	for _, row := range mapping.Rows {
-		mapped[row.SiteID] = true
-	}
-	for _, row := range rows {
-		switch row[1] {
-		case "C15-owned":
-			owned++
-			if !mapped[row[0]] || row[2] == "" || row[3] != "" || row[4] != "" {
-				t.Fatalf("ASSERT_C15_OWNED_MAPPING_ROW row=%q", row)
-			}
-		case "excluded":
-			if row[2] != "" || row[3] == "" || row[4] == "" {
-				t.Fatalf("ASSERT_C15_TYPED_EXCLUSION row=%q", row)
-			}
-		default:
-			t.Fatalf("ASSERT_C15_DISPOSITION row=%q", row)
-		}
-	}
-	if owned != 44 || len(privateB4C15ProductionSites) != 44 {
-		t.Fatalf("ASSERT_C15_COMPACT_44 owned=%d sites=%d", owned, len(privateB4C15ProductionSites))
-	}
-	if len(owners) == 0 || len(privateB4C15OwnerOperations) != len(owners) {
-		t.Fatalf("ASSERT_C15_OWNER_OPERATION_RELATION production=%d corpus=%d", len(privateB4C15OwnerOperations), len(owners))
-	}
-	for i, row := range owners {
-		got := privateB4C15OwnerOperations[i]
-		if got != (privateB4C15OwnerOperationDescriptor{row[0], row[1], row[2], row[3], row[4], row[5], row[6]}) {
-			t.Fatalf("ASSERT_C15_OWNER_OPERATION_ROW_%d got=%+v corpus=%q", i, got, row)
-		}
-	}
-	if len(owners) == len(privateB4C15ProductionSites) {
-		t.Logf("owner relation happens to have %d rows; cardinality remains semantically independent", len(owners))
-	}
-	for i, row := range mapping.Rows {
-		got := privateB4C15ProductionSites[i]
-		if got != (privateB4C15ProductionSite{row.SiteID, row.Class, row.LogicalSeam, row.Path, row.Enclosing, row.OperationKind, row.Fingerprint}) {
-			t.Fatalf("ASSERT_C15_REGISTRY_ROW_%d got=%+v mapping=%+v", i, got, row)
-		}
-	}
+	SiteID, Class, Path, OperationKind            string
+	ASTDigest, BindingFunction, AdjacencyRelation string
+	AdjacencyIndex                                int
 }
 
 func TestPrivateB4C15ProductionSiteBindings(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	verification, err := privateC15VerifyPersistedMapping(repo, mapping, privateC15SemanticContracts, nil)
 	if err != nil {
 		t.Fatalf("ASSERT_C15_PERSISTED_RESOLVED_AGREEMENT: %v", err)
 	}
-	if len(verification.Resolved) != 44 || verification.UniqueKeys != 44 || verification.PersistedRows != 44 {
-		t.Fatalf("ASSERT_C15_SEMANTIC_EXACT44 resolved=%d keys=%d persisted=%d", len(verification.Resolved), verification.UniqueKeys, verification.PersistedRows)
+	if len(verification.Resolved) != 41 || verification.UniqueKeys != 41 || verification.PersistedRows != 41 {
+		t.Fatalf("ASSERT_C15_SEMANTIC_CURRENT41 resolved=%d keys=%d persisted=%d", len(verification.Resolved), verification.UniqueKeys, verification.PersistedRows)
 	}
-	t.Logf("C15 raw standalone marker uses=%d (diagnostic only; semantic denominator=44; alias43/44 are distinguished by canonical role/call selectors)", verification.RawMarkerUses)
+	t.Logf("C15 raw standalone marker uses=%d (diagnostic only; current semantic denominator=41; alias43/44 are distinguished by canonical role/call selectors)", verification.RawMarkerUses)
 }
 
 func statementIsC15Binding(stmt ast.Stmt) bool {
@@ -148,10 +86,6 @@ func enclosingFunction(file *ast.File, pos token.Pos) string {
 	return name
 }
 
-func mappingEnclosingContains(mapping, fn string) bool {
-	return strings.Contains(strings.ToLower(mapping), strings.ToLower(fn))
-}
-
 func privateB4C15ConstName(site string) string {
 	parts := regexp.MustCompile(`[A-Za-z0-9]+`).FindAllString(site, -1)
 	var b strings.Builder
@@ -161,52 +95,6 @@ func privateB4C15ConstName(site string) string {
 		b.WriteString(part[1:])
 	}
 	return b.String()
-}
-
-func readPrivateB4C15Mapping(t *testing.T) privateB4C15OperationMapping {
-	t.Helper()
-	data := readPinnedFile(t, "operation-mapping.json", privateB4C15MappingSHA256)
-	var mapping privateB4C15OperationMapping
-	if err := json.Unmarshal(data, &mapping); err != nil {
-		t.Fatal(err)
-	}
-	if mapping.Counts.Owner != 15 || mapping.Counts.Alias != 7 || mapping.Counts.Copy != 22 || mapping.Counts.Total != 44 || len(mapping.Rows) != 44 {
-		t.Fatalf("ASSERT_C15_MAPPING_COUNTS %+v rows=%d", mapping.Counts, len(mapping.Rows))
-	}
-	return mapping
-}
-
-func readPrivateB4C15TSV(t *testing.T, name string, fields int, wantHash string) [][]string {
-	t.Helper()
-	data := readPinnedFile(t, name, wantHash)
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	out := make([][]string, 0, len(lines))
-	for i, line := range lines {
-		row := strings.Split(line, "\t")
-		if len(row) != fields {
-			t.Fatalf("ASSERT_C15_TSV_FIELD_COUNT_%s line=%d got=%d want=%d", name, i+1, len(row), fields)
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
-func readPinnedFile(t *testing.T, name, wantHash string) []byte {
-	t.Helper()
-	path := filepath.Join("testdata", "c15-census-v1", name)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := fmt.Sprintf("%x", sha256.Sum256(data))
-	if got != wantHash {
-		t.Fatalf("ASSERT_C15_REPRODUCIBILITY_HASH_%s got=%s want=%s", name, got, wantHash)
-	}
-	sidecar, err := os.ReadFile(path + ".sha256")
-	if err != nil || strings.TrimSpace(string(sidecar)) != got {
-		t.Fatalf("ASSERT_C15_SIDECAR_%s got=%q err=%v", name, strings.TrimSpace(string(sidecar)), err)
-	}
-	return data
 }
 
 func packageDir(t *testing.T) string {
@@ -219,7 +107,7 @@ func packageDir(t *testing.T) string {
 }
 
 func TestPrivateB4C15MappingOrderIsDeterministic(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+	mapping := currentPrivateB4C15Mapping(t)
 	seen := map[string]bool{}
 	classes := map[string]int{}
 	for _, row := range mapping.Rows {
@@ -234,7 +122,7 @@ func TestPrivateB4C15MappingOrderIsDeterministic(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if classes["owner"] != 15 || classes["alias"] != 7 || classes["copy"] != 22 || len(keys) != 44 {
+	if classes["owner"] != 13 || classes["alias"] != 7 || classes["copy"] != 21 || len(keys) != 41 {
 		t.Fatalf("ASSERT_C15_MAPPING_CLASS_COUNTS classes=%v keys=%d", classes, len(keys))
 	}
 }

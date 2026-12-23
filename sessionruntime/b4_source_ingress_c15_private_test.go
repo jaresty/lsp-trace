@@ -108,7 +108,7 @@ func TestPrivateB4SourceIngressManagerShutdownReleasesBacking(t *testing.T) {
 		t.Fatal(failure)
 	}
 	lease.entry().state = state
-	m := &Manager{privateB4SourceIngress: owner}
+	m := &Manager{privateB4SourceIngress: owner, diagnosticOwner: newDiagnosticOperationOwner()}
 	if err := m.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}

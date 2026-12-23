@@ -6,10 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"lsp-trace/internal/lspwire"
-	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/session"
 )
 
@@ -108,55 +106,4 @@ func TestGo127EncoderInvocationPure(t *testing.T) {
 		}
 		s.lease.release()
 	})
-}
-
-func TestGo127DiagnosticAdmissionPure(t *testing.T) {
-	for _, version := range []string{"", "go1.26.5", "go1.27.3", "go1.27.5", "devel go1.27"} {
-		if privateDiagnosticVersionSupported(version) {
-			t.Fatalf("unqualified diagnostic version admitted: %q", version)
-		}
-	}
-	if !manageddiagnostic.EventRepresentationSupported() {
-		if managerDiagnosticRepresentationSupported() || privateDiagnosticHistoryRepresentationSupported() {
-			t.Fatal("unsupported event platform admitted by parent")
-		}
-		return
-	}
-	if !managerDiagnosticRepresentationSupported() || !privateDiagnosticHistoryRepresentationSupported() {
-		t.Fatal("qualified diagnostic layout refused")
-	}
-	owner, failure := newManagerDiagnosticOwner()
-	if failure != "" || owner == nil || owner.snapshot().Live != managerDiagnosticFixedBytes() {
-		t.Fatal("qualified fixed reservation refused", failure)
-	}
-	if !owner.releaseTableBacking() || owner.releaseTableBacking() {
-		t.Fatal("fixed release not one-shot")
-	}
-}
-
-func TestGo127DiagnosticLayoutPure(t *testing.T) {
-	if runtime.Version() != "go1.27.4" {
-		t.Fatal("unqualified toolchain")
-	}
-	for _, x := range []struct {
-		name              string
-		size, align, want uintptr
-	}{
-		{"event", unsafe.Sizeof(manageddiagnostic.Event{}), unsafe.Alignof(manageddiagnostic.Event{}), 40},
-		{"entry", unsafe.Sizeof(managerDiagnosticEntry{}), unsafe.Alignof(managerDiagnosticEntry{}), 24},
-		{"lease", unsafe.Sizeof(managerDiagnosticLease{}), unsafe.Alignof(managerDiagnosticLease{}), 24},
-		{"owner", unsafe.Sizeof(managerDiagnosticOwner{}), unsafe.Alignof(managerDiagnosticOwner{}), 24608},
-		{"slot", unsafe.Sizeof(privateDiagnosticHistorySlot{}), unsafe.Alignof(privateDiagnosticHistorySlot{}), 528},
-		{"history", unsafe.Sizeof(privateDiagnosticHistory{}), unsafe.Alignof(privateDiagnosticHistory{}), 542744},
-		{"ref", unsafe.Sizeof(privateDiagnosticHistoryRef{}), unsafe.Alignof(privateDiagnosticHistoryRef{}), 16},
-		{"handle", unsafe.Sizeof(DiagnosticOperationHandle{}), unsafe.Alignof(DiagnosticOperationHandle{}), 72},
-	} {
-		if x.size != x.want || x.align != 8 {
-			t.Fatalf("%s size/align=%d/%d want=%d/8", x.name, x.size, x.align, x.want)
-		}
-	}
-	if unsafe.Offsetof(managerDiagnosticOwner{}.entries) != 24 || unsafe.Offsetof(managerDiagnosticOwner{}.backingReleased) != 24600 {
-		t.Fatal("owner offsets changed")
-	}
-	t.Logf("GO127_LAYOUT event=40/8 owner=24608/8 history=542744/8 fixed=%d platform=%s/%s", managerDiagnosticFixedBytes(), runtime.GOOS, runtime.GOARCH)
 }

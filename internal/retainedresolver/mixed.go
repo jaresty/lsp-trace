@@ -121,9 +121,6 @@ func resolveMixedAdmitted(m retainedmanifest.ManifestV2, manifestID, bindingID, 
 	if dependencies.Objects == nil {
 		return Result{}, fail(CodeInvalidRequest, errors.New("source lookup required"))
 	}
-	if dependencies.Git != nil {
-		return Result{}, fail(CodeClassMismatch, errors.New("mixed source objects do not select Git fallback"))
-	}
 	if dependencies.Lifecycle != nil {
 		if err := classifyLifecycle(dependencies.Lifecycle.State(retainedlifecycle.Key{ManifestDigest: manifestID, EntryID: bindingID})); err != nil {
 			return Result{}, err

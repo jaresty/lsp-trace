@@ -110,7 +110,7 @@ type readinessOperation struct {
 	snapshot   ReadinessSnapshot
 	started    time.Time
 	done       chan struct{}
-	diagnostic *manageddiagnostic.EventCollector
+	diagnostic diagnosticRecorder
 }
 
 type Child interface {
@@ -645,11 +645,12 @@ func (m *Manager) prepareDocument(ctx context.Context, req DocumentRequest, refr
 	}
 	digest := sha256.Sum256(text)
 
-	diagnosticHandle, collector := m.newDiagnosticOperation(diagnosticGeneration, identity)
+	diagnosticHandle, collector := m.newDiagnosticOperation(ctx, diagnosticGeneration, identity)
 	m.describeDiagnosticOperation(diagnosticHandle, "textDocument/didOpen", req.URI, SessionMetadata{})
 	finishDocument := func(result DocumentResult, terminal uint16) DocumentResult {
 		result.DiagnosticOperation = diagnosticHandle
 		m.completeDiagnosticOperation(diagnosticHandle, collector, terminal)
+		collector.FinishProducer()
 		return result
 	}
 
@@ -885,7 +886,7 @@ type RoundTripResult struct {
 	started                           time.Time
 	diagnostic                        manageddiagnostic.RequestObservation
 	diagnosticSink                    func(manageddiagnostic.Record)
-	eventCollector                    *manageddiagnostic.EventCollector
+	eventCollector                    diagnosticRecorder
 	requestWrite                      *RequestWriteObservation
 	methodRequestFrame                []byte
 	privateB4RequestFrame             *privateB4RequestFrameOwner
@@ -1163,13 +1164,7 @@ func (m *Manager) roundTripWithPrivateTransaction(parent context.Context, req Ro
 	m.observe(req.SessionID, req.Generation, "request", r.record.State, "")
 	m.mu.Unlock()
 
-	var handle DiagnosticOperationHandle
-	var collector *manageddiagnostic.EventCollector
-	if private != nil && !private.nonCustodial {
-		handle, collector = m.newPrivateB4DiagnosticOperation(diagnosticGeneration, identity, private.explicitBytes)
-	} else {
-		handle, collector = m.newDiagnosticOperation(diagnosticGeneration, identity)
-	}
+	handle, collector := m.newDiagnosticOperation(parent, diagnosticGeneration, identity)
 	documentURI := ""
 	var documentParams struct {
 		TextDocument struct {
@@ -1926,15 +1921,8 @@ func (m *Manager) finishRoundTrip(id string, owner *ownedTransport, result Round
 		terminalCode = diagnosticEventTerminalFailure
 	}
 	m.completeDiagnosticOperationLocked(result.DiagnosticOperation, result.eventCollector, terminalCode)
-	retainedDiagnostic := false
-	if result.DiagnosticOperation.private.qualified {
-		retainedDiagnostic = m.privateDiagnosticHistory.resolve(result.DiagnosticOperation.private, result.DiagnosticOperation.sequence) != nil
-	} else {
-		_, retainedDiagnostic = m.diagnosticOperations[result.DiagnosticOperation]
-	}
-	if !retainedDiagnostic {
-		result.DiagnosticOperation = DiagnosticOperationHandle{}
-	}
+	result.eventCollector.FinishProducer()
+	result.eventCollector = diagnosticRecorder{}
 	terminal := manageddiagnostic.TerminalResponseReceived
 	readState, writeState := manageddiagnostic.IOComplete, manageddiagnostic.IOComplete
 	if failure != "" {
@@ -2028,6 +2016,7 @@ type runtimeSession struct {
 	seedAdmittedGeneration uint64
 	identity               managedprocess.Identity
 	diagnosticGeneration   DiagnosticGenerationHandle
+	diagnosticFailure      error // optional capture admission failure, never a public startup failure
 	readinessHistory       *privateReadinessHistory
 	leaseCount             uint8
 	leaseToken             *sessionLeaseToken
@@ -2073,12 +2062,7 @@ type Manager struct {
 	transientIdentityRandom                      io.Reader
 	readinessHistoryRandom                       io.Reader
 	transientIdentities                          map[string]struct{}
-	diagnosticSequence                           uint64
-	diagnosticEvictions                          uint64
-	diagnosticOmissions                          uint64
-	diagnosticByteEvictions                      uint64
-	diagnosticOperations                         map[DiagnosticOperationHandle]diagnosticOperation
-	diagnosticOrder                              []DiagnosticOperationHandle
+	diagnosticOwner                              *diagnosticOperationOwner
 	methodCandidateTestHook                      func(methodCandidateObservation)
 	ownedMethodPairTestHook                      func(OwnedMethodPair)
 	roundTripRequestWriteAccountedTestHook       func()
@@ -2088,8 +2072,6 @@ type Manager struct {
 	b4DecodedHooks                               privateB4DecodedTestHooks
 	b4OwnedPairHooks                             privateB4OwnedMethodPairHooks
 	privateB4SourceIngress                       *privateB4SourceIngressOwner
-	managerDiagnosticOwner                       *managerDiagnosticOwner
-	privateDiagnosticHistory                     *privateDiagnosticHistory
 	privateB4C15Contexts                         map[string]privateB4C15ManagerContext
 	callHierarchyLayer1GenericOwners             []*callHierarchyLayer1GenericOwner
 	callHierarchyLayer1GenericRetiredGenerations map[callHierarchyLayer1GenericGenerationKey]struct{}
@@ -2147,16 +2129,7 @@ func New(c Config) (*Manager, error) {
 	if failure != "" {
 		return nil, errors.New("sessionruntime: private B4 source ingress unavailable")
 	}
-	var diagnosticOwner *managerDiagnosticOwner
-	var diagnosticHistory *privateDiagnosticHistory
-	if c.Diagnostics != nil && managerDiagnosticRepresentationSupported() && privateDiagnosticHistoryRepresentationSupported() {
-		diagnosticOwner, failure = newManagerDiagnosticOwner()
-		if failure != "" {
-			return nil, errors.New("sessionruntime: manager diagnostic owner unavailable")
-		}
-		diagnosticHistory = new(privateDiagnosticHistory)
-	}
-	return &Manager{limits: l, wire: c.Wire, starter: c.Starter, algebra: a, sessions: make(map[string]*runtimeSession), operations: make(map[string]OperationSnapshot), readiness: make(map[string]*readinessOperation), readinessIDs: make(map[string]string), readinessTimeout: readinessTimeout, now: now, workerDone: make(chan struct{}, 1), diagnostics: c.Diagnostics, seedRevisionAuthority: c.SeedRevisionAuthority, documentFinalHook: c.DocumentFinalHook, gitWorktreeList: gitList, startupAttemptNonce: managerNonce, startupAttemptEntropy: c.startupAttemptEntropy, transientIdentityRandom: transientRandom, readinessHistoryRandom: historyRandom, transientIdentities: make(map[string]struct{}), diagnosticOperations: make(map[DiagnosticOperationHandle]diagnosticOperation), methodCandidateTestHook: c.methodCandidateTestHook, ownedMethodPairTestHook: c.ownedMethodPairTestHook, privateB4SourceIngress: sourceIngress, managerDiagnosticOwner: diagnosticOwner, privateDiagnosticHistory: diagnosticHistory, cWireObserver: c.cWireObserver, cDecodeEntry: c.cDecodeEntry, cRetainEntry: c.cRetainEntry}, nil
+	return &Manager{limits: l, wire: c.Wire, starter: c.Starter, algebra: a, sessions: make(map[string]*runtimeSession), operations: make(map[string]OperationSnapshot), readiness: make(map[string]*readinessOperation), readinessIDs: make(map[string]string), readinessTimeout: readinessTimeout, now: now, workerDone: make(chan struct{}, 1), diagnostics: c.Diagnostics, seedRevisionAuthority: c.SeedRevisionAuthority, documentFinalHook: c.DocumentFinalHook, gitWorktreeList: gitList, startupAttemptNonce: managerNonce, startupAttemptEntropy: c.startupAttemptEntropy, transientIdentityRandom: transientRandom, readinessHistoryRandom: historyRandom, transientIdentities: make(map[string]struct{}), diagnosticOwner: newDiagnosticOperationOwner(), methodCandidateTestHook: c.methodCandidateTestHook, ownedMethodPairTestHook: c.ownedMethodPairTestHook, privateB4SourceIngress: sourceIngress, cWireObserver: c.cWireObserver, cDecodeEntry: c.cDecodeEntry, cRetainEntry: c.cRetainEntry}, nil
 }
 
 const (
@@ -2614,7 +2587,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest) (result StartResu
 	// Token installation is the final identity boundary before this session becomes
 	// observable through the runtime map, diagnostics, or startup observation.
 	r.transientIdentity = transientIdentity
-	r.diagnosticGeneration = m.newDiagnosticGeneration(attemptID, id, 1)
+	r.diagnosticGeneration, r.diagnosticFailure = m.newDiagnosticGeneration(attemptID, id, 1)
 	m.sessions[id] = r
 	if w := privateProviderWindowFrom(ctx); w != nil {
 		w.mu.Lock()
@@ -2774,7 +2747,7 @@ func (m *Manager) BeginReadiness(ctx context.Context, id string, generation uint
 	m.workers++
 	diagnosticGeneration, identity := r.diagnosticGeneration, r.identity
 	m.mu.Unlock()
-	handle, collector := m.newDiagnosticOperation(diagnosticGeneration, identity)
+	handle, collector := m.newDiagnosticOperation(ctx, diagnosticGeneration, identity)
 	m.mu.Lock()
 	op.snapshot.DiagnosticOperation = handle
 	op.diagnostic = collector
@@ -3033,7 +3006,7 @@ func (m *Manager) retainReadinessRetirement(id string, child Child, teardown man
 func (m *Manager) recordReadinessEvent(id string, code uint16, count int64, flag bool) {
 	m.mu.Lock()
 	op := m.readiness[id]
-	var collector *manageddiagnostic.EventCollector
+	var collector diagnosticRecorder
 	if op != nil {
 		collector = op.diagnostic
 	}
@@ -3044,14 +3017,12 @@ func (m *Manager) recordReadinessEvent(id string, code uint16, count int64, flag
 func (m *Manager) terminalReadinessEvent(id string, code uint16) {
 	m.mu.Lock()
 	op := m.readiness[id]
-	var collector *manageddiagnostic.EventCollector
+	var collector diagnosticRecorder
 	if op != nil {
 		collector = op.diagnostic
 	}
 	m.mu.Unlock()
-	if op != nil {
-		m.completeDiagnosticOperation(op.snapshot.DiagnosticOperation, collector, code)
-	}
+	_ = collector.Terminal(code)
 }
 
 func (m *Manager) recordReadinessRequest(id string, bytes int64) {
@@ -3095,6 +3066,8 @@ func (m *Manager) finishReadiness(id string, state ReadinessState, failure sessi
 	if op == nil || op.snapshot.State != ReadinessPending {
 		return
 	}
+	op.diagnostic.FinishProducer()
+	op.diagnostic = diagnosticRecorder{}
 	op.snapshot.State, op.snapshot.Failure, op.snapshot.Metadata = state, failure, metadata
 	op.snapshot.Duration = m.now().Sub(op.started)
 	if op.snapshot.Duration < 0 {
@@ -3680,6 +3653,14 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 			genericOwner.waitReleased()
 		}
 		m.mu.Lock()
+		if m.sessions[operation.SessionID] != r || r.record.Generation != operation.Generation ||
+			!m.algebra.RetireStoppedLifecycle(operation.SessionID, operation.Generation, operation.ID) {
+			operation.State, operation.Failure = OperationFailed, session.LifecycleConflict
+			m.finishOperation(operation)
+			m.mu.Unlock()
+			return
+		}
+		m.diagnosticOwner.retire(r.diagnosticGeneration)
 		delete(m.sessions, operation.SessionID)
 		if privateWindow {
 			privateChild.window.mu.Lock()
@@ -3739,7 +3720,7 @@ func (m *Manager) runLifecycle(operation OperationSnapshot, child Child, pending
 	r.attemptID = attemptID
 	r.attemptStarted = attemptStarted
 	r.identity = identity
-	r.diagnosticGeneration = m.newDiagnosticGeneration(attemptID, operation.SessionID, completed.Generation)
+	r.diagnosticGeneration, r.diagnosticFailure = m.newDiagnosticGeneration(attemptID, operation.SessionID, completed.Generation)
 	m.finishStartupAttempt(attemptID, attemptSequence, attemptStarted, StartResult{SessionID: operation.SessionID, Generation: completed.Generation, State: session.Initializing, Start: start})
 	r.retired = nil
 	r.pending, r.requests, r.documents, r.cancels, r.protocolOwned, r.lifecycleOwned = lspwire.NewPending(m.limits.MaxTombstones), make(map[lspwire.RequestKey]*Request), make(map[string]openDocument), 0, false, false
@@ -3949,6 +3930,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	m.closed = true
+	m.diagnosticOwner.abandonAll()
 	var leaseCancels []context.CancelCauseFunc
 	for _, r := range m.sessions {
 		if cancel := m.invalidateSessionLeaseLocked(r); cancel != nil {
@@ -3969,31 +3951,9 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		}
 		m.mu.Lock()
 	}
-	for h, op := range m.diagnosticOperations {
-		op.backing.release()
-		delete(m.diagnosticOperations, h)
-	}
-	m.diagnosticOrder = nil
-	if m.privateDiagnosticHistory != nil && !m.privateDiagnosticHistory.backingReleased {
-		for m.privateDiagnosticHistory.count != 0 {
-			slot := m.privateDiagnosticHistory.order[m.privateDiagnosticHistory.head]
-			s := &m.privateDiagnosticHistory.slots[slot]
-			ref := privateDiagnosticHistoryRef{generation: s.generation, slot: slot, qualified: true}
-			if !s.closed && s.collector != nil {
-				s.collector.Terminal(diagnosticEventTerminalResponse)
-				if backing, ok := s.collector.DetachEventBacking(); ok {
-					backing.ReleaseEventBacking()
-				}
-			}
-			if s.account != nil {
-				s.account.requestTerminalRelease()
-			}
-			m.privateDiagnosticHistory.releaseSlot(ref)
-		}
-		m.privateDiagnosticHistory.backingReleased = true
-	}
-	if m.managerDiagnosticOwner != nil {
-		m.managerDiagnosticOwner.releaseTableBacking()
+	if !m.diagnosticOwner.abandonAll() {
+		m.mu.Unlock()
+		return errors.New("sessionruntime: diagnostic producer not quiesced")
 	}
 	if m.privateB4SourceIngress != nil {
 		m.privateB4SourceIngress.releaseTableBacking()

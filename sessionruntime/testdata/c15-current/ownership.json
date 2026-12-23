@@ -1,0 +1,422 @@
+{
+  "mapping": {
+    "counts": {
+      "Owner": 13,
+      "Alias": 7,
+      "Copy": 21,
+      "Total": 41
+    },
+    "rows": [
+      {
+        "SiteID": "c15.owner.01.v2-transaction-table",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_explicit_bytes_c15_private.go",
+        "OperationKind": "fixed-backing-owner-initialize",
+        "ASTDigest": "9aa6eb381f933c31bd3aa7c4363bc6a563f4bee14efad4e53a266f16ee17419f",
+        "BindingFunction": "newPrivateB4ByteAccountV2",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.04.manager-source-ingress-table",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_explicit_bytes_c15_private.go",
+        "OperationKind": "fixed-backing-owner-initialize",
+        "ASTDigest": "1cec6e12cf3f196bb4a87d00860bd6610cc056aa53284dba9c06987f7078804a",
+        "BindingFunction": "newPrivateB4SourceIngressOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.05.per-source-ingress-state",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "reserve-governed-state",
+        "ASTDigest": "cc863fce42cb0efebc9679ead56829f335611ae6c8e95c3b4e678dd1da65b219",
+        "BindingFunction": "PreparePrivateB4DefinitionSource",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.08.source-descriptor-transfer",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_explicit_bytes_c15_private.go",
+        "OperationKind": "atomic-custody-transfer",
+        "ASTDigest": "86a9f3b50e48b35a1a41c3a2eecde2194c1e76ce4c09b1b8ec32c65c994628fa",
+        "BindingFunction": "preparePrivateB4C15Mutation",
+        "AdjacencyRelation": "self",
+        "AdjacencyIndex": 0
+      },
+      {
+        "SiteID": "c15.owner.09.request-frame-capture-charge",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-temporary-owner",
+        "ASTDigest": "177229a0465f160502de57eed5573670f1d9daea75a42e6480c95cf01473a4c2",
+        "BindingFunction": "reservePrivateB4RequestFrame",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.10.request-frame-retained-charge",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-temporary-owner",
+        "ASTDigest": "abcd460643daa73fd94c1014d8a3a470580d172a08cb17633dbc2a08e52cc3af",
+        "BindingFunction": "reservePrivateB4RequestFrame",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.11.caller-request-frame",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "lease-transfer-to-caller-owner",
+        "ASTDigest": "37151f6f5aae0ed584a4fd20f143a183f17259b9b98209e62e981d66306de0a5",
+        "BindingFunction": "reservePrivateB4RequestFrame",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.owner.13.outbound-canonical-frame",
+        "Class": "owner",
+        "Path": "sessionruntime/private_encoded_request.go",
+        "OperationKind": "reserve-before-copy-owner",
+        "ASTDigest": "e96f37cfbe9222dc703a78b0bea760bcc7911271e19fe4a435c7990862c183c9",
+        "BindingFunction": "Write",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.owner.14.successor-prefetch",
+        "Class": "owner",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-make-owner",
+        "ASTDigest": "6eae36592dab141de01c1723a2d111c6dc2a138c42ba6aa88c07357313c96d04",
+        "BindingFunction": "NewSuccessorIngressReader",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.owner.15.successor-header",
+        "Class": "owner",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-make-owner",
+        "ASTDigest": "83d6c70f7171ddc3ec56d1c34829ea3b11d9fb1146644ac91da6a2c2b7bbac28",
+        "BindingFunction": "ReadFrame",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.owner.16.successor-consume-scratch",
+        "Class": "owner",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-copy-owner",
+        "ASTDigest": "89f2f64210399f1715e49ad3700b9cf99e63f2ef5b383a7e89a17d2a58294ce3",
+        "BindingFunction": "consumeCopy",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.owner.17.successor-body",
+        "Class": "owner",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-make-owner",
+        "ASTDigest": "4fd6893c0ef9cb18905d34cf7b1e012fb12ba2772bff9a8fa2bf32361d8a737d",
+        "BindingFunction": "ReadFrame",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.owner.22.result-token-replacement",
+        "Class": "owner",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "replace-governed-owner",
+        "ASTDigest": "34b126a0afcdba3a23caa68316be1978a656eb886723e7ebf722692147dfbb8e",
+        "BindingFunction": "ObserveOriginalResultOwned",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.alias.29.notifications-callback",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_retained_notification_c15_private.go",
+        "OperationKind": "callback-borrow-alias",
+        "ASTDigest": "42a595dd5fd09eb7b96bbd3e1ac57003948ebc2bf8b0527b8b67fa609bf54bbd",
+        "BindingFunction": "WithNotifications",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.31.responses-callback",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_retained_response_c15_private.go",
+        "OperationKind": "callback-borrow-alias",
+        "ASTDigest": "adf80602e975318633b707e08b158be2f830196f704d522934c786d2e101fa61",
+        "BindingFunction": "WithResponses",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.33.server-error-callback",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_server_error_lease_c15_private.go",
+        "OperationKind": "callback-borrow-alias",
+        "ASTDigest": "5f49b5782ff41d68ed3330425a11cb5ef011c25c99e3aedaea2e5119bae9b417",
+        "BindingFunction": "WithServerError",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.36.owned-pair-callback",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_owned_method_pair_lease.go",
+        "OperationKind": "callback-borrow-alias",
+        "ASTDigest": "417f62cdaf2bda57d5aefa26758c9bbcbac600651cf2fab51eb092256cfb0c13",
+        "BindingFunction": "WithPair",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.43.borrowed-lexical-result",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "manager-scoped-borrow-alias",
+        "ASTDigest": "d1cdc680a94adff244493e777ea9f12ceedc9110741f51d7168d20d0c83e6167",
+        "BindingFunction": "PreparePrivateB4DefinitionBorrowed",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.44.borrowed-capture-values",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "callback-struct-slice-alias",
+        "ASTDigest": "b55d3ff44111d3d3280053bdc60a7933ddfe1d0f873aca1dfa430c711370492f",
+        "BindingFunction": "PreparePrivateB4DefinitionBorrowed",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.alias.45a.server-request-id-token",
+        "Class": "alias",
+        "Path": "sessionruntime/b4_server_request_c15_private.go",
+        "OperationKind": "synchronous-subslice-alias",
+        "ASTDigest": "17b5724836f096ecf857b1fcd5b3b227f2583691dc751417c01232d548d7b60f",
+        "BindingFunction": "writePrivateB4UnsupportedResponse",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.02.params-ingress",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_explicit_bytes_c15_private.go",
+        "OperationKind": "reserve-before-append-copy",
+        "ASTDigest": "388049803246fd465b07dc68325fcf6449d90416ea02936ae8b54b5618232fab",
+        "BindingFunction": "copyPrivateB4Params",
+        "AdjacencyRelation": "self",
+        "AdjacencyIndex": 0
+      },
+      {
+        "SiteID": "c15.copy.03.prepared-source-content",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "reserve-before-content-copy",
+        "ASTDigest": "b3165e74010360f5329082a50e3b951daa400194ed67f84ad11cfee54863b931",
+        "BindingFunction": "PreparePrivateB4DefinitionSource",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.06.source-lease-handle-slice",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "reserve-before-make-and-copy",
+        "ASTDigest": "909f8230391891ddb804a21c1ec60b4da4b237d46d17bc632c4f82ae0e4fddfe",
+        "BindingFunction": "RoundTripPrivateB4",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.07.transaction-source-bytes",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-per-source-copy",
+        "ASTDigest": "eaad67fde858297206a845dd2c6df1206d781b1c5ff7e8b7affbde422b790069",
+        "BindingFunction": "admitPrivateB4SourcesC17Locked",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.12.encoded-request-body",
+        "Class": "copy",
+        "Path": "sessionruntime/private_encoded_request.go",
+        "OperationKind": "reserve-before-make-copy",
+        "ASTDigest": "0d089a0e927ec22dc664bd51961512c112d24e71697defb252ba0d2624c7190e",
+        "BindingFunction": "Write",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.18.original-response-frame",
+        "Class": "copy",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-frame-assembly-copy",
+        "ASTDigest": "7993548bb733b175e7a288499cd7ba0a915e9e9499335b412927bfc4992cb4da",
+        "BindingFunction": "ReadFrame",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.21.exact-result-token",
+        "Class": "copy",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-span-copy",
+        "ASTDigest": "ca9abf64068aa6cde2f00db3b66a679de704e3bf3d8d846430a72b8c21b2c9d9",
+        "BindingFunction": "ReadFrame",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.23.decoded-message-clone",
+        "Class": "copy",
+        "Path": "internal/lspwire/successor_ingress.go",
+        "OperationKind": "reserve-before-deep-clone",
+        "ASTDigest": "0ac4caa88048c1ff8467c7ce737490ec8f47d5bd9d24911ca95356ff60e3adea",
+        "BindingFunction": "CloneSuccessorMessageOwned",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.28.retained-notification-set",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_retained_notification_c15_private.go",
+        "OperationKind": "aggregate-reserve-before-deep-copy",
+        "ASTDigest": "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4",
+        "BindingFunction": "newPrivateB4RetainedNotificationOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.30.retained-response-set",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_retained_response_c15_private.go",
+        "OperationKind": "aggregate-reserve-before-deep-copy",
+        "ASTDigest": "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4",
+        "BindingFunction": "newPrivateB4RetainedResponseOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.32.server-error-message-data",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_server_error_lease_c15_private.go",
+        "OperationKind": "reserve-before-string-and-data-copy",
+        "ASTDigest": "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4",
+        "BindingFunction": "newPrivateB4ServerErrorOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.34.owned-pair-params",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_owned_method_pair_lease.go",
+        "OperationKind": "combined-reserve-before-copy-component",
+        "ASTDigest": "01460c23623bc5c6109de86bd6539ff7326017c3d40d71bda9afd9ddcc7e333d",
+        "BindingFunction": "newPrivateB4OwnedMethodPairOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.35.owned-pair-result",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_owned_method_pair_lease.go",
+        "OperationKind": "combined-reserve-before-copy-component",
+        "ASTDigest": "deefde93313a5e7a253e293111614f9119c76bc0c3ae5239e84794c82656827b",
+        "BindingFunction": "newPrivateB4OwnedMethodPairOwner",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.37.persistent-capture-params",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "pre-reserved-later-copy",
+        "ASTDigest": "144606bcf990382a346de5156d75ae51399853d72c0835aef6d050bd0713b629",
+        "BindingFunction": "RoundTripPrivateB4",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.39.final-capture-request-frame",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-copy",
+        "ASTDigest": "ca0064487e363a883a429e6dcfdbd63cdb319b6cd0c9d4c9bd38e7f8d1d1c056",
+        "BindingFunction": "privateB4CaptureLocked",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.40.final-capture-request-params",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-copy",
+        "ASTDigest": "f3780832f4aacc2ca5640d67e0ed6afbd963f0e0967af7337f3a7d21b98ef9fe",
+        "BindingFunction": "privateB4CaptureLocked",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.41.final-capture-response-frame",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-copy",
+        "ASTDigest": "661da7edd247b5a20e1f956b1974194437ffe83c04c628b090468dc3fe51ad20",
+        "BindingFunction": "privateB4CaptureLocked",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.42a.final-capture-target-slice",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-slice-copy",
+        "ASTDigest": "e086e27e1fac65703bcf8e98b99287024bd617126a48f1d1ad16c9fc3dd338cb",
+        "BindingFunction": "privateB4CaptureLocked",
+        "AdjacencyRelation": "before",
+        "AdjacencyIndex": -1
+      },
+      {
+        "SiteID": "c15.copy.42b.final-capture-source-bytes",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_definition_private.go",
+        "OperationKind": "batch-reserve-before-per-source-copy",
+        "ASTDigest": "2df783d35c252bf702697529aee5f1c416085a1bd88e72d257f43af10d92c825",
+        "BindingFunction": "privateB4CaptureLocked",
+        "AdjacencyRelation": "after",
+        "AdjacencyIndex": 1
+      },
+      {
+        "SiteID": "c15.copy.45b.unsupported-response-body",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_server_request_c15_private.go",
+        "OperationKind": "atomic-batch-reserve-before-make-copy",
+        "ASTDigest": "de6da7bda1cccaaaf20ced1fadbd1ce06424ae1838849457e6fd59343789d064",
+        "BindingFunction": "writePrivateB4UnsupportedResponse",
+        "AdjacencyRelation": "self",
+        "AdjacencyIndex": 0
+      },
+      {
+        "SiteID": "c15.copy.45c.unsupported-response-header",
+        "Class": "copy",
+        "Path": "sessionruntime/b4_server_request_c15_private.go",
+        "OperationKind": "atomic-batch-reserve-before-writer-allocation",
+        "ASTDigest": "de6da7bda1cccaaaf20ced1fadbd1ce06424ae1838849457e6fd59343789d064",
+        "BindingFunction": "writePrivateB4UnsupportedResponse",
+        "AdjacencyRelation": "self",
+        "AdjacencyIndex": 0
+      }
+    ]
+  }
+}

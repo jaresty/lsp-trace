@@ -184,6 +184,8 @@ func (v ValidatedBatchPrivateV2) ViewPrivateV2() (SelectedBatchViewPrivateV2, er
 // never reflectively traversed or reconstructed as a capability.
 func cloneValidatedMetadataPrivateV2(v reflect.Value) (reflect.Value, error) {
 	switch value := v.Interface().(type) {
+	case acquisition.Result:
+		return reflect.ValueOf(value.CloneMetadataPrivate()), nil
 	case acquisition.Supply:
 		return reflect.ValueOf(value.CloneMetadataPrivate()), nil
 	case acquisition.Request:

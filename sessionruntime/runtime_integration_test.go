@@ -61,26 +61,25 @@ func TestDiagnosticOperationSnapshotRequiresExactAttemptAndIsImmutable(t *testin
 	if ready := m.ObserveInitialization(started.SessionID, started.Generation, true); ready.State != session.Ready {
 		t.Fatal(ready)
 	}
-	result := m.RoundTrip(context.Background(), RoundTripRequest{SessionID: started.SessionID, Generation: started.Generation, Method: "test/method", Params: json.RawMessage(`{"x":1}`), Deadline: time.Now().Add(time.Second), MaxMessages: 3, MaxBytes: 4096})
+	ctx, _ := diagnosticTestScope(t, m, started.DiagnosticGeneration)
+	result := m.RoundTrip(ctx, RoundTripRequest{SessionID: started.SessionID, Generation: started.Generation, Method: "test/method", Params: json.RawMessage(`{"x":1}`), Deadline: time.Now().Add(time.Second), MaxMessages: 3, MaxBytes: 4096})
 	if result.Failure != "" {
 		t.Fatalf("ASSERT_RUNTIME_OPERATION_LIFECYCLE: %+v", result)
-	}
-	if !manageddiagnostic.EventRepresentationSupported() {
-		return
 	}
 	if result.DiagnosticOperation.sequence == 0 {
 		t.Fatalf("ASSERT_RUNTIME_OPERATION_HANDLE: %+v", result)
 	}
-	if _, ok := m.DiagnosticSnapshotFor(manageddiagnostic.StartupAttemptID("foreign"), result.DiagnosticOperation); ok {
+	if _, ok := m.DiagnosticSnapshotSetFor(manageddiagnostic.StartupAttemptID("foreign"), started.DiagnosticGeneration, []DiagnosticOperationHandle{result.DiagnosticOperation}, 64); ok {
 		t.Fatal("ASSERT_RUNTIME_SNAPSHOT_ATTEMPT_AUTHORITY: foreign attempt authorized")
 	}
-	snapshot, ok := m.DiagnosticSnapshotFor(started.AttemptID, result.DiagnosticOperation)
-	if !ok || !snapshot.Events.Closed || len(snapshot.Events.Events) == 0 || snapshot.ProcessIdentity.ExecutableStatus != managedprocess.IdentityObserved {
-		t.Fatalf("ASSERT_RUNTIME_CLOSED_IDENTITY_SNAPSHOT: ok=%t snapshot=%+v", ok, snapshot)
+	set := diagnosticTestSnapshot(t, m, string(started.AttemptID), started.DiagnosticGeneration, result.DiagnosticOperation)
+	snapshot := set.Operations()[0]
+	if !snapshot.Events.Closed || len(snapshot.Events.Events) == 0 || snapshot.ProcessIdentity.ExecutableStatus != managedprocess.IdentityObserved {
+		t.Fatalf("ASSERT_RUNTIME_CLOSED_IDENTITY_SNAPSHOT: snapshot=%+v", snapshot)
 	}
 	snapshot.Events.Events[0].Code = 0xffff
-	again, ok := m.DiagnosticSnapshotFor(started.AttemptID, result.DiagnosticOperation)
-	if !ok || again.Events.Events[0].Code == 0xffff {
+	again := set.Operations()[0]
+	if again.Events.Events[0].Code == 0xffff {
 		t.Fatal("ASSERT_RUNTIME_IMMUTABLE_SNAPSHOT")
 	}
 }
@@ -93,17 +92,16 @@ func TestReadinessReturnsClosedAttemptAuthorizedOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := m.Start(context.Background(), StartRequest{Profile: profile(t)})
-	pending := m.BeginReadiness(context.Background(), started.SessionID, started.Generation, time.Now().Add(time.Second))
+	ctx, _ := diagnosticTestScope(t, m, started.DiagnosticGeneration)
+	pending := m.BeginReadiness(ctx, started.SessionID, started.Generation, time.Now().Add(time.Second))
 	ready, found := m.WaitReadiness(context.Background(), pending.ID)
 	if !found || ready.State != ReadinessReady || !ready.Metadata.CallHierarchySupport {
 		t.Fatalf("ASSERT_RUNTIME_READINESS_CAPABILITY_PROJECTION: %+v found=%t", ready, found)
 	}
-	if !manageddiagnostic.EventRepresentationSupported() {
-		return
-	}
-	snapshot, ok := m.DiagnosticSnapshotFor(started.AttemptID, ready.DiagnosticOperation)
-	if !ok || !snapshot.Events.Closed || snapshot.Operation.generation != started.DiagnosticGeneration {
-		t.Fatalf("ASSERT_RUNTIME_READINESS_CLOSED_SNAPSHOT: ok=%t snapshot=%+v", ok, snapshot)
+	set := diagnosticTestSnapshot(t, m, string(started.AttemptID), started.DiagnosticGeneration, ready.DiagnosticOperation)
+	snapshot := set.Operations()[0]
+	if !snapshot.Events.Closed || snapshot.Operation.generation != started.DiagnosticGeneration {
+		t.Fatalf("ASSERT_RUNTIME_READINESS_CLOSED_SNAPSHOT: snapshot=%+v", snapshot)
 	}
 }
 

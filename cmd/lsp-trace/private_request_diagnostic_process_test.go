@@ -344,8 +344,13 @@ func TestFR23BuiltCLIPrivateRequestFailureDiagnostic(t *testing.T) {
 		t.Fatalf("ASSERT_FR23_PRIVATE_LIFECYCLE_500MS_TIMEOUT_AND_PRIVACY: timeout=%v configured_timeout_ms=%d", prepareTimeout, requestTimeoutMS)
 	}
 
-	absent := filepath.Join(t.TempDir(), "absent.json")
+	// Reuse the real opt-in destination, now empty, as the no-opt-in process
+	// working directory. This also detects an implicit default output there.
+	if err := os.Remove(privatePath); err != nil {
+		t.Fatal(err)
+	}
 	without := exec.Command(cli, args[:len(args)-4]...)
+	without.Dir = privateRoot
 	without.Env = append(os.Environ(), "LSP_TRACE_FAKE_LSP_HANG_PREPARE=1")
 	var withoutStdout, withoutStderr bytes.Buffer
 	without.Stdout = &withoutStdout
@@ -353,7 +358,10 @@ func TestFR23BuiltCLIPrivateRequestFailureDiagnostic(t *testing.T) {
 	if err := runFR23WithScheduledFake(t, without); err != nil {
 		t.Fatalf("ASSERT_FR23_PRIVATE_NO_OPT_IN_RUN: %v stdout=%s stderr=%s", err, withoutStdout.Bytes(), withoutStderr.Bytes())
 	}
-	if _, err := os.Stat(absent); !os.IsNotExist(err) {
+	if _, err := os.Stat(privatePath); !os.IsNotExist(err) {
 		t.Fatalf("ASSERT_FR23_PRIVATE_NO_OPT_IN_NO_ARTIFACT: %v", err)
+	}
+	if entries, err := os.ReadDir(privateRoot); err != nil || len(entries) != 0 {
+		t.Fatalf("ASSERT_FR23_PRIVATE_NO_OPT_IN_EMPTY_DESTINATION: entries=%v err=%v", entries, err)
 	}
 }

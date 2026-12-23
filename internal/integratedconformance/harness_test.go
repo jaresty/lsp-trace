@@ -24,7 +24,6 @@ import (
 	"lsp-trace/internal/mcp"
 	"lsp-trace/internal/mcpcontract"
 	"lsp-trace/internal/operation"
-	_ "lsp-trace/internal/retainedreplay"
 	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/session"
 	"lsp-trace/lifecycleops"

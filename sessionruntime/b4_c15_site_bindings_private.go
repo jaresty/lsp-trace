@@ -1,4 +1,6 @@
-// Code generated from sessionruntime/testdata/c15-census-v1/operation-mapping.json; DO NOT EDIT.
+// Current B4 custody sites. Acquisition scopes own diagnostics outside B4.
+// Current source bindings are verified against testdata/c15-current/ownership.json;
+// no retired diagnostic accounting or historical census is an input.
 package sessionruntime
 
 const (
@@ -11,8 +13,6 @@ const (
 	privateC15SiteC15Owner11CallerRequestFrame         = "c15.owner.11.caller-request-frame"
 	privateC15SiteC15Owner13OutboundCanonicalFrame     = "c15.owner.13.outbound-canonical-frame"
 	privateC15SiteC15Owner22ResultTokenReplacement     = "c15.owner.22.result-token-replacement"
-	privateC15SiteC15Owner25DiagnosticEventBacking     = "c15.owner.25.diagnostic-event-backing"
-	privateC15SiteC15Owner27FixedDiagnosticHistory     = "c15.owner.27.fixed-diagnostic-history"
 	privateC15SiteC15Alias29NotificationsCallback      = "c15.alias.29.notifications-callback"
 	privateC15SiteC15Alias31ResponsesCallback          = "c15.alias.31.responses-callback"
 	privateC15SiteC15Alias33ServerErrorCallback        = "c15.alias.33.server-error-callback"
@@ -25,7 +25,6 @@ const (
 	privateC15SiteC15Copy06SourceLeaseHandleSlice      = "c15.copy.06.source-lease-handle-slice"
 	privateC15SiteC15Copy07TransactionSourceBytes      = "c15.copy.07.transaction-source-bytes"
 	privateC15SiteC15Copy12EncodedRequestBody          = "c15.copy.12.encoded-request-body"
-	privateC15SiteC15Copy26DiagnosticMetadataStrings   = "c15.copy.26.diagnostic-metadata-strings"
 	privateC15SiteC15Copy28RetainedNotificationSet     = "c15.copy.28.retained-notification-set"
 	privateC15SiteC15Copy30RetainedResponseSet         = "c15.copy.30.retained-response-set"
 	privateC15SiteC15Copy32ServerErrorMessageData      = "c15.copy.32.server-error-message-data"

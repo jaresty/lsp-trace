@@ -50,8 +50,6 @@ var privateC15SemanticContracts = []privateC15SemanticContract{
 	c15c("c15.owner.16.successor-consume-scratch", "internal/lspwire/successor_ingress.go", "consumeCopy", "reserve-before-copy-owner:consume-scratch", privateC15MarkerAdjacentV1, "89f2f64210399f1715e49ad3700b9cf99e63f2ef5b383a7e89a17d2a58294ce3"),
 	c15c("c15.owner.17.successor-body", "internal/lspwire/successor_ingress.go", "ReadFrame", "reserve-before-make-owner:body", privateC15MarkerAdjacentV1, "4fd6893c0ef9cb18905d34cf7b1e012fb12ba2772bff9a8fa2bf32361d8a737d"),
 	c15c("c15.owner.22.result-token-replacement", "sessionruntime/b4_definition_private.go", "ObserveOriginalResultOwned", "replace-governed-owner", privateC15MarkerAdjacentV1, "34b126a0afcdba3a23caa68316be1978a656eb886723e7ebf722692147dfbb8e"),
-	c15c("c15.owner.25.diagnostic-event-backing", "sessionruntime/diagnostic_backing_c15_private.go", "ReserveEventBacking", "reserve-transfer-owner", privateC15MarkerAdjacentV1, "b0ec4b7311781c4453c52dd86d674f67c4a4a4f167217364699c61c4916940b3"),
-	c15c("c15.owner.27.fixed-diagnostic-history", "sessionruntime/diagnostic_backing_c15_private.go", "newManagerDiagnosticOwner", "fixed-backing-owner-initialize", privateC15MarkerAdjacentV1, "f9873d790b6603532a9bb77a86ab9e666439ceca84c93257ced9edfcdc26c2e6"),
 	c15c("c15.alias.29.notifications-callback", "sessionruntime/b4_retained_notification_c15_private.go", "WithNotifications", "callback-borrow-alias:notifications", privateC15MarkerAdjacentV1, "dd34c734a0d6046382dd9d0c45ca1bce54195fb56cd0bf6c0870e3cd34f57d88"),
 	c15c("c15.alias.31.responses-callback", "sessionruntime/b4_retained_response_c15_private.go", "WithResponses", "callback-borrow-alias:responses", privateC15MarkerAdjacentV1, "dd34c734a0d6046382dd9d0c45ca1bce54195fb56cd0bf6c0870e3cd34f57d88"),
 	c15c("c15.alias.33.server-error-callback", "sessionruntime/b4_server_error_lease_c15_private.go", "WithServerError", "callback-borrow-alias:server-error", privateC15MarkerAdjacentV1, "dd34c734a0d6046382dd9d0c45ca1bce54195fb56cd0bf6c0870e3cd34f57d88"),
@@ -67,7 +65,6 @@ var privateC15SemanticContracts = []privateC15SemanticContract{
 	c15c("c15.copy.18.original-response-frame", "internal/lspwire/successor_ingress.go", "ReadFrame", "reserve-before-frame-assembly-copy:original-frame", privateC15MarkerAdjacentV1, "7993548bb733b175e7a288499cd7ba0a915e9e9499335b412927bfc4992cb4da"),
 	c15c("c15.copy.21.exact-result-token", "internal/lspwire/successor_ingress.go", "ReadFrame", "reserve-before-span-copy:result-token", privateC15MarkerAdjacentV1, "ca9abf64068aa6cde2f00db3b66a679de704e3bf3d8d846430a72b8c21b2c9d9"),
 	c15c("c15.copy.23.decoded-message-clone", "internal/lspwire/successor_ingress.go", "CloneSuccessorMessageOwned", "reserve-before-deep-clone:decoded-message", privateC15MarkerAdjacentV1, "0ac4caa88048c1ff8467c7ce737490ec8f47d5bd9d24911ca95356ff60e3adea"),
-	c15c("c15.copy.26.diagnostic-metadata-strings", "sessionruntime/diagnostic_runtime.go", "describeDiagnosticOperation", "reserve-before-string-clone:diagnostic-metadata", privateC15MarkerAdjacentV1, "4d00ea4cb9255f5de7821b0c67e56b03bc0ca61d62222acc1cd182380895ba23"),
 	c15c("c15.copy.28.retained-notification-set", "sessionruntime/b4_retained_notification_c15_private.go", "newPrivateB4RetainedNotificationOwner", "aggregate-reserve-before-deep-copy:notifications", privateC15MarkerAdjacentV1, "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4"),
 	c15c("c15.copy.30.retained-response-set", "sessionruntime/b4_retained_response_c15_private.go", "newPrivateB4RetainedResponseOwner", "aggregate-reserve-before-deep-copy:responses", privateC15MarkerAdjacentV1, "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4"),
 	c15c("c15.copy.32.server-error-message-data", "sessionruntime/b4_server_error_lease_c15_private.go", "newPrivateB4ServerErrorOwner", "reserve-before-string-and-data-copy:server-error", privateC15MarkerAdjacentV1, "4480c8e800e46ddb09071bd2c21d5595f070fdfdc426d7d84c4dbd79079920c4"),
@@ -115,7 +112,7 @@ type privateC15Verification struct {
 }
 
 func privateC15VerifyPersistedMapping(repo string, mapping privateB4C15OperationMapping, contracts []privateC15SemanticContract, sources []privateC15Source) (privateC15Verification, error) {
-	const denominator = 44
+	const denominator = 41
 	if len(contracts) != denominator {
 		return privateC15Verification{}, fmt.Errorf("semantic contracts=%d want=%d", len(contracts), denominator)
 	}
@@ -359,7 +356,7 @@ func privateC15Resolve(contracts []privateC15SemanticContract, occurrences []pri
 }
 
 func privateC15Generate(repo string, contracts []privateC15SemanticContract, old privateB4C15OperationMapping, verifyDigest bool, permutation []int) (privateC15Generation, error) {
-	if err := privateC15ValidateContracts(contracts, 44); err != nil {
+	if err := privateC15ValidateContracts(contracts, 41); err != nil {
 		return privateC15Generation{}, err
 	}
 	paths := map[string]bool{}
@@ -401,7 +398,7 @@ func privateC15Generate(repo string, contracts []privateC15SemanticContract, old
 	for _, c := range contracts {
 		contractBySite[c.Key.SiteID] = c
 	}
-	rows := make([]privateB4C15MappingRow, 0, 44)
+	rows := make([]privateB4C15MappingRow, 0, 41)
 	type change struct{ SiteID, OldDigest, NewDigest string }
 	var changes []change
 	for _, o := range resolved {
@@ -423,8 +420,8 @@ func privateC15Generate(repo string, contracts []privateC15SemanticContract, old
 		r.ASTDigest = o.Digest
 		rows = append(rows, r)
 	}
-	if len(rows) != 44 {
-		return privateC15Generation{}, fmt.Errorf("generated rows=%d want=44", len(rows))
+	if len(rows) != 41 {
+		return privateC15Generation{}, fmt.Errorf("generated rows=%d want=41", len(rows))
 	}
 	mapping := privateB4C15OperationMapping{}
 	mapping.Counts = old.Counts
@@ -438,37 +435,12 @@ func privateC15Generate(repo string, contracts []privateC15SemanticContract, old
 	comparison, err := json.MarshalIndent(struct {
 		Denominator int      `json:"denominator"`
 		Changes     []change `json:"changes"`
-	}{44, changes}, "", "  ")
+	}{41, changes}, "", "  ")
 	if err != nil {
 		return privateC15Generation{}, err
 	}
 	comparison = append(comparison, '\n')
-	return privateC15Generation{data, []byte(sum + "\n"), comparison, len(rows), len(contractBySite), 44, len(changes)}, nil
-}
-
-func privateC15AtomicRefresh(dir string, generation privateC15Generation) error {
-	if generation.Rows != 44 || generation.UniqueKeys != 44 || generation.Denominator != 44 {
-		return fmt.Errorf("atomic refresh refused rows=%d keys=%d denominator=%d", generation.Rows, generation.UniqueKeys, generation.Denominator)
-	}
-	files := map[string][]byte{"operation-mapping.json": generation.Mapping, "operation-mapping.json.sha256": generation.MappingHash, "operation-mapping-comparison.json": generation.Comparison}
-	stage, err := os.MkdirTemp(dir, ".c15-refresh-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(stage, name), data, 0o644); err != nil {
-			return err
-		}
-	}
-	// Commit only after every staged byte exists. Renames are deterministic and confined to one directory.
-	names := []string{"operation-mapping.json", "operation-mapping.json.sha256", "operation-mapping-comparison.json"}
-	for _, name := range names {
-		if err := os.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return privateC15Generation{data, []byte(sum + "\n"), comparison, len(rows), len(contractBySite), 41, len(changes)}, nil
 }
 
 func privateC15GenerationEqual(a, b privateC15Generation) bool {

@@ -2,27 +2,27 @@ package sessionruntime
 
 import (
 	"bytes"
-	"os"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestPrivateB4C15CanonicalContractExactly44UniqueKeys(t *testing.T) {
-	if err := privateC15ValidateContracts(privateC15SemanticContracts, 44); err != nil {
+func TestPrivateB4C15CurrentContractExactly41UniqueKeys(t *testing.T) {
+	if err := privateC15ValidateContracts(privateC15SemanticContracts, 41); err != nil {
 		t.Fatal(err)
 	}
 	keys := map[privateC15SemanticKey]bool{}
 	for _, c := range privateC15SemanticContracts {
 		keys[c.Key] = true
 	}
-	if len(privateC15SemanticContracts) != 44 || len(keys) != 44 {
-		t.Fatalf("ASSERT_C15_CANONICAL_EXACT44 rows=%d keys=%d", len(privateC15SemanticContracts), len(keys))
+	if len(privateC15SemanticContracts) != 41 || len(keys) != 41 {
+		t.Fatalf("ASSERT_C15_CANONICAL_CURRENT41 rows=%d keys=%d", len(privateC15SemanticContracts), len(keys))
 	}
 }
 
 func TestPrivateB4C15PersistedMappingMutationsFailClosed(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	cloneMapping := func() privateB4C15OperationMapping {
 		clone := mapping
@@ -84,11 +84,11 @@ func TestPrivateB4C15PersistedMappingMutationsFailClosed(t *testing.T) {
 
 	missingRow := cloneMapping()
 	missingRow.Rows = append(missingRow.Rows[:rowIndex("c15.owner.08.source-descriptor-transfer")], missingRow.Rows[rowIndex("c15.owner.08.source-descriptor-transfer")+1:]...)
-	assertFails("missing persisted row", "persisted rows=43", missingRow, cloneContracts())
+	assertFails("missing persisted row", "persisted rows=40", missingRow, cloneContracts())
 
 	extraRow := cloneMapping()
 	extraRow.Rows = append(extraRow.Rows, extraRow.Rows[0])
-	assertFails("extra persisted row", "persisted rows=45", extraRow, cloneContracts())
+	assertFails("extra persisted row", "persisted rows=42", extraRow, cloneContracts())
 
 	aliasCollision := cloneContracts()
 	alias43 := contractIndex("c15.alias.43.borrowed-lexical-result")
@@ -173,7 +173,7 @@ func copyPrivateB4Params(){ _ = privateC15SiteC15Copy02ParamsIngress; copyNow() 
 }
 
 func TestPrivateB4C15DiscoveryPermutationDeterministic(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	base, err := privateC15Generate(repo, privateC15SemanticContracts, mapping, false, nil)
 	if err != nil {
@@ -194,44 +194,34 @@ func TestPrivateB4C15DiscoveryPermutationDeterministic(t *testing.T) {
 	if !privateC15GenerationEqual(base, reversed) {
 		t.Fatal("ASSERT_C15_DISCOVERY_ORDER_CHANGED_OUTPUT")
 	}
-	if base.Rows != 44 || base.UniqueKeys != 44 || base.Denominator != 44 {
-		t.Fatalf("ASSERT_C15_GENERATED_EXACT44 rows=%d keys=%d denominator=%d", base.Rows, base.UniqueKeys, base.Denominator)
+	if base.Rows != 41 || base.UniqueKeys != 41 || base.Denominator != 41 {
+		t.Fatalf("ASSERT_C15_GENERATED_CURRENT41 rows=%d keys=%d denominator=%d", base.Rows, base.UniqueKeys, base.Denominator)
 	}
 }
 
 func TestPrivateB4C15VerifyCanonicalMapping(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	generation, err := privateC15Generate(repo, privateC15SemanticContracts, mapping, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(generation.Mapping, mustReadC15File(t, "operation-mapping.json")) {
+	expected, err := json.MarshalIndent(mapping, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(generation.Mapping, append(expected, '\n')) {
 		t.Fatal("ASSERT_C15_CANONICAL_MAPPING_DIFF")
 	}
 }
 
-func TestPrivateB4C15RefreshExactMapping(t *testing.T) {
-	mapping := readPrivateB4C15Mapping(t)
+func TestPrivateB4C15CurrentMappingDryRun(t *testing.T) {
+	mapping := currentPrivateB4C15Mapping(t)
 	repo := filepath.Clean(filepath.Join(packageDir(t), ".."))
 	generation, err := privateC15Generate(repo, privateC15SemanticContracts, mapping, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("ASSERT_C15_MAPPING_DRY_RUN rows=%d keys=%d denominator=%d changes=%d\n%s", generation.Rows, generation.UniqueKeys, generation.Denominator, generation.Changes, generation.Comparison)
-	if os.Getenv("C15_REFRESH_MAPPING") != "1" {
-		return
-	}
-	if err := privateC15AtomicRefresh(filepath.Join("testdata", "c15-census-v1"), generation); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func mustReadC15File(t *testing.T, name string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "c15-census-v1", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+	// Compare actual source with the independent current contract; never write fixtures.
 }
