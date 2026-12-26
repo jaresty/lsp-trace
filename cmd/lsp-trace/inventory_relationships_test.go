@@ -21,8 +21,13 @@ import (
 // Retained input only. No source workspace or provider executable is accessed.
 func offlineRelationshipFixture(t *testing.T) *referenceFixture {
 	t.Helper()
+	return offlineRelationshipRecordFixture(t, "inventory-provider-record.json")
+}
+
+func offlineRelationshipRecordFixture(t *testing.T, name string) *referenceFixture {
+	t.Helper()
 	f := &referenceFixture{path: filepath.Join(t.TempDir(), "inventory.json"), root: t.TempDir()}
-	raw, err := os.ReadFile("testdata/inventory-provider-record.json")
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

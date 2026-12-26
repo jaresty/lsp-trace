@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	ac "lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/sourceobject"
 )
@@ -277,8 +278,8 @@ func relationshipFileMatches(uri, workspace, file string) bool {
 	if filepath.IsAbs(file) {
 		return filepath.Clean(filepath.FromSlash(u.Path)) == filepath.Clean(file)
 	}
-	rel, err := filepath.Rel(workspace, filepath.FromSlash(u.Path))
-	return err == nil && filepath.ToSlash(rel) == file
+	rel, err := fileuri.RetainedRelative(workspace, uri)
+	return err == nil && rel == file
 }
 func relationshipContains(r graph.Range, p graph.Position) bool {
 	less := func(a, b graph.Position) bool {

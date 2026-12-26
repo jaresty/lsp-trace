@@ -46,18 +46,18 @@ func TestEvidenceInvocationBinding(t *testing.T) {
 					}
 				}
 				e.Files = files
-				replay := &discoveryReplay{sources: map[string]Source{}}
+				replay := censusacquisition.RetainedDiscovery{Workspace: e.Scope.Workspace, Session: e.Discovery.Session, Filters: e.Scope.Filters, Files: files}
 				for _, s := range e.Sources {
-					replay.sources[s.URI] = s
+					replay.Sources = append(replay.Sources, censusacquisition.SourceFile{Path: s.Path, URI: s.URI, LanguageID: s.LanguageID})
 				}
 				for _, o := range e.Observations {
 					if o.Phase == "discovery" {
-						replay.observations = append(replay.observations, o)
+						replay.Observations = append(replay.Observations, censusacquisition.RetainedDiscoveryObservation{Method: o.Method, Params: o.Params, Result: o.Result, Error: o.Error, ErrorCode: o.ErrorCode})
 					}
 				}
-				e.Discovery, err = (censusacquisition.DiscoveryAdapter{Workspace: e.Scope.Workspace, Filters: e.Scope.Filters, Files: censusacquisition.StaticFiles(files), Supplier: replay, Client: replay}).Discover(context.Background(), e.Discovery.Session)
-				if err != nil || replay.err != nil {
-					t.Fatalf("coordinated replay setup: %v %v", err, replay.err)
+				e.Discovery, err = censusacquisition.ReplayDiscovery(replay)
+				if err != nil {
+					t.Fatalf("coordinated replay setup: %v", err)
 				}
 			}
 			if e.Validate() == nil {

@@ -470,22 +470,22 @@ func (e Evidence) validateContentsWith(sourceCheck sourceValidation) error {
 			return errors.New("failure mismatch")
 		}
 	}
-	discovery := &discoveryReplay{sources: sources}
+	discovery := censusacquisition.RetainedDiscovery{Workspace: e.Scope.Workspace, Session: e.Discovery.Session, Filters: e.Scope.Filters, Files: e.Files}
+	for _, s := range e.Sources {
+		discovery.Sources = append(discovery.Sources, allowed[s.URI])
+	}
 	for _, o := range e.Observations {
 		if o.Phase == "discovery" {
-			discovery.observations = append(discovery.observations, o)
+			discovery.Observations = append(discovery.Observations, censusacquisition.RetainedDiscoveryObservation{Method: o.Method, Params: o.Params, Result: o.Result, Error: o.Error, ErrorCode: o.ErrorCode})
 		} else if o.Phase != "execution" || !used[o.ID] {
 			return errors.New("unbound observation")
 		}
 	}
-	d, err := (censusacquisition.DiscoveryAdapter{Workspace: e.Scope.Workspace, Filters: e.Scope.Filters, Files: censusacquisition.StaticFiles(e.Files), Supplier: discovery, Client: discovery}).DiscoverUnbounded(context.Background(), e.Discovery.Session)
+	d, err := censusacquisition.ReplayDiscovery(discovery)
 	if err != nil {
 		return err
 	}
-	if discovery.err != nil {
-		return discovery.err
-	}
-	if discovery.next != len(discovery.observations) || !reflect.DeepEqual(d, e.Discovery) {
+	if !reflect.DeepEqual(d, e.Discovery) {
 		return errors.New("discovery replay mismatch")
 	}
 	replay := &replay{events: events}
