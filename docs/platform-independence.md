@@ -58,6 +58,70 @@ If a platform cannot provide required minimum behavior through the shared
 implementation, that capability is **not qualified**. Correctly returning
 unavailable is safer than lying, but is not a substitute for delivering it.
 
+## Shared source-reader native evidence procedure
+
+The `shared-contracts` CI job qualifies a **bounded source-reader and URI
+capability**, not whole-repository portability. Its independent matrix runs on
+`ubuntu-latest`, `macos-latest`, and `windows-latest` with `fail-fast: false`.
+All three use checkout v4, setup-go v5 with `go-version-file: go.mod`, and exactly:
+
+```sh
+go test -json -count=1 ./internal/graphprovenance -run '^Test(SourceReaderPrivateV1|V2WorkspacePortableValidation|V2WorkspaceNativeCapture|SourceWithholdingPrivate|PrivateSourceCodec)'
+```
+
+The reviewed selection contains 35 top-level roots, listed in
+`scripts/check-shared-contracts.py`. It covers ordinary bounded reads, contained
+and escaping symlinks, opened-file identity, cancellation and cleanup faults,
+lexical workspace URI validation, native temporary-workspace capture, private
+V1/V2 source withholding, and codec/metadata bounds. Helpers use temporary local
+files and synthetic in-process acquisition clients; they do not launch live
+providers or download test fixtures. Ordinary hosted Go toolchain/module
+resolution remains permitted. No OS-specific selector or enabling script is
+used. Symlink creation must actually succeed: unavailable privilege or capability
+is a test failure, not a skip or a qualified unavailable result.
+
+Each matrix leg performs the following procedure:
+
+1. `check-shared-contracts.py prepare` creates a fresh
+   `$RUNNER_TEMP/shared-contracts` directory. Its `context.json` records the
+   checked-out revision (required to equal `GITHUB_SHA`), matrix runner label,
+   actual system/machine, runner/image/run identity, Go version, command, and
+   reviewed expected roots. It refuses an existing evidence directory.
+2. The exact command above writes raw stdout to `go-test.jsonl` through `tee`
+   under Bash `pipefail`, and retains stderr as `go-test.stderr`. A test or output
+   pipeline failure remains a failed step.
+3. An `always()` step runs `check-shared-contracts.py validate` with the expected
+   revision and runner. It requires matching context, raw JSON and stderr,
+   one successful package termination, and one run/pass for every expected root.
+   Any missing/extra root, fail, skip (including a subtest), malformed stream,
+   duplicate lifecycle, or unfinished test fails validation. `summary.json`
+   records success/failure and the validated root set; it never overrides a
+   failed test-command step. The Python tests also compare the pinned root set
+   with the current source declarations selected by the exact regular expression.
+4. `actions/upload-artifact@v4` runs with `always()` and
+   `if-no-files-found: error`, retaining the entire evidence directory as
+   `shared-contracts-<matrix.os>-<github.sha>-<github.run_attempt>`. The validator
+   separately rejects an artifact directory that lacks either raw output file.
+
+For a downloaded artifact, use the checker from the recorded revision and run:
+
+```sh
+python3 scripts/check-shared-contracts.py validate /path/to/evidence \
+  --revision <40-character-revision> --runner <matrix-runner-label>
+```
+
+A retained JSON summary alone is not sufficient: require successful test and
+validation steps, successful artifact upload, and all three matrix legs for the
+same workflow run/revision. `repository-qualified` requires `shared-contracts`
+as well as the separate `platform-independence` guard and all existing jobs.
+The native matrix does not wait for static debt cleanup or unrelated quality
+jobs, and its success cannot excuse a failing guard.
+
+This wiring supplies an evidence procedure, **not an observed hosted pass**.
+Until a real run is reviewed, Linux/macOS/Windows hosted results remain
+unverified. One local host's pass does not fill the other native evidence cells.
+The historical capability matrix above remains tied to its stated checkpoint.
+
 ## Enforcement and release records
 
 The full guard belongs in an unconditional standalone CI job and in local CI

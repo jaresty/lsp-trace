@@ -527,5 +527,75 @@ class PlatformIndependenceTest(unittest.TestCase):
             self.assertTrue(validate(modified))
 
 
+class SharedContractsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checker = runpy.run_path(str(CHECK))
+        cls.workflow = cls.checker['load_workflow'](WORKFLOW)
+
+    def test_required_job_cannot_be_missing(self):
+        data = copy.deepcopy(self.workflow)
+        data['jobs'].pop('shared-contracts', None)
+        self.assertIn('shared-contracts: native evidence contract mismatch', self.checker['validate'](data))
+
+    def test_required_aggregate_dependency(self):
+        data = copy.deepcopy(self.workflow)
+        needs = data['jobs']['repository-qualified']['needs']
+        data['jobs']['repository-qualified']['needs'] = [n for n in needs if n != 'shared-contracts']
+        self.assertIn('repository-qualified: needs mismatch', self.checker['validate'](data))
+
+    def changed(self, mutate):
+        data = copy.deepcopy(self.workflow)
+        mutate(data['jobs']['shared-contracts'])
+        self.assertIn('shared-contracts: native evidence contract mismatch', self.checker['validate'](data))
+
+    def test_three_native_runners_and_same_command(self):
+        self.assertEqual(self.checker['validate'](self.workflow), [])
+        job = self.workflow['jobs']['shared-contracts']
+        self.assertEqual(job['strategy'], {'fail-fast': False, 'matrix': {
+            'os': ['ubuntu-latest', 'macos-latest', 'windows-latest']}})
+        self.assertEqual(job['runs-on'], '${{ matrix.os }}')
+        self.assertNotIn('needs', job)
+        run = job['steps'][2]['run']
+        self.assertEqual(run.count('go test '), 1)
+        self.assertIn("go test -json -count=1 ./internal/graphprovenance -run '^Test(SourceReaderPrivateV1|V2WorkspacePortableValidation|V2WorkspaceNativeCapture|SourceWithholdingPrivate|PrivateSourceCodec)'", run)
+
+    def test_matrix_dependency_and_overrides_rejected(self):
+        mutations = [lambda j: j['strategy']['matrix']['os'].pop(),
+                     lambda j: j['strategy']['matrix'].update(exclude=[{'os': 'windows-latest'}]),
+                     lambda j: j['strategy'].update({'fail-fast': True}),
+                     lambda j: j.update({'needs': ['platform-independence']}),
+                     lambda j: j.update({'runs-on': 'ubuntu-latest'}),
+                     lambda j: j.update({'env': {'GOOS': 'linux'}}),
+                     lambda j: j.update({'defaults': {'run': {'shell': 'bash {0}'}}})]
+        for mutate in mutations:
+            self.changed(mutate)
+        for index in (None, 0, 1, 2, 3, 4):
+            for key, value in [('if', False), ('continue-on-error', True),
+                               ('working-directory', 'other'), ('env', {'GOFLAGS': '-skip=Test'})]:
+                with self.subTest(step=index, key=key):
+                    self.changed(lambda j: (j if index is None else j['steps'][index]).update({key: value}))
+
+    def test_command_validation_and_artifact_bypasses_rejected(self):
+        for old, new in [('-count=1', '-count=0'), ('-json ', ''),
+                         ('^Test(', '^TestMissing('), ('set -o pipefail', 'true'),
+                         (' | tee ', ' || true | tee '),
+                         ('go test ', 'GOOS=linux go test '),
+                         ('--revision "$GITHUB_SHA"', '--revision stale'),
+                         ('prepare', 'validate')]:
+            self.changed(lambda j: j['steps'][2].update(run=j['steps'][2]['run'].replace(old, new)))
+        for index in (0, 1, 2, 3, 4):
+            self.changed(lambda j: j['steps'].pop(index))
+        self.changed(lambda j: j['steps'].append({'run': 'true'}))
+        self.changed(lambda j: j['steps'][0].update({'with': {'ref': 'other'}}))
+        self.changed(lambda j: j['steps'][1].update({'with': {'go-version': '1.20'}}))
+        self.changed(lambda j: j['steps'][3].update(run='true'))
+        self.changed(lambda j: j['steps'][3].pop('if'))
+        self.changed(lambda j: j['steps'][4].pop('if'))
+        self.changed(lambda j: j['steps'][4]['with'].update({'if-no-files-found': 'warn'}))
+        self.changed(lambda j: j['steps'][4]['with'].update({'path': 'wrong'}))
+        self.changed(lambda j: j['steps'][4]['with'].update({'name': 'shared-contracts'}))
+
+
 if __name__ == '__main__':
     unittest.main()

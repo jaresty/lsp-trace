@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_NEEDS = {"platform-independence", "quality", "elixir-companion", "test-linux", "test-darwin", "unix-vet-build", "windows"}
+REQUIRED_NEEDS = {"platform-independence", "shared-contracts", "quality", "elixir-companion", "test-linux", "test-darwin", "unix-vet-build", "windows"}
 PARENT_PYTHON_FILES = [
     "scripts/retain-qualification.py", "scripts/check-program-c-profiles.py", "scripts/test-program-c-profiles.py",
     "scripts/check-program-c-gate-ii.py", "scripts/test-program-c-gate-ii.py", "scripts/check-program-c-gate-ii-v4.py",
@@ -21,6 +21,7 @@ NEW_PYTHON_FILES = [
     "scripts/test-ci-affected-packages.py", "scripts/test-summarize-go-test-json.py", "scripts/test-ci-topology.py",
     "scripts/run-ci-shard.py", "scripts/test-run-ci-shard.py",
     "scripts/darwin_assignment.py", "scripts/darwin_execution.py", "scripts/test-darwin-execution.py",
+    "scripts/check-shared-contracts.py", "scripts/test-shared-contracts.py",
 ]
 
 
@@ -276,6 +277,39 @@ def validate_platform_independence(job, errors):
         fail(errors, 'platform-independence: independent full guard execution required')
 
 
+SHARED_CONTRACT_SELECTOR = '^Test(SourceReaderPrivateV1|V2WorkspacePortableValidation|V2WorkspaceNativeCapture|SourceWithholdingPrivate|PrivateSourceCodec)'
+SHARED_CONTRACT_ARGS = '"$RUNNER_TEMP/shared-contracts" --revision "$GITHUB_SHA" --runner "${{ matrix.os }}"'
+SHARED_CONTRACT_RUN = (
+    'python3 scripts/check-shared-contracts.py prepare ' + SHARED_CONTRACT_ARGS + '\n'
+    'set -o pipefail\n'
+    "go test -json -count=1 ./internal/graphprovenance -run '" + SHARED_CONTRACT_SELECTOR
+    + '\' 2> "$RUNNER_TEMP/shared-contracts/go-test.stderr" | tee "$RUNNER_TEMP/shared-contracts/go-test.jsonl"\n'
+)
+
+
+def validate_shared_contracts(job, errors):
+    """One native command and evidence contract, never platform-specific selections."""
+    expected = {
+        'strategy': {'fail-fast': False, 'matrix': {
+            'os': ['ubuntu-latest', 'macos-latest', 'windows-latest']}},
+        'runs-on': '${{ matrix.os }}',
+        'steps': [
+            {'uses': 'actions/checkout@v4'},
+            {'uses': 'actions/setup-go@v5', 'with': {'go-version-file': 'go.mod'}},
+            {'name': 'Run shared source-reader contracts', 'shell': 'bash', 'run': SHARED_CONTRACT_RUN},
+            {'name': 'Validate shared contract evidence', 'if': 'always()', 'shell': 'bash',
+             'run': 'python3 scripts/check-shared-contracts.py validate ' + SHARED_CONTRACT_ARGS},
+            {'name': 'Retain shared contract evidence', 'uses': 'actions/upload-artifact@v4',
+             'if': 'always()', 'with': {
+                 'name': 'shared-contracts-${{ matrix.os }}-${{ github.sha }}-${{ github.run_attempt }}',
+                 'path': '${{ runner.temp }}/shared-contracts/',
+                 'if-no-files-found': 'error'}},
+        ],
+    }
+    if job != expected:
+        fail(errors, 'shared-contracts: native evidence contract mismatch')
+
+
 def validate_ci_script(script):
     """Keep the existing checks first and the full guard last, with unmasked status.
 
@@ -292,6 +326,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-ci-affected-packages.py
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-summarize-go-test-json.py
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-ci-topology.py
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-darwin-execution.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-shared-contracts.py
 python3 scripts/check-ci-shards.py
 python3 scripts/check-ci-topology.py
 if grep -F -- 'go build -trimpath' scripts/release-check.sh >/dev/null; then
@@ -313,6 +348,7 @@ def validate(data):
     if not isinstance(jobs, dict):
         return ["workflow jobs must be a mapping"]
     validate_platform_independence(jobs.get('platform-independence'), errors)
+    validate_shared_contracts(jobs.get('shared-contracts'), errors)
     if data.get('env') or data.get('defaults'):
         fail(errors, 'workflow: unsupported inherited environment/defaults')
     for platform, runner, count in (("linux", "ubuntu-latest", 5), ("darwin", "macos-latest", 4)):

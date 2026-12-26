@@ -17,6 +17,35 @@ jobs:
       - name: Enforce platform independence
         run: go run ./scripts/platformguard .
 
+  shared-contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run shared source-reader contracts
+        shell: bash
+        run: |
+          python3 scripts/check-shared-contracts.py prepare "$RUNNER_TEMP/shared-contracts" --revision "$GITHUB_SHA" --runner "${{ matrix.os }}"
+          set -o pipefail
+          go test -json -count=1 ./internal/graphprovenance -run '^Test(SourceReaderPrivateV1|V2WorkspacePortableValidation|V2WorkspaceNativeCapture|SourceWithholdingPrivate|PrivateSourceCodec)' 2> "$RUNNER_TEMP/shared-contracts/go-test.stderr" | tee "$RUNNER_TEMP/shared-contracts/go-test.jsonl"
+      - name: Validate shared contract evidence
+        if: always()
+        shell: bash
+        run: python3 scripts/check-shared-contracts.py validate "$RUNNER_TEMP/shared-contracts" --revision "$GITHUB_SHA" --runner "${{ matrix.os }}"
+      - name: Retain shared contract evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-contracts-${{ matrix.os }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shared-contracts/
+          if-no-files-found: error
+
   quality:
     runs-on: ubuntu-latest
     steps:
@@ -36,7 +65,7 @@ jobs:
       - name: Check Python syntax
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m py_compile scripts/retain-qualification.py scripts/check-program-c-profiles.py scripts/test-program-c-profiles.py scripts/check-program-c-gate-ii.py scripts/test-program-c-gate-ii.py scripts/check-program-c-gate-ii-v4.py scripts/test-program-c-gate-ii-v4.py scripts/check-ci-shards.py scripts/generate-ci-shards.py scripts/map-ci-affected-packages.py scripts/summarize-go-test-json.py scripts/check-ci-topology.py scripts/test-ci-shards.py scripts/test-ci-affected-packages.py scripts/test-summarize-go-test-json.py scripts/test-ci-topology.py scripts/run-ci-shard.py scripts/test-run-ci-shard.py scripts/darwin_assignment.py scripts/darwin_execution.py scripts/test-darwin-execution.py
+        run: python3 -m py_compile scripts/retain-qualification.py scripts/check-program-c-profiles.py scripts/test-program-c-profiles.py scripts/check-program-c-gate-ii.py scripts/test-program-c-gate-ii.py scripts/check-program-c-gate-ii-v4.py scripts/test-program-c-gate-ii-v4.py scripts/check-ci-shards.py scripts/generate-ci-shards.py scripts/map-ci-affected-packages.py scripts/summarize-go-test-json.py scripts/check-ci-topology.py scripts/test-ci-shards.py scripts/test-ci-affected-packages.py scripts/test-summarize-go-test-json.py scripts/test-ci-topology.py scripts/run-ci-shard.py scripts/test-run-ci-shard.py scripts/darwin_assignment.py scripts/darwin_execution.py scripts/test-darwin-execution.py scripts/check-shared-contracts.py scripts/test-shared-contracts.py
       - name: Check Program C profiles
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -277,7 +306,7 @@ jobs:
 
   repository-qualified:
     if: always()
-    needs: [platform-independence, quality, elixir-companion, test-linux, test-darwin, unix-vet-build, windows]
+    needs: [platform-independence, shared-contracts, quality, elixir-companion, test-linux, test-darwin, unix-vet-build, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
