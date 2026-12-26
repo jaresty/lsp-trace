@@ -16,3 +16,4 @@ else
   printf 'FAIL CI-RELEASE-DRY-RUN\n' >&2
   exit 1
 fi
+go run ./scripts/platformguard .

@@ -423,5 +423,109 @@ class ExecutionEnvelopeTest(unittest.TestCase):
                     self.assertTrue(self.changed(mutate))
 
 
+class PlatformIndependenceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checker = runpy.run_path(str(CHECK))
+        cls.workflow = cls.checker['load_workflow'](WORKFLOW)
+
+    def test_required_job_cannot_be_missing(self):
+        data = copy.deepcopy(self.workflow)
+        data['jobs'].pop('platform-independence', None)
+        self.assertIn('platform-independence: independent full guard execution required',
+                      self.checker['validate'](data))
+
+    def test_guard_dependency_is_required(self):
+        data = copy.deepcopy(self.workflow)
+        needs = data['jobs']['repository-qualified']['needs']
+        data['jobs']['repository-qualified']['needs'] = [n for n in needs if n != 'platform-independence']
+        self.assertIn('repository-qualified: needs mismatch', self.checker['validate'](data))
+
+    def test_independent_job_has_only_setup_and_full_guard(self):
+        self.assertEqual(self.checker['validate'](self.workflow), [])
+        job = self.workflow['jobs']['platform-independence']
+        self.assertEqual(set(job), {'runs-on', 'steps'})
+        self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(job['steps'], [
+            {'uses': 'actions/checkout@v4'},
+            {'uses': 'actions/setup-go@v5', 'with': {'go-version-file': 'go.mod'}},
+            {'name': 'Enforce platform independence', 'run': 'go run ./scripts/platformguard .'},
+        ])
+
+    def test_job_and_every_step_reject_execution_overrides(self):
+        overrides = [('if', False), ('if', '${{ false }}'), ('if', 'success()'),
+                     ('if', True), ('continue-on-error', True),
+                     ('continue-on-error', '${{ true }}'), ('continue-on-error', False),
+                     ('env', {'GOFLAGS': '-tags=ignore'}),
+                     ('defaults', {'run': {'shell': 'bash {0}'}}),
+                     ('needs', ['quality']), ('environment', 'approval'),
+                     ('working-directory', 'scripts'), ('shell', 'bash {0}')]
+        for index in (None, 0, 1, 2):
+            for key, value in overrides:
+                with self.subTest(step=index, key=key, value=value):
+                    data = copy.deepcopy(self.workflow)
+                    job = data['jobs']['platform-independence']
+                    owner = job if index is None else job['steps'][index]
+                    owner[key] = value
+                    self.assertIn('platform-independence: independent full guard execution required',
+                                  self.checker['validate'](data))
+
+    def test_narrowed_masked_dead_and_alternate_commands_rejected(self):
+        command = 'go run ./scripts/platformguard .'
+        for replacement in ('true', command + ' internal/example.go',
+                            'go run ./scripts/platformguard ./internal',
+                            command + ' || true', command + '; exit 0',
+                            command + ' | tee guard.log', 'false && ' + command,
+                            'echo "' + command + '"', '# ' + command,
+                            'if false; then ' + command + '; fi',
+                            command + '\ntrue', 'exec ' + command,
+                            './scripts/check-platformguard.sh'):
+            with self.subTest(command=replacement):
+                data = copy.deepcopy(self.workflow)
+                data['jobs']['platform-independence']['steps'][-1]['run'] = replacement
+                self.assertIn('platform-independence: independent full guard execution required',
+                              self.checker['validate'](data))
+
+    def test_missing_extra_reordered_and_changed_setup_rejected(self):
+        mutations = [lambda j: j['steps'].pop(0),
+                     lambda j: j['steps'].pop(1),
+                     lambda j: j['steps'].pop(2),
+                     lambda j: j['steps'].append({'run': 'true'}),
+                     lambda j: j['steps'].reverse(),
+                     lambda j: j['steps'][0].update({'with': {'ref': 'other'}}),
+                     lambda j: j['steps'][1].update({'with': {'go-version': '1.20'}}),
+                     lambda j: j['steps'][0].update({'uses': 'unrelated/action@v1'}),
+                     lambda j: j.update({'strategy': {'matrix': {'skip': [True]}}})]
+        for index, mutate in enumerate(mutations):
+            with self.subTest(case=index):
+                data = copy.deepcopy(self.workflow)
+                mutate(data['jobs']['platform-independence'])
+                self.assertIn('platform-independence: independent full guard execution required',
+                              self.checker['validate'](data))
+
+    def test_local_guard_is_last_and_unmasked(self):
+        script = (ROOT / 'scripts/check-ci.sh').read_text()
+        validate = self.checker['validate_ci_script']
+        self.assertEqual(validate(script), [])
+        command = 'go run ./scripts/platformguard .'
+        self.assertEqual(script.count(command), 1)
+        for replacement in ('', '# ' + command, command + ' internal/example.go',
+                            command + ' || true', command + '; exit 0',
+                            command + ' | tee guard.log', 'false && ' + command,
+                            'if false; then ' + command + '; fi',
+                            'echo "' + command + '"', 'true'):
+            with self.subTest(command=replacement):
+                self.assertTrue(validate(script.replace(command, replacement)))
+        for modified in (script.replace('#!/bin/sh', '#!/usr/bin/true'),
+                         script.replace('#!/bin/sh\n', ''),
+                         script.replace('set -eu', 'set +e'),
+                         script.replace('cd "$root"', 'cd /tmp'),
+                         script.replace(command, '') + 'if false; then\n' + command + '\nfi\n',
+                         script.replace(command, '').replace('set -eu', 'set -eu\n' + command),
+                         script.replace('python3 scripts/check-ci-topology.py\n', ''),
+                         script + 'true\n'):
+            self.assertTrue(validate(modified))
+
+
 if __name__ == '__main__':
     unittest.main()

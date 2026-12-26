@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_NEEDS = {"quality", "elixir-companion", "test-linux", "test-darwin", "unix-vet-build", "windows"}
+REQUIRED_NEEDS = {"platform-independence", "quality", "elixir-companion", "test-linux", "test-darwin", "unix-vet-build", "windows"}
 PARENT_PYTHON_FILES = [
     "scripts/retain-qualification.py", "scripts/check-program-c-profiles.py", "scripts/test-program-c-profiles.py",
     "scripts/check-program-c-gate-ii.py", "scripts/test-program-c-gate-ii.py", "scripts/check-program-c-gate-ii-v4.py",
@@ -259,11 +259,60 @@ def validate_shard_envelope(job, platform, errors):
                 fail(errors, f'{name}: {label} postcheck contract mismatch')
 
 
+PLATFORM_GUARD_COMMAND = 'go run ./scripts/platformguard .'
+
+
+def validate_platform_independence(job, errors):
+    """Exact standalone envelope: no dependency, conditional or shell escape hatch."""
+    expected = {
+        'runs-on': 'ubuntu-latest',
+        'steps': [
+            {'uses': 'actions/checkout@v4'},
+            {'uses': 'actions/setup-go@v5', 'with': {'go-version-file': 'go.mod'}},
+            {'name': 'Enforce platform independence', 'run': PLATFORM_GUARD_COMMAND},
+        ],
+    }
+    if job != expected:
+        fail(errors, 'platform-independence: independent full guard execution required')
+
+
+def validate_ci_script(script):
+    """Keep the existing checks first and the full guard last, with unmasked status.
+
+    This deliberately accepts only the current simple shell contract (plus comments
+    and indentation), not arbitrary equivalent shell programs. A substring check
+    would accept dead commands, narrowed scopes and status-masking wrappers.
+    """
+    expected = r"""set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-ci-shards.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-run-ci-shard.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-ci-affected-packages.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-summarize-go-test-json.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-ci-topology.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-darwin-execution.py
+python3 scripts/check-ci-shards.py
+python3 scripts/check-ci-topology.py
+if grep -F -- 'go build -trimpath' scripts/release-check.sh >/dev/null; then
+  printf 'PASS CI-RELEASE-DRY-RUN\n'
+else
+  printf 'FAIL CI-RELEASE-DRY-RUN\n' >&2
+  exit 1
+fi
+""" + PLATFORM_GUARD_COMMAND
+    if (not script.startswith('#!/bin/sh\n')
+            or executable_shell_lines(script) != executable_shell_lines(expected)):
+        return ['check-ci.sh: existing checks then unmasked full platform guard required']
+    return []
+
+
 def validate(data):
     errors = []
     jobs = data.get("jobs")
     if not isinstance(jobs, dict):
         return ["workflow jobs must be a mapping"]
+    validate_platform_independence(jobs.get('platform-independence'), errors)
     if data.get('env') or data.get('defaults'):
         fail(errors, 'workflow: unsupported inherited environment/defaults')
     for platform, runner, count in (("linux", "ubuntu-latest", 5), ("darwin", "macos-latest", 4)):
@@ -345,6 +394,7 @@ def main():
     args = parser.parse_args()
     try:
         errors = validate(load_workflow(args.workflow))
+        errors.extend(validate_ci_script((ROOT / "scripts/check-ci.sh").read_text()))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         errors = [str(exc)]
     for error in errors:

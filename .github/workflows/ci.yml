@@ -7,6 +7,16 @@ on:
 permissions:
   contents: read
 jobs:
+  platform-independence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Enforce platform independence
+        run: go run ./scripts/platformguard .
+
   quality:
     runs-on: ubuntu-latest
     steps:
@@ -267,7 +277,7 @@ jobs:
 
   repository-qualified:
     if: always()
-    needs: [quality, elixir-companion, test-linux, test-darwin, unix-vet-build, windows]
+    needs: [platform-independence, quality, elixir-companion, test-linux, test-darwin, unix-vet-build, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
