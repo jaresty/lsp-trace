@@ -18,6 +18,8 @@ import (
 // Index pages record/task metadata; Coverage pages original run-level ranges.
 // There is no inferred relationship between a record and an accounting range.
 type Selection struct {
+	Discovery *DiscoveryRequest       `json:",omitempty"` // Exact retained identity discovery, no source bodies.
+	Relations *RelationsRequest       `json:",omitempty"` // Self-contained graph or provider-observation rows.
 	Export    *ReferenceExportRequest `json:",omitempty"` // Global semantic validation; source content remains deferred.
 	Structure bool                    // Explicit original native carrier and structural nominations.
 	Grouping  bool                    // Explicit readable semantic grouping, current task and revision history.
@@ -71,6 +73,8 @@ type Coverage struct {
 	EvidenceRecords, Reviewed, Pending int // Run-wide, not the selected page.
 }
 type View struct {
+	Discovery                   *DiscoveryView          `json:",omitempty"`
+	Relations                   *RelationsView          `json:",omitempty"`
 	ReferenceValidation         string                  `json:",omitempty"`
 	ReferenceGlobalDependencies []sourceobject.Identity `json:",omitempty"`
 	ReferenceContentVerified    []string                `json:",omitempty"`
@@ -179,6 +183,18 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		return View{}, ErrInvalid
 	}
 	modes := 0
+	if selection.Discovery != nil {
+		modes++
+		if err := validateDiscovery(*selection.Discovery); err != nil {
+			return View{}, err
+		}
+	}
+	if selection.Relations != nil {
+		modes++
+		if _, err := normalizeRelations(*selection.Relations); err != nil {
+			return View{}, err
+		}
+	}
 	if selection.Export != nil {
 		modes++
 	}
@@ -220,7 +236,7 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
 	if o.state.Batch.Reference != nil {
 		v.ReferenceValidation = metadataValidation
-		if selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {
+		if selection.Discovery != nil || selection.Relations != nil || selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {
 			if err := validateReferenceSelection(o.state, items, selection); err != nil {
 				return View{}, err
 			}
@@ -249,7 +265,16 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 			v.Next = &t
 		}
 	}
-	if selection.Export != nil {
+	if selection.Discovery != nil || selection.Relations != nil {
+		if reference == nil {
+			err = unavailableRelationships(o.state, selection, &v)
+		} else {
+			err = reference.readRelationships(o.state, selection, &v)
+		}
+		if err != nil {
+			return View{}, err
+		}
+	} else if selection.Export != nil {
 		if reference == nil {
 			return View{}, ErrUnsupported
 		}
