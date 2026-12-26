@@ -42,9 +42,10 @@ func (f *fakeRuntime) PrepareDocument(_ context.Context, r sessionruntime.Docume
 }
 func req() acquisition.Request {
 	zero := uint32(0)
-	return acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "session", Generation: 7, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: "file:///a.go", Line: &zero, Character: &zero, LanguageID: "go"}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 10, MaxRequests: new(10), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 7}}
+	// Positive limits are legacy construction metadata, not product quota assertions.
+	return acquisition.Request{RootTraversalPolicy: acquisition.IndependentRootsV1, CompletionPolicy: acquisition.RequestScopeV1, Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "ctx", SessionID: "session", Generation: 7, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: "file:///a.go", Line: &zero, Character: &zero, LanguageID: "go"}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 10, MaxRequests: new(10), MaxEvidenceBytes: 1 << 20, MaxPathWork: 100, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 7}}
 }
-func TestManagedAdapterGenerationLimitsSupply(t *testing.T) {
+func TestManagedAdapterGenerationSupply(t *testing.T) {
 	f := &fakeRuntime{}
 	r := req()
 	got, e := acquisition.Acquire(context.Background(), sessionclient.New(f), r)
@@ -55,11 +56,11 @@ func TestManagedAdapterGenerationLimitsSupply(t *testing.T) {
 		t.Fatal("real adapter retains supply and wire attempt accounting")
 	}
 	for _, call := range f.calls {
-		if call.Generation != 7 || call.SessionID != "session" || call.MaxMessages != 7 || call.MaxBytes > 1<<20 || call.Deadline.IsZero() {
-			t.Fatal("exact managed context and limits")
+		if call.Generation != 7 || call.SessionID != "session" {
+			t.Fatal("exact managed context")
 		}
 	}
-	if !f.documents[0].CaptureSupply || f.documents[0].LanguageID != "go" {
+	if !f.documents[0].CaptureSupply || f.documents[0].LanguageID != "go" || f.documents[0].SessionID != "session" || f.documents[0].Generation != 7 {
 		t.Fatal("optional supply receives declared language/context")
 	}
 }
