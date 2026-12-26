@@ -3,7 +3,7 @@ package seedformat_test
 import (
 	"bytes"
 	. "lsp-trace/internal/seedformat"
-	"runtime"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,18 +37,26 @@ func TestRetainedSeedPortability(t *testing.T) {
 	if _, err := DecodeRetained(absolute, "/other"); err == nil {
 		t.Fatal("absolute seed escaped")
 	}
-	foreign := `C:\work`
-	if runtime.GOOS == "windows" {
-		foreign = "/work"
+	exercised := 0
+	for _, root := range []string{"/work", `C:\work`} {
+		if !filepath.IsAbs(root) {
+			exercised++
+			if _, err := Decode(raw, root); err == nil {
+				t.Fatalf("local Decode admitted nonnative root %q", root)
+			}
+			f, err := DecodeRetained(raw, root)
+			if err != nil {
+				t.Fatalf("retained Decode rejected %q: %v", root, err)
+			}
+			if Validate(f, root) == nil {
+				t.Fatalf("local Validate admitted nonnative root %q", root)
+			}
+			if _, err := EncodeCanonical(f, root); err == nil {
+				t.Fatalf("local encoder admitted nonnative root %q", root)
+			}
+		}
 	}
-	if _, err := Decode(raw, foreign); err == nil {
-		t.Fatal("local Decode admitted foreign root")
-	}
-	f, _ := DecodeRetained(raw, foreign)
-	if Validate(f, foreign) == nil {
-		t.Fatal("local Validate admitted foreign root")
-	}
-	if _, err := EncodeCanonical(f, foreign); err == nil {
-		t.Fatal("local encoder admitted foreign root")
+	if exercised == 0 {
+		t.Fatal("no nonnative roots exercised")
 	}
 }

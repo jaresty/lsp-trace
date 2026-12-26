@@ -103,23 +103,17 @@ func (r *InputRecorder) ReadInput(name string, class InputClass) ([]byte, string
 	return content, id, readErr
 }
 
-// readRegularInput checks the handle, not a pre-open path observation. On Unix
-// openInput is nonblocking even if a regular path is raced into a FIFO. Symlink
-// containment remains os.Root-owned. This is not cancellation of slow regular
-// filesystem IO (including remote or pseudo filesystems).
+// readRegularInput uses the shared trusted local ordinary-file contract.
+// Symlink containment remains os.Root-owned; contained symlinks are permitted.
+// This is not a nonblocking or atomic no-follow open and does not protect against
+// hostile replacement, including a concurrent FIFO replacement that blocks open.
+// It does not cancel slow filesystem IO (including remote or pseudo filesystems).
 func readRegularInput(root *os.Root, name string) ([]byte, error) {
-	file, err := openInput(root, name)
+	file, err := openRegularInput(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("input must be a regular file")
-	}
 	return io.ReadAll(file)
 }
 

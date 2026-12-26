@@ -1,7 +1,7 @@
 package sourcepolicy
 
 import (
-	"runtime"
+	"path/filepath"
 	"testing"
 )
 
@@ -37,15 +37,20 @@ func TestRetainedPolicyPortability(t *testing.T) {
 			t.Fatalf("root policy: %s %v", got, err)
 		}
 	}
-	foreign := `C:\work`
-	if runtime.GOOS == "windows" {
-		foreign = "/work"
+	exercised := 0
+	for _, root := range []string{"/work", `C:\work`} {
+		if !filepath.IsAbs(root) {
+			exercised++
+			p := Policy{Workspace: root, Mode: "WORKSPACE"}
+			if p.Validate() == nil {
+				t.Fatalf("live policy admitted nonnative root %q", root)
+			}
+			if _, err := p.Classify("file:///work/a"); err == nil {
+				t.Fatalf("live classify admitted nonnative root %q", root)
+			}
+		}
 	}
-	p := Policy{Workspace: foreign, Mode: "WORKSPACE"}
-	if p.Validate() == nil {
-		t.Fatal("live policy admitted foreign root")
-	}
-	if _, err := p.Classify("file:///work/a"); err == nil {
-		t.Fatal("live classify admitted foreign root")
+	if exercised == 0 {
+		t.Fatal("no nonnative roots exercised")
 	}
 }
