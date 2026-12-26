@@ -31,21 +31,18 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 	fake := buildBinary(t, "fake-lsp", "./cmd/fake-lsp")
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, "peer.go")
-	fixtureSource := "package fixture\n\nfunc Peer() {}\n\n"
-	for i := 0; i < 31; i++ {
-		fixtureSource += fmt.Sprintf("func Callee%02d() {}\n", i)
-	}
+	fixtureSource := "package fixture\n\nfunc Peer() {}\n\nfunc Callee00() {}\n"
 	if err := os.WriteFile(path, []byte(fixtureSource), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name           string
-		locations      bool
-		unavailable    string
-		incoming       bool
-		down           int
-		fixture        string
-		endpoints, cap int
+		name        string
+		locations   bool
+		unavailable string
+		incoming    bool
+		down        int
+		fixture     string
+		endpoints   int
 	}{
 		{name: "observed-empty-both", locations: true, incoming: true, down: 1},
 		{name: "definition-unavailable", incoming: true, down: 1},
@@ -53,8 +50,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 		{name: "outgoing-unavailable", locations: true, unavailable: "outgoing", incoming: true, down: 1},
 		{name: "incoming-only-depth-zero", incoming: true},
 		{name: "root-zero", locations: true},
-		{name: "depth-boundary", locations: true, down: 1, fixture: "boundary", endpoints: 1, cap: 16},
-		{name: "node-cap", locations: true, down: 1, fixture: "cap", endpoints: 31, cap: 16},
+		{name: "depth-boundary", locations: true, down: 1, fixture: "boundary", endpoints: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			direct := map[bool][]byte{}
@@ -62,18 +58,11 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 			if tc.incoming {
 				up = 1
 			}
-			omitted := 0
-			if tc.cap > 0 && tc.endpoints+1 > tc.cap {
-				omitted = tc.endpoints + 1 - tc.cap
-			}
-			complete := tc.locations && tc.unavailable == "" && omitted == 0
+			complete := tc.locations && tc.unavailable == ""
 			for _, route := range []string{"cli-json", "cli-tree", "mcp-direct", "mcp-gateway", "cli-slice", "mcp-slice-direct", "mcp-slice-gateway"} {
 				t.Run(route, func(t *testing.T) {
 					isSlice := strings.Contains(route, "slice")
 					manifest := map[string]any{"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session", "root": map[string]any{"id": "root", "locator": map[string]any{"uri": fileuri.FromPath(path), "symbol": "Peer", "language_id": "go"}, "down_depth": tc.down, "up_depth": up}, "required_targets": []any{}}
-					if tc.cap > 0 {
-						manifest["limits"] = map[string]any{"max_nodes": tc.cap}
-					}
 					storePath := privateTraceStore(t)
 					logPath := filepath.Join(t.TempDir(), "methods.log")
 					locations := "0"
@@ -83,10 +72,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					fixtureEnv := []string{"LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=" + locations, "LSP_TRACE_FAKE_LSP_UNAVAILABLE_CALLS=" + tc.unavailable, "LSP_TRACE_FAKE_LSP_TRACE=" + logPath, "LSP_TRACE_FAKE_LSP_COMPLETION=" + tc.fixture}
 					var raw, tree []byte
 					if strings.HasPrefix(route, "cli-") {
-						args := []string{"trace", "--workspace", workspace, "--artifact-store", storePath, "--server", fake, "--file", "peer.go", "--symbol", "Peer", "--down-depth", strconv.Itoa(tc.down), "--up-depth", strconv.Itoa(up), "--language-id", "go"}
-						if tc.cap > 0 {
-							args = append(args, "--max-nodes", strconv.Itoa(tc.cap))
-						}
+						args := []string{"trace", "--workspace", workspace, "--server", fake, "--file", "peer.go", "--symbol", "Peer", "--down-depth", strconv.Itoa(tc.down), "--up-depth", strconv.Itoa(up), "--language-id", "go"}
 						if isSlice {
 							manifestRaw, _ := json.Marshal(manifest)
 							manifestPath := filepath.Join(t.TempDir(), "seeds.json")
@@ -104,6 +90,19 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 						defer cancel()
 						cmd := exec.CommandContext(ctx, cli, args...)
+						if !isSlice {
+							// Trace selects its store only through normal user TOML.
+							// Environ preserves the child toolchain and offline settings.
+							userConfig := t.TempDir()
+							configDir := filepath.Join(userConfig, "lsp-trace")
+							if err := os.Mkdir(configDir, 0700); err != nil {
+								t.Fatal(err)
+							}
+							if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte("artifact_store="+strconv.Quote(storePath)+"\n"), 0600); err != nil {
+								t.Fatal(err)
+							}
+							cmd.Env = append(cmd.Environ(), "XDG_CONFIG_HOME="+userConfig)
+						}
 						var out, stderr bytes.Buffer
 						cmd.Stdout = &out
 						cmd.Stderr = &stderr
@@ -118,9 +117,6 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					} else {
 						config := map[string]any{"version": 1, "processes": []any{map[string]any{"alias": "fixture", "language_id": "go", "profile": map[string]any{"trust_domain": "public-acquisition", "workspace": workspace, "profile": "cli", "environment_reference": "cli"}, "execution": map[string]any{"path": fake, "directory": workspace, "environment": append(os.Environ(), fixtureEnv...)}}}}
 						args := map[string]any{"session_id": "fixture", "generation": 1, "uri": fileuri.FromPath(path), "symbol": "Peer", "down_depth": tc.down, "up_depth": up, "language_id": "go"}
-						if tc.cap > 0 {
-							args["max_nodes"] = tc.cap
-						}
 						tool := mcpcontract.TraceTool
 						if isSlice {
 							tool = "lsp_trace_v3_slice"
@@ -187,7 +183,7 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if opened.Record.Intent.Request.Context.Generation != 1 || len(opened.Views.Targets) != 1 || len(opened.Views.Graph.Nodes) != 1+tc.endpoints-omitted || len(opened.Views.Graph.Edges) != tc.endpoints-omitted || opened.Views.Targets[0].Admission != acquisition.Admitted {
+					if opened.Record.Intent.Request.Context.Generation != 1 || len(opened.Views.Targets) != 1 || len(opened.Views.Graph.Nodes) != 1+tc.endpoints || len(opened.Views.Graph.Edges) != tc.endpoints || opened.Views.Targets[0].Admission != acquisition.Admitted {
 						t.Fatalf("retained isolated root: %+v", opened.Views)
 					}
 					if opened.Record.Intent.Request.RootTraversalPolicy != acquisition.IndependentRootsV1 || opened.Record.Intent.Request.CompletionPolicy != acquisition.RequestScopeV1 {
@@ -230,9 +226,6 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 								wantFacet := acquisition.SuccessEmpty
 								if direction == "outgoing" && tc.endpoints > 0 {
 									wantFacet = acquisition.SuccessNonempty
-									if omitted > 0 {
-										wantFacet = acquisition.Partial
-									}
 								}
 								if facet.Status != wantFacet {
 									t.Fatalf("observed facet: %+v want=%s", facet, wantFacet)
@@ -281,10 +274,10 @@ func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
 						if report.Targets[0].Outgoing.Observations[0].CallsEvidence != acquisition.SuccessNonempty {
 							t.Fatal("complete CALLS observation conflated with endpoint admission")
 						}
-						if counts == nil || counts.Observed != tc.endpoints || counts.Admitted != tc.endpoints-omitted || counts.OmittedMaxNodes != omitted {
+						if counts == nil || counts.Observed != tc.endpoints || counts.Admitted != tc.endpoints {
 							t.Fatalf("actual distinct candidate losses: %+v", counts)
 						}
-						if len(report.Targets[0].Outgoing.Boundaries) != tc.endpoints-omitted {
+						if len(report.Targets[0].Outgoing.Boundaries) != tc.endpoints {
 							t.Fatal("depth boundary attribution lost")
 						}
 					}

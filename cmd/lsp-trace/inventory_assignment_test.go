@@ -212,7 +212,23 @@ func TestInventoryAssignmentGuard(t *testing.T) {
 	}
 	// First assert the new dispatch exists so baseline RED isn't a vacuous parser pass.
 	assignmentOK(t, valid, inventoryBrowseNoInput{})
-	_, release, err := inventoryAdmit(path)
+	layout, err := resolveInventoryDirectory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, release, err := inventoryAdmit(layout.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			if err := release(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	before, err := os.ReadFile(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +261,19 @@ func TestInventoryAssignmentGuard(t *testing.T) {
 			t.Fatalf("parse consumed input/admitted: %v %s", args, diagnostic)
 		}
 	}
-	if err := release(); err != nil {
+	after, err := os.ReadFile(snapshot)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("refused requests changed snapshot", err)
+	}
+	err = release()
+	released = true
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{valid, responseArgs(path, run, task, "author", "describe", "-")} {
 		diagnostic := bytes.Buffer{}
 		writer := inventoryBrowseWriteFunc(func(b []byte) (int, error) {
-			if _, err := os.Stat(path + ".inventory-writer"); err != nil {
+			if _, err := os.Stat(snapshot + ".inventory-writer"); err != nil {
 				t.Fatal("released before output", err)
 			}
 			return 0, errors.New("output\x1b\u202e\nfailed")
@@ -259,7 +281,7 @@ func TestInventoryAssignmentGuard(t *testing.T) {
 		if runInventory(t.Context(), args, bytes.NewReader(inventoryProcessAnswer("x").Description), writer, &diagnostic) == 0 || strings.ContainsAny(diagnostic.String(), "\x1b\u202e") {
 			t.Fatal("output error swallowed/unsafe", diagnostic.String())
 		}
-		inventoryExpectReleased(t, path)
+		inventoryExpectReleased(t, snapshot)
 	}
 }
 
