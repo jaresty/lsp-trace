@@ -14,7 +14,7 @@ import (
 // serialization charges. This is a persisted-admission decision guard, not a
 // wire importer: both variants must pass the existing original-byte admission.
 func TestNativeSupplyChargeNotDerivableFromContentIdentity(t *testing.T) {
-	original, _, _ := mixedEnvelopeFixture(t)
+	original, _ := mixedAcquisitionFixture(t)
 	in := acquisition.ReplayInput{Request: original.Request, Policy: original.Policy, Records: original.Requests}
 	changed := in
 	changed.Records = append([]acquisition.RequestRecord(nil), in.Records...)

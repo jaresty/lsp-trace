@@ -68,7 +68,7 @@ func (m Manifest) FolderRequestPrivate(width int) (acquisition.Request, error) {
 }
 
 func (m Manifest) request(mode operation.Name, width int) (acquisition.Request, error) {
-	r := acquisition.Request{Context: acquisition.AcquisitionContext{ID: "preflight", SessionID: "preflight", Generation: 1, PositionEncoding: "utf-16"}}
+	r := acquisition.Request{RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Context: acquisition.AcquisitionContext{ID: "preflight", SessionID: "preflight", Generation: 1, PositionEncoding: "utf-16"}}
 	switch mode {
 	case Slice, SliceV3:
 		r.Mode = acquisition.Slice
@@ -100,8 +100,9 @@ func (m Manifest) request(mode operation.Name, width int) (acquisition.Request, 
 		return r, fmt.Errorf("timeouts must be 1..60000 milliseconds")
 	}
 	r.Limits = acquisition.Limits{MaxNodes: val(l.MaxNodes, 100), MaxRequests: cloneRequestBudget(l.MaxRequests), MaxEvidenceBytes: val(l.MaxEvidenceBytes, 4<<20), MaxPathWork: val(l.MaxPathWork, 100000), Timeout: time.Duration(timeout) * time.Millisecond, RequestTimeout: time.Duration(requestTimeout) * time.Millisecond, MaxResponseBytes: val(l.MaxResponseBytes, 4<<20), MaxMessages: val(l.MaxMessages, 64)}
-	// Expansion is output-contract gated by Execute. A bare manifest must retain
-	// the frozen v2/v3 acquisition behavior.
+	// Expansion is output-contract gated by Execute. This prelaunch request
+	// declares census intent; the targeted trace owner selects independent roots
+	// and request completion before deriving its acquisition context identity.
 	if width != 0 {
 		return r.WithFolderGroupsPrivate(width)
 	}

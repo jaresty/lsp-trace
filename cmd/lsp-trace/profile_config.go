@@ -16,6 +16,8 @@ import (
 )
 
 type profileFile struct {
+	ArtifactStore    *string                  `toml:"artifact_store"`
+	DefaultProfile   *string                  `toml:"default_profile"`
 	Profiles         map[string]serverProfile `toml:"profiles"`
 	FileAssociations map[string]string        `toml:"file_associations"`
 }
@@ -98,6 +100,72 @@ func loadProfileDeclarationLimit(workspace string, flags profileFlags, limit int
 	return merged, nil
 }
 
+// loadSharedProfileConfiguration reads shared defaults independently of profile
+// selection. Existing named-profile consumers keep their original behavior.
+func loadSharedProfileConfiguration(workspace, explicit string) (profileFile, error) {
+	paths := []string{}
+	if explicit != "" {
+		paths = []string{explicit}
+	} else {
+		if user, err := userProfileConfigPath(); err == nil && user != "" {
+			paths = append(paths, user)
+		}
+		paths = append(paths, filepath.Join(workspace, ".lsp-trace.toml"))
+	}
+	merged := profileFile{Profiles: map[string]serverProfile{}, FileAssociations: map[string]string{}}
+	for _, path := range paths {
+		file, exists, err := decodeProfileFile(path, explicit != "")
+		if err != nil {
+			return profileFile{}, err
+		}
+		if !exists {
+			continue
+		}
+		if file.DefaultProfile != nil {
+			value := *file.DefaultProfile
+			merged.DefaultProfile = &value
+		}
+		for name, profile := range file.Profiles {
+			prior := merged.Profiles[name]
+			mergeServerProfile(&prior, profile)
+			merged.Profiles[name] = prior
+		}
+		for key, value := range file.FileAssociations {
+			merged.FileAssociations[key] = value
+		}
+	}
+	return merged, nil
+}
+
+func resolveSharedProvider(workspace string, flags profileFlags, command string) (resolvedProfile, error) {
+	config, err := loadSharedProfileConfiguration(workspace, flags.ConfigPath)
+	if err != nil {
+		return resolvedProfile{}, err
+	}
+	name := flags.Name
+	if name == "" && command == "" && config.DefaultProfile != nil {
+		name = *config.DefaultProfile
+	}
+	var profile resolvedProfile
+	if name != "" {
+		declared, ok := config.Profiles[name]
+		if !ok {
+			return profile, fmt.Errorf("%w: %q", errProfileNotFound, name)
+		}
+		profile, err = resolveProfileEnvironment(name, declared)
+		if err != nil {
+			return profile, err
+		}
+	}
+	if command != "" {
+		profile.Command = command
+	}
+	if strings.TrimSpace(profile.Command) == "" {
+		return profile, errors.New("no provider selected: set default_profile in shared TOML or supply --profile/--server")
+	}
+	return profile, nil
+}
+
 func userProfileConfigPath() (string, error) {
 	if root := os.Getenv("XDG_CONFIG_HOME"); root != "" {
 		return filepath.Join(root, "lsp-trace", "config.toml"), nil
@@ -142,6 +210,9 @@ func decodeProfileFileLimit(path string, required bool, limit int64) (profileFil
 	metadata, err := toml.Decode(string(data), &file)
 	if err != nil {
 		return file, false, fmt.Errorf("invalid TOML config %q: %w", path, err)
+	}
+	if file.ArtifactStore != nil && !isUserProfileConfig(path) {
+		return file, false, fmt.Errorf("artifact_store is allowed only in the normal user TOML, not workspace or --config provider files: %s", path)
 	}
 	if undecoded := metadata.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, len(undecoded))

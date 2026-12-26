@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"lsp-trace/internal/acquisition"
@@ -32,22 +33,71 @@ func (embeddedSourceValidation) supply(o Observation, sources map[string]Source)
 	return acquisition.OperationValue{Supply: &acquisition.Supply{URI: s.URI, LanguageID: s.LanguageID, Observation: o.Result}}, nil
 }
 
-func validatePartialRequest(scope Scope, discovery censusacquisition.Discovery, request acquisition.Request) error {
-	if request.Mode == "" {
-		return nil
+// validatePartialLifecycle follows Acquire's capture order: scope, enumeration,
+// discovery, recorded request, scheduler result. A zero scheduler result may also
+// follow request construction when executor preflight fails. It is not evidence
+// that the request was absent; only the absent input pointer says that.
+func validatePartialLifecycle(e Evidence, inputs referenceInputs) error {
+	if inputs.Scope == nil && (inputs.Files != nil || inputs.Request != nil) {
+		return errors.New("partial lifecycle missing scope input")
 	}
-	if request.Context != scope.Context || !equalJSON(request.Limits, scope.Limits) {
-		return errors.New("partial request scope mismatch")
+	if inputs.Files == nil && (inputs.Request != nil || e.Files != nil || !reflect.DeepEqual(e.Discovery, censusacquisition.Discovery{}) || len(e.Sources) != 0 || len(e.Observations) != 0) {
+		return errors.New("partial lifecycle missing enumeration input")
 	}
-	targets := append([]acquisition.Target{request.Root}, request.RequiredTargets...)
-	if len(targets) != len(discovery.Targets) {
-		return errors.New("partial request denominator mismatch")
-	}
-	for i, t := range targets {
-		d := discovery.Targets[i]
-		if t.Locator.URI != d.URI || t.Locator.Line == nil || *t.Locator.Line != d.SelectionRange.Start.Line || t.Locator.Character == nil || *t.Locator.Character != d.SelectionRange.Start.Character || t.DownDepth != scope.DownDepth || t.UpDepth != scope.UpDepth {
-			return errors.New("partial target mismatch")
+	unconstructed := reflect.DeepEqual(e.Execution, acquisition.MixedExecutionResult{})
+	if inputs.Request == nil {
+		if !unconstructed {
+			return errors.New("partial scheduler state without recorded request")
 		}
+	} else {
+		if err := validatePartialRequest(e.Scope, e.Discovery, *inputs.Request); err != nil {
+			return err
+		}
+		if !unconstructed && !equalJSON(e.Execution.Request, *inputs.Request) {
+			return errors.New("partial scheduler request differs from recorded input")
+		}
+	}
+	if unconstructed {
+		// Supply appends Sources directly. Only these two discoveryClient methods
+		// append observations before request construction; preserve their full bytes.
+		for _, o := range e.Observations {
+			if o.Phase != "discovery" || (o.Method != "textDocument/documentSymbol" && o.Method != "textDocument/prepareCallHierarchy") {
+				return errors.New("partial pre-execution observation is not discovery")
+			}
+		}
+	}
+	return nil
+}
+
+func validatePartialRequest(scope Scope, discovery censusacquisition.Discovery, request acquisition.Request) error {
+	if request.Mode != acquisition.Slice {
+		return errors.New("partial request mode must be SLICE")
+	}
+	if err := acquisition.ValidateIntentPolicies(request); err != nil {
+		return err
+	}
+	if request.CompletionPolicy == acquisition.RequestScopeV1 {
+		return errors.New("unsupported completion policy")
+	}
+	if len(discovery.Targets) == 0 {
+		return errors.New("partial request denominator missing")
+	}
+	// Exact declared shape produced at adapter.go's request-construction boundary.
+	// Keep the admitted explicit policies; this comparison does not supply defaults
+	// or modify the observed request.
+	want := acquisition.Request{Mode: acquisition.Slice, RootTraversalPolicy: request.RootTraversalPolicy, CompletionPolicy: request.CompletionPolicy, Context: scope.Context, Limits: scope.Limits}
+	for i, d := range discovery.Targets {
+		line, col := d.SelectionRange.Start.Line, d.SelectionRange.Start.Character
+		target := acquisition.Target{ID: fmt.Sprintf("selected-%d", d.CensusOrdinal), Locator: acquisition.Locator{URI: d.URI, LanguageID: d.LanguageID, Line: &line, Character: &col}, DownDepth: scope.DownDepth, UpDepth: scope.UpDepth}
+		if i == 0 {
+			target.ID = "root"
+			want.Root = target
+		} else {
+			want.RequiredTargets = append(want.RequiredTargets, target)
+		}
+	}
+	if !equalJSON(request, want) {
+		return errors.New("partial request scope or shape mismatch")
 	}
 	return nil
 }

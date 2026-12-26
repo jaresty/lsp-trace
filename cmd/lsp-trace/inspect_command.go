@@ -34,7 +34,7 @@ func validateAllSeedAccounting(projection inspectAllProjection) error {
 	return inspection.ValidateAllSeedAccounting(projection)
 }
 
-const inspectUsage = "usage: lsp-trace inspect INPUT --artifact-store ROOT [--json] (saved native: tree or explicitly derived JSON; no provider/source workspace)\n  Native tree includes grouped caller members and separate reference-location/binding evidence.\nLegacy graph/source modes (not native saved results):\nusage: lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds) [--json]\n       lsp-trace inspect CAPTURE_SET_SELECTOR --private-capture-set-root ABSOLUTE_ROOT [--json]\n       lsp-trace inspect SELECTOR_OR_ARTIFACT --all-seeds --ancillary [--page] [--cursor TOKEN] --json\n       lsp-trace inspect REQUEST.json --hydrated --retained-projection-v2 --artifact-store ROOT [--publication-root ROOT] --json\n       lsp-trace inspect ARTIFACT --hydrated [--node ID | --relation ID | --sibling-relation ID] [options]\n       lsp-trace inspect SELECTOR --hydrated (--publication-root ROOT | --artifact-store ROOT | --private-root ROOT --enable-private-paths) --artifact-schema-id ID --artifact-digest sha256:HEX --artifact-generation g-HEX --artifact-byte-length N [options]"
+const inspectUsage = "usage: lsp-trace inspect INPUT [--json] (saved native, user TOML artifact_store: tree or explicitly derived JSON; no provider/source workspace)\n  Native tree includes grouped caller members and separate reference-location/binding evidence.\nLegacy graph/source modes (not native saved results):\nusage: lsp-trace inspect SELECTOR_OR_ARTIFACT (--seed LABEL | --all-seeds) [--json]\n       lsp-trace inspect CAPTURE_SET_SELECTOR --private-capture-set-root ABSOLUTE_ROOT [--json]\n       lsp-trace inspect SELECTOR_OR_ARTIFACT --all-seeds --ancillary [--page] [--cursor TOKEN] --json\n       lsp-trace inspect REQUEST.json --hydrated --retained-projection-v2 --artifact-store ROOT [--publication-root ROOT] --json\n       lsp-trace inspect ARTIFACT --hydrated [--node ID | --relation ID | --sibling-relation ID] [options]\n       lsp-trace inspect SELECTOR --hydrated (--publication-root ROOT | --artifact-store ROOT | --private-root ROOT --enable-private-paths) --artifact-schema-id ID --artifact-digest sha256:HEX --artifact-generation g-HEX --artifact-byte-length N [options]"
 
 func runInspect(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
@@ -76,6 +76,10 @@ func runInspect(args []string, stdout, stderr io.Writer) int {
 			privateCaptureSetVisited = true
 		}
 	})
+	if storeVisited && !hydrated.enabled {
+		fmt.Fprintln(stderr, "saved inspect uses user TOML artifact_store; no --artifact-store selector")
+		return 1
+	}
 	if hydrated.mixedReferenceProjection {
 		invalidFlag := ""
 		fs.Visit(func(f *flag.Flag) {

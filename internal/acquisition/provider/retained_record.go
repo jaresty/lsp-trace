@@ -427,20 +427,19 @@ func ValidateRetained(p RetainedRecord, lookup RetainedLookup) (*ReferenceEviden
 			}
 		}
 	}
-	request := e.Execution.Request
-	if e.Failure != "" && request.Mode == "" && state.Inputs.Request != nil {
-		request = *state.Inputs.Request
+	if e.Failure != "" {
+		if err := validatePartialLifecycle(e, state.Inputs); err != nil {
+			return nil, err
+		}
 	}
 	if e.Failure == "" && (state.Inputs.Scope == nil || state.Inputs.Files == nil || state.Inputs.Request == nil) {
 		return nil, errors.New("native invocation inputs missing")
 	}
-	if state.Inputs.Scope != nil && !equalJSON(*state.Inputs.Scope, e.Scope) || state.Inputs.Files != nil && !equalJSON(*state.Inputs.Files, e.Files) || state.Inputs.Request != nil && !equalJSON(*state.Inputs.Request, request) {
+	if state.Inputs.Scope != nil && !equalJSON(*state.Inputs.Scope, e.Scope) || state.Inputs.Files != nil && !equalJSON(*state.Inputs.Files, e.Files) || e.Failure == "" && state.Inputs.Request != nil && !equalJSON(*state.Inputs.Request, e.Execution.Request) {
 		return nil, errors.New("native invocation correspondence")
 	}
 	if e.Failure != "" {
-		if err = validatePartialRequest(e.Scope, e.Discovery, request); err == nil {
-			err = e.validatePartialContents(sourceCheck)
-		}
+		err = e.validatePartialContents(sourceCheck)
 	} else {
 		if e.Discovery.Workspace != e.Scope.Workspace || e.Execution.Request.Context != e.Scope.Context {
 			return nil, errors.New("native scope mismatch")

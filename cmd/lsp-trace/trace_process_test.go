@@ -15,11 +15,13 @@ import (
 	"lsp-trace/internal/presentation"
 )
 
-func traceFakeArgs(workspace, scenario string) []string {
+func traceFakeArgs(t *testing.T, workspace, scenario string) []string {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(workspace, "artifacts"), 0700); err != nil {
 		panic(err)
 	}
-	return []string{"--artifact-store", filepath.Join(workspace, "artifacts"), "--workspace", workspace, "--server", os.Args[0], "--server-arg", "-test.run=^TestFakeLanguageServerProcess$", "--server-env", "LSP_TRACE_FAKE_SERVER=1", "--server-env", "LSP_TRACE_FAKE_SCENARIO=" + scenario, "--language-id", "go", "--request-timeout", "1s", "--timeout", "5s"}
+	configureGlobalFixture(t, filepath.Join(workspace, "artifacts"), "")
+	return []string{"--workspace", workspace, "--server", os.Args[0], "--server-arg", "-test.run=^TestFakeLanguageServerProcess$", "--server-env", "LSP_TRACE_FAKE_SERVER=1", "--server-env", "LSP_TRACE_FAKE_SCENARIO=" + scenario, "--language-id", "go", "--request-timeout", "1s", "--timeout", "5s"}
 }
 
 func decodeTraceNative(t *testing.T, raw, workspace string) (graphprovenance.NativeRecord, graph.Result) {
@@ -41,7 +43,7 @@ func TestTraceProcessV5ParityAndNoSeedSpecCustody(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\nfunc start() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	defaultArgs := append(traceFakeArgs(workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0")
+	defaultArgs := append(traceFakeArgs(t, workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0")
 	defaultOut, defaultErr, defaultCode := captureRun(t, append([]string{"trace"}, defaultArgs...))
 	if defaultCode != 0 || defaultErr != "" {
 		t.Fatalf("ASSERT_TRACE_DEFAULT_PROCESS_COMPLETES: code=%d stderr=%q stdout=%q", defaultCode, defaultErr, defaultOut)
@@ -51,7 +53,7 @@ func TestTraceProcessV5ParityAndNoSeedSpecCustody(t *testing.T) {
 		t.Fatalf("ASSERT_TRACE_DEFAULT_SIBLINGS_OFF_NO_SEED_SPEC: code=%d stderr=%q expansion=%+v seed=%v", defaultCode, defaultErr, defaultGraph.Invocation.Expansion, defaultEnvelope.Seed)
 	}
 
-	traceArgs := append(traceFakeArgs(workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0", "--timeout", "60s", "--request-timeout", "30s", "--siblings")
+	traceArgs := append(traceFakeArgs(t, workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0", "--timeout", "60s", "--request-timeout", "30s", "--siblings")
 	traceOut, traceErr, traceCode := captureRun(t, append([]string{"trace"}, traceArgs...))
 	cfg, err := parseTrace(traceArgs)
 	if err != nil {
@@ -83,7 +85,7 @@ func TestTraceProcessRepeatedAtUsesOneMultiTargetV5Acquisition(t *testing.T) {
 		t.Fatal(err)
 	}
 	methodLog := filepath.Join(t.TempDir(), "methods.log")
-	args := append(traceFakeArgs(workspace, "slice-symbol"), "--server-env", "LSP_TRACE_FAKE_METHOD_LOG="+methodLog, "--at", "main.go:1:1", "--at", "main.go:2:1", "--down-depth", "0", "--up-depth", "0")
+	args := append(traceFakeArgs(t, workspace, "slice-symbol"), "--server-env", "LSP_TRACE_FAKE_METHOD_LOG="+methodLog, "--at", "main.go:1:1", "--at", "main.go:2:1", "--down-depth", "0", "--up-depth", "0")
 	stdout, stderr, code := captureRun(t, append([]string{"trace"}, args...))
 	if code != 0 {
 		t.Fatalf("ASSERT_TRACE_ONE_MULTI_TARGET_V5_ACQUISITION_SETUP: code=%d stderr=%q stdout=%q", code, stderr, stdout)
@@ -104,7 +106,7 @@ func TestTraceProcessFormatJSONParityAndTreePresentation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\nfunc start() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	base := append(traceFakeArgs(workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0")
+	base := append(traceFakeArgs(t, workspace, "slice-symbol"), "--at", "main.go:1:1", "--down-depth", "0", "--up-depth", "0")
 	bareOut, bareErr, bareCode := captureRun(t, append([]string{"trace"}, base...))
 	jsonOut, jsonErr, jsonCode := captureRun(t, append(append([]string{"trace"}, base...), "--format", "json"))
 	if bareCode != 0 || jsonCode != 0 || bareErr != "" || jsonErr != "" || bareOut != jsonOut {
@@ -151,7 +153,8 @@ func TestTraceTreeAcquisitionFailurePreservesDiagnosticAndExit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	base := []string{"trace", "--artifact-store", privateNativeStore(t), "--workspace", workspace, "--server", filepath.Join(workspace, "missing-server"), "--at", "main.go:1:1"}
+	configureGlobalFixture(t, privateNativeStore(t), "")
+	base := []string{"trace", "--workspace", workspace, "--server", filepath.Join(workspace, "missing-server"), "--at", "main.go:1:1"}
 	bareOut, bareErr, bareCode := captureRun(t, base)
 	treeOut, treeErr, treeCode := captureRun(t, append(append([]string{}, base...), "--format", "tree"))
 	if bareCode == 0 || treeCode != bareCode || bareErr == "" || treeErr != bareErr || bareOut != "" || treeOut != "" {
@@ -160,6 +163,7 @@ func TestTraceTreeAcquisitionFailurePreservesDiagnosticAndExit(t *testing.T) {
 }
 
 func TestTraceFormatParserPreservesServerArgumentValueAndHelp(t *testing.T) {
+	configureGlobalFixture(t, t.TempDir(), "")
 	workspace := t.TempDir()
 	args := []string{"--workspace", workspace, "--server", "server", "--server-arg", "--format", "--at", "main.go:1:1", "--format", "tree"}
 	cfg, err := parseTrace(args)
@@ -244,7 +248,7 @@ func TestTraceProcessExactSymbolFailuresBeforePrepare(t *testing.T) {
 				t.Fatal(err)
 			}
 			methodLog := filepath.Join(t.TempDir(), "methods.log")
-			args := append(traceFakeArgs(workspace, tc.scenario), "--server-env", "LSP_TRACE_FAKE_METHOD_LOG="+methodLog, "--file", "main.go", "--symbol", tc.symbol)
+			args := append(traceFakeArgs(t, workspace, tc.scenario), "--server-env", "LSP_TRACE_FAKE_METHOD_LOG="+methodLog, "--file", "main.go", "--symbol", tc.symbol)
 			stdout, stderr, code := captureRun(t, append([]string{"trace"}, args...))
 			methods, err := os.ReadFile(methodLog)
 			if err != nil {

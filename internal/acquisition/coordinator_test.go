@@ -68,7 +68,7 @@ func (f *fakeClient) edge(a, b lsp.CallHierarchyItem) {
 	f.incoming[b.Name] = append(f.incoming[b.Name], lsp.CallHierarchyIncomingCall{From: a, FromRanges: sites})
 }
 func request(a lsp.CallHierarchyItem, rest ...lsp.CallHierarchyItem) Request {
-	r := Request{Mode: Slice, Context: AcquisitionContext{ID: "test", SessionID: "fake", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", a), Limits: Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	r := Request{RootTraversalPolicy: CensusFrontiersV1, CompletionPolicy: CensusEvidenceV1, Mode: Slice, Context: AcquisitionContext{ID: "test", SessionID: "fake", Generation: 1, PositionEncoding: "utf-16"}, Root: target("root", a), Limits: Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	for _, i := range rest {
 		r.RequiredTargets = append(r.RequiredTargets, target(i.Name, i))
 	}

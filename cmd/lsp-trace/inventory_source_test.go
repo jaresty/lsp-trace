@@ -19,7 +19,9 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-func TestInventorySourceCLI(t *testing.T) {
+// Detailed provider-record projection/correspondence is tested at its library
+// owner. Canonical CLI startup and reference continuation have separate tests.
+func TestInventorySourceOwnerLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	workspace := filepath.Join(dir, "workspace")
 	if err := os.Mkdir(workspace, 0700); err != nil {
@@ -37,18 +39,24 @@ func TestInventorySourceCLI(t *testing.T) {
 	if err := os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	var out, stderr bytes.Buffer
 	path := filepath.Join(dir, "snapshot.json")
-	if code := runInventory(context.Background(), []string{"source-start", path, input}, nil, &out, &stderr); code != 0 {
-		t.Fatalf("source-start: %s", stderr.String())
-	}
-	var v inv.View
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+	var sourceConfig inventorySourceConfig
+	if err := json.Unmarshal(raw, &sourceConfig); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := inv.Reopen(path)
+	owner, err := inv.New(path, func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
+		return inventorySourceAcquire(ctx, sourceConfig)
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	run, err := startInventoryOwner(t.Context(), owner, inv.Scope{Roots: sourceConfig.Roots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := owner.Read(run, inv.Selection{})
+	if err != nil || v.Status != "ready" {
+		t.Fatalf("source owner not ready: %+v %v", v, err)
 	}
 	index, err := owner.Read(v.Run, inv.Selection{Index: &inv.PageRequest{Size: 100}})
 	if err != nil {
@@ -157,10 +165,8 @@ func TestInventorySourceCLI(t *testing.T) {
 	var descriptions []inv.ReviewedDescription
 	submit := func(task inv.Task, answer inv.Answer) {
 		t.Helper()
-		body, _ := json.Marshal(answer)
-		var out, stderr bytes.Buffer
-		if runInventory(context.Background(), []string{"submit", path, string(v.Run), string(task.ID), strconv.FormatUint(uint64(task.Revision), 10), answer.Actor}, bytes.NewReader(body), &out, &stderr) != 0 {
-			t.Fatal(stderr.String())
+		if _, err := owner.Submit(t.Context(), v.Run, task.ID, task.Revision, answer); err != nil {
+			t.Fatal(err)
 		}
 		owner, err = inv.Reopen(path)
 		if err != nil {
@@ -228,7 +234,7 @@ func TestInventorySourceCLI(t *testing.T) {
 	t.Logf("run=%s status=%s assignments=%d root body present; grouped label=%s; structure=%s", v.Run, v.Status, len(index.Index), grouping.Grouping.Groups[0].Label, structure.Structure.Qualification)
 }
 
-func TestInventorySourceCancel(t *testing.T) {
+func TestInventorySourceOwnerCancellation(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package p\nfunc A() { B() }\nfunc B() {}\n"), 0600)
 	marker := filepath.Join(dir, "blocked")
@@ -239,10 +245,20 @@ func TestInventorySourceCancel(t *testing.T) {
 	path := filepath.Join(dir, "snapshot")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan int, 1)
+	var sourceConfig inventorySourceConfig
+	if err := json.Unmarshal(raw, &sourceConfig); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := inv.New(path, func(active context.Context, _ inv.Scope) (inv.Batch, error) {
+		return inventorySourceAcquire(active, sourceConfig)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
 	go func() {
-		var out, stderr bytes.Buffer
-		done <- runInventory(ctx, []string{"source-start", path, input}, nil, &out, &stderr)
+		_, err := startInventoryOwner(ctx, owner, inv.Scope{Roots: sourceConfig.Roots})
+		done <- err
 	}()
 	deadline := time.After(3 * time.Second)
 	tick := time.NewTicker(time.Millisecond)
@@ -260,8 +276,8 @@ waiting:
 	}
 	cancel()
 	select {
-	case code := <-done:
-		if code == 0 {
+	case err := <-done:
+		if err == nil {
 			t.Fatal("canceled run succeeded")
 		}
 	case <-time.After(3 * time.Second):
@@ -272,7 +288,7 @@ waiting:
 		t.Fatal(err)
 	}
 	defer release()
-	owner, err := inv.Reopen(path)
+	owner, err = inv.Reopen(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,6 +417,9 @@ func TestInventorySourcePeer(t *testing.T) {
 		}
 		body, _ := json.Marshal(result)
 		response := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result": %s}`, q.ID, body))
+		if q.Method == "textDocument/references" && os.Getenv("INVENTORY_SOURCE_REFERENCE_UNAVAILABLE") == "1" {
+			response = []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"controlled reference method unavailable"}}`, q.ID))
+		}
 		if _, err = fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(response), response); err != nil {
 			return
 		}

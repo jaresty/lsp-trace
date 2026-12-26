@@ -15,6 +15,7 @@ type invocationBinding struct{ scope, files, request string }
 
 func cloneScope(s Scope) Scope {
 	s.Roots = append([]string(nil), s.Roots...)
+	s.PrunedDirectories = append([]string(nil), s.PrunedDirectories...)
 	s.Filters.Includes = append([]string(nil), s.Filters.Includes...)
 	s.Filters.Excludes = append([]string(nil), s.Filters.Excludes...)
 	if s.Limits.MaxRequests != nil {

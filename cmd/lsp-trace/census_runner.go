@@ -8,16 +8,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"lsp-trace/acquisitionops"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/censuscontinuation"
-	"lsp-trace/internal/censuscontrolflow"
-	"lsp-trace/internal/censusdiagnostic"
 	"lsp-trace/internal/censusenumerationprojection"
 	"lsp-trace/internal/censuspreflight"
 	"lsp-trace/internal/censusrequest"
@@ -25,16 +23,15 @@ import (
 	"lsp-trace/internal/continuationhost"
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/publication"
-	"lsp-trace/internal/runtimeprofile"
 	"lsp-trace/internal/source"
 	"lsp-trace/sessionruntime"
 )
 
-const censusInvocationUsage = "lsp-trace census --workspace PATH [acquisition or enumeration options]"
-const censusLegacyInvocationUsage = "lsp-trace census (((--workspace PATH (--server COMMAND | --profile NAME [--config PATH]) --publication-root ABSOLUTE_PATH [--catalog --catalog-config HOST_JSON] [--stop-after describe-requests] [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] [--max-nodes N] [--batch-targets N] [--timeout DURATION] [--request-timeout DURATION]) | (--workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine)) | (--resume SELECTOR --catalog-config HOST_JSON --publication-root ABSOLUTE_PATH [--workspace PATH] [--stop-after describe-requests])) [--machine]"
-const censusUsage = "usage: " + censusLegacyInvocationUsage + "\nPlain explicit-workspace acquisition and enumeration-preflight remain available. Ordinary folder inventory creation, caller-HOST, and private-inventory routes are retired; use inventory source-start for snapshot-native inventory. No retired syntax is redirected.\nAll census durable operations are discontinued, including existing-store observation, continuation and recovery. No store deletion, migration or equivalent replacement is provided.\nMetadata-only scope jobs and job-status are discontinued, not redirected to source-start."
+const censusInvocationUsage = "lsp-trace census SCOPE DIRECTORY [runtime options]"
+const censusUsage = "usage: lsp-trace census SCOPE DIRECTORY [--profile NAME | --server COMMAND] [--config TOML] [--source PATH ...] [--include PATTERN ...] [--exclude PATTERN ...] [--prune-dir DIR ...] [--down-depth N] [--up-depth N] [--server-arg VALUE ...] [--machine]\nSCOPE is the workspace directory, with source . by default; no repository-root or provider guessing. DIRECTORY must not exist and its parent must exist. The common source-reference owner creates inventory.json there and retains provider evidence in the existing ordinary global artifact_store. No preparation.json, native-carrier conversion, backend selector or public source-start/retained-start is used.\nShared TOML: default_profile selects a named profile; explicit runtime selection overrides it. Provider config is merged with SCOPE/.lsp-trace.toml field by field; --config replaces provider configuration only. artifact_store remains exclusively in normal user TOML: absolute, existing directory; no workspace override, hidden default or root creation.\nThe source owner processes the full selected scope with internal resolution groups in the same coordinator. No timeout/request-timeout, node or batch-target quota option is accepted by canonical census. Caller cancellation and actual failures remain. This is provider result-payload/reference evidence, not native wire-frame evidence. TRACE remains a distinct query path; this does not claim product-wide quota removal.\nContinue: lsp-trace inventory read DIRECTORY, then use the returned Run and exact task IDs/revisions/evidence/kind for assignment/respond/submit. The common owner saves state before acquisition and records ready, failed or canceled after cleanup. Read existing state; never overwrite or automatically reacquire. Keep inventory.json and the global evidence; moving only the directory is not portable. No crash-resume guarantee.\nProvider-free scope inspection: census --workspace SCOPE --enumeration-preflight --machine [--source PATH ...] [--include PATTERN ...] [--exclude PATTERN ...] [--prune-dir DIR ...]. That separate preflight retains its existing bounds.\nLegacy durable commands, source-start, retained-start, preparation-start, snapshot-file operands and separate artifact-root selectors remain unsupported."
 
 type censusRunnerDependencies struct {
+	environ                  func() []string
 	openRoot                 func(string) (*publication.Root, error)
 	lookPath                 func(string) (string, error)
 	abs                      func(string) (string, error)
@@ -117,120 +114,20 @@ func runCensusWithDependencies(args []string, stdout, stderr io.Writer, deps cen
 	if options.EnumerationPreflight {
 		return runCensusEnumerationPreflight(options, stdout, stderr, deps.enumeratePreflight)
 	}
-	if options.Resume != "" {
-		return runCensusCatalogResume(options, stdout, stderr, deps)
-	}
-
-	profile, err := loadRequestedProfile(options.Workspace, profileFlags{Name: options.Profile, ConfigPath: options.ConfigPath})
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	command := options.Server
-	if command == "" {
-		command = profile.Command
-	}
-	serverArgs := append([]string(nil), options.ServerArgs...)
-	if len(serverArgs) == 0 {
-		serverArgs = append(serverArgs, profile.Args...)
-	}
-	if command == "" {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, fmt.Errorf("server or profile command is required"))
-	}
-
-	workspace, err := deps.abs(options.Workspace)
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	workspace = filepath.Clean(workspace)
-	options.Workspace = workspace
-	root, err := deps.openRoot(options.PublicationRoot)
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	if err := root.Close(); err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	command, err = deps.lookPath(command)
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	command, err = deps.abs(command)
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	selected, err := runtimeprofile.Validate(runtimeprofile.Selector{TrustDomain: "public-acquisition", Workspace: workspace, Profile: "cli", EnvironmentReference: "cli"})
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	var diagnostic *censusdiagnostic.Recorder
-	if options.PrivateAcquisitionDiagnosticPath != "" {
-		diagnostic, err = censusdiagnostic.NewRecorder(options.PrivateAcquisitionDiagnosticPath, censusdiagnostic.DefaultMaxBytes, censusdiagnostic.DefaultMaxRecords)
+	if options.InventoryDirectory != "" {
+		options, err = resolveCensusDirectoryOptions(options)
 		if err != nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, errors.New("invalid census configuration"))
+			return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
 		}
-	}
-	var controlFlow *censuscontrolflow.Recorder
-	if options.PrivateControlFlowDiagnosticPath != "" {
-		controlFlow, err = censuscontrolflow.NewRecorder(options.PrivateControlFlowDiagnosticPath, censuscontrolflow.DefaultMaxBytes, censuscontrolflow.DefaultMaxRecords)
+		config, err := censusSourceConfig(options)
 		if err != nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, errors.New("invalid census configuration"))
+			return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
 		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer cancel()
+		return runCensusDirectory(ctx, options.InventoryDirectory, config, stdout, stderr)
 	}
-	var providerProbe *privateProviderProbe
-	if options.PrivateProviderProbePath != "" {
-		providerProbe, err = newPrivateProviderProbeVersion(options.PrivateProviderProbePath, options.PrivateProviderProbeVersion)
-		if err != nil {
-			return writeCensusFailure(stderr, censusStageConfig, options.Machine, errors.New("invalid census configuration"))
-		}
-		providerProbe.byteTimeNotifications = options.PrivateProviderProbeByteTimeNotifications
-		defer func() { _ = providerProbe.finalize() }()
-	}
-	maxEvidenceBytes, maxPathWork := 4<<20, 100000
-	maxResponseBytes, maxMessages := 4<<20, 64
-	timeoutMS, requestTimeoutMS := int(options.Timeout.Milliseconds()), int(options.RequestTimeout.Milliseconds())
-	if timeoutMS > 60000 {
-		timeoutMS = 60000
-	}
-	limits := acquisitionops.Limits{MaxNodes: &options.MaxNodes, MaxEvidenceBytes: &maxEvidenceBytes, MaxPathWork: &maxPathWork, TimeoutMS: &timeoutMS, RequestTimeoutMS: &requestTimeoutMS, MaxResponseBytes: &maxResponseBytes, MaxMessages: &maxMessages}
-	var controlFlowObserver *censusControlFlowObserver
-	if controlFlow != nil {
-		controlFlowObserver = newCensusControlFlowObserver()
-	}
-	cfg := censusCoreConfig{runner: initializedAcquisitionRunnerConfig{providerProbe: providerProbe, privateEnumerationProjection: options.PrivateEnumerationProjection, start: sessionruntime.StartRequest{Profile: runtimeprofile.Resolve(selected), LanguageID: profile.LanguageID, Process: managedprocess.Spec{Path: command, Args: serverArgs, Dir: workspace, Env: append(os.Environ(), profile.Environment...)}}, timeout: options.Timeout, requestTimeout: options.RequestTimeout, stderr: io.Discard}, limits: limits, callHierarchy: true, diagnostic: diagnostic, controlFlow: controlFlowObserver}
-	starter, err := deps.newStarter()
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	manager, err := deps.newManager(sessionruntime.Config{Limits: sessionruntime.Limits{MaxSessions: 1, MaxRequests: 128, MaxChildren: 2, MaxCancels: 2, MaxTombstones: 128, MaxObservations: 64}, Starter: starter})
-	if err != nil {
-		return writeCensusFailure(stderr, censusStageConfig, options.Machine, err)
-	}
-	cfg.runner.manager = manager
-	shutdown := deps.shutdownManager
-	if shutdown == nil {
-		shutdown = func(manager *sessionruntime.Manager) error { return manager.Shutdown(context.Background()) }
-	}
-	code := 0
-	if options.Catalog {
-		code = deps.runNativeCatalog(options, cfg, stdout, stderr)
-	} else {
-		outcome := deps.runCore(options, cfg, productionCensusCoreDependencies())
-		code = writeCensusOutcome(stdout, stderr, options.Machine, outcome)
-		if controlFlow != nil && outcome.controlFlow != nil {
-			_ = controlFlow.Record(*outcome.controlFlow)
-		}
-	}
-	if options.Catalog && controlFlow != nil {
-		if record, ok := controlFlowObserver.record(); ok {
-			_ = controlFlow.Record(record)
-		}
-	}
-	if manager != nil {
-		if shutdownErr := shutdown(manager); shutdownErr != nil && code == 0 {
-			return writeCensusFailure(stderr, censusStageAcquisition, options.Machine, shutdownErr)
-		}
-	}
-	return code
+	return writeCensusFailure(stderr, censusStageSyntax, options.Machine, errors.New("use census SCOPE DIRECTORY"))
 }
 
 func censusPathWithin(parent, child string) bool {

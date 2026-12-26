@@ -211,7 +211,7 @@ func TestPacketMalformedNativeSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.Request = q
-		if _, _, _, err = mixedSections(e); !errors.Is(err, ErrInvalid) {
+		if _, _, _, err = mixedSections(e, PacketRequest{}); !errors.Is(err, ErrInvalid) {
 			t.Fatal("P1 ambiguous/inconsistent native selection accepted", err)
 		}
 	}
@@ -223,7 +223,7 @@ func TestPacketMalformedNativeSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Request = q
-	if _, _, _, err = mixedSections(e); !errors.Is(err, ErrInvalid) {
+	if _, _, _, err = mixedSections(e, PacketRequest{}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unsupported request mapped into assignment")
 	}
 }

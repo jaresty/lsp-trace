@@ -308,7 +308,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 			}
 		})
 	}
-	t.Run("historical-policy-absence", func(t *testing.T) {
+	t.Run("missing-policy-refused", func(t *testing.T) {
 		historical := opened.Record
 		historical.Intent.Request.CompletionPolicy = ""
 		raw, err := json.Marshal(historical)
@@ -329,15 +329,8 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, stderr, err := offlineCommand(t, binary, "inspect", path, "--artifact-store", store, "--json")
-		if err != nil {
-			t.Fatal(err, stderr)
-		}
-		var historicalView presentation.NativeInspection
-		if err := json.Unmarshal([]byte(out), &historicalView); err != nil {
-			t.Fatal(err)
-		}
-		if historicalView.Completion != nil || historicalView.CompletionSemantics != "HISTORICAL_ACQUISITION_V1" || historicalView.HistoricalAcquisitionComplete == nil {
-			t.Fatal("historical input silently upgraded")
+		if err == nil || out != "" || !strings.Contains(stderr, "NATIVE_ADMISSION_FAILED") {
+			t.Fatalf("missing policy interpreted or refusal unclear: %v stdout=%s stderr=%s", err, out, stderr)
 		}
 	})
 	for _, command := range []string{"render", "inspect"} {

@@ -43,7 +43,7 @@ func TestOfflineSavedHelp(t *testing.T) {
 				stderr.Reset()
 				code = runInspect([]string{"--help"}, &out, &stderr)
 			}
-			if code != 0 || !bytes.Contains(stderr.Bytes(), []byte("--artifact-store ROOT")) || !bytes.Contains(stderr.Bytes(), []byte("saved native")) {
+			if code != 0 || !bytes.Contains(stderr.Bytes(), []byte("artifact_store")) || !bytes.Contains(stderr.Bytes(), []byte("saved native")) {
 				t.Fatalf("saved native help missing: code=%d stderr=%s", code, &stderr)
 			}
 		})

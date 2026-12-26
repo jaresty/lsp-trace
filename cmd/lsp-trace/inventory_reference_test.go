@@ -56,16 +56,11 @@ func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config := inventorySourceConfig{Workspace: workspace, Roots: []string{"."}, DownDepth: 1, UpDepth: 1, Command: os.Args[0], Args: []string{"-test.run=^TestInventorySourcePeer$"}, Env: []string{"INVENTORY_SOURCE_PEER=1"}}
-	raw, _ := json.Marshal(config)
-	input, path := filepath.Join(dir, "source.json"), filepath.Join(dir, "inventory.json")
-	if err := os.WriteFile(input, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	configureSourceCensusPeer(t, root)
+	path := filepath.Join(dir, "inventory")
 	call := func(args ...string) inv.View {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		args = append([]string{"--artifact-store", root}, args...)
 		if code := runInventory(context.Background(), args, nil, &out, &stderr); code != 0 {
 			t.Fatalf("reference CLI: %s", stderr.String())
 		}
@@ -75,9 +70,16 @@ func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
 		}
 		return v
 	}
-	v := call("source-start", path, input)
+	var acquired, acquisitionErrors bytes.Buffer
+	if code := runCensusWithDependencies([]string{workspace, path, "--down-depth", "1", "--up-depth", "1"}, &acquired, &acquisitionErrors, censusRunnerDependencies{}); code != 0 {
+		t.Fatal(acquisitionErrors.String())
+	}
+	var v inv.View
+	if err := json.Unmarshal(acquired.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
 	if v.ReferencePolicies == nil || v.ReferencePolicies.MaxCarrierBytes != nil || v.ReferencePolicies.MaxObjectBytes != nil || v.ReferencePolicies.MaxReadBytes != nil {
-		t.Fatal("source-start invented byte policy")
+		t.Fatal("canonical census invented byte policy")
 	}
 	after, err := os.Stat(root)
 	if err != nil || before.Mode() != after.Mode() {
@@ -150,7 +152,7 @@ func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
 			t.Fatal("configured submit/reopen lost provisional candidate")
 		}
 	}
-	stored, err := os.ReadFile(path)
+	stored, err := os.ReadFile(filepath.Join(path, "inventory.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +161,7 @@ func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
 			t.Fatalf("reference state duplicates %s", forbidden)
 		}
 	}
+	configureGlobalFixture(t, filepath.Join(t.TempDir(), "missing-store"), "")
 	var out, stderr bytes.Buffer
 	if code := runInventory(context.Background(), []string{"read", path, string(v.Run)}, nil, &out, &stderr); code == 0 {
 		t.Fatal("reference reopen accepted missing host dependency")

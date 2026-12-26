@@ -6,11 +6,10 @@ import (
 	"errors"
 	"lsp-trace/internal/lsp"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func TestIndependentRootsAndHistoricalReplay(t *testing.T) {
+func TestPurposeSpecificRootsAndReplay(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
 		policy                   RootTraversalPolicy
@@ -19,7 +18,7 @@ func TestIndependentRootsAndHistoricalReplay(t *testing.T) {
 		budget                   int
 		wantOut, wantIn          int
 	}{
-		{name: "historical-absent", down: 1, up: 1, wantOut: 1},
+		{name: "census-frontiers", policy: CensusFrontiersV1, down: 1, up: 1, wantOut: 1},
 		{name: "independent", policy: IndependentRootsV1, down: 1, up: 1, wantOut: 1, wantIn: 1},
 		{name: "outgoing-unavailable", policy: IndependentRootsV1, down: 1, up: 1, outFail: true, wantOut: 1, wantIn: 1},
 		{name: "down-zero", policy: IndependentRootsV1, up: 1, wantIn: 1},
@@ -91,9 +90,6 @@ func TestIndependentRootsAndHistoricalReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			semanticEquivalent(t, got, reopened)
-			if tc.policy == "" && strings.Contains(string(raw), "root_traversal_policy") {
-				t.Fatal("historical absence changed bytes")
-			}
 			if tc.name == "independent" {
 				reopened.Intent.Request.RootTraversalPolicy = ""
 				if _, err := ReplaySemanticLedger(reopened); err == nil {
@@ -186,7 +182,7 @@ func TestRootTraversalPolicyStrict(t *testing.T) {
 	q := request(item("a", 0))
 	q.RootTraversalPolicy = IndependentRootsV1
 	q.Mode = Incoming
-	if err := ValidateRequest(q); err == nil {
-		t.Fatal("policy with incompatible mode accepted")
+	if err := ValidateRequest(q); err != nil {
+		t.Fatal("explicit incoming roots refused:", err)
 	}
 }

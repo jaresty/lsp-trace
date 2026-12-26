@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,12 +21,12 @@ import (
 
 func nativeFixture(t *testing.T) (NativeCaptureInput, acquisition.Result) {
 	t.Helper()
-	r, raw, _ := mixedEnvelopeFixture(t)
-	var old EvidenceV2
-	if err := json.Unmarshal(raw, &old); err != nil {
+	r, workspace := mixedAcquisitionFixture(t)
+	captures, err := CaptureNativePostTraversal(context.Background(), r, workspace)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return NativeCaptureInput{Replay: acquisition.ReplayInput{Request: r.Request, Policy: r.Policy, Records: r.Requests, CacheStops: []acquisition.CacheQueryStop{}}, WorkspaceURI: old.WorkspaceURI, Enrichment: V5Enrichment{ServerCommand: "fixture"}, Diagnostics: unavailableDiagnostics(), PostTraversal: old.Captures}, r
+	return NativeCaptureInput{Replay: acquisition.ReplayInput{Request: r.Request, Policy: r.Policy, Records: r.Requests, CacheStops: []acquisition.CacheQueryStop{}}, WorkspaceURI: (&url.URL{Scheme: "file", Path: workspace}).String(), Enrichment: V5Enrichment{ServerCommand: "fixture"}, Diagnostics: unavailableDiagnostics(), PostTraversal: captures}, r
 }
 func nativeRoot(t *testing.T) (string, *publication.Root) {
 	t.Helper()

@@ -24,7 +24,7 @@ type TraceV5Options struct {
 	// Set only by native admission, never by a caller-provided completion claim.
 	requestCompletion *acquisition.RequestCompletion
 	requestedDepths   map[string][2]int
-	nativeHistorical  bool
+	censusEvidence    bool
 	references        []NativeReference
 	referenceTargets  map[string]string
 	// Targets may only select exact node IDs already retained as authoritative
@@ -190,7 +190,7 @@ func renderOpenedTraceNative(ctx context.Context, opened graphprovenance.NativeO
 		opts.referenceTargets[row.Observation.ID] = row.Observation.TargetID
 	}
 	opts.requestCompletion = opened.Views.RequestCompletion
-	opts.nativeHistorical = opts.requestCompletion == nil
+	opts.censusEvidence = opened.Record.Intent.Request.CompletionPolicy == acquisition.CensusEvidenceV1
 	opts.requestedDepths = map[string][2]int{}
 	for _, target := range opened.Views.Targets {
 		opts.requestedDepths[target.Requested.ID] = [2]int{target.Requested.DownDepth, target.Requested.UpDepth}
@@ -300,8 +300,8 @@ func renderTraceGraph(g graph.Result, authoritative []string, dependency, analyz
 		}
 	} else {
 		fmt.Fprintf(&out, "status: %s\n", traceV5StatusFromGraph(g))
-		if opts.nativeHistorical {
-			fmt.Fprintln(&out, "completion_semantics: HISTORICAL_ACQUISITION_V1")
+		if opts.censusEvidence {
+			fmt.Fprintf(&out, "completion_semantics: %s\n", acquisition.CensusEvidenceV1)
 		}
 	}
 	fmt.Fprintf(&out, "nodes: %d\nedges: %d\nterminals: %d\ncycles: %d\n", g.Summary.NodeCount, g.Summary.EdgeCount, g.Summary.TerminalCount, g.Summary.CycleCount)

@@ -14,6 +14,7 @@ import (
 
 	ac "lsp-trace/internal/acquisition"
 	census "lsp-trace/internal/censusacquisition"
+	sg "lsp-trace/internal/structuralgrouping"
 	inv "lsp-trace/inventory"
 )
 
@@ -47,19 +48,19 @@ func TestInventoryGroupedCLI(t *testing.T) {
 	if v.Structure == nil || !strings.Contains(string(v.Structure.Proposal), "CANDIDATE_UNQUALIFIED") {
 		t.Fatal("native structural proposal missing")
 	}
-	var structural census.RetainedWorkspaceGroupingDocument
+	var structural sg.Document
 	if err := json.Unmarshal(v.Structure.Proposal, &structural); err != nil {
 		t.Fatal(err)
 	}
 	mass := structural.Input.Occurrences.Mass
-	if mass.CallEntries != 2 || mass.CallSites != 2 || mass.Definitions != 2 || mass.References != 0 || len(structural.Math.Graph) != 1 || structural.Math.Graph[0].Weight != 2 || len(structural.Math.Pairs) != 1 || structural.Math.Pairs[0].Numerator != "2" || structural.Math.Pairs[0].Denominator != "1" {
-		t.Fatal("expected two directional CALLS sites forming one weight-2 arc; D identity-only and no R occurrences", mass, structural.Math)
+	if mass.CallEntries != 2 || mass.CallSites != 6 || mass.Definitions != 2 || mass.References != 1 || len(structural.Math.Graph) != 1 || structural.Math.Graph[0].Weight != 6 || len(structural.Math.Pairs) != 1 || structural.Math.Pairs[0].Numerator != "6" || structural.Math.Pairs[0].Denominator != "1" {
+		t.Fatal("expected six raw directional CALLS sites forming one weight-6 arc; D/R identity-only", mass, structural.Math)
 	}
 	pairs := map[[2]string]int{}
 	for _, f := range structural.Input.Occurrences.Facets {
 		pairs[[2]string{f.Method, f.State}]++
-		if f.Method == "textDocument/references" && (f.State != "UNAVAILABLE" || f.EntryCount != nil || f.SiteCount != nil) {
-			t.Fatal("unavailable references became observed-empty", f)
+		if f.Method == "textDocument/references" && (f.State != "OBSERVED_NONEMPTY" || f.EntryCount == nil || *f.EntryCount != 1) {
+			t.Fatal("current reference occurrence lost", f)
 		}
 		if f.Method == "callHierarchy/outgoingCalls" && f.State == "OBSERVED_EMPTY" && (f.EntryCount == nil || *f.EntryCount != 0 || f.SiteCount == nil || *f.SiteCount != 0) {
 			t.Fatal("outgoing observed-empty lacks explicit zero counts", f)
@@ -70,14 +71,14 @@ func TestInventoryGroupedCLI(t *testing.T) {
 		{"callHierarchy/outgoingCalls", "OBSERVED_NONEMPTY"}: 1,
 		{"callHierarchy/outgoingCalls", "OBSERVED_EMPTY"}:    1,
 		{"textDocument/definition", "OBSERVED_NONEMPTY"}:     2,
-		{"textDocument/references", "UNAVAILABLE"}:           1,
+		{"textDocument/references", "OBSERVED_NONEMPTY"}:     1,
 	}
 	if !reflect.DeepEqual(pairs, wantPairs) {
-		t.Fatal("method/state evidence differs; references observed-empty is not witnessed", pairs)
+		t.Fatal("method/state evidence differs from current provider observations", pairs)
 	}
 	definitions, weightedCalls := 0, 0
 	for _, d := range structural.Input.Dispositions {
-		if d.Key.Method == "textDocument/definition" {
+		if d.Key.Method == "textDocument/definition" || d.Key.Method == "textDocument/references" {
 			definitions++
 			if d.Disposition != census.MixedIdentityOnlyDisposition || d.WeightNumerator != 0 {
 				t.Fatal("identity-only definition entered numerical weight", d)
@@ -90,40 +91,42 @@ func TestInventoryGroupedCLI(t *testing.T) {
 			}
 		}
 	}
-	if definitions != 2 || weightedCalls != 2 {
+	if definitions != 3 || weightedCalls != 6 {
 		t.Fatal("definition/CALLS disposition accounting changed", definitions, weightedCalls)
 	}
-	var native census.MixedCollection
-	if err := json.Unmarshal(v.Structure.Native, &native); err != nil {
+	if v.Source == nil || len(v.Structure.Native) != 0 {
+		t.Fatal("current provider record missing or classic carrier fabricated")
+	}
+	native := v.Source
+	projection, err := native.Projection()
+	if err != nil {
 		t.Fatal(err)
 	}
+	input, err := native.GroupingInput(t.Context())
+	if err != nil || !reflect.DeepEqual(input, structural.Input) {
+		t.Fatal("stored grouping input differs from shared current replay", err)
+	}
+	if native.Scope.DownDepth != 1 || native.Scope.UpDepth != 1 {
+		t.Fatal("recorded depth changed")
+	}
 	frontiers := 0
-	for _, batch := range native.Results {
-		if batch.Request.Root.DownDepth != 1 || batch.Request.Root.UpDepth != 1 {
-			t.Fatal("recorded depth changed")
-		}
-		var projection struct{ Targets []ac.TargetResult }
-		if err := json.Unmarshal(batch.Projection, &projection); err != nil {
-			t.Fatal(err)
-		}
-		for _, target := range projection.Targets {
-			for _, direction := range []ac.DirectionResult{target.Outgoing, target.Incoming} {
-				frontiers += len(direction.FrontierIDs)
-				for _, id := range direction.FrontierIDs {
-					for _, empty := range direction.SuccessfulEmptyIDs {
-						if id == empty {
-							t.Fatal("outside depth conflated with observed empty")
-						}
+	for _, target := range projection.Targets {
+		for _, direction := range []ac.DirectionResult{target.Outgoing, target.Incoming} {
+			frontiers += len(direction.FrontierIDs)
+			for _, id := range direction.FrontierIDs {
+				for _, empty := range direction.SuccessfulEmptyIDs {
+					if id == empty {
+						t.Fatal("outside depth conflated with observed empty")
 					}
 				}
 			}
 		}
 	}
-	if frontiers == 0 || len(native.Discovery.Filters.Excludes) != 1 || native.Discovery.Filters.Excludes[0] != "excluded.go" {
+	if frontiers == 0 || len(native.Scope.Filters.Excludes) != 1 || native.Scope.Filters.Excludes[0] != "excluded.go" {
 		t.Fatal("bounded depth/excluded source witness missing")
 	}
-	for _, source := range native.Discovery.Sources {
-		if strings.HasSuffix(source.Supply.URI, "excluded.go") {
+	for _, source := range native.Sources {
+		if strings.HasSuffix(source.URI, "excluded.go") {
 			t.Fatal("excluded source supplied")
 		}
 	}

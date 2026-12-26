@@ -60,7 +60,7 @@ func TestManifestRequestContract(t *testing.T) {
 		if mode == acquisitionops.Incoming || mode == acquisitionops.IncomingV3 {
 			wantMode = acquisition.Incoming
 		}
-		want := acquisition.Request{Context: acquisition.AcquisitionContext{ID: "preflight", SessionID: "preflight", Generation: 1, PositionEncoding: "utf-16"}, Mode: wantMode, Root: acquisition.Target{ID: "root", Locator: m.Root.Locator, DownDepth: 2, UpDepth: 2}, RequiredTargets: []acquisition.Target{}, Limits: acquisition.Limits{MaxNodes: 100, MaxEvidenceBytes: 4 << 20, MaxPathWork: 100000, Timeout: 5 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 4 << 20, MaxMessages: 64}}
+		want := acquisition.Request{RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Context: acquisition.AcquisitionContext{ID: "preflight", SessionID: "preflight", Generation: 1, PositionEncoding: "utf-16"}, Mode: wantMode, Root: acquisition.Target{ID: "root", Locator: m.Root.Locator, DownDepth: 2, UpDepth: 2}, RequiredTargets: []acquisition.Target{}, Limits: acquisition.Limits{MaxNodes: 100, MaxEvidenceBytes: 4 << 20, MaxPathWork: 100000, Timeout: 5 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 4 << 20, MaxMessages: 64}}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("manifest-defaults: mode %s got %#v error %v want %#v", mode, got, err, want)
 		}

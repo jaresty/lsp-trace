@@ -1001,8 +1001,8 @@ func EnumerateWorkspaceContext(ctx context.Context, workspace string, roots []st
 }
 
 // EnumerateWorkspaceUnbounded enumerates the selected roots until done or canceled.
-func EnumerateWorkspaceUnbounded(ctx context.Context, workspace string, roots []string, language func(string) string, filters Filters) ([]SourceFile, error) {
-	records, err := source.DiscoverUnboundedContext(ctx, source.Request{Base: workspace, Inputs: append([]string(nil), roots...), AllowDot: true})
+func EnumerateWorkspaceUnbounded(ctx context.Context, workspace string, roots []string, language func(string) string, filters Filters, prunedDirectories ...string) ([]SourceFile, error) {
+	records, err := source.DiscoverUnboundedContext(ctx, source.Request{Base: workspace, Inputs: append([]string(nil), roots...), AllowDot: true, PrunedDirectories: append([]string(nil), prunedDirectories...)})
 	if err != nil {
 		return nil, err
 	}

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	census "lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/acquisition/provider"
 	dr "lsp-trace/internal/describerequest"
 )
 
 func retainedCarrier(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("../cmd/lsp-trace/testdata/inventory-grouped-native.json")
+	raw, err := os.ReadFile("../cmd/lsp-trace/testdata/inventory-provider-record.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,8 @@ func TestRetainedBatchValidation(t *testing.T) {
 		"request":          func(b *Batch) { b.Evidence[0].Request.Envelope.AdmissionID = "other" },
 		"policy":           func(b *Batch) { b.Structure.Proposal = []byte(`{}`) },
 		"missing evidence": func(b *Batch) { b.Evidence = b.Evidence[1:] },
-		"shared context":   func(b *Batch) { b.Evidence[0].Retained.SharedContext = []byte(`{}`) },
+		"record source":    func(b *Batch) { b.Source.Sources[0].Content[0] ^= 1 },
+		"classic carrier":  func(b *Batch) { b.Structure.Native = []byte(`{}`) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := clone(batch)
@@ -68,17 +69,31 @@ func TestRetainedBatchValidation(t *testing.T) {
 
 func TestRetainedBatchRejectsCarrierCorrespondence(t *testing.T) {
 	raw := retainedCarrier(t)
-	for name, mutate := range map[string]func(*census.MixedCollection){
-		"scope":   func(c *census.MixedCollection) { c.Discovery.Discovery.Workspace += "/other" },
-		"depth":   func(c *census.MixedCollection) { c.Planning.DownDepth++ },
-		"result":  func(c *census.MixedCollection) { c.Results[0].Projection = []byte(`{}`) },
-		"payload": func(c *census.MixedCollection) { c.Executions[0].Proof = []byte(`{}`) },
-		"source": func(c *census.MixedCollection) {
-			c.Discovery.Sources[0].Supply.Content = append(c.Discovery.Sources[0].Supply.Content, 'x')
+	for name, mutate := range map[string]func(*provider.Record){
+		"scope":   func(c *provider.Record) { c.Scope.Workspace += "/other" },
+		"depth":   func(c *provider.Record) { c.Scope.DownDepth++ },
+		"result":  func(c *provider.Record) { c.Observations[0].Result = []byte(`{}`) },
+		"payload": func(c *provider.Record) { c.Observations[0].Params = []byte(`{}`) },
+		"source":  func(c *provider.Record) { c.Sources[0].Content = append(c.Sources[0].Content, 'x') },
+		"absent completion": func(c *provider.Record) {
+			c.Execution = bytes.Replace(c.Execution, []byte(`"completion_policy":"CENSUS_EVIDENCE_V1",`), nil, 1)
+			c.Inputs.Request = bytes.Replace(c.Inputs.Request, []byte(`"completion_policy":"CENSUS_EVIDENCE_V1",`), nil, 1)
+		},
+		"absent traversal": func(c *provider.Record) {
+			c.Execution = bytes.Replace(c.Execution, []byte(`"root_traversal_policy":"CENSUS_FRONTIERS_V1",`), nil, 1)
+			c.Inputs.Request = bytes.Replace(c.Inputs.Request, []byte(`"root_traversal_policy":"CENSUS_FRONTIERS_V1",`), nil, 1)
+		},
+		"unknown completion": func(c *provider.Record) {
+			c.Execution = bytes.Replace(c.Execution, []byte(`CENSUS_EVIDENCE_V1`), []byte(`UNKNOWN`), 1)
+			c.Inputs.Request = bytes.Replace(c.Inputs.Request, []byte(`CENSUS_EVIDENCE_V1`), []byte(`UNKNOWN`), 1)
+		},
+		"unknown traversal": func(c *provider.Record) {
+			c.Execution = bytes.Replace(c.Execution, []byte(`CENSUS_FRONTIERS_V1`), []byte(`UNKNOWN`), 1)
+			c.Inputs.Request = bytes.Replace(c.Inputs.Request, []byte(`CENSUS_FRONTIERS_V1`), []byte(`UNKNOWN`), 1)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var c census.MixedCollection
+			var c provider.Record
 			if err := json.Unmarshal(raw, &c); err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +119,8 @@ func TestRetainedUnboundedFormatter(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := b.Evidence[0]
-	ordinary, err := dr.FormatRetainedWorkspaceReferenceRequestV4(e.Unit, e.Trace, 0, 1<<20)
+	packet := bytes.TrimPrefix([]byte(e.Request.Envelope.Prompt), []byte(dr.VariantEPromptPrefix+dr.MixedFolderInstructions))
+	ordinary, err := dr.FormatMixedFolderRequest(e.Unit, packet, 0, 1<<20)
 	if err != nil || !bytes.Equal([]byte(ordinary.Envelope.Prompt), []byte(e.Request.Envelope.Prompt)) {
 		t.Fatal("ordinary formatter drift", err)
 	}
@@ -112,13 +128,13 @@ func TestRetainedUnboundedFormatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = dr.FormatRetainedWorkspaceReferenceRequestV4(e.Unit, large, 0, 1<<20); err == nil {
-		t.Fatal("legacy bound changed")
+	if _, err = dr.FormatMixedFolderRequest(e.Unit, large, 0, 1<<20); err == nil {
+		t.Fatal("explicit caller bound ignored")
 	}
-	if _, err = dr.FormatRetainedWorkspaceReferenceRequestV4Unbounded(e.Unit, large); err != nil {
+	if _, err = dr.FormatMixedFolderRequestUnbounded(e.Unit, large); err != nil {
 		t.Fatal("common byte quota", err)
 	}
-	if _, err = dr.FormatRetainedWorkspaceReferenceRequestV4Unbounded(e.Unit, []byte(`{`)); err == nil {
+	if _, err = dr.FormatMixedFolderRequestUnbounded(e.Unit, []byte(`{`)); err == nil {
 		t.Fatal("malformed accepted")
 	}
 }
@@ -165,7 +181,7 @@ func TestRetainedBatchOwnerReopenScope(t *testing.T) {
 		"wrong_scope":       func(s *snapshot) { s.Scope.Roots = []string{"forged scope"} },
 		"wrong_coverage":    func(s *snapshot) { s.Batch.Coverage.PlanMembers++ },
 		"wrong_body":        func(s *snapshot) { s.Batch.Evidence[0].Unit.Body += "forged body" },
-		"missing_native":    func(s *snapshot) { s.Batch.Structure.Native = nil },
+		"missing_source":    func(s *snapshot) { s.Batch.Source = nil },
 		"missing_structure": func(s *snapshot) { s.Batch.Structure = nil },
 		"unknown_origin":    func(s *snapshot) { s.Origin = "unknown" },
 	} {

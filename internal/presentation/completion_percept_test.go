@@ -47,12 +47,12 @@ func TestCompletionPerceptTable(t *testing.T) {
 			if !strings.Contains(got, "incoming depth0 (not requested; not a no-calls observation)") {
 				t.Fatal("zero depth scope missing")
 			}
-			historical, e := renderTraceGraph(g, g.Targets, graph.Unknown, "VERIFIED", "fixture", TraceV5Options{nativeHistorical: true})
+			historical, e := renderTraceGraph(g, g.Targets, graph.Unknown, "VERIFIED", "fixture", TraceV5Options{censusEvidence: true})
 			if e != nil {
 				t.Fatal(e)
 			}
-			if !strings.Contains(historical, "HISTORICAL_ACQUISITION_V1") || !strings.Contains(historical, "MULTI_TARGET_ACQUISITION_PARTIAL") || !strings.Contains(historical, "analyzed_version: VERIFIED") {
-				t.Fatal("historical meaning or supplied qualification rewritten")
+			if !strings.Contains(historical, string(acquisition.CensusEvidenceV1)) || !strings.Contains(historical, "MULTI_TARGET_ACQUISITION_PARTIAL") || !strings.Contains(historical, "analyzed_version: VERIFIED") {
+				t.Fatal("census evidence meaning or supplied qualification rewritten")
 			}
 			if tc.partial {
 				if !strings.Contains(got, "Incomplete work: MAX_NODES") || !strings.Contains(got, "omitted_MAX_NODES=16") {

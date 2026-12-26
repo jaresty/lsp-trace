@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -103,26 +104,53 @@ func TestInventoryReferenceCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(dir, "blocked")
-	c := inventorySourceConfig{Workspace: workspace, Roots: []string{"."}, DownDepth: 1, UpDepth: 1, Command: os.Args[0], Args: []string{"-test.run=^TestInventorySourcePeer$"}, Env: []string{"INVENTORY_SOURCE_PEER=1", "INVENTORY_SOURCE_BLOCK=" + marker}}
-	raw, _ := json.Marshal(c)
-	input := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(input, raw, 0600); err != nil {
+	configureSourceCensusPeer(t, rootPath)
+	t.Setenv("INVENTORY_SOURCE_BLOCK", marker)
+	directory := filepath.Join(dir, "inventory")
+	options, err := parseCensusCLIOptions([]string{workspace, directory, "--down-depth", "1", "--up-depth", "1"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "snapshot.json")
+	options, err = resolveCensusDirectoryOptions(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := censusSourceConfig(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "inventory.json")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan inventoryReferenceRunResult, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		var out, stderr bytes.Buffer
-		code := runInventory(ctx, []string{"--artifact-store", rootPath, "source-start", path, input}, nil, &out, &stderr)
+		code := runCensusDirectory(ctx, directory, config, &out, &stderr)
 		done <- inventoryReferenceRunResult{code: code, stdout: out.String(), stderr: stderr.String()}
 	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Error("reference command cleanup did not join")
+		}
+	})
 	deadline := time.After(5 * time.Second)
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
 	if err := waitInventoryReferencePeer(marker, done, deadline, tick.C); err != nil {
 		t.Fatal(err)
+	}
+	// The real provider is now blocked, and startup still owns admission.
+	_, unexpectedRelease, busyErr := inventoryAdmit(path)
+	if unexpectedRelease != nil {
+		_ = unexpectedRelease()
+	}
+	if !errors.Is(busyErr, errInventoryBusy) {
+		t.Fatal("blocked acquisition released admission", busyErr)
 	}
 	cancel()
 	select {
@@ -133,6 +161,7 @@ func TestInventoryReferenceCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("reference cancellation leaked provider/root lifetime")
 	}
+	inventoryExpectReleased(t, path)
 	_, release, err := inventoryAdmit(path)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +181,7 @@ func TestInventoryReferenceCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err = os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

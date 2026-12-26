@@ -30,6 +30,7 @@ import (
 type Scope struct {
 	Workspace          string
 	Roots              []string
+	PrunedDirectories  []string `json:",omitempty"`
 	Filters            censusacquisition.Filters
 	Context            acquisition.AcquisitionContext
 	DownDepth, UpDepth int
@@ -104,7 +105,7 @@ func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence
 		return out, err
 	}
 	out.invocation.scope = string(input)
-	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters)
+	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters, scope.PrunedDirectories...)
 	if err != nil {
 		return out, err
 	}
@@ -136,7 +137,7 @@ func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence
 	if len(out.Discovery.Targets) == 0 {
 		return out, errors.New("provider acquisition requires discovered targets")
 	}
-	request := acquisition.Request{Mode: acquisition.Slice, Context: scope.Context, Limits: scope.Limits}
+	request := acquisition.Request{Mode: acquisition.Slice, RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Context: scope.Context, Limits: scope.Limits}
 	for i, t := range out.Discovery.Targets {
 		line, col := t.SelectionRange.Start.Line, t.SelectionRange.Start.Character
 		target := acquisition.Target{ID: fmt.Sprintf("selected-%d", t.CensusOrdinal), Locator: acquisition.Locator{URI: t.URI, LanguageID: t.LanguageID, Line: &line, Character: &col}, DownDepth: scope.DownDepth, UpDepth: scope.UpDepth}

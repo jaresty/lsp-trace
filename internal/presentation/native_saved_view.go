@@ -80,23 +80,23 @@ type NativeReference struct {
 // NativeInspection is explicitly derived, not a replacement native carrier.
 // Completion is the owner's replay result, never calculated from graph counts.
 type NativeInspection struct {
-	Format                        string                         `json:"format"`
-	Authority                     string                         `json:"authority"`
-	Qualification                 string                         `json:"qualification"`
-	Parent                        NativeParentIdentity           `json:"native_parent"`
-	ExactBytesDigest              string                         `json:"exact_serialized_bytes_digest"`
-	RequestedScope                acquisition.Request            `json:"requested_scope"`
-	CompletionSemantics           string                         `json:"completion_semantics"`
-	Completion                    *acquisition.RequestCompletion `json:"request_completion"`
-	HistoricalAcquisitionComplete *bool                          `json:"historical_acquisition_complete,omitempty"`
-	AnalyzedVersion               string                         `json:"analyzed_version"`
-	Nodes                         []graph.Node                   `json:"nodes"`
-	Calls                         []graph.Edge                   `json:"calls"`
-	Definitions                   []graph.DefinitionOccurrence   `json:"definitions"`
-	References                    []NativeReference              `json:"references"`
-	Siblings                      []graph.SiblingCandidate       `json:"sibling_candidates"`
-	MethodEvidence                map[string]map[string]string   `json:"method_evidence"`
-	Evidence                      []NativeEvidenceCoordinate     `json:"evidence"`
+	Format                      string                         `json:"format"`
+	Authority                   string                         `json:"authority"`
+	Qualification               string                         `json:"qualification"`
+	Parent                      NativeParentIdentity           `json:"native_parent"`
+	ExactBytesDigest            string                         `json:"exact_serialized_bytes_digest"`
+	RequestedScope              acquisition.Request            `json:"requested_scope"`
+	CompletionSemantics         string                         `json:"completion_semantics"`
+	Completion                  *acquisition.RequestCompletion `json:"request_completion"`
+	EvidenceAcquisitionComplete *bool                          `json:"evidence_acquisition_complete,omitempty"`
+	AnalyzedVersion             string                         `json:"analyzed_version"`
+	Nodes                       []graph.Node                   `json:"nodes"`
+	Calls                       []graph.Edge                   `json:"calls"`
+	Definitions                 []graph.DefinitionOccurrence   `json:"definitions"`
+	References                  []NativeReference              `json:"references"`
+	Siblings                    []graph.SiblingCandidate       `json:"sibling_candidates"`
+	MethodEvidence              map[string]map[string]string   `json:"method_evidence"`
+	Evidence                    []NativeEvidenceCoordinate     `json:"evidence"`
 }
 
 // JSON returns caller-owned derived bytes, not mutable aliases into admission.
@@ -128,10 +128,9 @@ func (v *NativeTraceView) report(ctx context.Context) (NativeInspection, error) 
 		AnalyzedVersion: nativeAnalyzedVersion(opened), Nodes: g.Nodes, Calls: g.Edges, Definitions: opened.Views.Definitions,
 		References: nativeReferences(opened.Views.References), Siblings: g.SiblingCandidates, MethodEvidence: nativeTraceFacets(opened), Evidence: []NativeEvidenceCoordinate{},
 	}
-	if report.Completion == nil {
-		report.CompletionSemantics = "HISTORICAL_ACQUISITION_V1"
+	if opened.Record.Intent.Request.CompletionPolicy == acquisition.CensusEvidenceV1 {
 		complete := opened.Views.AcquisitionComplete
-		report.HistoricalAcquisitionComplete = &complete
+		report.EvidenceAcquisitionComplete = &complete
 	}
 	for _, row := range opened.Record.Operations {
 		o := row.Observation

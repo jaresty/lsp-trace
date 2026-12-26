@@ -192,14 +192,14 @@ func TestRequestCompletionPolicyStrict(t *testing.T) {
 	if ValidateRequest(q) == nil {
 		t.Fatal("unsupported policy combination accepted")
 	}
-	for _, root := range []RootTraversalPolicy{"", IndependentRootsV1} {
+	for _, root := range []RootTraversalPolicy{CensusFrontiersV1, IndependentRootsV1} {
 		f := fixture()
 		f.add(a)
 		q := request(a)
 		q.RootTraversalPolicy = root
 		r := completionAcquire(t, f, q)
 		if r.RequestCompletion != nil {
-			t.Fatal("historical intent upgraded")
+			t.Fatal("census evidence policy manufactured trace completion")
 		}
 	}
 }

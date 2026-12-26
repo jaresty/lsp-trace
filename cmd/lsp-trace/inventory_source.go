@@ -18,11 +18,12 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-// Source start uses ordinary explicit command/args/env provider configuration.
+// Canonical census uses the existing ordinary source owner and explicit provider configuration.
 // There is no installer, background service, batch cursor or automatic replay.
 type inventorySourceConfig struct {
 	Workspace          string
 	Roots              []string
+	PrunedDirectories  []string `json:",omitempty"`
 	Filters            censusacquisition.Filters
 	DownDepth, UpDepth int
 	Command            string
@@ -70,7 +71,7 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, refere
 	if err = client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
 		return b, err
 	}
-	scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
+	scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
 		Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
 	evidence, acquireErr := provider.Acquire(active, client, scope)
 	record, recordErr := evidence.Record()

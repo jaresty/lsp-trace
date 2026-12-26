@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -63,9 +65,6 @@ func parseTrace(args []string) (traceConfig, error) {
 	if c.format.String() == "tree" && (c.pretty || c.output != "") {
 		return c, errors.New("--format tree conflicts with JSON-only --pretty and --output")
 	}
-	if c.profiles.ConfigPath != "" && c.profiles.Name == "" {
-		return c, errors.New("--config requires --profile")
-	}
 	symbolMode := c.file != "" && c.symbol != "" && len(c.ats) == 0
 	positionMode := c.file == "" && c.symbol == "" && len(c.ats) > 0
 	if c.file != "" && c.symbol != "" && len(c.ats) > 0 {
@@ -79,14 +78,35 @@ func parseTrace(args []string) (traceConfig, error) {
 			return c, err
 		}
 	}
+	var err error
 	if c.workspace == "" {
-		return c, errors.New("--workspace is required")
+		c.workspace, err = os.Getwd()
+		if err != nil {
+			return c, err
+		}
 	}
-	if err := applySliceProfile(&c.sliceConfig, c.profiles, explicitServerFields(fs)); err != nil {
+	c.workspace, err = filepath.Abs(c.workspace)
+	if err != nil {
 		return c, err
 	}
-	if c.command == "" {
-		return c, errors.New("--server or --profile is required")
+	c.artifactStore, err = configuredArtifactStore(c.workspace)
+	if err != nil {
+		return c, err
+	}
+	profile, err := resolveSharedProvider(c.workspace, c.profiles, c.command)
+	if err != nil {
+		return c, err
+	}
+	explicit := explicitServerFields(fs)
+	c.command = profile.Command
+	if !explicit.Args {
+		c.args = append(c.args[:0], profile.Args...)
+	}
+	if !explicit.Environment {
+		c.env = append(c.env[:0], profile.Environment...)
+	}
+	if !explicit.LanguageID {
+		c.languageID = profile.LanguageID
 	}
 	if c.downDepth < 0 || c.downDepth > 64 || c.upDepth < 0 || c.upDepth > 64 || c.maxNodes < 1 || c.maxNodes > 10000 || c.timeout < time.Millisecond || c.timeout > 60*time.Second || c.requestTimeout < time.Millisecond || c.requestTimeout > 60*time.Second {
 		return c, errors.New("trace uses managed bounds: depths 0..64, nodes 1..10000, timeouts 1ms..60s")
@@ -100,7 +120,7 @@ func traceHelpOptions(args []string) ([]string, bool) {
 		"server-arg": true, "server-env": true, "file": true, "symbol": true,
 		"at": true, "language-id": true, "down-depth": true, "up-depth": true,
 		"max-nodes": true, "timeout": true, "request-timeout": true, "output": true,
-		"format": true, "artifact-store": true,
+		"format": true,
 	}
 	clean := make([]string, 0, len(args))
 	help, consumeValue, options := false, false, true
@@ -135,9 +155,8 @@ func traceHelpOptions(args []string) ([]string, bool) {
 func traceFlagSet(c *traceConfig, output io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	fs.SetOutput(output)
-	fs.StringVar(&c.workspace, "workspace", "", "workspace path")
-	fs.StringVar(&c.artifactStore, "artifact-store", "", "required existing owner-only host-selected native acquisition/source store")
-	fs.StringVar(&c.profiles.ConfigPath, "config", "", "profile config path")
+	fs.StringVar(&c.workspace, "workspace", "", "workspace path (default cwd, not repository discovery)")
+	fs.StringVar(&c.profiles.ConfigPath, "config", "", "provider config replacement; artifact_store always comes from normal user TOML")
 	fs.StringVar(&c.profiles.Name, "profile", "", "named server profile")
 	fs.StringVar(&c.command, "server", "", "language server command")
 	fs.Var(&c.args, "server-arg", "repeatable server argument")
@@ -159,6 +178,7 @@ func traceFlagSet(c *traceConfig, output io.Writer) *flag.FlagSet {
 }
 
 func writeTraceHelp(stdout io.Writer) {
+	fmt.Fprintln(stdout, "trace --at PATH:LINE:COLUMN (repeatable), or --file PATH --symbol NAME. Shared default_profile and user artifact_store select provider/store; saved inspect/render need no provider. Store must already exist.")
 	var c traceConfig
 	traceFlagSet(&c, stdout).PrintDefaults()
 }
@@ -192,10 +212,6 @@ func runTrace(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if c.artifactStore == "" {
-		fmt.Fprintln(stderr, "trace requires --artifact-store PATH (host-selected native acquisition/source store)")
 		return 1
 	}
 	seeds, _, err := traceSeeds(c)

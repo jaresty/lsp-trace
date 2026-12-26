@@ -174,7 +174,7 @@ func New(path string, acquire Acquire) (*Owner, error) {
 }
 
 // NewRetained creates an Owner for a retained-start run. Acquisition must
-// return the native carrier and its RetainedBatch projection for the run scope.
+// return a current provider record and its shared SourceBatch projection for the run scope.
 func NewRetained(path string, acquire Acquire) (*Owner, error) {
 	return newOwner(path, acquire, retainedStartOrigin)
 }
@@ -249,7 +249,7 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	// This metadata-only terminal recording is cleanup, never a successful read
 	// or submission. Preserve caller values without reusing canceled work admission.
 	validationCtx := ctx
-	if ctx.Err() != nil && b.Reference != nil {
+	if ctx.Err() != nil && (b.Reference != nil || b.Source != nil) {
 		validationCtx = context.WithoutCancel(ctx)
 	}
 	if e := o.validateSnapshotBatch(validationCtx, s, b); e != nil {
@@ -289,30 +289,34 @@ func validateBatch(b Batch) error {
 }
 
 func (s snapshot) validateBatch(ctx context.Context, b Batch) error {
-	if s.Origin == retainedStartOrigin && (b.Structure == nil || len(b.Structure.Native) == 0) {
+	if s.Origin == retainedStartOrigin && b.Source == nil {
 		return ErrInvalid
 	}
 	return validateBatchContext(ctx, b, &s.Scope)
 }
 
 func validateBatchContext(ctx context.Context, b Batch, scope *Scope) error {
+	if ctx == nil {
+		return ErrInvalid
+	}
 	if b.Reference != nil {
 		return ErrInvalid
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Classic collection-backed startup is retired, not decoded or upgraded.
 	if b.Structure != nil && len(b.Structure.Native) != 0 {
-		wantScope, want, err := RetainedBatch(ctx, b.Structure.Native)
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(clone(want), clone(b)) || scope != nil && !reflect.DeepEqual(wantScope, *scope) {
-			return ErrInvalid
-		}
+		return ErrInvalid
 	}
 	if b.Source != nil {
+		if scope != nil && !reflect.DeepEqual(b.Source.Scope.Roots, scope.Roots) {
+			return ErrInvalid
+		}
 		if err := b.Source.Validate(); err != nil {
 			return err
 		}
-		want, err := projectSource(context.Background(), *b.Source)
+		want, err := projectSource(ctx, *b.Source)
 		if err != nil {
 			return err
 		}

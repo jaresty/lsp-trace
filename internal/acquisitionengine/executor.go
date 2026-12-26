@@ -404,7 +404,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		if op.ArtifactStore == nil {
 			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("public native acquisition requires host artifact store before acquisition"))
 		}
-		if err := op.ArtifactStore.ValidatePrivate(); err != nil {
+		if err := op.ArtifactStore.ValidateObjectStore(); err != nil {
 			return fail(operation.FailureInvalidInput, err)
 		}
 	}

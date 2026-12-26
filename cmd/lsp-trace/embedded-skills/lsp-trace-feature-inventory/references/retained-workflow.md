@@ -24,21 +24,23 @@ schemas, reacquiring source, or switching a pending run to another lifecycle.
 
 ## Surviving common workflow
 
-The [common workflow](common-workflow.md) retains `inventory source-start`,
-`inventory retained-start`, read/submit/cancel, independent review/correction,
-grouping and browse. Common retained-start accepts supplied canonical
-mixed-collection bytes, not legacy pinned wrappers, receipts or semantic stores.
-It does not migrate or resume an existing legacy run.
+The [common workflow](common-workflow.md) prepares through `census SCOPE DIRECTORY`
+and continues through directory-only read/assignment/respond/submit/cancel,
+review/correction, grouping and browse. The existing source owner saves common
+state before acquisition; inspect failure/interruption offline without automatically
+reacquiring. There is no preparation-start import or preparation.json handoff. Source-start, retained-start, external reference
+files and manual artifact-root selectors are not public alternatives. No legacy
+store or supplied classic collection is imported, migrated or resumed.
 
-No equivalent replacement is claimed for the discontinued capabilities. Source
-packet selectivity and bounded complete aggregate grouping remain separate common
-workflow gaps. If a required action lacks a supported route, report the exact gap
+No equivalent replacement is claimed for the discontinued capabilities. Current
+source-reference packets support explicit context selection; bounded complete
+aggregate grouping remains a common workflow gap. If a required action lacks a supported route, report the exact gap
 and stop that action; do not silently substitute acquisition or raw store access.
 
 The CLI implementations and obsolete internal inventory owners have been retired.
 Surviving shared internals do not restore legacy CLI support.
-Ordinary explicit-workspace census acquisition, enumeration-preflight, diagnostic
-controls and shared OS/publication primitives remain available.
+Source-owner directory preparation, distinct provider-free enumeration and shared
+OS/publication primitives remain available.
 
 Retained evidence stays untrusted and source-qualified. Integrity is not reading,
 comprehension, independent semantic review, accepted feature identity or completeness.

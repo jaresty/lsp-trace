@@ -1,6 +1,24 @@
 # Inventory skill/product reconciliation — STEP2 internal owner retirement
 
-## Current boundary: STEP2 removal at baseline a9c3052ea
+## Current directory boundary
+
+Public preparation is `census SCOPE DIRECTORY`; offline continuation uses the same
+directory and its inventory.json. The existing source-provider/common reference
+owner is canonical, not the native preparation detour. Source-start, retained-start,
+preparation-start, file operands and manual artifact-root selection are discontinued
+public syntax. See [canonical commands, configuration and layout](inventory-directory-cli.md).
+Provider.Acquire and AcquireMixedScopeWithBoundary preserve the whole selected
+scope, internal batching, CENSUS_FRONTIERS_V1 / CENSUS_EVIDENCE_V1 and occurrence
+weights. Provider result payloads and exact source bytes are retained through the
+existing reference owner; they are not converted into native wire carriers.
+Canonical census has cancellation rather than total/request timers or resource-quota
+options; this is not product-wide quota removal. The former startup checkpoints and
+capability matrix below are historical evidence, not current startup instructions. Selected member/section reading remains explicit;
+bounded aggregate grouping remains unavailable. See the
+[common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md)
+for the current input, exact-reading and qualification contract.
+
+## STEP2 removal at baseline a9c3052ea
 
 Following explicit owner authorization, the working-tree cleanup removes 660
 legacy owner/facade/exclusive-fixture files across `applicationinventory`,
@@ -218,9 +236,10 @@ This is local bounded verification, not hosted native CI or semantic qualificati
 ## Current supported route and remaining gaps
 
 Use the common snapshot lifecycle for separately authorized source acquisition or
-supplied canonical mixed-collection bytes. Source-packet selectivity and bounded
-complete aggregate grouping remain common-route gaps; retirement does not resolve
-them. Do not offer the retired census semantic route as a fallback. No silent
+supplied current `provider.Record` JSON with explicit census intent. Classic mixed
+collections are refused, not converted. Current provider-record packets support
+explicit member/section selection; bounded complete aggregate grouping remains a
+gap. Do not offer the retired census semantic route as a fallback. No silent
 switching, replay, conversion, protected-store access or acquisition is authorized.
 
 ## Historical evidence scope
@@ -277,7 +296,7 @@ only for read. Source-start requires separate acquisition authorization. See
 Legacy retained recipes are withdrawn. Do not execute historical task argv to
 observe, continue or recover an existing store. See the [retirement notice](../.pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md).
 
-## Retained-start checkpoint evidence and limits
+## Historical mixed-collection retained-start checkpoint (superseded)
 
 Implementation baseline: `9d32cbe95731ec565a0e11fb9451a3337bbb9864`. This checkpoint
 adds `inventory/retained_batch.go`, common native batch/scope revalidation and a thin

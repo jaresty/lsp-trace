@@ -9,14 +9,13 @@ import (
 	"lsp-trace/internal/presentation"
 )
 
-const renderUsage = "usage: lsp-trace render SELECTOR_OR_ARTIFACT [--artifact-store ROOT] [--format auto|tree|json|summary|mermaid] [--detail compact|full]\n  saved native: explicit --artifact-store ROOT; auto/tree is the scoped tree, json is a derived report, not exact parent bytes. No provider or source workspace is used. Grouped callers include member names/locations; references distinguish observations from symbol bindings.\n  legacy graph: auto is summary; tree/summary/mermaid retain legacy rendering."
+const renderUsage = "usage: lsp-trace render SELECTOR_OR_ARTIFACT [--format auto|tree|json|summary|mermaid] [--detail compact|full]\n  saved native: user TOML artifact_store; auto/tree is the scoped tree, json is a derived report, not exact parent bytes. No provider or source workspace is used. Grouped callers include member names/locations; references distinguish observations from symbol bindings.\n  legacy graph: auto is summary; tree/summary/mermaid retain legacy rendering."
 
 func runRender(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	format := fs.String("format", "auto", "auto (native tree / legacy summary), tree, json (native derived report), summary or mermaid (legacy)")
 	detail := fs.String("detail", string(presentation.DetailCompact), "compact or full legacy evidence detail")
-	store := fs.String("artifact-store", "", "existing owner-only host artifact root; required for saved native evidence")
 	fs.Usage = func() { fmt.Fprintln(stderr, renderUsage); fs.PrintDefaults() }
 	if len(args) == 0 {
 		fs.Usage()
@@ -39,7 +38,7 @@ func runRender(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintf(stderr, "render: %v\n", err); return 1 }
 	ctx, cancel := signalContext()
 	defer cancel()
-	saved, err := loadSavedResult(ctx, args[0], *store, nil)
+	saved, err := loadSavedResult(ctx, args[0], "", nil)
 	if err != nil {
 		return fail(err)
 	}

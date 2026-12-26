@@ -108,19 +108,21 @@ func writeStructuredIncompleteStatus(w io.Writer, published bool) {
 }
 
 const usageText = `usage:
-  lsp-trace inventory --help  (snapshot-native SOURCE, grouped review, read/submit/cancel)
   ` + censusInvocationUsage + `
-    Explicit workspace acquisition or --enumeration-preflight --machine.
-    Bare/positional folder inventory and its acquire/seal/range operations are retired.
-    No automatic redirection to snapshot-native inventory. Use census --help for syntax.
+    Source-provider acquisition into a new directory containing inventory.json.
+    Shared TOML selects default_profile and the existing global artifact_store.
+  lsp-trace inventory read DIRECTORY
+  lsp-trace inventory --help  (exact reading, review/correction, grouping and continuation)
+    No source-start, retained-start or native preparation import. No automatic retry.
+    Provider-free --enumeration-preflight --machine remains a separate scope check.
 
 Trace callers or inspect live context at one position (requires a language server):
-  lsp-trace trace --workspace . --server gopls --artifact-store /absolute/host-store --at main.go:12:8 --format tree
+  lsp-trace trace --at main.go:12:8 --format tree  # user artifact_store/default_profile; cwd workspace
   lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
 
-Open saved native evidence offline (no provider/source workspace; use its explicit host store):
-  lsp-trace render saved.json --artifact-store /absolute/host-store --format tree
-  lsp-trace inspect saved.json --artifact-store /absolute/host-store --json
+Open saved native evidence offline (no provider/source workspace; user-configured global store):
+  lsp-trace render saved.json --format tree
+  lsp-trace inspect saved.json --json
   JSON inspection is a derived report, not the exact native parent bytes.
 
 Read a retained graph, render it, or compare two seed labels:

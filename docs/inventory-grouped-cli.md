@@ -1,8 +1,17 @@
-# Offline grouped inventory CLI — connection contract
+# Historical grouped inventory CLI connection contract
+
+**Historical implementation notes, not current command guidance.** Public startup
+is now `census SCOPE DIRECTORY` through the source-provider/common reference owner;
+offline continuation and inspection of failures use that same directory. Source-start, retained-start, file operands and
+manual artifact-root selection below are discontinued public syntax. Use the
+[canonical directory workflow](inventory-directory-cli.md) and current help.
+Underlying common-owner and acquisition mechanisms are not thereby deleted or
+migrated; the older qualification statements below are source-bounded history.
 
 This increment connects `lsp-trace inventory` to the common `inventory.Owner`
-Start/Read/Submit/Cancel API. MCP is not connected. `source-start` is the only
-public startup and can launch an explicitly configured ordinary provider. Source-start
+Start/Read/Submit/Cancel API. MCP is not connected. `source-start` launches an
+explicitly configured ordinary provider; `retained-start` admits an existing current
+provider record without launching one. Source-start
 is qualified here only with controlled offline stdio processes, not real providers.
 The CLI enforces one admitted invocation per canonical snapshot path. The
 in-process Owner remains single-owner; its mutex is not a process lock.
@@ -118,7 +127,7 @@ non-resource-limited entry points.
 | Conservative six-times-body formatter / 8 MiB budget | `TestMixedFolderUnboundedAboveConservativeLimit`: real body above former bound, exact packet round trip |
 | 64 KiB semantic answer, 4,096-byte text, eight limitations | `TestSemanticResponseUnbounded` and `TestLargeDescriptionSubmissionReopen`: >64 KiB actual answer, nine limitations, preserved syntax/value checks and exact persisted/reviewed bytes |
 | 8 MiB grouping answer and presentation quotas | `TestGroupingAnswerAboveFormerLimit`: actual >8 MiB valid answer; UTF-8 rejection retained |
-| Native/source numerical policy reuse | Strict checked-in native carrier versus pure projection: exact nodes, witnesses, occurrences, dispositions and Leiden result; controlled raw-site/nonidentity/identity-only/missing-source/namespace fixture |
+| Current retained/source numerical policy reuse | Newly acquired controlled provider records versus shared projection: exact occurrence input, method facets, exclusions/frontiers, six raw CALL sites, identity-only D/R and Leiden weight; separately captured unavailable references |
 | Actual source CLI | Repeated incoming/outgoing sites yield weight 6 (old merged path yielded 1), persistence/reopen, independent review and grouped content |
 
 These are bounded functional and static witnesses, not whole-product or real-provider acceptance.
@@ -130,23 +139,36 @@ stopping that process. Interrupt its caller context instead. The worker retires
 and the provider is reaped before admission is released. New snapshots never
 overwrite an existing snapshot. Reopen never replays uncertain source effects.
 
-## Internal native comparison fixtures
+## Offline retained startup
 
-There is no public native-carrier `inventory start` command. The test-only
-comparison adapter takes a canonical mixed-collection JSON carrier. It uses
-`censusacquisition.OpenMixedSeal`, then `GroupRetainedWorkspaceMixedForVersion`
-(V2 projection), which calls `ProjectMixedGroupingInputForVersion` and
-`programc.PartitionRetainedWorkspaceCandidate` (the existing Leiden kernel).
-No detached caller graph or accepted groups are input. Native acquisition depth,
-D/R and incoming/outgoing observations remain those of the supplied collection;
-the fixture adapter does not extend scope or reacquire anything. Integrity/replay
-is not source authentication. The original controlled carrier remains unchanged.
+```sh
+lsp-trace inventory retained-start /existing/parent/new-inventory.json provider-record.json
+```
 
-Assignments are the collection's original selected roots with available source.
-Structural partition membership orders nominations; it is not semantic membership.
-Existing retained member selection, retained V3 manifest/index and V4 request
-formatting supply the existing selective-reading packet path. No public packet
-version is added. Unavailable roots remain coverage gaps.
+Supply the complete current `provider.Record`, available as `View.Source` through
+an explicit `{"Structure":true}` source-start read. Do not pass the enclosing View,
+a Batch, classic MixedCollection, pinned wrapper or old store. `RetainedBatch`
+shares the strict decoder with `ReferenceBatch` and the offline projection with
+`SourceBatch`; `NewRetained` uses the same snapshot lifecycle. Explicit census
+intent (`CENSUS_FRONTIERS_V1` / `CENSUS_EVIDENCE_V1`) must already be recorded.
+Missing/unknown policies are refused; old records are neither changed nor converted.
+
+The existing source bytes, exact result tokens, scope, method outcomes, occurrence
+identities and raw-site Leiden weighting are revalidated on reopen. No workspace
+fallback, provider/model execution, implicit quota or producer-authentication claim
+is added. Collection-backed startup snapshots are refused. Current controlled
+records were acquired through the existing hardwired stdio fixture, including a
+separate method-unavailable observation; the classic fixture remains unchanged as
+refusal evidence. The obsolete native-comparison adapter has been removed.
+
+Current provider-record packets support explicit `Members`/`Sections`. Both nil
+preserves the existing source packet's complete context delivery; explicit empty
+Members selects only mandatory root/manifest/dependencies. Exact selected member
+body/info sections preserve full membership metadata and reject unknown IDs.
+SourceReading retrieves the complete original provider record on explicit request.
+Changing selectors invalidates continuation cursors. These are current source
+packets, not restored V3/V4 retained-context/index contracts. Structural membership
+never becomes feature identity or accepted semantic grouping.
 
 Group proposal/review are common Task kinds and common Submit log entries.
 Membership names exact reviewed description candidate IDs. An independent review
@@ -189,7 +211,8 @@ shows grouped output without reading stdin. Pass `-` for an explicit Selection o
 stdin. Index, original evidence, coverage and packet selection use the same
 common Read API. `{"Structure":true}` reads the original source record plus derived
 partition/facet ledger. Grouped output includes a link and qualification for this
-selection. Native carriers appear only in internally constructed comparison snapshots.
+selection. Current source/retained-start snapshots contain provider-record evidence;
+the former classic comparison-snapshot adapter has been removed.
 `inventory submit SNAPSHOT RUN TASK REV ACTOR ANSWER_JSON` supplies Actor from the
 caller, not authored JSON. Caller must independently execute author/reviewer;
 different labels alone do not prove independence.
@@ -214,34 +237,29 @@ Group proposal bytes decode to `GroupProposal`: Groups (id, label, reason,
 members), RejectionConditions, Uncertainty. Members are exact reviewed candidate
 IDs. Empty Groups is an explicit all-unassigned proposal, still requiring review.
 
-The native fixture is generated offline by the existing controlled producer with
-`-tags fixturegen`, `-description-fixture-calls`, and an explicit
-`-description-fixture-output`. It contains two selected roots, one excluded source,
-recorded up/down depth 1, and these exact method-qualified observations:
+The current witnesses are `inventory-provider-record.json` and the separately
+captured `inventory-provider-unavailable-record.json`. Their opt-in generator tests
+use the existing current-test-executable `TestInventorySourcePeer` over stdio, not
+installed-provider discovery or the retired fixturegen comparison adapter. Both
+records retain two selected roots, one excluded source and up/down depth 1.
 
-- One incoming and one outgoing nonempty CALLS observation: two entry/site
-  occurrences contribute two unit weights to **one directed weight-2 arc**.
-- Two nonempty definition observations, both
-  `IDENTITY_ONLY_EVIDENCE_NOT_WEIGHT`: neither contributes numerical weight.
-- Zero reference occurrences and one `textDocument/references` facet marked
-  `UNAVAILABLE`, with unknown counts—not observed zero.
-- The `OBSERVED_EMPTY` facet is `callHierarchy/outgoingCalls`, with explicit zero
-  entry/site counts. **Observed-empty references are not witnessed by this fixture.**
+- The success record has one incoming and one outgoing nonempty CALLS entry,
+  each reporting three raw sites: **six unit weights form one directed weight-6 arc**.
+- Its two definitions and one observed reference are
+  `IDENTITY_ONLY_EVIDENCE_NOT_WEIGHT`; they contribute no numerical weight.
+- The separately captured unavailable record reports a real controlled -32601
+  references error: zero reference occurrences, an `UNAVAILABLE` facet with
+  unknown counts, and the same six-site CALLS weight. It was not produced by
+  editing the success record.
+- Both retain the outgoing `OBSERVED_EMPTY` facet with explicit zero entry/site
+  counts. Neither witness establishes observed-empty references.
 
-Its nonempty CALLS-weighted graph exercises the existing Leiden path. Depth
-frontiers and the excluded source remain separate qualifications, not absence.
-The unchanged fixture is synthetic protocol evidence, not live capture or
-independent semantic acceptance. The comparison test initializes the common Owner
-internally, checks exact method/state and weighting dispositions, and uses distinct
-reviewer OS processes for exact description and group review. Writer tests start
-through the production source-start dispatcher with the controlled stdio peer.
-
-The frozen native carrier required integer `max_requests`; a shared DTO pointer
-change had unintentionally drifted its schema. The adapter dependency repair keeps
-all four existing schema pins and the discovery observation's zero representation.
-It does not turn the historical carrier field into a new inventory quota.
-Untimed V4 formatting uses common-task instructions, without historical deadlines,
-charges or record_read ownership instructions. No packet version was added.
+Current tests compare the shared provider projection, retain depth frontiers and
+exclusions, and exercise exact description/review/grouping content with controlled
+reviewer processes. These are protocol and structural-evidence witnesses, not
+semantic acceptance. The frozen `inventory-grouped-native.json` remains unchanged
+as refusal/historical evidence. Its former weight-2, V3/V4 shared-context/index and
+schema-repair contracts are not the current retained-start format or instructions.
 
 ## CLI writer admission and recovery
 
@@ -284,13 +302,13 @@ or custody proof. Retained replay never consults today's filesystem. Symlinks re
 ineligible under enumeration policy. Native Windows URI/path parsing still uses Go's
 platform path rules; no synthetic Windows filesystem claim is made.
 
-Pure retained-member selection is owned by `internal/retainedcontext`, not
-`inventorysuccessor/sourcecontinuation`. The production new-route dependency guard
-checks the transitive package closure for `inventorysuccessor` and
-`applicationinventory`. It deliberately does not claim the larger cleanup is done:
-`inventory -> censusacquisition -> publication/sessionruntime`,
-`inventory -> targetpacket -> sessionruntime`, and
-`inventory -> describeworker -> managedprocess` remain package-level dependencies.
-They need further extraction or deletion of displaced consumers, not portability
-stubs. Linux and Windows core/provider compilation is distinct from runtime proof;
-the whole Windows CLI still fails in legacy inventorysuccessor code.
+The original connection checkpoint described retained-member selection through
+`internal/retainedcontext` and reported package chains through censusacquisition,
+targetpacket, describeworker and their runtime/publication dependencies. It also
+reported a whole-Windows-CLI failure in then-present inventorysuccessor code.
+Those are historical checkpoint observations, not a recertified current dependency
+closure or current Windows failure claim. Current provider-record selection uses
+`inventory/packet.go` and the shared reading assembler; the classic comparison
+adapter is removed. Remaining shared/classic consumers require their own bounded
+retirement review. Local compilation and selected tests do not establish native
+Linux/Windows/hosted runtime qualification.

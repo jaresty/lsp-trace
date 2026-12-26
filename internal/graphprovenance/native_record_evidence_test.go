@@ -49,7 +49,7 @@ func smallNativeInput(t *testing.T, budget int) (NativeCaptureInput, acquisition
 		s.Observation, _ = json.Marshal(sessionruntime.DocumentSupply{Classification: Supplied, SessionID: c.SessionID, Generation: c.Generation, URI: l.URI, DocumentVersion: supplied, Method: method, Content: body, Params: params})
 		return s, nil
 	})
-	q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "native", SessionID: "session", Generation: 9007199254740993, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 20, MaxEvidenceBytes: budget, MaxPathWork: 100, MaxResponseBytes: 10000, MaxMessages: 64, Timeout: time.Second, RequestTimeout: time.Second}}
+	q := acquisition.Request{RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "native", SessionID: "session", Generation: 9007199254740993, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, Limits: acquisition.Limits{MaxNodes: 20, MaxEvidenceBytes: budget, MaxPathWork: 100, MaxResponseBytes: 10000, MaxMessages: 64, Timeout: time.Second, RequestTimeout: time.Second}}
 	for i, id := range []string{"again", "unknown"} {
 		locator := q.Root.Locator
 		position := uint32(i + 1)

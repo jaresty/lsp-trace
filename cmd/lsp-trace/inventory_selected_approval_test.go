@@ -15,18 +15,16 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-// Two separately produced native assignments, each manifest/context/index-bound
-// BEFORE creation. Neither filename nor cursor position defines an assignment.
+// Two current provider-record assignments are source/record-bound before creation.
+// Neither filename nor cursor position defines an assignment.
 func TestCommonAPISelectedNativeApproval(t *testing.T) {
-	evidence := []inv.Evidence{commonRetainedEvidence(t, 0, false), commonRetainedEvidence(t, 1, false)}
+	scope, batch := currentRetainedBatch(t)
 	path := filepath.Join(t.TempDir(), "run.json")
-	o, err := inv.New(path, func(context.Context, inv.Scope) (inv.Batch, error) {
-		return inv.Batch{Evidence: evidence, Coverage: inv.SourceCoverage{Run: "two-native", Plan: "native-selected-roots", Denominator: "two-original-assignments", PlanMembers: 2, EligibleSources: 2}}, nil
-	})
+	o, err := inv.NewRetained(path, func(context.Context, inv.Scope) (inv.Batch, error) { return batch, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(t.Context(), inv.Scope{Roots: []string{"first", "second"}})
+	run, err := o.Start(t.Context(), scope)
 	if err != nil {
 		t.Fatal(err)
 	}

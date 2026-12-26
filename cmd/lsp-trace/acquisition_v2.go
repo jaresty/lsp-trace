@@ -597,7 +597,11 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			return fail(err)
 		}
 		defer artifactStore.Close()
-		if err := artifactStore.ValidatePrivate(); err != nil {
+		if wantsNative {
+			if err := artifactStore.ValidateObjectStore(); err != nil {
+				return fail(err)
+			}
+		} else if err := artifactStore.ValidatePrivate(); err != nil {
 			return fail(err)
 		}
 	}

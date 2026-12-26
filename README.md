@@ -5,20 +5,28 @@
 ## Start a common inventory
 
 ```sh
-lsp-trace inventory source-start SNAPSHOT SOURCE_JSON
+lsp-trace census SCOPE DIRECTORY
+lsp-trace inventory read DIRECTORY
 ```
 
-Use the [common inventory README](inventory/README.md) for source configuration,
-exact input contracts and the read/submit/cancel lifecycle. Source-start invokes
-the configured provider and requires acquisition authorization. For supplied
-canonical retained evidence, use `inventory retained-start SNAPSHOT RETAINED_JSON`.
-Neither startup produces accepted feature truth: exact reading, independent
-review and correction remain required.
+Use the [canonical directory workflow](docs/inventory-directory-cli.md) for shared
+TOML configuration, actual tasks/content and offline continuation/recovery.
+`default_profile` selects the configured provider; explicit runtime overrides win.
+Census requires acquisition authorization and creates only `inventory.json` in a
+new directory, using the existing source acquisition and common reference owners. One absolute `artifact_store` in normal user
+TOML selects an existing ordinary store shared by trace, saved inspect/render and
+inventory continuation. Workspace store overrides, hidden defaults and normal CLI
+store selectors are rejected. Moving an inventory alone does not move its evidence.
+With `default_profile` configured, use `trace --at main.go:12:8` (cwd workspace),
+then `inspect saved.json --json` or `render saved.json --format tree` offline.
+Exact reading, independent review and correction remain required; preparation does
+not produce accepted feature truth.
 
 Bare `census FOLDER` inventory creation is retired. Metadata-only scope jobs
 (`--scope-job-candidate`, `--scope-job-budget`, and `census job-status`) are
-discontinued, not redirected or equivalently replaced by source-start.
-Explicit-workspace census acquisition and provider-free enumeration-preflight
+discontinued, not redirected or equivalently replaced. Public source-start,
+retained-start, snapshot-file operands and manual artifact-root selection are also
+removed. Source-owner directory preparation and distinct provider-free enumeration
 remain available. All `census durable` operations are discontinued, including
 pinned retained startup and existing-store observation, continuation, reading,
 submission, review and recovery. `LSP_TRACE_CENSUS_STORE` no longer activates a
@@ -28,8 +36,8 @@ The compiled private-source/private-host CLI orchestration was already removed.
 STEP2 removes the authorized legacy internal owner implementations and their
 exclusive fixtures, following the earlier CLI retirement. Ordinary acquisition
 diagnostics, provider probes, enumeration flags, OS primitives, shared parsing
-and publication contracts remain, as do common source-start, retained-start,
-lifecycle, review, grouping and browse. The separate default-off ADR0011
+and publication contracts remain, as do common directory lifecycle, review,
+grouping and browse. Internal acquisition/import APIs are not alternate public starts. The separate default-off ADR0011
 [private-final synthetic experiment is discontinued](docs/qualification/adr0011-private-synthetic-final-retirement.md),
 not repinned or promoted to production; historical source-pin manifests and reviews
 remain unchanged. See the
@@ -121,21 +129,34 @@ The default `json` format, including a bare invocation with no `--format`, write
 Use `census` for accountable source-symbol enumeration and batched acquisition; use `trace` for one exact symbol or repeated exact positions. The executable syntax is:
 
 ```text
-lsp-trace census --workspace PATH \
-  (--server COMMAND | --profile NAME [--config PATH]) \
-  --publication-root ABSOLUTE_PATH \
+lsp-trace census SCOPE DIRECTORY \
+  [--profile NAME | --server COMMAND] [--config PATH] \
   [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] \
-  [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N] \
-  [--max-nodes N] [--timeout DURATION] [--request-timeout DURATION] [--machine]
+  [--prune-dir DIR...] [--server-arg VALUE...] [--down-depth N] [--up-depth N]
 ```
 
 Provider-free preflight syntax is `lsp-trace census --workspace PATH [--source PATH...] [--include PATTERN...] [--exclude PATTERN...] [--prune-dir DIR...] --enumeration-preflight --machine`.
 
 The default source is `.`, `down-depth` is `1`, and `up-depth` is `0`. Sources are workspace-relative. Use repeatable `--prune-dir DIR` to reject canonical workspace-relative directory subtrees before admission and enumeration-work charging. Use `--enumeration-preflight` for provider-free, runtime-free bounded enumeration; it cannot be combined with server, profile, publication, or resume controls. See [Census enumeration preflight and pruning semantics](docs/census-enumeration-preflight.md).
 
- Includes select candidates, exclusions always win, and the closed file and symbol ledgers account every enumerated item exactly once. One command owns one initialized session and exact generation. Prepared targets are deterministically ordered and partitioned into non-empty native Graph Provenance V5 batches of at most 63; the command publishes one private atomic capture-set bundle selector beneath the required private publication root. Precommit failure or generation drift publishes nothing. Machine mode writes one strict `lsp-trace.census-result.v1` JSON line to stdout on success and closed `lsp-trace.census-diagnostic.v1` JSONL diagnostics on failure.
+Includes select candidates and exclusions win. The existing source owner sends the
+whole selected scope through provider.Acquire and AcquireMixedScopeWithBoundary.
+Internal resolution groups use the same coordinator and preserve cross-group
+relations, frontiers, facets and occurrence weights. Canonical census accepts no
+node, batch-target, total-time or request-time quota controls. Caller cancellation
+and real failures remain; this is not product-wide trace/runtime quota removal.
+The common reference owner saves state before acquisition and records its terminal
+status after cleanup under the same writer admission.
+The result is the actual common View: Run, Status, Index/Next/Page, Coverage and
+directory locators, not a capture-set receipt or completed inventory.
 
-The public result is deliberately bounded: `authority` is `0`, `source_graph_complete` is `UNKNOWN`, `native_aggregate_custody` is false, `cross_capture_calls` is empty, and `leiden_admissible` is false. A capture set preserves constituent custody but supplies no native aggregate custody, infers no cross-capture `CALLS`, and cannot be passed directly to Leiden. If publication committed but verification, directory sync, close, or result projection later degrades, the committed outcome is `SUCCEEDED_DEGRADED` and non-retryable; do not publish a competing retry.
+Provider result-payload/reference evidence is not relabeled as native wire frames.
+Exact source and session/context bindings remain, with CENSUS_FRONTIERS_V1 /
+CENSUS_EVIDENCE_V1 rather than TRACE independent-root/request-scope semantics.
+Structural nominations are provisional, not source authentication or accepted
+feature identity. Failures retain their directory and common state; inspect it
+offline. There is no preparation.json/import step. Do not overwrite, erase another
+guard or automatically reacquire after uncertain output.
 
 Legacy `slice` and `incoming` remain visible and callable; removal is `UNSCHEDULED`. `context` is AVAILABLE for bounded transient live structural analysis; it remains authority-zero, non-retained, non-replayable, non-publishable, and source-graph completeness remains `UNKNOWN`.
 

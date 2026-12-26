@@ -99,7 +99,7 @@ func traceNativeReferenceFixture(t *testing.T, root *publication.Root, incomplet
 	if truncated {
 		maxNodes = 1
 	}
-	q := acquisition.Request{RootTraversalPolicy: acquisition.IndependentRootsV1, Mode: acquisition.Slice, TopmostSiblings: topmost, Context: acquisition.AcquisitionContext{ID: "matrix", SessionID: "fixture", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 2, UpDepth: 2}, Limits: acquisition.Limits{MaxNodes: maxNodes, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	q := acquisition.Request{CompletionPolicy: acquisition.CensusEvidenceV1, RootTraversalPolicy: acquisition.IndependentRootsV1, Mode: acquisition.Slice, TopmostSiblings: topmost, Context: acquisition.AcquisitionContext{ID: "matrix", SessionID: "fixture", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 2, UpDepth: 2}, Limits: acquisition.Limits{MaxNodes: maxNodes, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	if referenceStatus != "" {
 		q.Root.UpDepth = 1
 		q.Root.DownDepth = 0

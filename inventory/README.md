@@ -1,15 +1,20 @@
 # Canonical inventory API — common new-run core
 
-`lsp-trace/inventory` owns persisted common-run mechanics. The public CLI supports
-**source acquisition** with `inventory source-start SNAPSHOT SOURCE_JSON` and
-**supplied retained evidence** with `inventory retained-start SNAPSHOT RETAINED_JSON`,
-followed by the same read/submit/cancel lifecycle. Only source-start launches a
-provider. MCP is not integrated. The separate legacy `census durable start-retained`
-route remains supported with its own task/work, selective V4 record-packet, bounded
-aggregate-view and exact-candidate review contracts; see the
-[active retained workflow](../.pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md).
-Do not silently switch runs or migrate stores. Batch3 deletion remains on HOLD
-pending independent replacement review and an explicit later removal decision.
+`lsp-trace/inventory` owns persisted common-run mechanics. Public preparation is
+`census SCOPE DIRECTORY`; common continuation is `inventory read DIRECTORY` and
+its assignment/respond/submit/browse operations. The directory contains only
+`inventory.json`. Provider profiles use shared TOML; one
+absolute `artifact_store` in normal user TOML selects existing ordinary evidence
+storage for trace, saved inspection and inventory. A directory or serialized root
+never selects evidence authority. CLI guards serialize reads and writes; independent
+assignment work precedes coordinated exact-revision submissions. Moving the
+snapshot alone does not make its evidence portable. See the [canonical directory workflow](../docs/inventory-directory-cli.md).
+
+Legacy durable startup/existing-store commands, source-start, retained-start,
+file-based CLI continuation and manual artifact-root selection are discontinued.
+There is no old-format migration or preparation-start import. The common snapshot
+is saved before acquisition and can be read offline after failure/interruption,
+without automatic reacquisition. MCP semantic-owner integration remains outside this path.
 
 For current commands, exact JSON selections/encodings, author/reviewer handoffs and
 stop conditions see [common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md).
@@ -17,51 +22,25 @@ For support levels and proposed acceptance witnesses see
 [reconciliation matrix](../docs/inventory-skill-reconciliation.md). These documents
 are a first reconciliation checkpoint, not a delivered inventory or product acceptance.
 
-## Supplied retained input contract
+## Source acquisition and internal retained adapters
 
-```sh
-lsp-trace inventory retained-start /existing/parent/new-snapshot.json /supplied/mixed-collection.json
-```
+Canonical census uses inventorySourceAcquire → provider.Acquire →
+AcquireMixedScopeWithBoundary, then ReferenceBatch/NewReference in this existing
+owner. Resolution batching preserves the whole logical scope, CENSUS_FRONTIERS_V1 /
+CENSUS_EVIDENCE_V1, occurrence weights and source membership. Result-payload evidence
+is not relabeled as native wire records. The CLI holds writer admission across
+startup, cleanup and output. CurrentRun exposes only the admitted saved identity.
+The unused PreparationBatch/NewPreparation detour and its native inventory origin
+have been removed; source-reference startup remains the single canonical owner.
 
-`RETAINED_JSON` is the **exact canonical mixed-collection carrier**, including its
-trailing newline: the versioned `censusacquisition.MixedCollection` encoding accepted
-by `OpenMixedSeal` (v1–v4 schema dispatch), then the existing V2 grouping policy and
-selected-root correspondence validators. The producer/export is an existing native
-mixed-seal producer's `MixedSeal.Bytes()` / exported `mixed-collection.json` (including
-a previously supplied file used by legacy pinned startup). This command does not
-restore retired acquisition/export commands or open a legacy store. The checked-in
-synthetic example is `cmd/lsp-trace/testdata/inventory-grouped-native.json`.
-
-No wrapper is added: legacy `{pinned_seal: ...}` requests, publication receipts,
-arbitrary `Batch` JSON and provider-record JSON are **not** accepted. Current common
-source-start retains `provider.Record` through Structure/Source reading; it does not
-export a native mixed seal. These result-payload records cannot be converted into
-original native wire proof. No automatic source-record conversion or legacy-run
-migration is implemented. Structural support for schema versions is not qualification
-of every historical producer or variant.
-
-API: `scope, batch, err := inventory.RetainedBatch(ctx, raw)`, then
-`inventory.NewRetained(path, func(ctx context.Context, _ inventory.Scope) (inventory.Batch, error) {
-return batch, ctx.Err()
-})` and `owner.Start(ctx, scope)`. Keep one live owner, honor context cancellation,
-and observe readiness before use. The adapter itself has no lifecycle or filesystem
-access. It validates strict UTF-8/canonical JSON, duplicate/unknown fields, version,
-source identity/content, native payload/result/discovery/scheduler correspondence,
-and structural policy via existing pure methods. Coverage, root assignments, V4
-untimed requests and shared context/index are derived, never trusted as input.
-The common owner persists the retained-start origin separately from the batch. On
-reopen a ready retained-start run must still have its native carrier and matching
-scope and derived batch. This checks consistency, not authenticity: a writer able
-to replace the snapshot can also rewrite the origin and digest. Input validation
-precedes CLI admission; malformed inputs create no run.
-
-Original carrier bytes remain in `Structure.Native`; exact selected source and raw
-candidate bytes survive snapshots. Original sources may be absent. There is no
-source lookup, provider/model execution, custody owner, authenticated producer claim,
-new byte admission quota, private-path policy, lease or persisted deadline. Historical
-limits in supplied evidence remain observations, not new-run execution authority.
-The destination parent must exist and the snapshot must be new; ordinary CLI writer
-admission applies. Retained-only is not no-write or semantic acceptance.
+The internal `RetainedBatch(ctx, raw)` adapter is **strict provider.Record decoding
+followed by SourceBatch**, not OpenMixedSeal or a mixed-collection v1–v4 adapter.
+It has no public retained-start dispatcher. Embedded `New`/`NewRetained` and
+retained adapters remain library mechanisms, not competing CLI workflows.
+Neither source acquisition nor these adapters authenticate a producer, manufacture
+missing records, or migrate a legacy store. Structural nominations remain scoped
+and provisional; exact selected source and raw candidate bytes retain their existing
+common-owner rules.
 
 ## Owner and lifecycle
 
@@ -112,7 +91,9 @@ Nine exclusive Selection modes return detached data:
 | GroupIndex | Row-paginated current group headers, member Reviewed bindings, then unassigned Reviewed bindings; no descriptions, proposals, feedback or history. |
 | Structure | Original structural nominations/carrier and source payload when present, not semantic acceptance; not paginated. |
 
-The generic `inventory read` default without a selection file is **Grouping**, not `{}`. Page size zero
+Bare `inventory read DIRECTORY` returns the saved Run and one metadata entry;
+grouping is included only when run-wide pending descriptions reach zero. `{}`
+explicitly selects metadata. Page size zero
 means one entry/range/part/row; positive sizes are navigation choices, not quotas.
 `Page.Next` is an opaque string continuation. Index/coverage/group-index cursors bind state
 and mode; packet cursors also bind exact task and selection. Changed state returns
@@ -131,8 +112,8 @@ outcomes and issue no work. Original missing accounting is not observed empty.
 ## Human-readable browse
 
 ```text
-lsp-trace inventory browse SNAPSHOT RUN [list] [--size N] [--after TOKEN]
-lsp-trace inventory browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV
+lsp-trace inventory browse DIRECTORY RUN [list] [--size N] [--after TOKEN]
+lsp-trace inventory browse DIRECTORY RUN show EVIDENCE CANDIDATE REV
 ```
 
 `browse` is an explicit presentation command, not a new API selection mode. Omitted
@@ -186,15 +167,15 @@ not semantic approval or qualification of private snapshots.
 ## Worker assignment and response adapter
 
 ```text
-lsp-trace inventory assignment SNAPSHOT RUN TASK REV EVIDENCE describe|review [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...]
-lsp-trace inventory respond SNAPSHOT RUN TASK REV ACTOR describe CONTENT_FILE|-
-lsp-trace inventory respond SNAPSHOT RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|-
+lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE describe|review [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...]
+lsp-trace inventory respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|-
+lsp-trace inventory respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|-
 ```
 
 `assignment` requires the complete exact Task from metadata Index; it never guesses
 kind, scans tasks, or fetches another page. Default size is **8 native parts**;
 explicit zero means one. Repeat member/section flags for retained claim-critical
-selection (native validation applies; MIXED_FOLDER rejects these selections).
+selection; native validation preserves original membership and refuses unknown bindings.
 Follow `Page.Next` explicitly with unchanged task/member/section bindings. A state
 change can stale a task or cursor; rediscover rather than silently restarting.
 
@@ -229,64 +210,59 @@ or **BLOCKED** plus the blocker, directly to its parent/host. Do not call `respo
 for these outcomes: they are not persisted Answer states or fabricated revisions.
 The host decides whether to supply additional existing evidence or stop.
 
-### One disposable native-fixture exchange (host-operated)
+### Canonical host-operated exchange
 
-From the repository root, with an already available Go toolchain (and `jq` only
-for metadata extraction below; no install is required by the adapter):
+These are syntax templates, not permission to acquire or a fixture recipe.
+First provision the existing ordinary `artifact_store` in normal user TOML and
+select the provider through shared configuration; see the
+[configuration contract](../docs/inventory-directory-cli.md). With separate
+acquisition authorization, prepare a new directory; for an existing run, begin
+with read instead of reacquiring:
 
-```sh
-D=$(mktemp -d)
-env -u GORACE GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off go build -o "$D/lsp-trace" ./cmd/lsp-trace
-BIN="$D/lsp-trace"
-SNAP="$D/run.json"
-"$BIN" inventory retained-start "$SNAP" cmd/lsp-trace/testdata/inventory-grouped-native.json > "$D/start.json"
-RUN=$(jq -r .Run "$D/start.json")
-printf '%s\n' '{"Index":{"Size":1}}' | "$BIN" inventory read "$SNAP" "$RUN" - > "$D/index.json"
-TASK=$(jq -r '.Index[0].Task.ID' "$D/index.json")
-REV=$(jq -r '.Index[0].Task.Revision' "$D/index.json")
-EVIDENCE=$(jq -r '.Index[0].Task.Evidence' "$D/index.json")
-"$BIN" inventory assignment "$SNAP" "$RUN" "$TASK" "$REV" "$EVIDENCE" describe --size 8
+```text
+lsp-trace census SCOPE DIRECTORY
+lsp-trace inventory read DIRECTORY
+lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --size 8
 ```
 
-The supplied canonical carrier starts synchronously to readiness; its synthetic
-source workspace need not exist. No injection, snapshot rewrite or acquisition
-setup is needed. Dispatch the displayed assignment to one author execution, follow
-any `Page.Next` with `--after TOKEN`, and supply claim-critical member/section reads
-as requested. Have that author write `$D/description.json` under native instructions;
-set `AUTHOR_ACTOR` to its real host execution identity, then:
+Replace RUN with the returned Run. Copy TASK, REV, EVIDENCE and KIND from the
+selected returned Task.ID, Task.Revision, Task.Evidence and Task.Kind. KIND is
+`describe` or `review`, never inferred from an index position or a prior task.
+Follow Page.Next explicitly; stop if there is no applicable current task.
 
-```sh
-"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$AUTHOR_ACTOR" describe "$D/description.json"
-printf '%s\n' '{"Index":{"Size":1}}' | "$BIN" inventory read "$SNAP" "$RUN" - > "$D/review-index.json"
-TASK=$(jq -r '.Index[0].Task.ID' "$D/review-index.json")
-REV=$(jq -r '.Index[0].Task.Revision' "$D/review-index.json")
-CANDIDATE=$(jq -r '.Index[0].CandidateID' "$D/review-index.json")
-"$BIN" inventory assignment "$SNAP" "$RUN" "$TASK" "$REV" "$EVIDENCE" review --size 8
+Dispatch the complete assignment and selected evidence to the actual author.
+For a describe task, after the author has prepared exact bytes under the native
+instructions, the coordinator may submit:
+
+```text
+lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR_ACTOR describe description.json
+lsp-trace inventory read DIRECTORY
 ```
 
-Dispatch only the review assignment and its explicit continuations/selected evidence
-to a distinct reviewer execution, not the author's report. Have it write
-`$D/reason.txt`; set `REVIEWER_ACTOR` to that execution identity. After its actual
-decision, run **one** of:
+`respond describe` is root-only; when claim-critical context must be declared,
+use `submit` with the actual ReferenceMembers rather than silently dropping them.
+Read the successor Task and repeat assignment with its exact returned identity,
+evidence, revision and kind. Only after its candidate exists, dispatch the review
+assignment to a distinct reviewer, not the author's report. Bind CANDIDATE to the
+returned candidate, and submit only the reviewer's actual decision:
 
-```sh
-"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$REVIEWER_ACTOR" approve "$CANDIDATE" "$D/reason.txt"
-# OR, only for an actual revision decision:
-"$BIN" inventory respond "$SNAP" "$RUN" "$TASK" "$REV" "$REVIEWER_ACTOR" revise "$CANDIDATE" "$D/reason.txt"
+```text
+lsp-trace inventory respond DIRECTORY RUN TASK REV REVIEWER_ACTOR approve CANDIDATE reason.txt
+# Or, for an actual revision decision:
+lsp-trace inventory respond DIRECTORY RUN TASK REV REVIEWER_ACTOR revise CANDIDATE reason.txt
 ```
 
-This exercises one of the fixture's two records, not all records or grouping; it
-cannot establish whole-inventory completeness or production semantic acceptance.
-Without `jq`, copy these exact fields from the printed metadata JSON instead.
-`TestInventoryAssignment*` and `TestInventoryRespondExact` cover adapter mechanics;
-those tests do not constitute the distinct semantic exchange above.
+Actor values come from actual host executions. These templates do not establish
+independent review, whole-inventory completeness or semantic acceptance. No
+retired startup command, supplied classic collection, build or provider run is
+part of this documentation correction.
 
 ## Flat current-group discovery
 
 Use an explicit selection file, or stdin, through the unchanged generic CLI read:
 
 ```sh
-printf '%s\n' '{"GroupIndex":{"Size":1}}' | lsp-trace inventory read SNAPSHOT RUN -
+printf '%s\n' '{"GroupIndex":{"Size":1}}' | lsp-trace inventory read DIRECTORY RUN -
 ```
 
 `View.GroupIndex.Rows` is a flat typed stream: each approved group contributes one
@@ -331,7 +307,8 @@ accepted=false, completeness=UNKNOWN, absence=PROHIBITED, and
 ANALYZED_VERSION_UNVERIFIED. Unassigned is not absent; review is not semantic
 acceptance. Omitted payloads are **NOT DELIVERED**, not absent or unavailable.
 Shared run metadata, Coverage, detached cloning, existing selectors, API default
-Index, CLI default Grouping and writer admission are unchanged. This is metadata
+Index and writer admission remain; directory reading discovers metadata and only
+includes grouping once pending descriptions reach zero. This is metadata
 pagination, **not a hard byte or memory bound**: labels have no new cap, and
 snapshot loading, full-state hashing, replay and accumulated history remain in
 memory. This selector does not deliver an aggregate semantic inventory.
@@ -341,7 +318,7 @@ memory. This selector does not deliver an aggregate semantic inventory.
 Use an explicit selection file (or `-` for stdin):
 
 ```sh
-lsp-trace inventory read SNAPSHOT RUN reviewed-selection.json
+lsp-trace inventory read DIRECTORY RUN reviewed-selection.json
 ```
 
 ```json
@@ -388,23 +365,23 @@ Description and metadata have no new size caps, and this slice has no pagination
 It does not bound snapshot loading/replay, deliver a readable aggregate inventory,
 change Grouping, relax claim-critical evidence reading, or establish semantic
 sufficiency. CLI reads still take the existing writer guard: this is not strict
-no-write access. The CLI default remains Grouping.
+no-write access. Use an explicit Grouping selection when the complete aggregate
+is needed; the directory default is metadata discovery.
 
 ## Packets and exact bytes
 
-MIXED_FOLDER preserves the selected root and original ordered members. It does not
-make one feature per file. It assembles **all** members and rejects nonempty
-PacketRequest.Members/Sections. Thus source-path packet pagination is not general
-claim-critical selection; production selectivity remains a gap.
+Current source-reference packets preserve the selected root, original units and
+complete membership. Explicit Members/Sections select retained context; root,
+manifest and dependencies remain mandatory. Root/manifest/dependencies precede
+selected body/info pairs. Dependency operations are section/member pairs, not CLI
+commands. Unknown bindings are refused. Selection does not make one feature per
+file or establish semantic completeness.
 
-The retained V3/V4 adapter accepts explicit `Evidence.Retained` manifest/shared
-context/index bytes, validates identities and persists them in the same snapshot.
-It supports Members and Sections selectors, while preserving full membership
-metadata. Root/manifest/dependencies precede selected body/info pairs. Dependency
-operations are section/member pairs, not CLI commands. Historical V3 input requires
-whole shared context; V4 requires claim-critical context. These are limited
-compatibility contracts, now also populated by public retained-start; they are not
-future format obligations or production-store qualification.
+Historical MIXED_FOLDER and V3/V4 carrier contracts do not create public startup
+routes. The internal retained adapter is the strict provider.Record → SourceBatch
+mechanism described above, not a classic mixed-collection importer. Use the
+[common workflow](../.pi/skills/lsp-trace-feature-inventory/references/common-workflow.md)
+for current selected-reading instructions.
 
 Review packets bind exact candidate ID/author/revision/digest/length and original
 evidence. They omit author instructions/reports/rejection feedback. Author packets
@@ -423,8 +400,8 @@ not unavailable or absence. Read every selected claim-critical part completely;
 integrity is not comprehension. If complete selected reading cannot fit, stop and
 name the missing capability rather than silently use a full dump.
 
-Common Grouping is not aggregate-paginated; surviving legacy aggregate-view has a
-different task/encoding contract and cannot read common snapshots. Grouping exposes
+Common Grouping is not aggregate-paginated; legacy aggregate-view is discontinued
+and is not a reader for common snapshots. Grouping exposes
 exact base64 Description bytes and
 readable Content projections (not byte-exact formatting). Current Groups and
 Unassigned partition current reviewed IDs. Description changes supersede pending
@@ -455,13 +432,16 @@ A human-readable aggregate common consumer view and strict no-write reading rema
 unresolved product decisions; explicit browse presents a GroupIndex page or one
 compact Reviewed description, not a combined aggregate. GroupIndex supplies paginated
 membership metadata and bindings, not a hard-bounded aggregate description view.
-Common retained-start supports only the carrier documented above;
-legacy bounded aggregate reading remains separate with its existing limits and
-single-submit rules. No large-run performance,
+Canonical source acquisition and same-directory offline continuation are supported;
+legacy retained-start and aggregate reading are not alternatives. No large-run performance,
 production selectivity, independent model judgment or whole-inventory acceptance
 is claimed here.
 
-## Controlled retained-start witnesses
+## Historical retained-start witnesses (not current CLI instructions)
+
+The names below identify historical controlled tests and prior claims. Some still
+exercise retired syntax; they were not run or migrated in this DOCONLY correction
+and do not establish current dispatcher availability.
 
 `TestInventoryRetainedOnlyConsumerLifecycle` builds and executes the ordinary CLI
 in separate processes with the synthetic carrier's source workspace unavailable,
@@ -488,13 +468,14 @@ Current source contains `TestLifecycle`, `TestReadIndexPaginationReopen`,
 `TestGroupingCurrentMembershipCorrection`, and `TestGroupingExactRevisionAndRejection`.
 These names identify inspectable controlled mechanics tests; none was run for this
 documentation checkpoint. Retained reviewer subprocess checks are protocol evidence,
-not independent LLM semantic acceptance. Retained startup is a separate supported route: current dispatch and contract
-sources establish its availability. The parent's independently reported synthetic ordinary-binary witness
-is not a test run by this documentation pass or a real-provider/all-variant claim.
+not independent LLM semantic acceptance. Historical retained-start witnesses do
+not restore its dispatcher. Current public preparation uses census SCOPE DIRECTORY;
+current controlled source-reference witnesses are documented in the common
+workflow. The older test list above remains historical rather than new qualification.
 
 No budgets, grants, deadlines, leases or custody machinery become new common-product
-design authority. Existing retained-workflow contracts still bind operations on
-that route; use its instructions for startup, reading and review. Structural communities, CALLS overlap, names and capture co-membership
+design authority. The retained-workflow reference is a retirement notice, not
+permission to execute its historical startup, reading or review commands. Structural communities, CALLS overlap, names and capture co-membership
 are nominations only. Preserve exact evidence, qualifications, uncertainty,
 correction lineage and independent semantic review; external acceptance remains
 separate.

@@ -8,18 +8,32 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
-	"runtime"
-	"strconv"
+	"strings"
 
-	census "lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/acquisition/provider"
 	"path/filepath"
 	"testing"
 
 	inv "lsp-trace/inventory"
 )
 
-func TestInventoryRetainedStart(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inventory-grouped-native.json")
+func TestInventoryRetiredStartupCommandsRefused(t *testing.T) {
+	for _, command := range []string{"retained-start", "source-start"} {
+		t.Run(command, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "must-not-exist")
+			var out, diagnostic bytes.Buffer
+			if runInventory(t.Context(), []string{command, path, "unopened-input.json"}, nil, &out, &diagnostic) == 0 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "unsupported inventory command") {
+				t.Fatal("retired startup did not fail before input/store effects", diagnostic.String())
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("retired startup created state", err)
+			}
+		})
+	}
+}
+
+func TestInventoryRetainedLibraryStart(t *testing.T) {
+	raw, err := os.ReadFile("testdata/inventory-provider-record.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,14 +43,9 @@ func TestInventoryRetainedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "snapshot.json")
-	var out, diagnostic bytes.Buffer
-	if code := runInventory(context.Background(), []string{"retained-start", path, input}, nil, &out, &diagnostic); code != 0 {
-		t.Fatalf("retained-start: %s", diagnostic.String())
-	}
-	var v inv.View
-	if err = json.Unmarshal(out.Bytes(), &v); err != nil {
-		t.Fatal(err)
-	}
+	// This test compares the existing retained library's exact provider record,
+	// not a public startup command (canonical CLI uses source references).
+	v := inventoryNativeFixture(t, path)
 	if v.Run == "" || v.Status != "ready" {
 		t.Fatalf("not ready: %+v", v)
 	}
@@ -56,8 +65,12 @@ func TestInventoryRetainedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if structure.Structure == nil || !bytes.Equal(structure.Structure.Native, raw) {
-		t.Fatal("original carrier lost")
+	var original provider.Record
+	if err := json.Unmarshal(raw, &original); err != nil {
+		t.Fatal(err)
+	}
+	if structure.Structure == nil || structure.Source == nil || !reflect.DeepEqual(*structure.Source, original) {
+		t.Fatal("original provider observations lost")
 	}
 	after, err := os.ReadFile(input)
 	if err != nil || !bytes.Equal(after, raw) {
@@ -65,31 +78,46 @@ func TestInventoryRetainedStart(t *testing.T) {
 	}
 }
 
-func TestInventoryRetainedStartRejectsInvalid(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inventory-grouped-native.json")
+func TestInventoryRetainedLibraryRejectsInvalid(t *testing.T) {
+	raw, err := os.ReadFile("testdata/inventory-provider-record.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	invalid := map[string][]byte{
 		"unknown":        append([]byte(`{"unknown":true,`), raw[1:]...),
-		"duplicate":      append([]byte(`{"version":"duplicate",`), raw[1:]...),
+		"duplicate":      append([]byte(`{"Version":1,`), raw[1:]...),
 		"utf8":           append(bytes.Clone(raw), 0xff),
 		"trailing":       append(bytes.Clone(raw), []byte(`{}`)...),
 		"batch":          []byte(`{"Evidence":[],"Coverage":{"PlanMembers":0}}`),
 		"legacy wrapper": []byte(`{"pinned_seal":{"path":"unopened"}}`),
 	}
-	for _, field := range []string{"scope", "result", "source"} {
-		var c census.MixedCollection
+	old, err := os.ReadFile("testdata/inventory-grouped-native.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid["retired collection"] = old
+	for _, field := range []string{"scope", "result", "source", "completion", "traversal"} {
+		var c provider.Record
 		if err = json.Unmarshal(raw, &c); err != nil {
 			t.Fatal(err)
 		}
 		switch field {
 		case "scope":
-			c.Discovery.Discovery.Workspace += "/other"
+			c.Scope.Workspace += "/other"
 		case "result":
-			c.Results[0].Projection = []byte(`{}`)
+			c.Observations[0].Result = []byte(`{}`)
 		case "source":
-			c.Discovery.Sources[0].Supply.Content = append(c.Discovery.Sources[0].Supply.Content, 'x')
+			c.Sources[0].Content = append(c.Sources[0].Content, 'x')
+		case "completion", "traversal":
+			policy := []byte(`"completion_policy":"CENSUS_EVIDENCE_V1",`)
+			if field == "traversal" {
+				policy = []byte(`"root_traversal_policy":"CENSUS_FRONTIERS_V1",`)
+			}
+			if bytes.Count(c.Execution, policy) != 1 || bytes.Count(c.Inputs.Request, policy) != 1 {
+				t.Fatal("policy removal fixture ineffective")
+			}
+			c.Execution = bytes.Replace(c.Execution, policy, nil, 1)
+			c.Inputs.Request = bytes.Replace(c.Inputs.Request, policy, nil, 1)
 		}
 		b, e := json.Marshal(c)
 		if e != nil {
@@ -105,9 +133,11 @@ func TestInventoryRetainedStartRejectsInvalid(t *testing.T) {
 			if e := os.WriteFile(input, bad, 0600); e != nil {
 				t.Fatal(e)
 			}
-			var out, diagnostic bytes.Buffer
-			if runInventory(t.Context(), []string{"retained-start", path, input}, nil, &out, &diagnostic) == 0 || out.Len() != 0 {
-				t.Fatal("invalid accepted", out.String())
+			if _, _, err := inv.RetainedBatch(t.Context(), bad); err == nil {
+				t.Fatal("invalid provider record accepted")
+			}
+			if after, err := os.ReadFile(input); err != nil || !bytes.Equal(after, bad) {
+				t.Fatal("invalid input changed", err)
 			}
 			if _, e := os.Stat(path); !os.IsNotExist(e) {
 				t.Fatal("invalid input created snapshot", e)
@@ -119,13 +149,21 @@ func TestInventoryRetainedStartRejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestInventoryRetainedAdmissionCancellation(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "snapshot.json")
-	input := "testdata/inventory-grouped-native.json"
+func TestInventoryCanonicalAdmissionCancellation(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package p\nfunc A() { B() }\nfunc B() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configureSourceCensusPeer(t, t.TempDir())
+	directory := filepath.Join(t.TempDir(), "inventory")
+	if err := os.Mkdir(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "inventory.json")
+	config := inventorySourceConfig{Workspace: workspace, Roots: []string{"."}, DownDepth: 1, UpDepth: 1, Command: os.Args[0], Args: []string{"-test.run=^TestInventorySourcePeer$"}, Env: []string{"INVENTORY_SOURCE_PEER=1"}}
 	call := func(ctx context.Context) int {
 		var out, diagnostic bytes.Buffer
-		return runInventory(ctx, []string{"retained-start", path, input}, nil, &out, &diagnostic)
+		return runCensusDirectory(ctx, directory, config, &out, &diagnostic)
 	}
 	_, release, err := inventoryAdmit(path)
 	if err != nil {
@@ -135,6 +173,9 @@ func TestInventoryRetainedAdmissionCancellation(t *testing.T) {
 		t.Fatal("writer conflict admitted")
 	}
 	if err = release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(directory); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -220,78 +261,55 @@ func retainedProcessReview(t *testing.T, candidate inv.Candidate, packet *inv.Pa
 	return inv.Answer{Actor: actor, Review: &d}
 }
 
-func TestInventoryRetainedOnlyConsumerLifecycle(t *testing.T) {
-	raw, err := os.ReadFile("testdata/inventory-grouped-native.json")
+func TestInventoryRetainedLibraryConsumerLifecycle(t *testing.T) {
+	raw, err := os.ReadFile("testdata/inventory-provider-record.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var carrier census.MixedCollection
+	var carrier provider.Record
 	if err = json.Unmarshal(raw, &carrier); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(carrier.Discovery.Discovery.Workspace); !os.IsNotExist(err) {
-		t.Fatalf("synthetic original workspace must be unavailable: %s: %v", carrier.Discovery.Discovery.Workspace, err)
+	if _, err = os.Stat(carrier.Scope.Workspace); !os.IsNotExist(err) {
+		t.Fatalf("synthetic original workspace must be unavailable: %s: %v", carrier.Scope.Workspace, err)
 	}
 	dir := t.TempDir()
 	input := filepath.Join(dir, "retained.json")
 	path := filepath.Join(dir, "snapshot.json")
-	binary := filepath.Join(dir, "lsp-trace")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
 	if err = os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "GOTELEMETRY=off")
-	if output, e := build.CombinedOutput(); e != nil {
-		t.Fatalf("build: %v %s", e, output)
-	}
-	forbidden := filepath.Join(dir, "forbidden")
-	if err = os.Mkdir(forbidden, 0700); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, "provider-called")
-	for _, name := range []string{"gopls", "typescript-language-server", "dotnet", "codex", "claude", "provider"} {
-		if err = os.WriteFile(filepath.Join(forbidden, name), []byte("#!/bin/sh\nprintf invoked >> '"+marker+"'\nexit 97\n"), 0700); err != nil {
+	// Retained provider-record correspondence is a library contract. Reopen
+	// before every operation; reviewer subprocesses still inspect exact bytes.
+	started := inventoryNativeFixture(t, path)
+	read := func(s inv.Selection) inv.View {
+		t.Helper()
+		owner, err := inv.Reopen(path)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	call := func(a any, args ...string) inv.View {
-		t.Helper()
-		cmd := exec.Command(binary, append([]string{"inventory"}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+forbidden)
-		if a != nil {
-			b, e := json.Marshal(a)
-			if e != nil {
-				t.Fatal(e)
-			}
-			cmd.Stdin = bytes.NewReader(b)
-		}
-		var out, diagnostic bytes.Buffer
-		cmd.Stdout = &out
-		cmd.Stderr = &diagnostic
-		if e := cmd.Run(); e != nil {
-			t.Fatalf("public CLI %v: %v %s", args, e, diagnostic.String())
-		}
-		var v inv.View
-		if e := json.Unmarshal(out.Bytes(), &v); e != nil {
-			t.Fatal(e)
+		v, err := owner.Read(started.Run, s)
+		if err != nil {
+			t.Fatal(err)
 		}
 		return v
 	}
-	started := call(nil, "retained-start", path, input)
-	run := string(started.Run)
-	read := func(s inv.Selection) inv.View { return call(s, "read", path, run, "-") }
-	submit := func(task inv.Task, a inv.Answer) inv.View {
-		return call(a, "submit", path, run, string(task.ID), strconv.FormatUint(uint64(task.Revision), 10), a.Actor)
+	submit := func(task inv.Task, a inv.Answer) {
+		t.Helper()
+		owner, err := inv.Reopen(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Submit(t.Context(), started.Run, task.ID, task.Revision, a); err != nil {
+			t.Fatal(err)
+		}
 	}
 	index := read(inv.Selection{Index: &inv.PageRequest{Size: 100}})
 	if len(index.Index) != 2 {
 		t.Fatal("assignments", len(index.Index))
 	}
-	// Compare to the pre-existing test-only bridge; it is not startup injection.
-	_, want, e := inventoryNativeAcquire(t.Context(), raw)
+	// The shared current projection is the oracle, not a second retained adapter.
+	want, e := inv.SourceBatch(t.Context(), carrier)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -347,7 +365,7 @@ func TestInventoryRetainedOnlyConsumerLifecycle(t *testing.T) {
 		original := []byte(" {\n\"verdict\":\"COMPLETE\",\"target_role\":\"first draft\",\"consumer_need\":{\"status\":\"UNRESOLVED\",\"value\":\"\"},\"provided_behavior\":{\"value\":\"synthetic function\",\"consumer_relative\":false},\"boundary_contribution\":\"controlled fixture\",\"limitations\":[\"not semantic acceptance\"]}\n")
 		answer := inv.Answer{Actor: fmt.Sprintf("pid:%d", os.Getpid()), Description: original}
 		submit(item.Task, answer)
-		submit(item.Task, answer) // Exact retry remains valid after process reopen.
+		submit(item.Task, answer) // Exact retry remains valid after library reopen.
 		item = read(inv.Selection{Evidence: []inv.EvidenceRef{entry.Evidence}}).Items[0]
 		review := retainedProcessReview(t, *item.Candidate, packet(item.Task))
 		if review.Review.Approve {
@@ -384,12 +402,9 @@ func TestInventoryRetainedOnlyConsumerLifecycle(t *testing.T) {
 	if len(grouping.Grouping.Groups) != 1 || len(grouping.Grouping.Groups[0].Descriptions) != 2 {
 		t.Fatal("grouped content missing")
 	}
-	if _, err = os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("forbidden executable invoked", err)
-	}
 	after, err := os.ReadFile(input)
 	if err != nil || !bytes.Equal(after, raw) || inventoryDigest(after) != inventoryDigest(raw) {
 		t.Fatal("input bytes changed", err)
 	}
-	t.Logf("ordinary CLI retained start/reopen/selected reading/rejection/correction/grouping; carrier=%s; provider counter absent; source unavailable; no semantic acceptance", inventoryDigest(raw))
+	t.Logf("retained library start/reopen/selected reading/rejection/correction/grouping; carrier=%s; source unavailable; exact provider record retained; no semantic acceptance", inventoryDigest(raw))
 }

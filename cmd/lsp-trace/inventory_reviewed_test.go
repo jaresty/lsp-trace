@@ -13,11 +13,11 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-// Exercise the production generic JSON decoder and writer admission in separate
-// processes, using only the existing synthetic retained carrier (no provider).
+// Acquire through canonical census with a controlled source peer, then remove
+// the workspace and provider profile. Separate continuation processes exercise
+// the production generic JSON decoder and writer admission offline.
 func TestInventoryCLIReviewedSelection(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "run.json")
-	raw := inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, "retained-start", path, "testdata/inventory-grouped-native.json"))
+	path, started := inventoryCanonicalFixture(t)
 	decode := func(raw string) inv.View {
 		t.Helper()
 		var v inv.View
@@ -26,7 +26,6 @@ func TestInventoryCLIReviewedSelection(t *testing.T) {
 		}
 		return v
 	}
-	started := decode(raw)
 	run := started.Run
 	index := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", inv.Selection{}, "read", path, string(run), "-")))
 	task := index.Index[0].Task
@@ -48,25 +47,38 @@ func TestInventoryCLIReviewedSelection(t *testing.T) {
 	if err = os.WriteFile(selectionPath, selectionRaw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := inventoryStartProcess(t, "output", nil, "read", path, string(run), selectionPath)
-	first.barrier(t)
+	// Exercise cross-process admission without the unrelated TCP output barrier.
+	_, release, err := inventoryAdmit(filepath.Join(path, "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			_ = release()
+		}
+	})
 	inventoryExpectBusy(t, inventoryStartProcess(t, "", q, "read", path, string(run), "-"))
-	first.resume(t)
+	if err = release(); err != nil {
+		t.Fatal(err)
+	}
+	released = true
+	first := inventoryStartProcess(t, "", nil, "read", path, string(run), selectionPath)
 	got := decode(inventoryExpectSuccess(t, first))
 	if got.Reviewed == nil || got.Grouping != nil || len(got.Items) != 0 || len(got.Index) != 0 || got.Page != nil || !bytes.Equal(got.Reviewed.Description, a.Description) || got.Reviewed.Candidate != c.ID || got.Reviewed.Revision != c.Revision {
 		t.Fatal("explicit compact CLI selection changed exact reviewed result")
 	}
-	inventoryExpectReleased(t, path)
+	inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 	again := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", q, "read", path, string(run), "-")))
 	if !reflect.DeepEqual(got, again) {
 		t.Fatal("stdin/file reviewed selection differs")
 	}
 	deep := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", got.Reviewed.AdditionalReading, "read", path, string(run), "-")))
-	if len(deep.Items) != 1 || deep.Items[0].Evidence.Retained == nil || len(deep.Items[0].Evidence.Retained.SharedContext) == 0 || !bytes.Equal(deep.Items[0].Reviewed.Description, a.Description) {
-		t.Fatal("explicit deep route lost retained originals")
+	if len(deep.Items) != 1 || deep.Items[0].Evidence.Unit.Body == "" || deep.Items[0].Evidence.Unit.SourceDigest == "" || !bytes.Equal(deep.Items[0].Reviewed.Description, a.Description) {
+		t.Fatal("explicit deep route lost provider-bound evidence or exact reviewed bytes")
 	}
 	defaultView := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, "read", path, string(run))))
-	if defaultView.Grouping == nil || defaultView.Reviewed != nil {
+	if defaultView.Grouping != nil || defaultView.Reviewed != nil || defaultView.Coverage.Pending != 1 || len(defaultView.Index) != 1 {
 		t.Fatal("CLI default changed")
 	}
 	for _, bad := range []string{
@@ -79,6 +91,6 @@ func TestInventoryCLIReviewedSelection(t *testing.T) {
 		if code := runInventory(t.Context(), []string{"read", path, string(run), "-"}, strings.NewReader(bad), &out, &diagnostic); code == 0 || out.Len() != 0 {
 			t.Fatal("strict reviewed JSON accepted", bad)
 		}
-		inventoryExpectReleased(t, path)
+		inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 	}
 }

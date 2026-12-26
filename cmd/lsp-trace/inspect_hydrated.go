@@ -47,7 +47,7 @@ func addHydratedFlags(fs *flag.FlagSet) *hydratedOptions {
 	fs.Var((*hydratedIDs)(&r.SidecarRecordIDs), "sidecar-record", "exact asserted sidecar record ID (repeatable)")
 	fs.Var(&o.sidecars, "sidecar", "explicit hydrated-sidecar.v1 JSON file (repeatable)")
 	fs.StringVar(&o.publicationRoot, "publication-root", "", "absolute pinned verified-publication root")
-	fs.StringVar(&o.artifactStore, "artifact-store", "", "absolute pinned immutable sha256 artifact store")
+	fs.StringVar(&o.artifactStore, "artifact-store", "", "legacy hydrated projections only: pinned immutable sha256 store; saved native uses user TOML artifact_store")
 	fs.StringVar(&o.privateRoot, "private-root", "", "absolute owner-controlled private custody root")
 	fs.BoolVar(&o.enablePrivatePaths, "enable-private-paths", false, "explicitly enable root-confined private-path ingress")
 	fs.StringVar(&o.artifactSchemaID, "artifact-schema-id", "", "exact artifact schema identity")
@@ -126,7 +126,7 @@ func runInspectHydrated(input string, o *hydratedOptions, jsonOutput bool, stdou
 		return fail(err)
 	}
 	if _, native, _ := savedNativeFormat(raw); native {
-		return fail(savedFailure("UNSUPPORTED_VIEW", "saved native evidence: omit --hydrated and use inspect INPUT --artifact-store ROOT --json", nil))
+		return fail(savedFailure("UNSUPPORTED_VIEW", "saved native evidence: omit --hydrated and use inspect INPUT --json with user TOML artifact_store", nil))
 	}
 	r.Input = string(raw)
 	used := len(raw)

@@ -1,17 +1,20 @@
 # Native retained trace
 
-`trace` uses the same native acquisition owner as managed `slice` v3. It requires
-an **explicit, existing, owner-only artifact-store directory** selected by the host.
-There is no temporary-store default and no workspace fallback.
+`trace` uses the same native acquisition owner as managed `slice` v3. Configure
+one absolute `artifact_store` in the normal user TOML. The directory must already
+exist; ordinary directory permissions suffice. There is no hidden store, automatic
+root creation, workspace store override, or normal `--artifact-store` argument.
+See [global store and inventory configuration](inventory-directory-cli.md).
 
 ```sh
-lsp-trace trace --workspace . --server gopls \
-  --artifact-store /absolute/existing-private-store --at main.go:12:8
-
-lsp-trace trace --workspace . --server gopls \
-  --artifact-store /absolute/existing-private-store \
-  --at main.go:12:8 --at other.go:20:3 --format tree
+# With artifact_store and default_profile configured; cwd is the workspace.
+lsp-trace trace --at main.go:12:8
+lsp-trace trace --at main.go:12:8 --at other.go:20:3 --format tree
 ```
+
+`--workspace PATH` is optional; omission means cwd, never inferred repository root.
+`--profile` and `--server` remain explicit provider overrides. `--config FILE`
+replaces provider configuration only, never the global artifact store.
 
 JSON is the default. It emits the exact `lsp-trace.native-acquisition-record.v1`
 parent bytes, whose protocol and source references belong to that host store.
@@ -22,28 +25,27 @@ Explicit zero depths remain zero; no generated seed-spec custody is invented.
 
 ## Acquire once, open saved evidence later
 
-From this repository checkout, with `gopls` already available, the following uses
-fresh explicit owner-only directories (nothing is installed automatically):
+After explicitly provisioning/configuring the global store and provider:
 
 ```sh
-STORE="$(mktemp -d)"
 OUT="$(mktemp -d)"
-chmod 700 "$STORE" "$OUT"
-lsp-trace trace --workspace "$PWD" --server gopls \
-  --artifact-store "$STORE" --file cmd/lsp-trace/main.go --symbol main \
+lsp-trace trace --file cmd/lsp-trace/main.go --symbol main \
   --down-depth 1 --up-depth 0 --output "$OUT/saved.json"
 
-# All following commands are offline: no provider or source workspace is needed.
-lsp-trace render "$OUT/saved.json" --artifact-store "$STORE" --format tree
-lsp-trace inspect "$OUT/saved.json" --artifact-store "$STORE" --json
-lsp-trace render "$OUT/saved.json" --artifact-store "$STORE" --format json
+# Offline: global evidence is required, but no selected provider or workspace source.
+lsp-trace render "$OUT/saved.json" --format tree
+lsp-trace inspect "$OUT/saved.json" --json
+lsp-trace render "$OUT/saved.json" --format json
 ```
+
+These are usage examples, not a claim that a live-provider demonstration was run.
 
 A saved generation selector (with its verified sibling artifact/receipt) and the
 exact `artifact.json` native parent are input forms of the same saved-result
 workflow. Both commands use one loader and one admitted native interpretation.
-The host must explicitly supply the original artifact store; embedded paths,
-workspace names, nearby directories and server commands never select it.
+The normal user TOML selects the artifact store; embedded paths, workspace names,
+nearby directories, explicit provider-config files and server commands never select it.
+Saved inspection/rendering does not select a provider or resolve its environment.
 `render --help` and `inspect --help` describe the supported forms. Without an
 explicit format, render selects a native tree or a legacy graph summary; inspect
 uses a native tree unless `--json` is selected.
@@ -98,8 +100,8 @@ JSON coordinates remain zero-based. No expansion flag or `--detail` is required
 (`--detail` remains legacy-only). For example:
 
 ```sh
-lsp-trace render saved.json --artifact-store /absolute/original-store --format tree
-lsp-trace inspect saved.json --artifact-store /absolute/original-store
+lsp-trace render saved.json --format tree
+lsp-trace inspect saved.json
 ```
 
 `reference locations: OBSERVED_NONEMPTY` means locations were observed, not that

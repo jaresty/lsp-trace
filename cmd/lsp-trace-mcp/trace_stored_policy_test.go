@@ -17,38 +17,17 @@ import (
 )
 
 // Exercise admission only after standard publication and independent exact readback.
-// The two fixtures distinguish a compatible absent policy from observations that
-// the historical scheduler could not have produced. Neither authenticates a producer.
-func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw []byte, opened graphprovenance.NativeOpened, absentDiffers bool) {
+// Both successful-empty and unavailable-definition fixtures require explicit
+// policy before dependency reads. Neither authenticates a producer.
+func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw []byte, opened graphprovenance.NativeOpened, definitionUnavailable bool) {
 	t.Helper()
-	// Root-policy compatibility is a historical-policy test. Publish and admit
-	// an explicit historical control before changing root scheduling alone.
-	if opened.Record.Intent.Request.CompletionPolicy != "" {
-		raw = bytes.Replace(raw, []byte(`"completion_policy":"REQUEST_SCOPE_V1",`), nil, 1)
-		stored, err := publication.StoreObjectContext(context.Background(), root, graphprovenance.NativeRecordPrefix, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		opened, err = graphprovenance.OpenNativeRecord(context.Background(), root, stored, graphprovenance.NativeRetentionLimits{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	field := []byte(`"root_traversal_policy":"INDEPENDENT_ROOTS_V1",`)
 	if bytes.Count(raw, field) != 1 || len(opened.Views.Targets) != 1 {
 		t.Fatal("policy fixture shape changed")
 	}
 	target := opened.Views.Targets[0]
-	historicalStarts := append(append(append([]string{}, target.Outgoing.FrontierIDs...), target.Outgoing.SuccessfulEmptyIDs...), target.Outgoing.IdentityOnlyTerminalIDs...)
 	if len(target.Incoming.StartIDs) != 1 || target.Incoming.StartIDs[0] != target.Resolution.Identity.ID {
 		t.Fatal("fixture lacks independent incoming root")
-	}
-	if absentDiffers {
-		if len(historicalStarts) != 0 {
-			t.Fatal("absent-policy rejection fixture no longer differs from historical starts")
-		}
-	} else if !reflect.DeepEqual(historicalStarts, target.Incoming.StartIDs) {
-		t.Fatal("historical positive fixture no longer has equivalent starts")
 	}
 	protocols := map[sourceobject.Identity]bool{}
 	incoming := 0
@@ -66,10 +45,6 @@ func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw
 	// Alter only outer whitespace: reformatting nested RawMessage parameters
 	// would change their deliberately exact replay bytes.
 	control := append([]byte("\n"), raw...)
-	absentError := ""
-	if absentDiffers {
-		absentError = "unconsumed observations or interruptions"
-	}
 	cases := []struct {
 		name, replacement, wantError string
 		numeric, replay              bool
@@ -83,7 +58,9 @@ func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw
 		{name: "case-value", replacement: `"root_traversal_policy":"independent_roots_v1",`, wantError: "unsupported root traversal policy"},
 		{name: "numeric-integer", replacement: `"root_traversal_policy":1,`, numeric: true},
 		{name: "numeric-fraction", replacement: `"root_traversal_policy":1.5,`, numeric: true},
-		{name: "absent", wantError: absentError, replay: true},
+		// An absent field reaches shared intent validation: REQUEST_SCOPE_V1
+		// requires explicit independent roots, so this pair is unsupported.
+		{name: "absent", wantError: "unsupported completion policy"},
 	}
 	for _, tc := range cases {
 		changed := bytes.Replace(raw, field, []byte(tc.replacement), 1)
@@ -139,13 +116,10 @@ func assertStoredNativePolicyMutations(t *testing.T, root *publication.Root, raw
 				t.Fatalf("%s valid persisted control changed replay: %v", tc.name, err)
 			}
 			wantPolicy := acquisition.IndependentRootsV1
-			if tc.name == "absent" {
-				wantPolicy = ""
-			}
 			if got.Record.Intent.Request.RootTraversalPolicy != wantPolicy {
 				t.Fatalf("%s retained policy rewritten", tc.name)
 			}
 		}
-		t.Logf("stored-policy case=%s absent-differs=%v exact-parent=%s bytes=%d protocol-gets=%d result=%v", tc.name, absentDiffers, stored.ID, stored.Bytes, len(gets), err)
+		t.Logf("stored-policy case=%s definition-unavailable=%v exact-parent=%s bytes=%d protocol-gets=%d result=%v", tc.name, definitionUnavailable, stored.ID, stored.Bytes, len(gets), err)
 	}
 }

@@ -13,10 +13,11 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-// Only synthetic retained input is used. The production generic decoder and
-// cross-process writer guard must apply to GroupIndex without a new CLI path.
+// Canonical census uses a controlled source peer, then removes the workspace
+// and provider profile. Directory continuation exercises the production generic
+// decoder and cross-process writer guard without reacquisition.
 func TestInventoryCLIGroupIndexSelection(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "run.json")
+	path, started := inventoryCanonicalFixture(t)
 	decode := func(raw string) inv.View {
 		t.Helper()
 		var v inv.View
@@ -25,7 +26,6 @@ func TestInventoryCLIGroupIndexSelection(t *testing.T) {
 		}
 		return v
 	}
-	started := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, "retained-start", path, "testdata/inventory-grouped-native.json")))
 	run := started.Run
 	read := func(selection inv.Selection) inv.View {
 		t.Helper()
@@ -62,12 +62,25 @@ func TestInventoryCLIGroupIndexSelection(t *testing.T) {
 	if err = os.WriteFile(selectionPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := inventoryStartProcess(t, "output", nil, "read", path, string(run), selectionPath)
-	first.barrier(t)
+	// Exercise cross-process admission without the unrelated TCP output barrier.
+	_, release, err := inventoryAdmit(filepath.Join(path, "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			_ = release()
+		}
+	})
 	inventoryExpectBusy(t, inventoryStartProcess(t, "", selection, "read", path, string(run), "-"))
-	first.resume(t)
+	if err = release(); err != nil {
+		t.Fatal(err)
+	}
+	released = true
+	first := inventoryStartProcess(t, "", nil, "read", path, string(run), selectionPath)
 	header := decode(inventoryExpectSuccess(t, first))
-	inventoryExpectReleased(t, path)
+	inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 	if header.GroupIndex == nil || header.Grouping != nil || header.Next != nil || header.Page.Total != 2 || header.Page.Next == "" || len(header.GroupIndex.Rows) != 1 || header.GroupIndex.Rows[0].Kind != "group" || header.GroupIndex.Rows[0].Label != "Controlled group" {
 		t.Fatal("group header page")
 	}
@@ -89,7 +102,7 @@ func TestInventoryCLIGroupIndexSelection(t *testing.T) {
 		}
 	}
 	defaultView := decode(inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, "read", path, string(run))))
-	if defaultView.Grouping == nil || defaultView.GroupIndex != nil {
+	if defaultView.Grouping != nil || defaultView.GroupIndex != nil || defaultView.Coverage.Pending != 1 || len(defaultView.Index) != 1 {
 		t.Fatal("CLI default changed")
 	}
 	for _, bad := range []string{
@@ -106,6 +119,6 @@ func TestInventoryCLIGroupIndexSelection(t *testing.T) {
 		if code := runInventory(t.Context(), []string{"read", path, string(run), "-"}, strings.NewReader(bad), &out, &diagnostic); code == 0 || out.Len() != 0 {
 			t.Fatal("strict GroupIndex JSON admitted", bad)
 		}
-		inventoryExpectReleased(t, path)
+		inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 	}
 }

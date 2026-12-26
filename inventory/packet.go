@@ -17,8 +17,10 @@ import (
 type PacketRequest struct {
 	Task Task
 	Page PageRequest
-	// Reference/retained claim-critical selection. Nil selects no context members;
-	// complete original membership stays in Packet.Members, not new tasks.
+	// Claim-critical context selection. Provider-record/mixed-folder packets keep
+	// complete delivery when both selectors are nil; an explicit selector limits
+	// context delivery. Reference/retained adapters default to no context members.
+	// Complete original membership stays in Packet.Members, not new tasks.
 	Members  []string
 	Sections []PacketSelection
 }
@@ -60,7 +62,7 @@ const packetReviewInstructions = "Independently assess only the exact current ca
 // mixedSections adapts only the existing native MIXED_FOLDER logical assignment.
 // It does not map files into tasks, select communities, resolve source URIs, or
 // silently reinterpret V3/V4 retained-reference requests as mixed-folder input.
-func mixedSections(e Evidence) (string, []string, []reading.Section, error) {
+func mixedSections(e Evidence, q PacketRequest) (string, []string, []reading.Section, error) {
 	raw, err := dr.MixedFolderPacket(e.Request)
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -98,7 +100,14 @@ func mixedSections(e Evidence) (string, []string, []reading.Section, error) {
 	// as paired body/info sections, rather than silently replaced by empty bodies.
 	delete(object, "Members")
 	marshal := func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
-	sections, err := reading.Assemble(ids, nil, func(sel reading.Selection) (reading.Section, error) {
+	selected := ids
+	if q.Members != nil || q.Sections != nil {
+		selected = append([]string{}, q.Members...)
+	}
+	sections, err := reading.Assemble(selected, q.Sections, func(sel reading.Selection) (reading.Section, error) {
+		if sel.Section != "member" && sel.Section != "member-info" && sel.MemberID != "-" {
+			return reading.Section{}, ErrInvalid
+		}
 		s := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE"}
 		if sel.MemberID == "-" {
 			s.MemberID = root
@@ -210,10 +219,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	} else if retained {
 		root, ids, sections, instructions, err = retainedSections(it.Evidence, q)
 	} else if it.Evidence.Request.Lineage.AlternativeID == "MIXED_FOLDER" {
-		if len(q.Members) != 0 || len(q.Sections) != 0 {
-			return nil, nil, ErrInvalid
-		}
-		root, ids, sections, err = mixedSections(it.Evidence)
+		root, ids, sections, err = mixedSections(it.Evidence, q)
 	} else {
 		return nil, nil, ErrUnsupported
 	}

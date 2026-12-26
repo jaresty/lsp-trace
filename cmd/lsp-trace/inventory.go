@@ -8,16 +8,14 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"time"
 	"unicode/utf8"
 
-	"lsp-trace/internal/publication"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/strictjson"
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory source-start SNAPSHOT SOURCE_JSON | retained-start SNAPSHOT RETAINED_JSON | read SNAPSHOT RUN [SELECTION_JSON|-] | browse SNAPSHOT RUN [list] [--size N] [--after TOKEN] | browse SNAPSHOT RUN show EVIDENCE CANDIDATE REV | assignment SNAPSHOT RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...] | respond SNAPSHOT RUN TASK REV ACTOR describe CONTENT_FILE|- | respond SNAPSHOT RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit SNAPSHOT RUN TASK REV ACTOR [ANSWER_JSON] | cancel SNAPSHOT RUN"
+const inventoryUsage = "inventory read DIRECTORY | read DIRECTORY RUN [SELECTION_JSON|-] | browse DIRECTORY RUN [list] [--size N] [--after TOKEN] | browse DIRECTORY RUN show EVIDENCE CANDIDATE REV | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID ...] [--section SECTION MEMBER ...] | respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|- | respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_JSON] | cancel DIRECTORY RUN"
 
 // runInventory is the production dispatcher. Caller input is parsed before
 // admission. The exclusive guard then spans state opening, validation, commit
@@ -35,19 +33,16 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		}
 	}()
 	// Host options precede the command; none is read from persisted state.
-	artifactStore := ""
 	var carrierLimit, objectLimit, readLimit *uint64
 	seenOptions := map[string]bool{}
-	for len(args) > 0 && (args[0] == "--artifact-store" || args[0] == "--source-object-max-bytes" || args[0] == "--source-read-max-bytes" || args[0] == "--carrier-max-bytes") {
+	for len(args) > 0 && (args[0] == "--source-object-max-bytes" || args[0] == "--source-read-max-bytes" || args[0] == "--carrier-max-bytes") {
 		key := args[0]
 		if len(args) < 2 || seenOptions[key] {
 			fmt.Fprintln(stderr, inv.ErrInvalid)
 			return 1
 		}
 		seenOptions[key] = true
-		if key == "--artifact-store" {
-			artifactStore = args[1]
-		} else {
+		{
 			n, err := strconv.ParseUint(args[1], 10, 64)
 			if err != nil || n == 0 {
 				fmt.Fprintln(stderr, inv.ErrReferenceLimit)
@@ -64,14 +59,11 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		}
 		args = args[2:]
 	}
-	if len(seenOptions) != 0 && artifactStore == "" {
-		fmt.Fprintln(stderr, inv.ErrReferenceDependency)
-		return 1
-	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "usage: lsp-trace inventory [--artifact-store ROOT] [--carrier-max-bytes N] [--source-object-max-bytes N] [--source-read-max-bytes N] COMMAND ...")
+		fmt.Fprintln(out, "usage: lsp-trace inventory [--carrier-max-bytes N] [--source-object-max-bytes N] [--source-read-max-bytes N] COMMAND ...")
 		fmt.Fprintln(out, "commands: "+inventoryUsage)
-		fmt.Fprintln(out, "export-references SNAPSHOT RUN [MEMBER ...]: provider-record reference view only; no public mixed V5 export. --artifact-store opts source-start into reference persistence and must be supplied on subsequent commands. Byte limits are optional: omitted carrier/object/read limits select no application quota. Supplied limits must be positive and refuse, never truncate. Unbounded is not a memory-safety or storage-capacity guarantee. Metadata reopens defer semantic/content validation. Validated export checks global correspondence but defers source content; packets and new submissions additionally verify selected source dependencies. No record reconstruction or workspace fallback. Declare claim-critical context through ReferenceMembers in submit ANSWER_JSON; respond describe is root-only.")
+		fmt.Fprintln(out, "Prepare with census SCOPE DIRECTORY using the existing source provider owner. New directory layout: inventory.json only. Provider-reference evidence resolves from absolute artifact_store in normal user TOML; no separate --artifact-store is accepted. No provider or profile is required for continuation. read DIRECTORY returns the saved Run and one metadata entry with actual task ID/revision/evidence, Index/Next and Page.Next; Next is page-local. It includes grouping only when run-wide pending descriptions are zero; explicit selections remain lossless. Optional host flags before the subcommand set positive byte limits; omitted limits impose no application quota. Limits refuse, never truncate. No memory/storage-capacity guarantee. Metadata reopen admits the parent/reference shape, not semantic replay. Validated export/Structure, packets and new submissions check global semantic correspondence; source content is checked when selected. export-references returns provider-reference bindings, not a native wire carrier or public mixed V5. No legacy envelope reconstruction or workspace fallback. Declare claim-critical context through ReferenceMembers in submit ANSWER_JSON; respond describe is root-only.")
+		fmt.Fprintln(out, "The common owner saves inventory.json before acquisition and records ready, failed or canceled state after cleanup. Read existing state rather than overwriting or automatically reacquiring. No preparation-start/import or preparation.json is needed for new runs. Keep the snapshot plus global evidence; moving the directory alone is not portable. CLI guards serialize reads as well as writes; assignments can be worked on independently, then exact-revision submissions are coordinated. Busy/stale refusals never auto-merge or retry. Actor strings do not establish independent review.")
 		fmt.Fprintln(out, "browse: list defaults to 20 rows (explicit --size 0 means one); show binds an exact last-approved authored revision. Presentation only; use read for lossless JSON.")
 		fmt.Fprintln(out, "assignment: KIND describe|review is exact, never inferred; default size 8 native parts, no hard output byte bound. Follow Page.Next explicitly with unchanged selections. respond: host supplies actual execution ACTOR; content/reason bytes are not trimmed. NEEDS_EVIDENCE/BLOCKED go to the parent without submission.")
 		return 0
@@ -91,19 +83,30 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if len(args) < 2 {
 		return fail(fmt.Errorf("usage: lsp-trace %s", inventoryUsage))
 	}
-	path := args[1]
+	switch args[0] {
+	case "read", "assignment", "respond", "submit", "browse", "cancel", "export-references":
+	default:
+		return fail(fmt.Errorf("unsupported inventory command; use census SCOPE DIRECTORY to prepare"))
+	}
+	layout, layoutErr := resolveInventoryDirectory(args[1])
+	if layoutErr != nil {
+		return fail(layoutErr)
+	}
+	directory, path := layout.Directory, layout.Snapshot
 	var o *inv.Owner
 	var references *inv.ReferenceDependencies
 	var run inv.RunID
 	var task inv.TaskID
 	var revision inv.Revision
 	var answer inv.Answer
-	var scope inv.Scope
-	var sourceConfig inventorySourceConfig
-	var acquire inv.Acquire
 	var receipt *inv.Receipt
 	var err error
 	selection := inv.Selection{Grouping: true}
+	discoverRun := args[0] == "read" && len(args) == 2
+	directoryRead := args[0] == "read" && len(args) <= 3
+	if directoryRead {
+		selection = inv.Selection{}
+	}
 	decode := func(path string, v any) error {
 		r := in
 		if path != "" {
@@ -164,47 +167,13 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		if len(args) > 3 {
 			selection.Export.Members = append([]string(nil), args[3:]...)
 		}
-	case "retained-start":
-		if len(args) != 3 || artifactStore != "" {
-			return fail(inv.ErrInvalid)
-		}
-		if err = ctx.Err(); err != nil {
-			return fail(err)
-		}
-		raw, e := os.ReadFile(args[2])
-		if e != nil {
-			return fail(e)
-		}
-		var batch inv.Batch
-		scope, batch, err = inv.RetainedBatch(ctx, raw)
-		if err != nil {
-			return fail(err)
-		}
-		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
-			return batch, ctx.Err()
-		}
-	case "source-start":
-		if len(args) != 3 {
-			return fail(inv.ErrInvalid)
-		}
-		if err = decode(args[2], &sourceConfig); err != nil {
-			return fail(err)
-		}
-		if err = sourceConfig.validate(); err != nil {
-			return fail(err)
-		}
-		scope = inv.Scope{Roots: sourceConfig.Roots}
-		acquire = func(ctx context.Context, _ inv.Scope) (inv.Batch, error) {
-			if references != nil {
-				return inventorySourceAcquire(ctx, sourceConfig, *references)
-			}
-			return inventorySourceAcquire(ctx, sourceConfig)
-		}
 	case "read":
-		if len(args) < 3 || len(args) > 4 {
+		if !discoverRun && (len(args) < 3 || len(args) > 4) {
 			return fail(inv.ErrInvalid)
 		}
-		run = inv.RunID(args[2])
+		if !discoverRun {
+			run = inv.RunID(args[2])
+		}
 		if len(args) == 4 {
 			file := args[3]
 			if file == "-" {
@@ -247,8 +216,8 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if artifactStore != "" {
-		root, e := publication.OpenRoot(artifactStore)
+	{
+		root, e := openConfiguredArtifactStore("")
 		if e != nil {
 			return fail(e)
 		}
@@ -279,64 +248,13 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if args[0] == "source-start" || args[0] == "retained-start" {
-		if args[0] == "retained-start" {
-			o, err = inv.NewRetained(path, acquire)
-		} else if references != nil {
-			o, err = inv.NewReference(path, acquire, *references)
-		} else {
-			o, err = inv.New(path, acquire)
-		}
+	{
+		o, err = inv.ReopenReferenceContext(ctx, path, *references)
 		if err != nil {
 			return fail(err)
 		}
-		run, err = o.Start(ctx, scope)
-		if err != nil {
-			return fail(err)
-		}
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			pollCtx := ctx
-			// Cancellation still drains the existing asynchronous acquisition before
-			// releasing roots/admission. This metadata-only cleanup cannot deliver success.
-			if ctx.Err() != nil {
-				pollCtx = context.WithoutCancel(ctx)
-			}
-			v, e := o.ReadContext(pollCtx, run, inv.Selection{})
-			if e != nil {
-				if ctx.Err() != nil {
-					continue
-				}
-				_ = o.Cancel(run)
-				return fail(e)
-			}
-			if v.Status != "acquiring" {
-				if v.Status == "failed" || v.Status == "canceled" {
-					return fail(fmt.Errorf("%s", v.Failure))
-				}
-				break
-			}
-			select {
-			case <-ctx.Done():
-				// Retire asynchronous acquisition before dropping process admission. Cancel
-				// sets terminal in-memory state even if persistence fails; the worker cannot
-				// subsequently write a completion over another invocation's state.
-				// Caller cancellation already reaches the worker. Retain admission
-				// until it has reaped the provider and persisted its terminal result.
-				<-ticker.C
-				continue
-			case <-ticker.C:
-			}
-		}
-	} else {
-		if references != nil {
-			o, err = inv.ReopenReferenceContext(ctx, path, *references)
-		} else {
-			o, err = inv.ReopenContext(ctx, path)
-		}
-		if err != nil {
-			return fail(err)
+		if discoverRun {
+			run = o.CurrentRun()
 		}
 		switch args[0] {
 		case "submit", "respond":
@@ -355,6 +273,13 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	if err != nil {
 		return fail(err)
 	}
+	if directoryRead && v.Coverage.Pending == 0 {
+		groups, e := o.ReadContext(ctx, run, inv.Selection{Grouping: true})
+		if e != nil {
+			return fail(e)
+		}
+		v.Grouping, v.Next, v.Status = groups.Grouping, groups.Next, groups.Status
+	}
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
@@ -371,7 +296,7 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 		return 0
 	}
 	if browse {
-		if err = renderInventoryBrowse(out, args[1], selection, v); err != nil {
+		if err = renderInventoryBrowse(out, directory, selection, v); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -380,8 +305,9 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 	encoder.SetIndent("", "  ")
 	if err = encoder.Encode(struct {
 		inv.View
-		Receipt *inv.Receipt `json:",omitempty"`
-	}{v, receipt}); err != nil {
+		Receipt   *inv.Receipt `json:",omitempty"`
+		Directory string       `json:",omitempty"`
+	}{v, receipt, directory}); err != nil {
 		return fail(err)
 	}
 	return 0

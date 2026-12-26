@@ -90,7 +90,7 @@ func validateSavedLegacy(loaded inspectArtifactLoad) error {
 		return err
 	}
 	if native {
-		return savedFailure("UNSUPPORTED_VIEW", "saved native evidence: use inspect INPUT --artifact-store ROOT --json or render INPUT --artifact-store ROOT --format tree; omit legacy hydration/ancillary flags", nil)
+		return savedFailure("UNSUPPORTED_VIEW", "saved native evidence: use inspect INPUT --json or render INPUT --format tree with user TOML artifact_store; omit legacy hydration/ancillary flags", nil)
 	}
 	var header struct {
 		SchemaVersion string `json:"schema_version"`
@@ -134,7 +134,7 @@ func loadSavedResult(ctx context.Context, input, store string, observe func(grap
 			return out, err
 		}
 		if store != "" {
-			return out, savedFailure("UNSUPPORTED_VIEW", "--artifact-store is for saved native evidence; omit it for legacy graph rendering/seed inspection", nil)
+			return out, savedFailure("UNSUPPORTED_VIEW", "a native evidence store argument is not applicable to legacy graph rendering/seed inspection", nil)
 		}
 		return savedResult{input: loaded}, ctx.Err()
 	}
@@ -142,11 +142,14 @@ func loadSavedResult(ctx context.Context, input, store string, observe func(grap
 		return out, savedFailure("UNSUPPORTED_FORMAT", "saved inspection requires native-acquisition-record.v1; provide its saved parent, not a manifest or derived report", nil)
 	}
 	if store == "" {
-		return out, savedFailure("ARTIFACT_STORE_REQUIRED", "saved native evidence requires explicit host --artifact-store ROOT; no store is inferred from input", nil)
+		store, err = configuredArtifactStore("")
+		if err != nil {
+			return out, savedFailure("ARTIFACT_STORE_REQUIRED", "configure an existing absolute artifact_store in the normal user TOML; no provider is required", err)
+		}
 	}
 	root, err := publication.OpenRoot(store)
 	if err != nil {
-		return out, savedFailure("ARTIFACT_STORE_INVALID", "choose an existing owner-only host artifact directory containing the retained evidence", err)
+		return out, savedFailure("ARTIFACT_STORE_INVALID", "configure an existing ordinary artifact directory containing the retained evidence", err)
 	}
 	defer func() {
 		closeErr, contextErr := root.Close(), ctx.Err()
@@ -155,8 +158,8 @@ func loadSavedResult(ctx context.Context, input, store string, observe func(grap
 			out = savedResult{}
 		}
 	}()
-	if err := root.ValidatePrivate(); err != nil {
-		return out, savedFailure("ARTIFACT_STORE_INVALID", "choose an existing owner-only host artifact directory", err)
+	if err := root.ValidateObjectStore(); err != nil {
+		return out, savedFailure("ARTIFACT_STORE_INVALID", "configure an existing ordinary artifact directory", err)
 	}
 	view, err := presentation.OpenTraceNative(ctx, root, loaded.artifact, observe)
 	if err != nil {

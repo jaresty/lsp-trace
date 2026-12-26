@@ -23,7 +23,7 @@ func assertStoredCompletionPolicy(t *testing.T, root *publication.Root, raw []by
 		name, value string
 		valid       bool
 	}{
-		{"unchanged", string(field), true}, {"absent", "", true},
+		{"unchanged", string(field), true}, {"absent", "", false},
 		{"null", `"completion_policy":null,`, false},
 		{"empty", `"completion_policy":"",`, false},
 		{"unknown", `"completion_policy":"UNKNOWN",`, false},
@@ -58,11 +58,7 @@ func assertStoredCompletionPolicy(t *testing.T, root *publication.Root, raw []by
 				if err != nil {
 					t.Fatal(err)
 				}
-				if tc.name == "absent" {
-					if got.Views.RequestCompletion != nil || got.Record.Intent.Request.CompletionPolicy != "" {
-						t.Fatal("historical absence upgraded")
-					}
-				} else if !reflect.DeepEqual(original.Views.RequestCompletion, got.Views.RequestCompletion) {
+				if !reflect.DeepEqual(original.Views.RequestCompletion, got.Views.RequestCompletion) {
 					t.Fatal("stored report replay differs")
 				}
 			} else if err == nil || gets != 0 {

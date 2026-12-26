@@ -24,13 +24,8 @@ func (inventoryBrowseNoInput) Read([]byte) (int, error) { panic("browse accessed
 
 func inventoryBrowseStart(t *testing.T) (string, inv.RunID) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "run.json")
-	raw := inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, "retained-start", path, "testdata/inventory-grouped-native.json"))
-	var v inv.View
-	if err := json.Unmarshal([]byte(raw), &v); err != nil {
-		t.Fatal(err)
-	}
-	return path, v.Run
+	directory, v := inventoryCanonicalFixture(t)
+	return directory, v.Run
 }
 
 func TestInventoryBrowseEmpty(t *testing.T) {
@@ -45,7 +40,7 @@ func TestInventoryBrowseEmpty(t *testing.T) {
 			t.Errorf("missing %q: %s", want, &out)
 		}
 	}
-	inventoryExpectReleased(t, path)
+	inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 }
 
 func TestInventoryBrowseParser(t *testing.T) {
@@ -74,8 +69,8 @@ func TestInventoryBrowseParser(t *testing.T) {
 		bad = append(bad, append(append([]string{}, base...), tail...))
 	}
 	// An occupied snapshot would return busy if a malformed request reached admission.
-	path := filepath.Join(t.TempDir(), "run.json")
-	if err := os.WriteFile(path+".inventory-writer", []byte("occupied"), 0600); err != nil {
+	path := t.TempDir()
+	if err := os.WriteFile(filepath.Join(path, "inventory.json.inventory-writer"), []byte("occupied"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range bad {
@@ -94,11 +89,7 @@ func TestInventoryBrowseParser(t *testing.T) {
 
 func inventoryBrowseOwner(t *testing.T, path string) *inv.Owner {
 	t.Helper()
-	o, err := inv.Reopen(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return o
+	return inventoryCanonicalOwner(t, path)
 }
 func inventoryBrowseRead(t *testing.T, o *inv.Owner, run inv.RunID, s inv.Selection) inv.View {
 	t.Helper()
@@ -258,7 +249,7 @@ func TestInventoryBrowsePagesAndCorrections(t *testing.T) {
 			t.Fatal("invalid binding accepted", diagnostic)
 		}
 	}
-	inventoryExpectReleased(t, path)
+	inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 }
 
 func TestInventoryBrowseDisplay(t *testing.T) {
@@ -333,18 +324,24 @@ func (f inventoryBrowseWriteFunc) Write(b []byte) (int, error) { return f(b) }
 func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 	path, run, bindings, _ := inventoryBrowseApproved(t)
 	for _, args := range [][]string{{"browse", path, string(run)}, inventoryBrowseShowArgs(path, run, bindings[0])} {
-		p := inventoryStartProcess(t, "output", nil, args...)
-		p.barrier(t)
-		inventoryExpectBusy(t, inventoryStartProcess(t, "", nil, "cancel", path, string(run)))
-		p.resume(t)
-		inventoryExpectSuccess(t, p)
-		inventoryExpectReleased(t, path)
+		// Hold the actual directory snapshot guard across a separate CLI
+		// process, without the unrelated loopback TCP output barrier.
+		_, release, err := inventoryAdmit(filepath.Join(path, "inventory.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inventoryExpectBusy(t, inventoryStartProcess(t, "", nil, args...))
+		if err := release(); err != nil {
+			t.Fatal(err)
+		}
+		inventoryExpectSuccess(t, inventoryStartProcess(t, "", nil, args...))
+		inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 		for _, failAt := range []int{1, 8} {
 			var diagnostic bytes.Buffer
 			calls := 0
 			writer := inventoryBrowseWriteFunc(func(b []byte) (int, error) {
 				calls++
-				if _, err := os.Stat(path + ".inventory-writer"); err != nil {
+				if _, err := os.Stat(filepath.Join(path, "inventory.json.inventory-writer")); err != nil {
 					t.Fatal("guard released during output", err)
 				}
 				if calls == failAt {
@@ -355,7 +352,7 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 			if runInventory(t.Context(), args, inventoryBrowseNoInput{}, writer, &diagnostic) == 0 || calls != failAt || strings.ContainsAny(diagnostic.String(), "\x1b\u202e") || strings.Count(diagnostic.String(), "\n") != 1 {
 				t.Fatal("output failure handling", &diagnostic, calls)
 			}
-			inventoryExpectReleased(t, path)
+			inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 		}
 	}
 	// Arbitrary path text in an admission/Reopen error is escaped, not emitted raw.
@@ -387,7 +384,7 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 	t.Cleanup(func() {
 		if held != nil {
 			_ = held.Close()
-			_ = os.Remove(renamed + ".inventory-writer")
+			_ = os.Remove(filepath.Join(renamed, "inventory.json.inventory-writer"))
 		}
 	})
 	writer := inventoryBrowseWriteFunc(func(b []byte) (int, error) {
@@ -395,11 +392,11 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 			removed = true
 			if runtime.GOOS == "windows" {
 				var err error
-				held, err = os.Open(renamed + ".inventory-writer")
+				held, err = os.Open(filepath.Join(renamed, "inventory.json.inventory-writer"))
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.Remove(renamed + ".inventory-writer"); err != nil {
+			} else if err := os.Remove(filepath.Join(renamed, "inventory.json.inventory-writer")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -414,11 +411,11 @@ func TestInventoryBrowseGuardAndErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		held = nil
-		if err := os.Remove(renamed + ".inventory-writer"); err != nil {
+		if err := os.Remove(filepath.Join(renamed, "inventory.json.inventory-writer")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	inventoryExpectReleased(t, renamed)
+	inventoryExpectReleased(t, filepath.Join(renamed, "inventory.json"))
 }
 
 func TestInventoryBrowseProductionBinary(t *testing.T) {
@@ -427,7 +424,7 @@ func TestInventoryBrowseProductionBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binary, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".")
 	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off", "GOTELEMETRY=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
@@ -443,7 +440,7 @@ func TestInventoryBrowseProductionBinary(t *testing.T) {
 		}
 		return string(output)
 	}
-	before, err := os.ReadFile(path)
+	before, err := os.ReadFile(filepath.Join(path, "inventory.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,9 +456,9 @@ func TestInventoryBrowseProductionBinary(t *testing.T) {
 	if err := json.Unmarshal([]byte(call("read", path, string(run))), &machine); err != nil || machine.Grouping == nil {
 		t.Fatal("existing JSON default changed", err)
 	}
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(filepath.Join(path, "inventory.json"))
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("ready snapshot unexpectedly changed", err)
 	}
-	inventoryExpectReleased(t, path)
+	inventoryExpectReleased(t, filepath.Join(path, "inventory.json"))
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/censusacquisition"
@@ -68,6 +69,11 @@ func (r Record) evidence() (Evidence, error) {
 		return e, err
 	}
 	e.Execution = acquisition.MixedExecutionResult(stored.executionFields)
+	if !reflect.DeepEqual(e.Execution.Request, acquisition.Request{}) {
+		if err := validatePartialRequest(r.Scope, r.Discovery, e.Execution.Request); err != nil {
+			return e, err
+		}
+	}
 	e.Execution.Graph = graph.Result(stored.Graph.graphFields)
 	e.Execution.Graph.Seeds = stored.Graph.Seeds
 	e.Execution.Graph.Tool = stored.Graph.Tool
@@ -157,14 +163,22 @@ func (r Record) validatePartial() error {
 	if err != nil {
 		return err
 	}
-	request := e.Execution.Request
-	if request.Mode == "" && len(r.Inputs.Request) > 0 {
-		if err := json.Unmarshal(r.Inputs.Request, &request); err != nil {
-			return err
-		}
-	}
-	if err := validatePartialRequest(r.Scope, r.Discovery, request); err != nil {
+	inputs := referenceInputs{}
+	if inputs.Scope, err = inputValue[Scope](r.Inputs.Scope); err != nil {
 		return err
+	}
+	if inputs.Files, err = inputValue[[]censusacquisition.SourceFile](r.Inputs.Files); err != nil {
+		return err
+	}
+	if inputs.Request, err = inputValue[acquisition.Request](r.Inputs.Request); err != nil {
+		return err
+	}
+	if err := validatePartialLifecycle(e, inputs); err != nil {
+		return err
+	}
+	var request acquisition.Request
+	if inputs.Request != nil {
+		request = *inputs.Request
 	}
 	for _, p := range []struct {
 		v   any

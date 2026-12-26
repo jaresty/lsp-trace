@@ -2,14 +2,16 @@
 
 ## Current product boundary
 
-For source acquisition choose the [common snapshot workflow](common-workflow.md);
-for supplied canonical retained evidence also choose the common snapshot workflow.
-The [legacy retained workflow](retained-workflow.md) is discontinued.
-The steps below are evidence discipline, not authority to acquire or open protected
-stores. Common source MIXED_FOLDER packets assemble all members and common grouping
-reads have no aggregate pagination. Common retained-start supports selected packet
-reading, not legacy record-packet or aggregate-view operations. Choose according
-to the user's input and current common run, not by silently switching lifecycles.
+For authorized `census SCOPE DIRECTORY` preparation and directory-only continuation,
+use the [common workflow](common-workflow.md). Read its persisted common snapshot
+offline after interruption or failure; do not retry acquisition automatically.
+There is no public source-start, retained-start or arbitrary supplied-record import.
+The [legacy retained workflow](retained-workflow.md) remains discontinued.
+The steps below are evidence discipline, not acquisition or protected-store authority.
+Source-reference preparation preserves original units; packets support explicit selected
+member/section reading. Common grouping has no aggregate pagination. No legacy
+record-packet or aggregate-view operation is restored. Inspect the current common
+run rather than silently switching lifecycles.
 If the selected route cannot supply complete evidence/group input within actual
 bounds, stop that action; do not substitute partial input or a silent full dump.
 
