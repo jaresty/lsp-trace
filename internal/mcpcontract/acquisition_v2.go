@@ -35,16 +35,15 @@ func WithAcquisitionV2(m *Manifest) *Manifest {
 		copy.Schemas = append(copy.Schemas, SchemaRegistration{ID: id, Family: strings.TrimSuffix(strings.TrimPrefix(name, "schemas/"), ".schema.json"), Layer: "envelope", Path: name})
 		envelopes = append(envelopes, id)
 	}
-	for _, name := range []string{"lsp_trace_v2_slice", "lsp_trace_v2_incoming"} {
-		copy.Tools = append(copy.Tools, ToolContract{Name: name, Aliases: []string{}, InputSchemaID: AcquisitionV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{GraphProvenanceV2ArtifactID}, Advertised: true, Availability: "ENABLED"})
-	}
+	// The shared input/envelopes and offline verifier still have live consumers.
+	// Their presence does not register the retired V2 acquisition producers.
 	copy.Schemas = append(copy.Schemas, SchemaRegistration{ID: VerifyV2InputID, Family: "input-verify.v2", Layer: "input", Path: "schemas/input-verify.v2.schema.json"})
 	copy.Tools = append(copy.Tools, ToolContract{Name: "lsp_trace_v2_verify", Aliases: []string{}, InputSchemaID: VerifyV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{GraphProvenanceV2ArtifactID}, Advertised: true, Availability: "ENABLED"})
 	return &copy
 }
 
-// WithAcquisitionV3 adds only the current graph-provenance V3 traversal tools,
-// preserving every historical manifest composition and cardinality.
+// WithAcquisitionV3 registers current native SliceV3. Shared historical schema
+// resources remain until their verifier/private census consumers close.
 func WithAcquisitionV3(m *Manifest) *Manifest {
 	copy := *m
 	copy.Schemas = append([]SchemaRegistration{}, m.Schemas...)
@@ -62,13 +61,7 @@ func WithAcquisitionV3(m *Manifest) *Manifest {
 	for _, kind := range []string{"artifact", "publication", "compact-publication", "publication-error", "domain-error"} {
 		envelopes = append(envelopes, AcquisitionV2EnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-"+kind+".v1.schema.json"))
 	}
-	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
-		artifacts := []string{GraphProvenanceV3ArtifactID, GraphProvenanceV4ArtifactID, GraphProvenanceV5ArtifactID, GraphV5SourceSnapshotArtifactID}
-		if name == "lsp_trace_v3_slice" {
-			artifacts = []string{NativeAcquisitionArtifactID, MixedReferenceArtifactID, ProgramCMixedArtifactID}
-		}
-		copy.Tools = append(copy.Tools, ToolContract{Name: name, Aliases: []string{}, InputSchemaID: AcquisitionV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: artifacts, Advertised: true, Availability: "ENABLED"})
-	}
+	copy.Tools = append(copy.Tools, ToolContract{Name: "lsp_trace_v3_slice", Aliases: []string{}, InputSchemaID: AcquisitionV2InputID, EnvelopeSchemaIDs: envelopes, ArtifactSchemaIDs: []string{NativeAcquisitionArtifactID, MixedReferenceArtifactID, ProgramCMixedArtifactID}, Advertised: true, Availability: "ENABLED"})
 	return &copy
 }
 

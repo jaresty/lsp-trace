@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/acquisition/sessionclient"
 	"lsp-trace/internal/acquisitionorchestration"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
@@ -53,6 +54,7 @@ func executeTrustedV5(ctx context.Context, runtime Runtime, request operation.Re
 }
 
 func TestManifestClosedPreflight(t *testing.T) {
+	store := nativeTestStore(t)
 	for _, change := range []struct{ name, old, new string }{
 		{"empty-symbol-with-position", `"character":0`, `"character":0,"symbol":""`},
 		{"empty-language", `"character":0`, `"character":0,"language_id":""`},
@@ -69,12 +71,10 @@ func TestManifestClosedPreflight(t *testing.T) {
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			raw := strings.Replace(validManifest, change.old, change.new, 1)
-			for _, mode := range []string{"slice_v2", "incoming_v2"} {
-				r := &forbiddenRuntime{}
-				_, fail := NewExecutor(r).Execute(context.Background(), request(mode, `{"session_id":"s","generation":1,"seed_manifest":`+raw+`}`))
-				if fail == nil || fail.Code != "INVALID_INPUT" || r.calls != 0 {
-					t.Fatalf("ASSERT_PREFLIGHT_BEFORE_RUNTIME: failure=%v calls=%d", fail, r.calls)
-				}
+			r := &forbiddenRuntime{}
+			_, fail := NewExecutor(r).Execute(context.Background(), operation.Request{Name: SliceV3, ArtifactStore: store, Input: json.RawMessage(`{"session_id":"s","generation":1,"seed_manifest":` + raw + `}`)})
+			if fail == nil || fail.Code != "INVALID_INPUT" || r.calls != 0 {
+				t.Fatalf("ASSERT_PREFLIGHT_BEFORE_RUNTIME: failure=%v calls=%d", fail, r.calls)
 			}
 		})
 	}
@@ -404,10 +404,11 @@ func TestFR23CanonicalPublicSurfaceByteParity(t *testing.T) {
 		t.Fatalf("ASSERT_FR23_V3_CANONICAL_BYTES: equal=%v queries=%d/%d", bytes.Equal(cliV3, mcpV3), cliRuntime.queries, mcpRuntime.queries)
 	}
 	nativeTestOpen(t, store, cliV3)
-	cliV2, _ := run(Slice, typed)
-	mcpV2, _ := run(Slice, mcpRaw)
-	if !bytes.Equal(cliV2, mcpV2) {
-		t.Fatal("ASSERT_FR23_V2_DEFAULT_BYTES_FROZEN")
+	for _, input := range [][]byte{typed, mcpRaw} {
+		runtime := &forbiddenRuntime{}
+		if _, failure := NewExecutor(runtime).Execute(t.Context(), operation.Request{Name: Slice, Input: input}); failure == nil || failure.Code != operation.FailureNotImplemented || runtime.calls != 0 {
+			t.Fatalf("ASSERT_RETIRED_V2_PARITY_REFUSED_BEFORE_RUNTIME: %v calls=%d", failure, runtime.calls)
+		}
 	}
 }
 
@@ -603,12 +604,34 @@ func TestManagedV5ExplicitOutputAndNoDowngrade(t *testing.T) {
 	if failure != nil || !bytes.Equal(reference.Artifact, referenceAgain.Artifact) {
 		t.Fatalf("ASSERT_REFERENCE_DETERMINISM: %v", failure)
 	}
-	// Preserve legacy V1 builder/inspection qualification on its non-mixed parent.
-	classicResult, classicFailure := executeTrustedV5(t.Context(), &v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}, operation.Request{Name: IncomingV3, Input: oldInput})
-	if classicFailure != nil {
-		t.Fatal("standalone classic control", classicFailure)
+	// Build the historical offline control from a deterministic in-memory client,
+	// not from a retired managed producer. Keep all snapshot/inspection assertions.
+	classicRequest, err := manifest.Request(IncomingV3)
+	if err != nil {
+		t.Fatal(err)
 	}
-	classicRaw := classicResult.Artifact
+	classicRequest.TopmostSiblings = manifest.Expansion.TopmostSiblings
+	classicRequest.Context = acquisition.AcquisitionContext{ID: "offline-classic-fixture", SessionID: "fixture", Generation: 9007199254740993, PositionEncoding: "utf-16"}
+	classicAcquisition, err := acquisition.Acquire(t.Context(), sessionclient.New(&v3ParityRuntime{profile: runtimeprofile.Resolve(selector), uri: uri}), classicRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classicCarrierRaw, err := graphprovenance.CaptureV2(t.Context(), classicAcquisition, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var classicCarrier graphprovenance.EvidenceV2
+	if err := json.Unmarshal(classicCarrierRaw, &classicCarrier); err != nil {
+		t.Fatal(err)
+	}
+	classicNative, err := graphprovenance.ProjectGraphV5(classicAcquisition, root, graphprovenance.V5Enrichment{ServerCommand: "controlled-v3-parity-runtime", Custody: &graphprovenance.V5CustodyAssertion{Provenance: seedbinding.CallerAssertedLocal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	classicRaw, err := graphprovenance.CaptureV5(classicNative, "fixture", 9007199254740993, manageddiagnostic.QueryResult{Status: manageddiagnostic.QueryUnavailable, Records: []manageddiagnostic.Record{}}, &classicCarrier)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var classicEnvelope graphprovenance.EvidenceV5
 	if err := json.Unmarshal(classicRaw, &classicEnvelope); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,6 @@ import (
 	"lsp-trace/internal/acquisitionauthority"
 	"lsp-trace/internal/acquisitionmanifest"
 	"lsp-trace/internal/censuslineagepilot"
-	"lsp-trace/internal/graph"
 	"lsp-trace/internal/graphprovenance"
 	"lsp-trace/internal/manageddiagnostic"
 	"lsp-trace/internal/mcpcontract"
@@ -386,7 +385,9 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	fail := func(code string, err error) (operation.Result, *operation.Failure) {
 		return operation.Result{}, &operation.Failure{Code: code, Err: err}
 	}
-	if op.Name != Slice && op.Name != Incoming && op.Name != SliceV3 && op.Name != IncomingV3 {
+	// SliceV3 is the current native producer and the explicit private census seam.
+	// Classic public producers are retired, not converted to native requests.
+	if op.Name != SliceV3 {
 		return fail(operation.FailureNotImplemented, operation.ErrNotImplemented)
 	}
 	var in Input
@@ -440,9 +441,6 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 	wantsLegacy := in.OutputVersion == graphprovenance.VersionV2 || in.OutputVersion == graphprovenance.VersionV3
 	if in.OutputVersion != "" && !wantsV5 && !wantsV4 && !wantsLegacy {
 		return fail(operation.FailureInvalidInput, fmt.Errorf("unsupported output_version %q", in.OutputVersion))
-	}
-	if (wantsV5 || wantsV4) && op.Name != SliceV3 && op.Name != IncomingV3 {
-		return fail(operation.FailureInvalidInput, fmt.Errorf("graph-provenance v5 requires current v3 route"))
 	}
 	if wantsLegacy && in.SeedManifest.Expansion.TopmostSiblings {
 		return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", in.OutputVersion))
@@ -693,7 +691,7 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 		return operation.Result{Artifact: encoded, PresentationInput: bytes.Clone(raw), LogicalDigest: presentation.PartitionSHA256, CustodyReceipt: custodyReceipt}, nil
 	}
 	var raw []byte
-	if (len(result.Omissions) > 0 && !(wantsV5 && mixedPublic)) || wantsV4 {
+	if len(result.Omissions) > 0 || wantsV4 {
 		if wantsV5 || wantsLegacy {
 			return fail("OUTPUT_VERSION_INCOMPATIBLE", fmt.Errorf("output version %q cannot represent acquisition omissions", in.OutputVersion))
 		}
@@ -704,36 +702,35 @@ func (e *Executor) execute(ctx context.Context, op operation.Request, route stri
 			return fail("OUTPUT_VALIDATION_FAILED", err)
 		}
 		raw = carrierRaw
-		if op.Name == SliceV3 || op.Name == IncomingV3 {
-			if wantsV5 {
-				enrichment := graphprovenance.V5Enrichment{ServerCommand: metadata.ServerCommand}
-				if custodyReceipt != nil {
-					enrichment.Custody = &graphprovenance.V5CustodyAssertion{Provenance: custodyReceipt.Provenance, Authenticated: custodyReceipt.Authenticated, HostReceiptID: custodyReceipt.HostReceiptID}
-				}
-				{
-					native, marshalErr := graphprovenance.ProjectGraphV5(result, workspace, enrichment)
-					if marshalErr != nil {
-						return fail("OUTPUT_VALIDATION_FAILED", marshalErr)
-					}
-					var carrier graphprovenance.EvidenceV2
-					if unmarshalErr := json.Unmarshal(carrierRaw, &carrier); unmarshalErr != nil {
-						return fail("OUTPUT_VALIDATION_FAILED", unmarshalErr)
-					}
-					if len(explicitSeedSpec) > 0 {
-						raw, err = graphprovenance.CaptureV5WithSeedSpec(native, id, generation, query, explicitSeedSpec, &carrier)
-					} else {
-						raw, err = graphprovenance.CaptureV5(native, id, generation, query, &carrier)
-					}
-				}
-				if err == nil && wantsSnapshot {
-					raw, err = v5sourcesnapshot.Build(raw, workspace, metadata.PositionEncoding)
-				}
-			} else {
-				raw, err = graphprovenance.CaptureV3(raw, id, generation, query)
+		// Only SliceV3 reaches this private projection path.
+		if wantsV5 {
+			enrichment := graphprovenance.V5Enrichment{ServerCommand: metadata.ServerCommand}
+			if custodyReceipt != nil {
+				enrichment.Custody = &graphprovenance.V5CustodyAssertion{Provenance: custodyReceipt.Provenance, Authenticated: custodyReceipt.Authenticated, HostReceiptID: custodyReceipt.HostReceiptID}
 			}
-			if err != nil {
-				return fail("OUTPUT_VALIDATION_FAILED", err)
+			{
+				native, marshalErr := graphprovenance.ProjectGraphV5(result, workspace, enrichment)
+				if marshalErr != nil {
+					return fail("OUTPUT_VALIDATION_FAILED", marshalErr)
+				}
+				var carrier graphprovenance.EvidenceV2
+				if unmarshalErr := json.Unmarshal(carrierRaw, &carrier); unmarshalErr != nil {
+					return fail("OUTPUT_VALIDATION_FAILED", unmarshalErr)
+				}
+				if len(explicitSeedSpec) > 0 {
+					raw, err = graphprovenance.CaptureV5WithSeedSpec(native, id, generation, query, explicitSeedSpec, &carrier)
+				} else {
+					raw, err = graphprovenance.CaptureV5(native, id, generation, query, &carrier)
+				}
 			}
+			if err == nil && wantsSnapshot {
+				raw, err = v5sourcesnapshot.Build(raw, workspace, metadata.PositionEncoding)
+			}
+		} else {
+			raw, err = graphprovenance.CaptureV3(raw, id, generation, query)
+		}
+		if err != nil {
+			return fail("OUTPUT_VALIDATION_FAILED", err)
 		}
 	}
 	if err != nil {
@@ -809,28 +806,4 @@ func validatePreparedDocument(sessionID string, generation uint64, locator acqui
 		return fmt.Errorf("prepared document identity mismatch")
 	}
 	return nil
-}
-
-func cloneSiblingCandidatesForV5(source []graph.SiblingCandidate) ([]graph.SiblingCandidate, error) {
-	raw, err := json.Marshal(source)
-	if err != nil {
-		return nil, fmt.Errorf("clone sibling candidates for v5: marshal: %w", err)
-	}
-	var cloned []graph.SiblingCandidate
-	if err := json.Unmarshal(raw, &cloned); err != nil {
-		return nil, fmt.Errorf("clone sibling candidates for v5: decode: %w", err)
-	}
-	return cloned, nil
-}
-
-func cloneGraphForV5(source graph.Result) (graph.Result, error) {
-	raw, err := json.Marshal(source)
-	if err != nil {
-		return graph.Result{}, fmt.Errorf("clone graph for v5: marshal: %w", err)
-	}
-	cloned, err := graph.DecodeNativeV3(raw)
-	if err != nil {
-		return graph.Result{}, fmt.Errorf("clone graph for v5: decode: %w", err)
-	}
-	return cloned, nil
 }

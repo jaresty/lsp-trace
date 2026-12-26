@@ -10,10 +10,10 @@ import (
 
 func TestFR23PublicV3Contract(t *testing.T) {
 	r := NewRegistry(false)
-	if got := len(r.Advertised()); got != 41 {
-		t.Fatalf("ASSERT_FR23_V3_CURRENT_REGISTRY_COUNT: got %d want 41", got)
+	if got := len(r.Advertised()); got != 38 {
+		t.Fatalf("ASSERT_FR23_V3_CURRENT_REGISTRY_COUNT: got %d want 38", got)
 	}
-	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
+	for _, name := range []string{"lsp_trace_v3_slice"} {
 		tool, ok := r.Resolve(name)
 		if !ok || tool.Availability != Enabled || len(tool.Aliases) != 0 {
 			t.Fatalf("ASSERT_FR23_V3_CANONICAL_TOOL: %s %+v", name, tool)

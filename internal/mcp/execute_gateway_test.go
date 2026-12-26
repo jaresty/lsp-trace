@@ -68,11 +68,8 @@ func gatewayMatrixCases() []gatewayMatrixCase {
 		{"v2-metrics", "lsp_trace_v2_bounded_retained_metrics", map[string]any{"input": `{}`, "operation": "METRICS", "filter": []any{"CALLS"}, "max_work": 1}},
 		{"v2-ranking", "lsp_trace_v2_bounded_retained_ranking", map[string]any{"input": `{}`, "operation": "RANKING", "filter": []any{"CALLS"}, "max_work": 1}},
 		{"v2-export", "lsp_trace_v2_export_retained_calls", map[string]any{"input": `{}`}},
-		{"v2-incoming", "lsp_trace_v2_incoming", map[string]any{"session_id": "s", "generation": 1, "seed_manifest": manifest}},
-		{"v2-slice", "lsp_trace_v2_slice", map[string]any{"session_id": "s", "generation": 1, "seed_manifest": manifest}},
 		{"v2-verify", "lsp_trace_v2_verify", map[string]any{"input": `{}`, "schema": map[string]any{"family": "graph-provenance", "version": "v2"}}},
 		{"v2-verify-retained", "lsp_trace_v2_verify_retained_calls", map[string]any{"input": `{}`, "schema": map[string]any{"family": "retained-calls", "version": "v2"}}},
-		{"v3-incoming", "lsp_trace_v3_incoming", map[string]any{"session_id": "s", "generation": 1, "seed_manifest": manifest}},
 		{"v3-slice", "lsp_trace_v3_slice", map[string]any{"session_id": "s", "generation": 1, "seed_manifest": manifest}},
 		{"derive-workspace", "lsp_session_v1_derive_workspace", map[string]any{"session_id": "parent", "generation": 1, "workspace_uri": "file:///workspace-child"}},
 		{"lifecycle", "lsp_session_v1_list", map[string]any{}},
@@ -165,6 +162,31 @@ func TestExecuteGatewayNestedDirectMatrix(t *testing.T) {
 				}
 				if directExecutor.calls[0].Name != operationName(tc.tool) || gatewayExecutor.calls[0].Name != operationName(tc.tool) || !reflect.DeepEqual(directExecutor.calls[0].Input, gatewayExecutor.calls[0].Input) {
 					t.Fatalf("%s selected operation/input: direct=%#v gateway=%#v", assertion, directExecutor.calls[0], gatewayExecutor.calls[0])
+				}
+			})
+		}
+		for _, retired := range []string{"lsp_trace_v2_incoming", "lsp_trace_v2_slice", "lsp_trace_v3_incoming"} {
+			t.Run(string(profile)+"/retired/"+retired, func(t *testing.T) {
+				registry := NewRegistryWithPublicationAndProfile(false, false, profile)
+				if _, registered := registry.ResolveCanonical(retired); registered {
+					t.Fatal("retired producer remains registered", retired)
+				}
+				args := map[string]any{"session_id": "s", "generation": 1, "seed_manifest": map[string]any{
+					"schema_version": "lsp-trace.seed-manifest.v2", "coordinate_convention": "zero-based-session",
+					"root": map[string]any{"id": "root", "locator": map[string]any{"uri": "file:///workspace/main.go", "symbol": "Root"}}, "required_targets": []any{},
+				}}
+				directExecutor := matrixExecutor(registry)
+				direct := directMatrixCall(matrixServer(registry, directExecutor), retired, args)
+				if direct.Error == nil || direct.Error.Code != -32602 || !strings.Contains(direct.Error.Message, "Unknown tool") || len(directExecutor.calls) != 0 {
+					t.Fatalf("retired direct producer must refuse before execution: error=%v calls=%d", direct.Error, len(directExecutor.calls))
+				}
+				gatewayExecutor := matrixExecutor(registry)
+				nested := map[string]any{"request": map[string]any{"operation": retired, "arguments": args}}
+				wrapped := runServerMessages(t, matrixServer(registry, gatewayExecutor), callMessage("lsp_trace_v1_execute", nested))[0]
+				failure, ok := wrapped["error"].(map[string]any)
+				message, _ := failure["message"].(string)
+				if !ok || failure["code"] != float64(-32602) || !strings.Contains(message, "known canonical tool") || len(gatewayExecutor.calls) != 0 {
+					t.Fatalf("retired gateway producer must refuse before execution: response=%v calls=%d", wrapped, len(gatewayExecutor.calls))
 				}
 			})
 		}
@@ -346,17 +368,26 @@ func TestExecuteGatewayValidationAndErrorParity(t *testing.T) {
 	if wrapped["error"] == nil || direct.Error == nil || wrapped["error"].(map[string]any)["message"] != direct.Error.Message {
 		t.Fatalf("%s target validation differs: direct=%v nested=%v", assertion, direct.Error, wrapped)
 	}
+	// Error parity belongs to a supported route, not a retired producer fixture.
+	const target = "lsp_trace_v1_incoming"
+	arguments := map[string]any{"session_id": "s", "uri": "file:///workspace/main.go", "symbol": "Root"}
 	for _, failure := range []*operation.Failure{
 		{Code: operation.FailureInvalidInput, Diagnostics: []string{"domain"}},
 		{Code: "CANCELLED", Diagnostics: []string{"cancel"}},
 	} {
 		directExecutor := matrixExecutor(registry)
 		directExecutor.failure = failure
-		direct = directMatrixCall(matrixServer(registry, directExecutor), "lsp_trace_v2_incoming", gatewayMatrixCases()[12].args)
+		direct = directMatrixCall(matrixServer(registry, directExecutor), target, arguments)
 		gatewayExecutor := matrixExecutor(registry)
 		gatewayExecutor.failure = failure
-		nested = map[string]any{"request": map[string]any{"operation": "lsp_trace_v2_incoming", "arguments": gatewayMatrixCases()[12].args}}
+		nested = map[string]any{"request": map[string]any{"operation": target, "arguments": arguments}}
 		wrapped = runServerMessages(t, matrixServer(registry, gatewayExecutor), callMessage("lsp_trace_v1_execute", nested))[0]
+		if direct.Error != nil || len(directExecutor.calls) != 1 || len(gatewayExecutor.calls) != 1 {
+			t.Fatalf("%s supported route execution: direct=%v directCalls=%d gatewayCalls=%d", assertion, direct.Error, len(directExecutor.calls), len(gatewayExecutor.calls))
+		}
+		if directExecutor.calls[0].Name != operationName(target) || gatewayExecutor.calls[0].Name != operationName(target) || !reflect.DeepEqual(directExecutor.calls[0].Input, gatewayExecutor.calls[0].Input) {
+			t.Fatalf("%s supported route input parity", assertion)
+		}
 		env := decodeEnvelopeForAssertion(t, assertion, wrapped)
 		directBytes, _ := json.Marshal(direct.Result.(callResult).StructuredContent)
 		if env["delegated_envelope"] != string(directBytes) || env["delegated_outcome"] != "DOMAIN_ERROR" || env["delegated_is_error"] != true {

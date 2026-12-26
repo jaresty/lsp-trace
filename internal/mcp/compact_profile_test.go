@@ -26,11 +26,11 @@ func TestToolProfilesPreserveFullAndCompactAdvertisement(t *testing.T) {
 	for name, registry := range map[string]*Registry{
 		"default": NewRegistry(false), "full": NewRegistryWithProfile(false, ToolProfileFull),
 	} {
-		if got := len(registry.Tools()); got != 41 {
-			t.Fatalf("ASSERT_%s_DISPATCHABLE_41: got %d", name, got)
+		if got := len(registry.Tools()); got != 38 {
+			t.Fatalf("ASSERT_%s_DISPATCHABLE_38: got %d", name, got)
 		}
-		if got := len(registry.Advertised()); got != 41 {
-			t.Fatalf("ASSERT_%s_ADVERTISED_41: got %d", name, got)
+		if got := len(registry.Advertised()); got != 38 {
+			t.Fatalf("ASSERT_%s_ADVERTISED_38: got %d", name, got)
 		}
 		assertSliceOutputSelectorAdvertised(t, name, registry)
 	}
@@ -38,11 +38,11 @@ func TestToolProfilesPreserveFullAndCompactAdvertisement(t *testing.T) {
 	if got := toolNames(compact.Advertised()); !reflect.DeepEqual(got, compactCanonicalNames) {
 		t.Fatalf("ASSERT_COMPACT_ADVERTISED_EXACT11_LEXICAL: got %v", got)
 	}
-	if got := len(compact.Tools()); got != 41 {
-		t.Fatalf("ASSERT_COMPACT_DISPATCHABLE_41: got %d", got)
+	if got := len(compact.Tools()); got != 38 {
+		t.Fatalf("ASSERT_COMPACT_DISPATCHABLE_38: got %d", got)
 	}
 	assertSliceOutputSelectorAdvertised(t, "compact", compact)
-	for _, hidden := range []string{"lsp_trace_v1_validate", "lsp_trace_v2_slice", "lsp_trace_v3_incoming"} {
+	for _, hidden := range []string{"lsp_trace_v1_validate", "lsp_trace_v2_verify", "lsp_trace_v3_slice"} {
 		tool, ok := compact.Resolve(hidden)
 		if !ok || tool.Name != hidden {
 			t.Fatalf("ASSERT_COMPACT_HIDDEN_DIRECT_RESOLVES[%s]: tool=%+v ok=%v", hidden, tool, ok)

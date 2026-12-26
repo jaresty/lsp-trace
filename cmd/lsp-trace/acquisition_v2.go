@@ -25,7 +25,6 @@ import (
 	"lsp-trace/internal/managedprocess"
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/programcpresentation"
-	"lsp-trace/internal/projectionfailure"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/retainedresolver"
@@ -467,7 +466,10 @@ func runTraceAcquisition(mode, version string, args []string, stdout, stderr io.
 
 func runAcquisitionVersionInternal(mode, version string, args []string, stdout, stderr io.Writer, trace *traceAcquisitionInput, validateOnly bool, help *bool) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
-	fs := flag.NewFlagSet(mode+" v2", flag.ContinueOnError)
+	if mode != "slice" || version != "v3" {
+		return fail(fmt.Errorf("classic acquisition producer retired; use native trace or slice acquisition v3 with an explicit host artifact store"))
+	}
+	fs := flag.NewFlagSet(mode+" v3", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	for _, arg := range args {
 		if arg == "--help" || arg == "-h" {
@@ -519,30 +521,27 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	grouped := groupBy != "" && groupBy != "none"
-	if mode == "slice" && version == "v3" && outputVersion == "" {
+	if outputVersion == "" {
 		outputVersion = graphprovenance.NativeRecordFormat
 	}
 	wantsNative := outputVersion == graphprovenance.NativeRecordFormat
-	if mode == "slice" && version == "v3" && !wantsNative && outputVersion != retainedmanifest.VersionV2 {
+	if !wantsNative && outputVersion != retainedmanifest.VersionV2 {
 		return fail(fmt.Errorf("embedded mixed output retired; select native-acquisition-record.v1 or native-retained-manifest.v1"))
 	}
-	if wantsNative && (mode != "slice" || version != "v3" || artifactStorePath == "") {
+	if wantsNative && artifactStorePath == "" {
 		return fail(fmt.Errorf("native output requires v3 slice and --artifact-store"))
 	}
 	if wantsNative && c.pretty {
 		return fail(fmt.Errorf("native parent output preserves exact stored bytes; --pretty is unavailable"))
 	}
 	wantsReference := outputVersion == retainedmanifest.VersionV2
-	if wantsReference && (mode != "slice" || version != "v3" || grouped || artifactStorePath == "") {
+	if wantsReference && (grouped || artifactStorePath == "") {
 		return fail(fmt.Errorf("reference output requires acquisition-version v3 slice, --artifact-store and no grouping"))
-	}
-	if artifactStorePath != "" && !wantsReference && !wantsNative {
-		return fail(fmt.Errorf("--artifact-store requires explicit reference output"))
 	}
 	if groupBy != "" && groupBy != "none" && groupBy != "leiden" {
 		return fail(fmt.Errorf("unsupported --group-by %q", groupBy))
 	}
-	if grouped && (mode != "slice" || version != "v3" || !wantsNative || c.output == "" || !explicit["community-seed"] || pageRankTopK < 1 || hubTopK < 1) {
+	if grouped && (!wantsNative || c.output == "" || !explicit["community-seed"] || pageRankTopK < 1 || hubTopK < 1) {
 		return fail(fmt.Errorf("--group-by leiden requires slice acquisition v3, native-acquisition-record.v1, --artifact-store, --output, --community-seed, and positive --pagerank-top-k and --hub-top-k"))
 	}
 	if !grouped && (explicit["community-seed"] || explicit["pagerank-top-k"] || explicit["hub-top-k"]) {
@@ -560,20 +559,20 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 	if fs.NArg() != 0 || c.workspace == "" || inputModes != 1 {
 		return fail(fmt.Errorf("v2 requires --workspace and exactly one of --seed-manifest, production V5 slice --from-file, or production V5 slice --seed-file with no positional arguments"))
 	}
-	if replaySeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+	if replaySeeds && !wantsNative {
 		return fail(fmt.Errorf("--seed-file replay requires native slice output"))
 	}
-	if traceSeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+	if traceSeeds && !wantsNative {
 		return fail(fmt.Errorf("internal trace acquisition requires native slice v3 output"))
 	}
 	if !discoverSeeds && (len(c.includes) > 0 || len(c.excludes) > 0) {
 		return fail(fmt.Errorf("--include and --exclude require automatic discovery with --from-file"))
 	}
-	if discoverSeeds && (mode != "slice" || version != "v3" || !wantsNative) {
+	if discoverSeeds && !wantsNative {
 		return fail(fmt.Errorf("--from-file automatic discovery requires native slice output"))
 	}
 	requestDiagnosticsRequested := requestDiagnosticRoot != "" || requestDiagnosticSelector != ""
-	if requestDiagnosticsRequested && (version != "v3" || requestDiagnosticRoot == "" || requestDiagnosticSelector == "") {
+	if requestDiagnosticsRequested && (requestDiagnosticRoot == "" || requestDiagnosticSelector == "") {
 		return fail(fmt.Errorf("private request diagnostics require v3 and one rooted selector pair"))
 	}
 	if profile.ConfigPath != "" && profile.Name == "" {
@@ -583,7 +582,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 		return fail(fmt.Errorf("private startup diagnostic root and selector must be supplied together"))
 	}
 	bindingRequested := bindingRoot != "" || bindingSelector != ""
-	if bindingRequested && (version != "v3" || bindingRoot == "" || bindingSelector == "") {
+	if bindingRequested && (bindingRoot == "" || bindingSelector == "") {
 		return fail(fmt.Errorf("private seed binding requires v3 and one rooted selector pair"))
 	}
 	if validateOnly {
@@ -605,23 +604,10 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			return fail(err)
 		}
 	}
-	if outputVersion != graphprovenance.VersionV5 && !wantsReference && !wantsNative {
-		fmt.Fprintf(stderr, "DEPRECATED: Graph Provenance %s production is deprecated; migrate new production to source-qualified Graph Provenance V5. Historical readers, replay, and validation remain supported.\n", strings.ToUpper(version))
-	}
-	op := acquisitionops.Slice
-	if mode == "incoming" {
-		op = acquisitionops.Incoming
-	}
-	if version == "v3" {
-		op = acquisitionops.SliceV3
-		if mode == "incoming" {
-			op = acquisitionops.IncomingV3
-		}
-	}
+	op := acquisitionops.SliceV3
 	var manifest acquisitionops.Manifest
 	var custodySeedFile seedformat.File
 	var traceSeedFile seedformat.File
-	var requestPolicy []byte
 	var sources []resolvedSliceSource
 	var discoveryCounts discoveryAccounting
 	var err error
@@ -662,19 +648,16 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 		if err != nil {
 			return fail(fmt.Errorf("invalid --seed-file replay: %w", err))
 		}
-		requestPolicy, _ = json.Marshal(manifest)
 	} else if traceSeeds {
 		manifest = trace.manifest
 		traceSeedFile = trace.seeds
-		requestPolicy, _ = json.Marshal(manifest)
 	} else {
 		// Bounded regular-file input: no FIFO or unbounded ReadAll, no MCP path analogue.
 		manifestRoot, openErr := os.OpenRoot(filepath.Dir(manifestPath))
 		if openErr != nil {
 			return fail(openErr)
 		}
-		var readErr error
-		requestPolicy, readErr = source.ReadRegularInputBounded(manifestRoot, filepath.Base(manifestPath), acquisitionops.MaxInputBytes)
+		requestPolicy, readErr := source.ReadRegularInputBounded(manifestRoot, filepath.Base(manifestPath), acquisitionops.MaxInputBytes)
 		manifestRoot.Close()
 		if readErr != nil {
 			return fail(readErr)
@@ -683,20 +666,6 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 		if err != nil {
 			return fail(err)
 		}
-	}
-	// Preserve selector presence through preflight. An omitted selector is routed
-	// after acquisition: omission-free results use exact V3, while results that
-	// carry omissions use V4. Only an explicitly selected legacy format refuses
-	// topmost-sibling acquisition before runtime.
-	explicitLegacyOutput := outputVersion == graphprovenance.VersionV2 || outputVersion == graphprovenance.VersionV3
-	if explicitLegacyOutput && manifest.Expansion.TopmostSiblings {
-		return fail(fmt.Errorf("output version %q cannot represent topmost-sibling acquisition omissions", outputVersion))
-	}
-	if outputVersion == graphprovenance.VersionV5 && (version != "v3" || (!manifest.Expansion.TopmostSiblings && !traceSeeds)) {
-		return fail(fmt.Errorf("graph-provenance v5 output requires acquisition-version v3 and expansion.topmost_siblings=true"))
-	}
-	if outputVersion == graphprovenance.VersionV4 && version != "v3" {
-		return fail(fmt.Errorf("graph-provenance v4 output requires acquisition-version v3"))
 	}
 	effective, err := manifest.Request(op)
 	if err != nil {
@@ -752,11 +721,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 		if readErr != nil {
 			return fail(fmt.Errorf("seed binding unavailable"))
 		}
-		decode := seedbinding.DecodeV2
-		if version == "v3" {
-			decode = seedbinding.DecodeV3
-		}
-		decoded, decodeErr := decode(bindingBytes)
+		decoded, decodeErr := seedbinding.DecodeV3(bindingBytes)
 		if decodeErr != nil {
 			return fail(fmt.Errorf("seed binding invalid"))
 		}
@@ -857,7 +822,6 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			if discoveryErr != nil {
 				return fail(discoveryErr)
 			}
-			requestPolicy, _ = json.Marshal(manifest)
 		}
 		requestInput := acquisitionops.Input{SessionID: startedSessionID, Generation: startedGeneration, SeedManifest: manifest, OutputVersion: outputVersion}
 		input, _ := json.Marshal(requestInput)
@@ -913,19 +877,7 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			result, failed = acquisitionorchestration.ExecuteLegacyManifest(ctx, privateRuntime, request)
 		}
 		if failed != nil {
-			projectionFailure := outputVersion == graphprovenance.VersionV5 && failed.Code == "OUTPUT_VALIDATION_FAILED" && failed.Err != nil && failed.Err.Error() == "topmost sibling expansion produced no exact relations"
-			if requestDiagnosticsRequested && projectionFailure {
-				failureDiagnosticStage, diagnosticErr := runtime.finalizeProjectionFailureDiagnostic(projectionfailure.Request{
-					Operation: mode + "-v3", RequestPolicy: requestPolicy,
-					Stage: "GRAPH_PROVENANCE_V5_PROJECTION", Code: failed.Code, MismatchReason: "NO_EXACT_TOPMOST_SIBLING_RELATIONS",
-				}, requestDiagnosticRoot, requestDiagnosticSelector)
-				if diagnosticErr != nil {
-					fmt.Fprintf(stderr, "private request diagnostics unavailable: %s; PUBLIC_ARTIFACT_UNAVAILABLE; lifecycle diagnostics require successful public artifact bytes for integrity binding\n", failureDiagnosticStage)
-					if failureDiagnosticStage == "PRIVATE_PUBLICATION_REJECTED" {
-						fmt.Fprintln(stderr, "private diagnostic publication remediation:", diagnosticErr)
-					}
-				}
-			} else if len(result.Artifact) > 0 {
+			if len(result.Artifact) > 0 {
 				finalizeRequestDiagnostics(result.Artifact)
 			} else if requestDiagnosticsRequested {
 				fmt.Fprintln(stderr, "private request diagnostics unavailable: PUBLIC_ARTIFACT_UNAVAILABLE; lifecycle diagnostics require successful public artifact bytes for integrity binding")
@@ -941,18 +893,9 @@ func runAcquisitionVersionInternal(mode, version string, args []string, stdout, 
 			data = append(pretty.Bytes(), '\n')
 		}
 		if c.output != "" {
-			admit := admitAcquisitionV2
-			if version == "v3" {
-				admit = admitAcquisitionV3
-			}
-			if outputVersion == graphprovenance.VersionV5 {
-				admit = admitAcquisitionV5
-			}
-			if wantsNative {
-				admit = func(raw []byte) error {
-					_, err := graphprovenance.OpenNativeRecordBytes(ctx, artifactStore, raw, graphprovenance.NativeRetentionLimits{}, nil)
-					return err
-				}
+			admit := func(raw []byte) error {
+				_, err := graphprovenance.OpenNativeRecordBytes(ctx, artifactStore, raw, graphprovenance.NativeRetentionLimits{}, nil)
+				return err
 			}
 			if wantsReference {
 				admit = func(raw []byte) error {

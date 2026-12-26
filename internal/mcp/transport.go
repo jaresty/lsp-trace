@@ -1600,14 +1600,8 @@ func operationName(canonical string) operation.Name {
 		return operation.BoundedRetainedMetrics
 	case "lsp_trace_v1_bounded_retained_ranking":
 		return operation.BoundedRetainedRanking
-	case "lsp_trace_v2_slice":
-		return operation.Name("slice_v2")
-	case "lsp_trace_v2_incoming":
-		return operation.Name("incoming_v2")
 	case "lsp_trace_v3_slice":
 		return operation.Name("slice_v3")
-	case "lsp_trace_v3_incoming":
-		return operation.Name("incoming_v3")
 	case "lsp_trace_v1_incoming":
 		return operation.Name("incoming")
 	case "lsp_trace_v1_slice":

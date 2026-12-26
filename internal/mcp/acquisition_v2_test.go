@@ -93,37 +93,25 @@ func TestGroupedSliceDirectAndCanonicalExecutePayloadParity(t *testing.T) {
 
 func TestAcquisitionV2CapabilitiesAndClosedSchemas(t *testing.T) {
 	registry := NewRegistry(false)
-	for _, name := range []string{"lsp_trace_v2_slice", "lsp_trace_v2_incoming", "lsp_trace_v2_verify"} {
+	for _, name := range []string{"lsp_trace_v2_verify"} {
 		tool, ok := registry.Resolve(name)
 		if !ok || tool.Description == "" || len(tool.Aliases) != 0 || len(tool.ArtifactSchemaIDs) != 1 || tool.ArtifactSchemaIDs[0] != mcpcontract.GraphProvenanceV2ArtifactID {
 			t.Fatalf("ASSERT_V2_EXPLICIT_REGISTRATION: %s %+v", name, tool)
 		}
-		if strings.HasSuffix(name, "_slice") || strings.HasSuffix(name, "_incoming") {
-			if !strings.Contains(tool.Description, "V2 output is DEPRECATED") || !strings.Contains(tool.Description, "omit output_version for automatic V3/V4 selection, or request V4 explicitly") {
-				t.Fatalf("ASSERT_V2_OUTPUT_DEPRECATION_AND_TRUTHFUL_ROUTE_METADATA: %s %q", name, tool.Description)
-			}
-			if strings.Contains(tool.Description, "output_version=lsp-trace.graph-provenance.v5") {
-				t.Fatalf("ASSERT_V2_STALE_V5_ONLY_ROUTE_RECOMMENDATION_ABSENT: %s %q", name, tool.Description)
-			}
+	}
+	for _, name := range []string{"lsp_trace_v3_slice"} {
+		tool, ok := registry.Resolve(name)
+		if !ok || !strings.Contains(tool.Description, "host artifact-store") || !strings.Contains(tool.Description, "lsp-trace.native-acquisition-record.v1") {
+			t.Fatal("native route guidance missing", tool)
 		}
 	}
-	for _, name := range []string{"lsp_trace_v3_slice", "lsp_trace_v3_incoming"} {
-		tool, ok := registry.Resolve(name)
-		if name == "lsp_trace_v3_slice" {
-			if !ok || !strings.Contains(tool.Description, "host artifact-store") || !strings.Contains(tool.Description, "lsp-trace.native-acquisition-record.v1") {
-				t.Fatal("native route guidance missing", tool)
-			}
-			continue
-		}
-		if !ok || !strings.Contains(tool.Description, "V3 output is DEPRECATED") || !strings.Contains(tool.Description, "automatic V3 omission-free or V4 omission-bearing output") || !strings.Contains(tool.Description, "V5 is supported only for omission-free results") {
-			t.Fatalf("ASSERT_V3_OUTPUT_DEPRECATION_AND_COMPATIBILITY_METADATA: %s %+v", name, tool)
-		}
-		if strings.Contains(tool.Description, "select output_version=lsp-trace.graph-provenance.v5") {
-			t.Fatalf("ASSERT_V3_STALE_V5_ONLY_ROUTE_RECOMMENDATION_ABSENT: %s %q", name, tool.Description)
+	for _, name := range []string{"lsp_trace_v2_slice", "lsp_trace_v2_incoming", "lsp_trace_v3_incoming"} {
+		if _, ok := registry.Resolve(name); ok {
+			t.Fatalf("retired producer registered: %s", name)
 		}
 	}
 	matrix, ok := registry.Capabilities()["acquisition_v2"].(map[string]any)
-	if !ok || matrix["default_acquisition_version"] != "v1" || matrix["authority"] != "EXACT_HOST_SESSION_GENERATION_WORKSPACE" || matrix["analyzed_source"] != "UNVERIFIED" {
+	if !ok || matrix["producer_status"] != "RETIRED" || len(matrix["producers"].([]string)) != 0 || len(matrix["cli_producers"].([]string)) != 0 || matrix["authority"] != "EXACT_HOST_SESSION_GENERATION_WORKSPACE" || matrix["analyzed_source"] != "UNVERIFIED" {
 		t.Fatalf("ASSERT_V2_FACTUAL_LIMITS_RETAINED: %v", matrix)
 	}
 	for _, stale := range []string{"source_implementation", "deployed_availability", "public_analysis"} {

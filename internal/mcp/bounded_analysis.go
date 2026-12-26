@@ -38,7 +38,7 @@ func preflightBoundedWire(raw []byte) error {
 		// remains independently capped at 1 MiB by the registered input schema.
 		return boundedanalysis.Preflight(raw, 4*1024*1024)
 	}
-	if name == "lsp_trace_v2_slice" || name == "lsp_trace_v2_incoming" || name == "lsp_trace_v2_verify" || name == "lsp_trace_v3_slice" || name == "lsp_trace_v3_incoming" || ((name == "lsp_trace_v1_validate" || name == "lsp_trace_validate") && header.Params.Arguments.Schema.Family == "graph-provenance" && (header.Params.Arguments.Schema.Version == "v2" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v2" || header.Params.Arguments.Schema.Version == "v3" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v3" || header.Params.Arguments.Schema.Version == "v4" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v4" || header.Params.Arguments.Schema.Version == "v5" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v5")) {
+	if name == "lsp_trace_v2_verify" || name == "lsp_trace_v3_slice" || ((name == "lsp_trace_v1_validate" || name == "lsp_trace_validate") && header.Params.Arguments.Schema.Family == "graph-provenance" && (header.Params.Arguments.Schema.Version == "v2" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v2" || header.Params.Arguments.Schema.Version == "v3" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v3" || header.Params.Arguments.Schema.Version == "v4" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v4" || header.Params.Arguments.Schema.Version == "v5" || header.Params.Arguments.Schema.Version == "lsp-trace.graph-provenance.v5")) {
 		return boundedanalysis.Preflight(raw, 4*1024*1024)
 	}
 	if name == "lsp_trace_v1_bounded_retained_ranking" || name == "lsp_trace_bounded_retained_ranking" || ((name == "lsp_trace_v1_validate" || name == "lsp_trace_validate") && header.Params.Arguments.Schema.Family == "bounded-retained-ranking") {
@@ -62,7 +62,7 @@ func decodeBoundedParams(raw json.RawMessage, dst *callParams) (bool, error) {
 		return false, nil
 	}
 	selected := header.Name == "lsp_trace_v2_bounded_retained_analysis" || header.Name == "lsp_trace_v2_bounded_retained_metrics" || header.Name == "lsp_trace_v2_bounded_retained_ranking"
-	selected = selected || header.Name == "lsp_trace_v2_slice" || header.Name == "lsp_trace_v2_incoming" || header.Name == "lsp_trace_v2_verify" || header.Name == "lsp_trace_v3_slice" || header.Name == "lsp_trace_v3_incoming" || header.Name == "lsp_trace_v1_bounded_retained_analysis" || header.Name == "lsp_trace_bounded_retained_analysis" || header.Name == "lsp_trace_v1_bounded_retained_metrics" || header.Name == "lsp_trace_bounded_retained_metrics"
+	selected = selected || header.Name == "lsp_trace_v2_verify" || header.Name == "lsp_trace_v3_slice" || header.Name == "lsp_trace_v1_bounded_retained_analysis" || header.Name == "lsp_trace_bounded_retained_analysis" || header.Name == "lsp_trace_v1_bounded_retained_metrics" || header.Name == "lsp_trace_bounded_retained_metrics"
 	selected = selected || header.Name == "lsp_trace_v1_inspect_hydrated"
 	selected = selected || header.Name == "lsp_trace_v1_bounded_retained_ranking" || header.Name == "lsp_trace_bounded_retained_ranking"
 	if header.Name == "lsp_trace_v1_validate" || header.Name == "lsp_trace_validate" {

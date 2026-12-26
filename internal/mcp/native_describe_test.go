@@ -35,7 +35,7 @@ func TestNativeDescribeWholeResponse(t *testing.T) {
 	if !ok || reference["output_version"] != "lsp-trace.native-retained-manifest.v1" || reference["host_artifact_store_required"] != true {
 		t.Error("ASSERT_NATIVE_DESCRIBE_REFERENCE")
 	}
-	// The shared input schema still describes other supported acquisition routes;
+	// The shared input schema retains historical/private acquisition shapes;
 	// inspect all explanatory fields, not just its enum or one guidance sentence.
 	explanatory := map[string]any{}
 	for key, value := range slice {
@@ -49,8 +49,7 @@ func TestNativeDescribeWholeResponse(t *testing.T) {
 			t.Errorf("ASSERT_NATIVE_DESCRIBE_COMPLETE: %s", bad)
 		}
 	}
-	incoming, ok := r.DescribeOperation("lsp_trace_v3_incoming")
-	if !ok || incoming["graph_v5_source_snapshot"] == nil || incoming["graph_v5_production"] == nil {
-		t.Error("ASSERT_INCOMING_CLASSIC_GUIDANCE_RETAINED")
+	if _, ok := r.DescribeOperation("lsp_trace_v3_incoming"); ok {
+		t.Error("ASSERT_RETIRED_INCOMING_NOT_DESCRIBED")
 	}
 }

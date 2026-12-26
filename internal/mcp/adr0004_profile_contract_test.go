@@ -7,10 +7,9 @@ import (
 	"testing"
 )
 
-// adr0004OperationNumbers is the compatibility numbering established by the
-// manifest-extension order. It is deliberately not derived from Registry.Tools,
-// whose public presentation is lexical. Operation 31 is composition and 32 is
-// A-08 instability; insertions and renumbering are compatibility breaks.
+// Explicit current registration inventory, deliberately independent of Registry.Tools.
+// Inline numbers below are historical provenance, not append-only compatibility
+// requirements. Retired producers are asserted absent from both registry and gateway.
 var adr0004OperationNumbers = []string{
 	"lsp_trace_v1_capabilities",                 // 1
 	"lsp_trace_v1_schema_get",                   // 2
@@ -32,11 +31,8 @@ var adr0004OperationNumbers = []string{
 	"lsp_trace_v1_inspect_hydrated",             // 18
 	"lsp_trace_v2_export_retained_calls",        // 19
 	"lsp_trace_v2_verify_retained_calls",        // 20
-	"lsp_trace_v2_slice",                        // 21
-	"lsp_trace_v2_incoming",                     // 22
 	"lsp_trace_v2_verify",                       // 23
 	"lsp_trace_v3_slice",                        // 24
-	"lsp_trace_v3_incoming",                     // 25
 	"lsp_trace_v2_bounded_retained_analysis",    // 26
 	"lsp_trace_v2_bounded_retained_metrics",     // 27
 	"lsp_trace_v2_bounded_retained_ranking",     // 28
@@ -82,8 +78,7 @@ var adr0004AdvancedOnly = []string{
 
 var adr0004HiddenLegacy = []string{
 	"lsp_trace_v1_incoming", "lsp_trace_v1_slice",
-	"lsp_trace_v2_incoming", "lsp_trace_v2_slice",
-	"lsp_trace_v3_incoming", "lsp_trace_v3_slice",
+	"lsp_trace_v3_slice",
 }
 
 func TestAdvertisedToolInputSchemasHaveObjectRoots(t *testing.T) {
@@ -98,23 +93,17 @@ func TestAdvertisedToolInputSchemasHaveObjectRoots(t *testing.T) {
 	}
 }
 
-func TestADR0004RegressionGuardCanonicalExecuteKeepsHistorical33AndAppends34(t *testing.T) {
+func TestCurrentCanonicalRegistrationAndExecuteInventory(t *testing.T) {
 	r := NewRegistry(false)
-	if len(adr0004OperationNumbers) != 41 {
-		t.Fatalf("REGRESSION: operation fixture has %d entries, want current 41", len(adr0004OperationNumbers))
-	}
-	if adr0004OperationNumbers[30] != "lsp_trace_v1_program_c_compose" || adr0004OperationNumbers[31] != "lsp_trace_v1_program_c_instability" {
-		t.Fatalf("REGRESSION: historical operations 31/32 changed: %q, %q", adr0004OperationNumbers[30], adr0004OperationNumbers[31])
-	}
-	if adr0004OperationNumbers[32] != "lsp_trace_v1_trace" || adr0004OperationNumbers[33] != "lsp_trace_v1_census" || adr0004OperationNumbers[34] != "lsp_trace_v1_structural_context" {
-		t.Fatalf("REGRESSION: operations 33/34/35 changed: %q/%q/%q", adr0004OperationNumbers[32], adr0004OperationNumbers[33], adr0004OperationNumbers[34])
+	if len(adr0004OperationNumbers) != 38 {
+		t.Fatalf("current registration fixture has %d entries, want 38", len(adr0004OperationNumbers))
 	}
 
 	got := toolNames(r.Tools())
 	want := append([]string(nil), adr0004OperationNumbers...)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("REGRESSION: canonical append-only operation inventory changed\n got: %v\nwant: %v", got, want)
+		t.Fatalf("REGRESSION: exact current operation inventory changed\n got: %v\nwant: %v", got, want)
 	}
 	for number, name := range adr0004OperationNumbers {
 		if tool, ok := r.ResolveCanonical(name); !ok || tool.Name != name {
@@ -135,8 +124,14 @@ func TestADR0004RegressionGuardCanonicalExecuteKeepsHistorical33AndAppends34(t *
 		operation := properties["operation"].(map[string]any)["const"].(string)
 		seen[operation] = true
 	}
-	if len(seen) != 40 {
-		t.Fatalf("REGRESSION: canonical execute has %d operation branches, want 40", len(seen))
+	if len(seen) != 37 {
+		t.Fatalf("REGRESSION: canonical execute has %d operation branches, want 37", len(seen))
+	}
+	for _, name := range []string{"lsp_trace_v2_slice", "lsp_trace_v2_incoming", "lsp_trace_v3_incoming"} {
+		_, registered := r.ResolveCanonical(name)
+		if registered || seen[name] {
+			t.Errorf("retired producer remains registered or executable: %s", name)
+		}
 	}
 	for _, name := range adr0004OperationNumbers {
 		if name != "lsp_trace_v1_execute" && !seen[name] {
@@ -145,7 +140,7 @@ func TestADR0004RegressionGuardCanonicalExecuteKeepsHistorical33AndAppends34(t *
 	}
 }
 
-func TestADR0004RegressionGuardProfilePartitionCoversNumbered34(t *testing.T) {
+func TestCurrentProfilePartitionExactlyCoversRegistrations(t *testing.T) {
 	classified := append(append(append([]string{}, adr0004DefaultCurrent...), adr0004AdvancedOnly...), adr0004HiddenLegacy...)
 	sort.Strings(classified)
 	want := append([]string(nil), adr0004OperationNumbers...)
