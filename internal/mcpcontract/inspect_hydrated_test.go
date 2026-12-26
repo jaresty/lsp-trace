@@ -18,9 +18,22 @@ func TestHydratedContractAdditive(t *testing.T) {
 	exportedV2 := WithRetainedCallsV2Export(hydrated)
 	runtime := WithRetainedCallsV2Verifier(exportedV2)
 	after, _ := json.Marshal(historical)
-	if !bytes.Equal(before, after) || len(historical.Tools) != 13 || len(previous.Tools) != 20 || len(hydrated.Tools) != 21 || len(exportedV2.Tools) != 22 || len(runtime.Tools) != 23 {
+	if !bytes.Equal(before, after) || len(historical.Tools) != 13 || len(previous.Tools) != 18 || len(hydrated.Tools) != 19 || len(exportedV2.Tools) != 20 || len(runtime.Tools) != 21 {
 		t.Fatalf("PUBLIC_ADDITIVE_CONTRACT FAIL: historical=%d previous=%d hydrated=%d exported_v2=%d runtime=%d", len(historical.Tools), len(previous.Tools), len(hydrated.Tools), len(exportedV2.Tools), len(runtime.Tools))
 	}
+	assertCurrentRetainedComposition(t, previous, nil)
+	assertCurrentRetainedComposition(t, hydrated, map[string]string{
+		"lsp_trace_v1_inspect_hydrated": "input-inspect-hydrated.v4.schema.json",
+	})
+	assertCurrentRetainedComposition(t, exportedV2, map[string]string{
+		"lsp_trace_v1_inspect_hydrated":      "input-inspect-hydrated.v4.schema.json",
+		"lsp_trace_v2_export_retained_calls": "input-export-retained-calls.v2.schema.json",
+	})
+	assertCurrentRetainedComposition(t, runtime, map[string]string{
+		"lsp_trace_v1_inspect_hydrated":      "input-inspect-hydrated.v4.schema.json",
+		"lsp_trace_v2_export_retained_calls": "input-export-retained-calls.v2.schema.json",
+		"lsp_trace_v2_verify_retained_calls": "input-verify-retained-calls.v2.schema.json",
+	})
 	for _, id := range []string{hi.InputSchemaID, hi.SchemaID, HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-artifact.v1.schema.json"), HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-domain-error.v1.schema.json")} {
 		if _, err := SchemaJSON(id); err != nil {
 			t.Fatal(err)
@@ -51,5 +64,5 @@ func TestHydratedContractAdditive(t *testing.T) {
 			t.Fatalf("PUBLIC_HYDRATION_CARRIER_SCHEMA FAIL: accepted %s", raw)
 		}
 	}
-	t.Log("PUBLIC_ADDITIVE_CONTRACT PASS: historical=13 previous=20 hydrated=21 exported_v2=22 runtime=23; closed hydration carriers")
+	t.Log("PUBLIC_ADDITIVE_CONTRACT PASS: historical=13 previous=18 hydrated=19 exported_v2=20 runtime=21; closed hydration carriers")
 }

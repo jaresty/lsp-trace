@@ -36,7 +36,7 @@ func TestToolProfilesPreserveFullAndCompactAdvertisement(t *testing.T) {
 	}
 	compact := NewRegistryWithProfile(false, ToolProfileCompact)
 	if got := toolNames(compact.Advertised()); !reflect.DeepEqual(got, compactCanonicalNames) {
-		t.Fatalf("ASSERT_COMPACT_ADVERTISED_EXACT11_LEXICAL: got %v", got)
+		t.Fatalf("ASSERT_COMPACT_ADVERTISED_EXACT12_LEXICAL: got %v", got)
 	}
 	if got := len(compact.Tools()); got != 38 {
 		t.Fatalf("ASSERT_COMPACT_DISPATCHABLE_38: got %d", got)
@@ -146,7 +146,7 @@ func TestDescribeHiddenOperationFromCompactRegistry(t *testing.T) {
 	if again["name"] != "lsp_trace_v3_slice" {
 		t.Fatal("ASSERT_OPERATION_DESCRIPTION_SNAPSHOT_IMMUTABLE")
 	}
-	if len(r.Advertised()) != 12 || len(r.Tools()) != 41 {
+	if len(r.Advertised()) != 12 || len(r.Tools()) != 38 {
 		t.Fatal("ASSERT_OPERATION_DESCRIPTION_PRESERVES_PROFILE_COUNTS")
 	}
 }
@@ -166,8 +166,8 @@ func TestCompactCapabilitiesAreExactAndDescriptionsSelfContained(t *testing.T) {
 	if caps["active_tool_profile"] != "compact" || !reflect.DeepEqual(caps["advertised_tool_names"], compactCanonicalNames) {
 		t.Fatalf("ASSERT_CAPABILITY_ACTIVE_AND_ADVERTISED_EXACT: %#v", caps)
 	}
-	if got := caps["dispatchable_tool_names"].([]string); len(got) != 41 {
-		t.Fatalf("ASSERT_CAPABILITY_DISPATCHABLE_41: %v", got)
+	if got := caps["dispatchable_tool_names"].([]string); len(got) != 38 {
+		t.Fatalf("ASSERT_CAPABILITY_DISPATCHABLE_38: %v", got)
 	}
 	if got := caps["tools"].([]Tool); len(got) != 12 {
 		t.Fatalf("ASSERT_CAPABILITY_TOOLS_MEANS_ADVERTISED: %d", len(got))

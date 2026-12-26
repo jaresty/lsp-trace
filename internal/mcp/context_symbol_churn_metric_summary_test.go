@@ -306,8 +306,8 @@ func TestContextSymbolChurnMetricPresentationSchemasAppendOnlyAndPredecessorsImm
 			t.Fatalf("ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_SCHEMAS_REGISTERED_APPEND_ONLY[%s]: ok=%t schemas=%v", toolName, ok, tool.EnvelopeSchemaIDs)
 		}
 	}
-	if len(full.Tools()) != 41 || len(full.Advertised()) != 41 || len(compact.Tools()) != 41 || len(compact.Advertised()) != 12 {
-		t.Fatalf("ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_TOOL_COUNTS_43_13: full=%d/%d compact=%d/%d", len(full.Tools()), len(full.Advertised()), len(compact.Tools()), len(compact.Advertised()))
+	if len(full.Tools()) != 38 || len(full.Advertised()) != 38 || len(compact.Tools()) != 38 || len(compact.Advertised()) != 12 {
+		t.Fatalf("ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_TOOL_COUNTS_38_12: full=%d/%d compact=%d/%d", len(full.Tools()), len(full.Advertised()), len(compact.Tools()), len(compact.Advertised()))
 	}
 	for path, expected := range map[string]string{
 		"../mcpcontract/testdata/schemas/input-context-symbol-churn.v1.schema.json":                         "3b6aeb405b9847a274a002c641f7073cd7e815cf0b5a713a0c432e5eb7e9a2af",
@@ -331,7 +331,7 @@ func TestContextSymbolChurnMetricPresentationSchemasAppendOnlyAndPredecessorsImm
 		}
 	}
 	t.Log("PASS ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_SCHEMAS_REGISTERED_APPEND_ONLY")
-	t.Log("PASS ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_TOOL_COUNTS_43_13")
+	t.Log("PASS ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_TOOL_COUNTS_38_12")
 	t.Log("PASS ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_PREDECESSOR_SCHEMA_BYTES_IMMUTABLE")
 	t.Log("PASS ASSERT_SYMBOL_CHURN_METRIC_SUMMARY_INPUT_AND_TYPED_FAILURE_SCHEMA_BYTES_UNCHANGED")
 }

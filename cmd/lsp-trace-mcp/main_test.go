@@ -40,7 +40,7 @@ func TestHostSelectorCompositionIncludesLifecycle(t *testing.T) {
 	if _, found := server.Executors[mcp.StructuralContextSymbolV2ExecutorFamily]; found {
 		t.Fatal("ASSERT_UNIFIED_CONTEXT_LEGACY_V2_EXECUTOR_FAMILY_ABSENT")
 	}
-	if got := server.Registry.Tools(); len(got) != 41 {
+	if got := server.Registry.Tools(); len(got) != 38 {
 		t.Fatalf("ASSERT_HOST_SELECTOR_COMPOSES_LIFECYCLE_WITHOUT_AUTHORITY_CHANGE: tool_count=%d", len(got))
 	}
 	_, incomingCollector := any(selected).(incomingops.RelationCollector)
@@ -160,7 +160,7 @@ func TestAlwaysLocalTraversalManagedFakeLSPEndToEnd(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[0]), &listed); err != nil || len(listed.Result.Tools) != 41 {
+	if err := json.Unmarshal([]byte(lines[0]), &listed); err != nil || len(listed.Result.Tools) != 38 {
 		t.Fatalf("ASSERT_ALWAYS_LOCAL_THIRTY_SEVEN_TOOL_ORDER: response=%s err=%v", lines[0], err)
 	}
 	for i := 1; i < len(listed.Result.Tools); i++ {

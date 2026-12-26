@@ -122,9 +122,22 @@ func TestCurrentCanonicalRegistrationAndExecuteInventory(t *testing.T) {
 		branch := raw.(map[string]any)
 		properties := branch["properties"].(map[string]any)
 		operation := properties["operation"].(map[string]any)["const"].(string)
+		if seen[operation] || branch["additionalProperties"] != false || !reflect.DeepEqual(branch["required"], []any{"operation", "arguments"}) {
+			t.Fatalf("REGRESSION: duplicate or open execute branch for %q", operation)
+		}
+		tool, found := r.ResolveCanonical(operation)
+		if !found || operation == "lsp_trace_v1_execute" {
+			t.Fatalf("REGRESSION: unexpected execute branch %q", operation)
+		}
+		arguments := cloneMap(tool.InputSchema)
+		delete(arguments, "$schema")
+		delete(arguments, "$id")
+		if !reflect.DeepEqual(properties["arguments"], arguments) {
+			t.Errorf("REGRESSION: execute arguments differ from canonical schema for %q", operation)
+		}
 		seen[operation] = true
 	}
-	if len(seen) != 37 {
+	if len(branches) != 37 || len(seen) != 37 {
 		t.Fatalf("REGRESSION: canonical execute has %d operation branches, want 37", len(seen))
 	}
 	for _, name := range []string{"lsp_trace_v2_slice", "lsp_trace_v2_incoming", "lsp_trace_v3_incoming"} {

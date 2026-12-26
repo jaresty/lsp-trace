@@ -20,7 +20,7 @@ func TestExecutionToolRegistryDiscoveryAndClosedSchema(t *testing.T) {
 	properties, _ := canonical.InputSchema["properties"].(map[string]any)
 	request, _ := properties["request"].(map[string]any)
 	branches, _ := request["oneOf"].([]any)
-	if !ok || !aliasOK || alias.Name != executionToolName || canonical.Availability != Enabled || canonical.Description == "" || canonical.InputSchema["additionalProperties"] != false || len(branches) != 40 {
+	if !ok || !aliasOK || alias.Name != executionToolName || canonical.Availability != Enabled || canonical.Description == "" || canonical.InputSchema["additionalProperties"] != false || len(branches) != 37 {
 		t.Fatalf("%s: canonical=%+v alias=%+v branches=%d", assertion, canonical, alias, len(branches))
 	}
 	if _, legacy := properties["output_selector"]; legacy {
@@ -35,7 +35,7 @@ func TestExecutionToolUsesBoundedPresentationSchema(t *testing.T) {
 		t.Fatal("ASSERT_EXECUTE_PRESENTATION_TOOL: missing")
 	}
 	canonicalRequest := tool.InputSchema["properties"].(map[string]any)["request"].(map[string]any)
-	if branches, _ := canonicalRequest["oneOf"].([]any); len(branches) != 40 {
+	if branches, _ := canonicalRequest["oneOf"].([]any); len(branches) != 37 {
 		t.Fatalf("ASSERT_EXECUTE_CANONICAL_SCHEMA_PRESERVED: branches=%d", len(branches))
 	}
 	presentation := tool.PresentationInputSchema

@@ -13,11 +13,11 @@ func TestADR0008UnifiedContextDiscoveryRED(t *testing.T) {
 	full := NewRegistryWithProfile(false, ToolProfileFull)
 	compact := NewRegistryWithProfile(false, ToolProfileCompact)
 
-	if got := len(full.Tools()); got != 41 {
-		t.Fatalf("ASSERT_UNIFIED_CONTEXT_41_CANONICAL: got %d", got)
+	if got := len(full.Tools()); got != 38 {
+		t.Fatalf("ASSERT_UNIFIED_CONTEXT_38_CANONICAL: got %d", got)
 	}
-	if got := len(full.Advertised()); got != 41 {
-		t.Fatalf("ASSERT_UNIFIED_CONTEXT_41_FULL_ADVERTISED: got %d", got)
+	if got := len(full.Advertised()); got != 38 {
+		t.Fatalf("ASSERT_UNIFIED_CONTEXT_38_FULL_ADVERTISED: got %d", got)
 	}
 	if got := len(compact.Advertised()); got != 12 {
 		t.Fatalf("ASSERT_UNIFIED_CONTEXT_12_COMPACT_ADVERTISED: got %d", got)
