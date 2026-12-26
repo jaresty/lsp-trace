@@ -71,7 +71,6 @@ type Coverage struct {
 	EvidenceRecords, Reviewed, Pending int // Run-wide, not the selected page.
 }
 type View struct {
-	ReferencePolicies           *ReferenceBytePolicies  `json:",omitempty"`
 	ReferenceValidation         string                  `json:",omitempty"`
 	ReferenceGlobalDependencies []sourceobject.Identity `json:",omitempty"`
 	ReferenceContentVerified    []string                `json:",omitempty"`
@@ -219,10 +218,6 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		return View{}, err
 	}
 	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
-	if o.references != nil {
-		d := o.references
-		v.ReferencePolicies = &ReferenceBytePolicies{d.MaxCarrierBytes, d.MaxObjectBytes, d.MaxReadBytes}
-	}
 	if o.state.Batch.Reference != nil {
 		v.ReferenceValidation = metadataValidation
 		if selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {

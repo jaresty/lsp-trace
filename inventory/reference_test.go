@@ -9,8 +9,6 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
-func referenceTestLimit(n uint64) *uint64 { return &n }
-
 type referenceTestObjects struct {
 	raw  []byte
 	gets int
@@ -24,25 +22,46 @@ func (s *referenceTestObjects) Get(id sourceobject.Identity) (sourceobject.Objec
 	return sourceobject.Object{Identity: id, Bytes: s.raw}, nil
 }
 
-func TestReferenceOptionalQuotaArithmetic(t *testing.T) {
+func TestReferenceByteArithmetic(t *testing.T) {
 	max := ^uint64(0)
-	if exceedsReferenceLimit(max, nil) || !exceedsReferenceLimit(2, referenceTestLimit(1)) {
-		t.Fatal("omitted/explicit policy distinction")
+	for _, pair := range [][2]uint64{{0, 0}, {1, 1}, {max, 0}, {max - 1, 1}, {0, max}} {
+		if got, err := referenceReadTotal(pair[0], pair[1]); err != nil || got != pair[0]+pair[1] {
+			t.Fatal("representable total rejected", pair, got, err)
+		}
 	}
-	if got, err := referenceReadTotal(max, 0, nil); err != nil || got != max {
-		t.Fatal("representable total rejected", err)
-	}
-	if _, err := referenceReadTotal(max, 1, nil); !errors.Is(err, ErrReferenceLimit) {
+	if _, err := referenceReadTotal(max, 1); !errors.Is(err, ErrInvalid) {
 		t.Fatal("aggregate overflow accepted", err)
 	}
-	if _, err := referenceReadTotal(1, 1, referenceTestLimit(1)); !errors.Is(err, ErrReferenceLimit) {
-		t.Fatal("explicit aggregate policy ignored", err)
+	// Overflow must be checked before lookup, without wrapping or reserving an
+	// application quota. Cached identities do not add the same bytes again.
+	store := &referenceTestObjects{raw: []byte("ok")}
+	id := sourceobject.Identity{Digest: digest(store.raw), ByteLength: 2}
+	r := &referenceReader{ctx: context.Background(), deps: ReferenceDependencies{Objects: store}, objects: map[sourceobject.Identity][]byte{}, used: max - 1}
+	if _, err := r.Get(id); !errors.Is(err, ErrInvalid) || store.gets != 0 || r.used != max-1 {
+		t.Fatal("overflow reached lookup or changed accounting", err)
+	}
+	r.used = max - 2
+	for range 2 {
+		if _, err := r.Get(id); err != nil {
+			t.Fatal("representable or cached read rejected", err)
+		}
+	}
+	if r.used != max || store.gets != 1 {
+		t.Fatal("distinct object accounting changed")
+	}
+}
+
+func TestReferenceCanceledBatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ReferenceBatch(ctx, nil, ReferenceDependencies{}); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled input reached dependency validation or decode", err)
 	}
 }
 
 func TestReferenceFailureClassification(t *testing.T) {
-	if got := referenceFailure(errors.Join(errors.New("provider body copy"), ErrReferenceLimit), nil); got != ErrReferenceLimit.Error() {
-		t.Fatal("limit classification hidden", got)
+	if got := referenceFailure(errors.Join(errors.New("provider body copy"), &sourceobject.Error{Code: sourceobject.CodeLimit}), nil); got != "inventory reference object: LIMIT" {
+		t.Fatal("injected bounded-store failure classification hidden", got)
 	}
 	if got := referenceFailure(errors.New("provider body copy"), nil); got != "reference acquisition failed; inspect retained observations if available" {
 		t.Fatal("provider error text leaked", got)
@@ -74,7 +93,7 @@ func TestReferenceRangeAndAvailability(t *testing.T) {
 	}
 	store := &referenceTestObjects{raw: []byte{}}
 	id := sourceobject.Identity{Digest: digest(nil), ByteLength: 0}
-	r := &referenceReader{ctx: context.Background(), deps: ReferenceDependencies{Objects: store, MaxObjectBytes: referenceTestLimit(1), MaxReadBytes: referenceTestLimit(1)}, objects: map[sourceobject.Identity][]byte{}}
+	r := &referenceReader{ctx: context.Background(), deps: ReferenceDependencies{Objects: store}, objects: map[sourceobject.Identity][]byte{}}
 	r.encoding = "utf-16"
 	m := ReferenceMember{ID: "empty", URI: "file:///empty", Source: &id, Status: "EMPTY"}
 	body, err := r.body(m)

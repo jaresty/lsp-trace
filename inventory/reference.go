@@ -37,7 +37,6 @@ const referenceFormat = "inventory-provider-selected-reading.v3"
 const referenceQualification = "Provider result-payload observations, not native wire frames or authenticated custody. CONTENT_SHA256 revision; managed document version NOT_REPORTED; ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. D/R/CALLS and frontiers derive from globally replayed protocol evidence and native source bindings; source content and ranges are verified only when selected. Membership and numerical nominations are structural context, not feature identity."
 
 var ErrReferenceDependency = errors.New("inventory: host reference dependency required")
-var ErrReferenceLimit = errors.New("inventory: reference policy limit")
 var ErrAcquisitionUnavailable = errors.New("inventory: retained acquisition unavailable or corrupt")
 
 // Persist safe local classifications, not provider-authored error text which
@@ -46,16 +45,13 @@ func referenceFailure(err, contextErr error) string {
 	if contextErr != nil {
 		return contextErr.Error()
 	}
-	if errors.Is(err, ErrReferenceLimit) || sourceobject.IsCode(err, sourceobject.CodeLimit) {
-		return ErrReferenceLimit.Error()
-	}
 	if errors.Is(err, ErrReferenceDependency) {
 		return ErrReferenceDependency.Error()
 	}
 	if errors.Is(err, ErrAcquisitionUnavailable) {
 		return ErrAcquisitionUnavailable.Error()
 	}
-	for _, code := range []sourceobject.Code{sourceobject.CodeMissing, sourceobject.CodeCorrupt, sourceobject.CodePermission, sourceobject.CodePolicy} {
+	for _, code := range []sourceobject.Code{sourceobject.CodeMissing, sourceobject.CodeCorrupt, sourceobject.CodePermission, sourceobject.CodePolicy, sourceobject.CodeLimit} {
 		if sourceobject.IsCode(err, code) {
 			return "inventory reference object: " + string(code)
 		}
@@ -112,46 +108,26 @@ func getReferenceObject(ctx context.Context, objects ReferenceObjects, id source
 	return got, err
 }
 
-// ReferenceBytePolicies reports this host call's optional quotas, not snapshot
-// authority. Null means omitted; a positive value is an explicit caller quota.
-type ReferenceBytePolicies struct{ MaxCarrierBytes, MaxObjectBytes, MaxReadBytes *uint64 }
-
 // ReferenceDependencies are host capabilities, never deserialized from a snapshot.
-// Nil limits select no application byte quota; nonnil zero limits are invalid.
-// Supplied limits refuse work, never truncate or turn limits into completeness.
-// MaxReadBytes bounds DISTINCT requested objects: explicit global semantic
-// dependencies plus selected sources. It is caller policy, not a work multiplier.
+// Common inventory imposes no application byte quota.
 type ReferenceDependencies struct {
-	Artifacts       *publication.Root
-	Objects         ReferenceObjects
-	MaxCarrierBytes *uint64
-	MaxObjectBytes  *uint64
-	MaxReadBytes    *uint64
+	Artifacts *publication.Root
+	Objects   ReferenceObjects
 }
 
 func (d ReferenceDependencies) validate() error {
 	if d.Artifacts == nil || d.Objects == nil {
 		return ErrReferenceDependency
 	}
-	for _, limit := range []*uint64{d.MaxCarrierBytes, d.MaxObjectBytes, d.MaxReadBytes} {
-		if limit != nil && *limit == 0 {
-			return ErrReferenceLimit
-		}
-	}
 	return d.Artifacts.ValidateObjectStore()
 }
 
-// Nil means no application quota; a nonnil zero is invalid.
-func exceedsReferenceLimit(size uint64, limit *uint64) bool { return limit != nil && size > *limit }
-func referenceReadTotal(total, size uint64, limit *uint64) (uint64, error) {
+// referenceReadTotal checks representability, not an application byte quota.
+func referenceReadTotal(total, size uint64) (uint64, error) {
 	if size > ^uint64(0)-total {
-		return 0, fmt.Errorf("%w: byte count overflow", ErrReferenceLimit)
+		return 0, fmt.Errorf("%w: reference byte count overflow", ErrInvalid)
 	}
-	next := total + size
-	if exceedsReferenceLimit(next, limit) {
-		return 0, ErrReferenceLimit
-	}
-	return next, nil
+	return total + size, nil
 }
 
 type ReferenceSource struct {
@@ -248,9 +224,6 @@ func ReferenceBatch(ctx context.Context, raw []byte, d ReferenceDependencies) (B
 	if err := d.validate(); err != nil {
 		return Batch{}, err
 	}
-	if exceedsReferenceLimit(uint64(len(raw)), d.MaxCarrierBytes) {
-		return Batch{}, ErrReferenceLimit
-	}
 	r, err := decodeProvider(raw)
 	if err != nil {
 		return Batch{}, err
@@ -273,14 +246,6 @@ func ReferenceBatch(ctx context.Context, raw []byte, d ReferenceDependencies) (B
 	metadata, err := json.Marshal(artifact)
 	if err != nil {
 		return Batch{}, err
-	}
-	if exceedsReferenceLimit(uint64(len(metadata)), d.MaxCarrierBytes) {
-		return Batch{}, ErrReferenceLimit
-	}
-	for _, object := range objects {
-		if exceedsReferenceLimit(object.Identity.ByteLength, d.MaxObjectBytes) {
-			return Batch{}, ErrReferenceLimit
-		}
 	}
 	for _, object := range objects {
 		if err := ctx.Err(); err != nil {
@@ -425,9 +390,6 @@ func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquis
 	if ref == nil || !ref.Acquisition.Valid() {
 		return zero, ErrInvalid
 	}
-	if exceedsReferenceLimit(uint64(ref.Acquisition.Bytes), d.MaxCarrierBytes) {
-		return zero, ErrReferenceLimit
-	}
 	raw, err := publication.ReadObjectExactContext(ctx, d.Artifacts, acquisitionPrefix, ref.Acquisition)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrAcquisitionUnavailable, err)
@@ -504,20 +466,9 @@ func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
 	}
 	r := &referenceReader{ctx: ctx, ref: o.state.Batch.Reference, retained: artifact.Provider, deps: *o.references, objects: map[sourceobject.Identity][]byte{}, verified: map[string]bool{}}
 	// Global transcript dependency is explicit and separate from source content.
-	// This is the existing caller-supplied read limit, not an internal allowance.
 	r.global, err = provider.GlobalReferenceObjects(artifact.Provider)
 	if err != nil {
 		return nil, err
-	}
-	var total uint64
-	for _, id := range r.global {
-		if exceedsReferenceLimit(id.ByteLength, r.deps.MaxObjectBytes) {
-			return nil, ErrReferenceLimit
-		}
-		total, err = referenceReadTotal(total, id.ByteLength, r.deps.MaxReadBytes)
-		if err != nil {
-			return nil, err
-		}
 	}
 	r.evidence, err = provider.ValidateRetained(artifact.Provider, r)
 	if err != nil {
@@ -547,10 +498,7 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 	if raw, ok := r.objects[id]; ok {
 		return sourceobject.Object{Identity: id, Bytes: raw}, nil
 	}
-	if exceedsReferenceLimit(id.ByteLength, r.deps.MaxObjectBytes) {
-		return sourceobject.Object{}, ErrReferenceLimit
-	}
-	next, err := referenceReadTotal(r.used, id.ByteLength, r.deps.MaxReadBytes)
+	next, err := referenceReadTotal(r.used, id.ByteLength)
 	if err != nil {
 		return sourceobject.Object{}, err
 	}
@@ -824,49 +772,6 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 			}
 		default:
 			return e, "", nil, nil, ErrInvalid
-		}
-	}
-	// Reserve the complete distinct-object selection before the first Get. This
-	// is a read policy, never an acquisition completeness or truncation rule.
-	needed := map[sourceobject.Identity]bool{}
-	reserve := func(m ReferenceMember) error {
-		if m.Status == "UNAVAILABLE" {
-			return nil
-		}
-		if m.Source == nil {
-			return ErrInvalid
-		}
-		needed[*m.Source] = true
-		return nil
-	}
-	if err := reserve(root); err != nil {
-		return e, "", nil, nil, err
-	}
-	for _, id := range q.Members {
-		m, _ := r.member(id)
-		if err := reserve(m); err != nil {
-			return e, "", nil, nil, err
-		}
-	}
-	for _, s := range q.Sections {
-		if s.Section == "member" {
-			m, _ := r.member(s.MemberID)
-			if err := reserve(m); err != nil {
-				return e, "", nil, nil, err
-			}
-		}
-	}
-	total := r.used
-	for id := range needed {
-		if _, ok := r.objects[id]; ok {
-			continue
-		}
-		if exceedsReferenceLimit(id.ByteLength, r.deps.MaxObjectBytes) {
-			return e, "", nil, nil, ErrReferenceLimit
-		}
-		total, err = referenceReadTotal(total, id.ByteLength, r.deps.MaxReadBytes)
-		if err != nil {
-			return e, "", nil, nil, err
 		}
 	}
 	execution := r.evidence.Projection()

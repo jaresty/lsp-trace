@@ -18,8 +18,6 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-func referenceTestLimit(n uint64) *uint64 { return &n }
-
 type referenceCountingStore struct {
 	store     *sourceobject.Store
 	gets      map[sourceobject.Identity]int
@@ -433,7 +431,7 @@ func TestInventoryReferenceAdmissionTampering(t *testing.T) {
 	}
 }
 
-func TestInventoryReferenceMissingCorruptAndLimits(t *testing.T) {
+func TestInventoryReferenceMissingAndCorrupt(t *testing.T) {
 	f := newReferenceFixture(t)
 	task := f.first(t)
 	var id sourceobject.Identity
@@ -481,24 +479,7 @@ func TestInventoryReferenceMissingCorruptAndLimits(t *testing.T) {
 		t.Fatal("lookup identity not independently checked", err)
 	}
 	f.store.corrupt = false
-	limited := f.deps
-	limited.MaxReadBytes = referenceTestLimit(1)
-	owner, err := inv.ReopenReference(f.path, limited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.store.reset()
-	if _, err = owner.Read(f.run, selection); !errors.Is(err, inv.ErrReferenceLimit) {
-		t.Fatal("read policy not enforced", err)
-	}
-	if len(f.store.gets) != 0 {
-		t.Fatal("over-limit source read")
-	}
-	limited = f.deps
-	limited.MaxObjectBytes = referenceTestLimit(1)
-	if _, err = inv.ReferenceBatch(context.Background(), f.raw, limited); !errors.Is(err, inv.ErrReferenceLimit) {
-		t.Fatal("publication policy not enforced", err)
-	}
+	f.packet(t, task, nil) // Restored exact source remains readable without quotas.
 	parent := filepath.Join(f.root, "inventory-provider-"+f.batch.Reference.Acquisition.ID+".json")
 	if err = os.Remove(parent); err != nil {
 		t.Fatal(err)

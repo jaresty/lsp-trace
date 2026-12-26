@@ -19,7 +19,7 @@ func TestInventoryReferenceHelpValidationBoundary(t *testing.T) {
 	if code := runInventory(context.Background(), []string{"--help"}, nil, &out, &stderr); code != 0 {
 		t.Fatal(stderr.String())
 	}
-	for _, want := range []string{"defer semantic/content validation", "defers source content", "selected source dependencies", "ReferenceMembers"} {
+	for _, want := range []string{"not semantic replay", "source content is checked when selected", "global semantic correspondence", "ReferenceMembers", "no application byte quotas"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatal("missing native validation qualification", want)
 		}
@@ -78,8 +78,12 @@ func inventoryReferenceCLIStorage(t *testing.T, submit bool) {
 	if err := json.Unmarshal(acquired.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.ReferencePolicies == nil || v.ReferencePolicies.MaxCarrierBytes != nil || v.ReferencePolicies.MaxObjectBytes != nil || v.ReferencePolicies.MaxReadBytes != nil {
-		t.Fatal("canonical census invented byte policy")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(acquired.Bytes(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := fields["ReferencePolicies"]; exists {
+		t.Fatal("canonical census emitted retired byte policies")
 	}
 	after, err := os.Stat(root)
 	if err != nil || before.Mode() != after.Mode() {

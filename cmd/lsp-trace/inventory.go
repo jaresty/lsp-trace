@@ -32,37 +32,10 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 			code = 1
 		}
 	}()
-	// Host options precede the command; none is read from persisted state.
-	var carrierLimit, objectLimit, readLimit *uint64
-	seenOptions := map[string]bool{}
-	for len(args) > 0 && (args[0] == "--source-object-max-bytes" || args[0] == "--source-read-max-bytes" || args[0] == "--carrier-max-bytes") {
-		key := args[0]
-		if len(args) < 2 || seenOptions[key] {
-			fmt.Fprintln(stderr, inv.ErrInvalid)
-			return 1
-		}
-		seenOptions[key] = true
-		{
-			n, err := strconv.ParseUint(args[1], 10, 64)
-			if err != nil || n == 0 {
-				fmt.Fprintln(stderr, inv.ErrReferenceLimit)
-				return 1
-			}
-			switch key {
-			case "--carrier-max-bytes":
-				carrierLimit = &n
-			case "--source-object-max-bytes":
-				objectLimit = &n
-			case "--source-read-max-bytes":
-				readLimit = &n
-			}
-		}
-		args = args[2:]
-	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "usage: lsp-trace inventory [--carrier-max-bytes N] [--source-object-max-bytes N] [--source-read-max-bytes N] COMMAND ...")
+		fmt.Fprintln(out, "usage: lsp-trace inventory COMMAND ...")
 		fmt.Fprintln(out, "commands: "+inventoryUsage)
-		fmt.Fprintln(out, "Prepare with census SCOPE DIRECTORY using the existing source provider owner. New directory layout: inventory.json only. Provider-reference evidence resolves from absolute artifact_store in normal user TOML; no separate --artifact-store is accepted. No provider or profile is required for continuation. read DIRECTORY returns the saved Run and one metadata entry with actual task ID/revision/evidence, Index/Next and Page.Next; Next is page-local. It includes grouping only when run-wide pending descriptions are zero; explicit selections remain lossless. Optional host flags before the subcommand set positive byte limits; omitted limits impose no application quota. Limits refuse, never truncate. No memory/storage-capacity guarantee. Metadata reopen admits the parent/reference shape, not semantic replay. Validated export/Structure, packets and new submissions check global semantic correspondence; source content is checked when selected. export-references returns provider-reference bindings, not a native wire carrier or public mixed V5. No legacy envelope reconstruction or workspace fallback. Declare claim-critical context through ReferenceMembers in submit ANSWER_JSON; respond describe is root-only.")
+		fmt.Fprintln(out, "Prepare with census SCOPE DIRECTORY using the existing source provider owner. New directory layout: inventory.json only. Provider-reference evidence resolves from absolute artifact_store in normal user TOML; no separate --artifact-store is accepted. No provider or profile is required for continuation. read DIRECTORY returns the saved Run and one metadata entry with actual task ID/revision/evidence, Index/Next and Page.Next; Next is page-local. It includes grouping only when run-wide pending descriptions are zero; explicit selections remain lossless. Common inventory has no application byte quotas and no memory/storage-capacity guarantee. Metadata reopen admits the parent/reference shape, not semantic replay. Validated export/Structure, packets and new submissions check global semantic correspondence; source content is checked when selected. export-references returns provider-reference bindings, not a native wire carrier or public mixed V5. No legacy envelope reconstruction or workspace fallback. Declare claim-critical context through ReferenceMembers in submit ANSWER_JSON; respond describe is root-only.")
 		fmt.Fprintln(out, "The common owner saves inventory.json before acquisition and records ready, failed or canceled state after cleanup. Read existing state rather than overwriting or automatically reacquiring. No preparation-start/import or preparation.json is needed for new runs. Keep the snapshot plus global evidence; moving the directory alone is not portable. CLI guards serialize reads as well as writes; assignments can be worked on independently, then exact-revision submissions are coordinated. Busy/stale refusals never auto-merge or retry. Actor strings do not establish independent review.")
 		fmt.Fprintln(out, "browse: list defaults to 20 rows (explicit --size 0 means one); show binds an exact last-approved authored revision. Presentation only; use read for lossless JSON.")
 		fmt.Fprintln(out, "assignment: KIND describe|review is exact, never inferred; default size 8 native parts, no hard output byte bound. Follow Page.Next explicitly with unchanged selections. respond: host supplies actual execution ACTOR; content/reason bytes are not trimmed. NEEDS_EVIDENCE/BLOCKED go to the parent without submission.")
@@ -222,13 +195,13 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 			return fail(e)
 		}
 		defer root.Close()
-		// The reference owner applies any explicit object quota. The backing
-		// store adds no default policy; legacy bounded constructors are unchanged.
+		// Common inventory has no application byte quota; unrelated bounded
+		// store constructors and native replay semantics are unchanged.
 		objects, e := sourceobject.NewUnbounded(root)
 		if e != nil {
 			return fail(e)
 		}
-		references = &inv.ReferenceDependencies{Artifacts: root, Objects: objects, MaxCarrierBytes: carrierLimit, MaxObjectBytes: objectLimit, MaxReadBytes: readLimit}
+		references = &inv.ReferenceDependencies{Artifacts: root, Objects: objects}
 	}
 	var release func() error
 	path, release, err = inventoryAdmit(path)
