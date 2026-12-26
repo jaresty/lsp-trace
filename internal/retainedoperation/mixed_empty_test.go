@@ -40,7 +40,7 @@ func TestMixedReferenceActualEmptyAndUnavailableEvidence(t *testing.T) {
 			}
 			spy := &mixedSpy{store: store}
 			input, _ := json.Marshal(ri.MixedRequest{Mode: ri.MixedMode, Manifest: string(raw), Validation: "SEMANTIC", Body: "OMIT", Selections: []ri.MixedSelection{}})
-			output, failure := NewInspectHydratedHandlerWithMixed(nil, spy)(t.Context(), operation.Request{Name: operation.InspectHydrated, Input: input, ArtifactStore: root})
+			output, failure := NewInspectHydratedHandler(spy)(t.Context(), operation.Request{Name: operation.InspectHydrated, Input: input, ArtifactStore: root})
 			if failure != nil || spy.gets != 0 {
 				t.Fatal("metadata source lookup", failure, spy.gets)
 			}

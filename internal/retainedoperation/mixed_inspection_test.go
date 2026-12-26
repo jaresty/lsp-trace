@@ -68,7 +68,7 @@ func TestMixedReferencePublicHandlerSelectionAndBoundaries(t *testing.T) {
 	request := ri.MixedRequest{Mode: ri.MixedMode, Manifest: string(manifest), Validation: "METADATA", Body: "OMIT", Selections: []ri.MixedSelection{}}
 	call := func(ctx context.Context) (operation.Result, *operation.Failure) {
 		raw, _ := json.Marshal(request)
-		return NewInspectHydratedHandlerWithMixed(nil, spy)(ctx, operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
+		return NewInspectHydratedHandler(spy)(ctx, operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
 	}
 	metadata, f := call(t.Context())
 	if f != nil || spy.gets != 0 || !bytes.Contains(metadata.Artifact, []byte(rm.MetadataOnlyV2)) {

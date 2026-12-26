@@ -46,6 +46,8 @@ func MixedReferenceParent(t *testing.T, notification bool, nativeRoot *publicati
 type MixedReferenceOptions struct {
 	Notification, EmptySource, MissingCapture, EmptyMethods, DistinctVersions, ZeroVersion bool
 	Generation                                                                             uint64
+	// UTF16Source retains an emoji in A; SplitUTF16CallSite ends inside its surrogate pair.
+	UTF16Source, SplitUTF16CallSite bool
 }
 
 func MixedReferenceParentOptions(t *testing.T, options MixedReferenceOptions, nativeRoot *publication.Root) ([]byte, publication.StoredObject) {
@@ -54,6 +56,9 @@ func MixedReferenceParentOptions(t *testing.T, options MixedReferenceOptions, na
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
 	content := []byte("func A() { B() }\n\nfunc B() {}\n\nfunc Ghost() {}\n\n\n\nx\n\n\n")
+	if options.UTF16Source {
+		content = []byte("func A() { B(\"😀\") }\n\nfunc B() {}\n\nfunc Ghost() {}\n\n\n\nx\n\n\n")
+	}
 	if emptySource {
 		content = []byte{}
 	}
@@ -66,6 +71,13 @@ func MixedReferenceParentOptions(t *testing.T, options MixedReferenceOptions, na
 	}
 	a, b, ghost := item("A", 0), item("B", 2), item("Ghost", 4)
 	site := lsp.Range{Start: lsp.Position{Character: 11}, End: lsp.Position{Character: 12}}
+	if options.UTF16Source {
+		a.Range.End.Character = 20
+		site.Start.Character, site.End.Character = 14, 16
+		if options.SplitUTF16CallSite {
+			site.End.Character = 15
+		}
+	}
 	wire := acquisition.NewWireClient(func(_ context.Context, w acquisition.WireRequest) (json.RawMessage, error) {
 		switch w.Method {
 		case "textDocument/prepareCallHierarchy":

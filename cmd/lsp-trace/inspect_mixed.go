@@ -23,7 +23,7 @@ func runMixedReferenceProjectionContext(ctx context.Context, input string, o *hy
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if !jsonOutput || o.retainedProjectionV2 || o.artifactStore == "" || o.publicationRoot != "" || o.privateRoot != "" || o.enablePrivatePaths || len(o.sidecars) != 0 {
+	if !jsonOutput || o.artifactStore == "" || o.publicationRoot != "" || o.privateRoot != "" || o.enablePrivatePaths || len(o.sidecars) != 0 {
 		return fail(errors.New("mixed reference projection requires --hydrated --json --artifact-store; legacy ingress modes are incompatible"))
 	}
 	for _, set := range []bool{len(o.request.NodeIDs) != 0, len(o.request.RelationIDs) != 0, len(o.request.SiblingRelationIDs) != 0, len(o.request.SidecarRecordIDs) != 0, o.request.IncludeBodies, o.request.WholeFile, o.request.EndpointContext, o.request.Page, o.request.Cursor != "", o.request.PositionEncoding != ""} {
@@ -54,7 +54,7 @@ func runMixedReferenceProjectionContext(ctx context.Context, input string, o *hy
 	if err != nil {
 		return fail(err)
 	}
-	result, failure := retainedoperation.NewInspectHydratedHandlerWithMixed(nil, lookup)(ctx, operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
+	result, failure := retainedoperation.NewInspectHydratedHandler(lookup)(ctx, operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
 	if failure != nil {
 		return fail(failure)
 	}

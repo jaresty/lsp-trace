@@ -101,11 +101,9 @@ func DecodeMixed(raw []byte) (MixedRequest, error) {
 	return r, nil
 }
 
-// V4 is additive: the V3 branches are copied without changing their contracts.
+// InputSchemaV4 describes only native reference inspection. Historical snapshot
+// and hydrated requests are not alternatives in this closed input contract.
 func InputSchemaV4() []byte {
-	var s map[string]any
-	_ = json.Unmarshal(InputSchemaV3(), &s)
-	s["$id"] = InputSchemaV4ID
 	text := map[string]any{"type": "string", "minLength": 1}
 	limit := map[string]any{"type": "integer", "minimum": 1}
 	selection := obj(map[string]any{"binding_id": text, "observation_id": text}, "binding_id")
@@ -118,28 +116,7 @@ func InputSchemaV4() []byte {
 		"limits":     obj(map[string]any{"max_parent_bytes": limit, "max_source_bytes": limit, "max_output_bytes": limit}),
 	}, "mode", "manifest", "validation", "body", "selections")
 	mixed["allOf"] = []any{map[string]any{"if": map[string]any{"properties": map[string]any{"validation": map[string]any{"const": "METADATA"}}}, "then": map[string]any{"properties": map[string]any{"body": map[string]any{"const": "OMIT"}}}}}
-	s["oneOf"] = append(s["oneOf"].([]any), mixed)
-	b, _ := json.Marshal(s)
-	return b
-}
-func MixedDomainErrorEnvelopeSchema() []byte {
-	var s map[string]any
-	_ = json.Unmarshal(DomainErrorEnvelopeSchema(), &s)
-	s["$id"] = MixedDomainErrorEnvelopeSchemaID
-	p := s["properties"].(map[string]any)
-	p["envelope_schema_id"] = map[string]any{"const": MixedDomainErrorEnvelopeSchemaID}
-	p["state"] = map[string]any{"enum": []string{"INVALID_REQUEST", "PROJECTION_FAILED", "CANCELLED", "PARENT_MISSING", "PARENT_CORRUPT", "MANIFEST_MISMATCH", "ENTRY_MISSING", "UNAVAILABLE", "STORAGE_CLASS_MISMATCH", "CUSTODY_MISMATCH", "RESOLUTION_FAILED", "IDENTITY_MISMATCH", "MISSING", "CORRUPT", "WITHHELD", "COLLECTED", "LIMIT", "AMBIGUOUS_SOURCE_OBSERVATION"}}
-	b, _ := json.Marshal(s)
-	return b
-}
-
-func MixedArtifactEnvelopeSchema() []byte {
-	var s map[string]any
-	_ = json.Unmarshal(ArtifactEnvelopeSchema(), &s)
-	s["$id"] = MixedArtifactEnvelopeSchemaID
-	p := s["properties"].(map[string]any)
-	p["envelope_schema_id"] = map[string]any{"const": MixedArtifactEnvelopeSchemaID}
-	p["artifact_schema_id"] = map[string]any{"const": MixedProjectionSchemaID}
-	b, _ := json.Marshal(s)
+	mixed["$id"] = InputSchemaV4ID
+	b, _ := json.Marshal(mixed)
 	return b
 }

@@ -2,27 +2,14 @@ package mcpcontract
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"testing"
 
-	hi "lsp-trace/internal/hydratedinspection"
 	"lsp-trace/internal/operation"
 	ri "lsp-trace/internal/retainedinspection"
 )
 
-func TestHydratedV2CompositionPreservesV1BytesAndRegistersSuccessors(t *testing.T) {
-	v1IDs := []string{hi.InputSchemaID, hi.SchemaID, HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-artifact.v1.schema.json"), HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-domain-error.v1.schema.json")}
-	before := map[string][]byte{}
-	hashes := map[string][32]byte{}
-	for _, id := range v1IDs {
-		b, err := SchemaJSON(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[id] = append([]byte(nil), b...)
-		hashes[id] = sha256.Sum256(b)
-	}
+func TestHydratedNativeComposition(t *testing.T) {
 	base, err := LoadManifest()
 	if err != nil {
 		t.Fatal(err)
@@ -30,80 +17,71 @@ func TestHydratedV2CompositionPreservesV1BytesAndRegistersSuccessors(t *testing.
 	original, _ := json.Marshal(base)
 	composed := WithHydratedInspection(WithRetainedCalls(base))
 	count := 0
-	var tool ToolContract
-	for _, candidate := range composed.Tools {
-		if candidate.Name == HydratedTool {
-			count++
-			tool = candidate
+	for _, tool := range composed.Tools {
+		if tool.Name != HydratedTool {
+			continue
+		}
+		count++
+		if tool.InputSchemaID != ri.InputSchemaV4ID {
+			t.Fatal("native input not advertised")
+		}
+		if len(tool.ArtifactSchemaIDs) != 1 || tool.ArtifactSchemaIDs[0] != ri.MixedProjectionSchemaID {
+			t.Fatal("non-native artifact advertised", tool.ArtifactSchemaIDs)
+		}
+		for _, id := range []string{ri.MixedArtifactEnvelopeSchemaID, ri.MixedDomainErrorEnvelopeSchemaID} {
+			if !containsString(tool.EnvelopeSchemaIDs, id) {
+				t.Fatal("missing native envelope", id)
+			}
+			if _, err := SchemaJSON(id); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if count != 1 {
-		t.Fatalf("operation 41 registration count=%d", count)
+		t.Fatal("registration count", count)
 	}
-	if tool.InputSchemaID != ri.InputSchemaV4ID {
-		t.Fatalf("successor input not advertised: %s", tool.InputSchemaID)
+	after, _ := json.Marshal(base)
+	if !bytes.Equal(original, after) {
+		t.Fatal("composition mutated base manifest")
 	}
-	for _, id := range []string{ri.ArtifactEnvelopeSchemaID, ri.ArtifactEnvelopeSchemaV3ID, ri.DomainErrorEnvelopeSchemaID} {
-		if !containsString(tool.EnvelopeSchemaIDs, id) {
-			t.Fatalf("missing envelope %s", id)
+	for _, s := range composed.Schemas {
+		for _, family := range []string{"input-inspect-hydrated.v2", "input-inspect-hydrated.v3", "envelope-inspect-hydrated-artifact.v2", "envelope-inspect-hydrated-artifact.v3", "envelope-inspect-hydrated-domain-error.v2"} {
+			if s.Family == family {
+				t.Fatal("retired schema registered", family)
+			}
 		}
 	}
-	for _, id := range []string{hi.SchemaID, ri.SourceProjectionSchemaID, ri.SourceProjectionSchemaV3ID} {
-		if !containsString(tool.ArtifactSchemaIDs, id) {
-			t.Fatalf("missing artifact %s", id)
-		}
-	}
-	for _, id := range append(v1IDs, ri.InputSchemaID, ri.InputSchemaV3ID, ri.ArtifactEnvelopeSchemaID, ri.ArtifactEnvelopeSchemaV3ID, ri.DomainErrorEnvelopeSchemaID) {
-		if _, err := SchemaJSON(id); err != nil {
-			t.Fatalf("schema %s: %v", id, err)
-		}
-	}
-	for _, id := range v1IDs {
-		after, err := SchemaJSON(id)
-		if err != nil {
+}
+
+func TestHydratedNativeSchemaJSONValidatesEnvelopes(t *testing.T) {
+	artifact := []byte(`{"envelope_version":"1","envelope_schema_id":"` + ri.MixedArtifactEnvelopeSchemaID + `","tool":"` + HydratedTool + `","request_id":"r","outcome":"COMPLETE","operation_status":"SUCCEEDED","isError":false,"artifact_schema_id":"` + ri.MixedProjectionSchemaID + `","content":"{}"}`)
+	domain := []byte(`{"envelope_version":"1","envelope_schema_id":"` + ri.MixedDomainErrorEnvelopeSchemaID + `","tool":"` + HydratedTool + `","request_id":"r","outcome":"DOMAIN_ERROR","operation_status":"FAILED","isError":true,"phase":"RESOLVE","state":"MISSING"}`)
+	for _, tc := range []struct {
+		id  string
+		raw []byte
+	}{{ri.MixedArtifactEnvelopeSchemaID, artifact}, {ri.MixedDomainErrorEnvelopeSchemaID, domain}} {
+		if err := ValidateJSON(tc.id, tc.raw); err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(before[id], after) || hashes[id] != sha256.Sum256(after) {
-			t.Fatalf("predecessor schema changed: %s", id)
-		}
-	}
-	afterBase, _ := json.Marshal(base)
-	if !bytes.Equal(original, afterBase) {
-		t.Fatal("composition mutated predecessor manifest")
-	}
-}
-
-func TestHydratedV2SchemaJSONValidatesEnvelopes(t *testing.T) {
-	artifact := []byte(`{"envelope_version":"1","envelope_schema_id":"` + ri.ArtifactEnvelopeSchemaID + `","tool":"` + HydratedTool + `","request_id":"r","outcome":"COMPLETE","operation_status":"SUCCEEDED","isError":false,"artifact_schema_id":"` + ri.SourceProjectionSchemaID + `","content":"{}"}`)
-	if err := ValidateJSON(ri.ArtifactEnvelopeSchemaID, artifact); err != nil {
-		t.Fatal(err)
-	}
-	domain := []byte(`{"envelope_version":"1","envelope_schema_id":"` + ri.DomainErrorEnvelopeSchemaID + `","tool":"` + HydratedTool + `","request_id":"r","outcome":"DOMAIN_ERROR","operation_status":"FAILED","isError":true,"phase":"ASSEMBLE","state":"ASSEMBLY_FAILED"}`)
-	if err := ValidateJSON(ri.DomainErrorEnvelopeSchemaID, domain); err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range [][]byte{
-		bytes.Replace(artifact, []byte(`"content":"{}"`), []byte(`"content":{}`), 1),
-		bytes.Replace(artifact, []byte(ri.SourceProjectionSchemaID), []byte(hi.SchemaID), 1),
-		bytes.Replace(domain, []byte(`"DOMAIN_ERROR"`), []byte(`"COMPLETE"`), 1),
-		bytes.Replace(domain, []byte(`"ASSEMBLY_FAILED"`), []byte(`"FICTIONAL"`), 1),
-	} {
-		if err := ValidateJSON(map[bool]string{true: ri.ArtifactEnvelopeSchemaID, false: ri.DomainErrorEnvelopeSchemaID}[bytes.Contains(bad, []byte(`"content"`))], bad); err == nil {
-			t.Fatalf("adversarial envelope accepted: %s", bad)
+		bad := bytes.Replace(tc.raw, []byte(`"tool":"`+HydratedTool+`"`), []byte(`"tool":"wrong"`), 1)
+		if err := ValidateJSON(tc.id, bad); err == nil {
+			t.Fatal("wrong tool accepted")
 		}
 	}
 }
 
-func TestOperationValidatorUsesHydratedV2UnionWithoutNarrowingLegacy(t *testing.T) {
+func TestOperationValidatorRequiresNativeInspection(t *testing.T) {
 	validator, err := NewOperationInputValidator()
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := json.RawMessage(`{"input":"{}","node_ids":["node"]}`)
-	projection := json.RawMessage(`{"mode":"RETAINED_SOURCE_PROJECTION","retained_source_evidence":{"inline_snapshot_v2":"{}"},"selection":{"target":{"graph_subject_id":"subject","logical_source_id":"file:///source.go"},"selections":[{"graph_subject_id":"subject","logical_source_id":"file:///source.go"}]},"projection":{"body":"INCLUDE","privacy_policy_id":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","limits":{"max_source_bytes":1024,"max_ranges":8,"max_objects":8,"max_work":1024,"max_response_bytes":4096}},"resolve_limits":{"max_distinct_objects":8,"max_unique_source_bytes":1024,"max_logical_selections":8}}`)
-	for _, input := range []json.RawMessage{legacy, projection} {
-		if err := validator.ValidateOperationInput(operation.InspectHydrated, input); err != nil {
-			t.Fatalf("ASSERT_OPERATION_41_V2_UNION_PREFLIGHT: %v", err)
+	native := json.RawMessage(`{"mode":"MIXED_REFERENCE_PROJECTION","manifest":"{}","validation":"METADATA","body":"OMIT","selections":[]}`)
+	if err := validator.ValidateOperationInput(operation.InspectHydrated, native); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []json.RawMessage{json.RawMessage(`{"input":"{}","node_ids":["node"]}`), json.RawMessage(`{"mode":"RETAINED_SOURCE_PROJECTION","retained_source_evidence":{"inline_snapshot_v2":"{}"}}`)} {
+		if err := validator.ValidateOperationInput(operation.InspectHydrated, input); err == nil {
+			t.Fatal("retired inspection input admitted", string(input))
 		}
 	}
 }

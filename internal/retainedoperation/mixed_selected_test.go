@@ -68,7 +68,7 @@ func TestMixedReferenceSelectedOnlyAndOptionalLimits(t *testing.T) {
 	}
 	call := func() *operation.Failure {
 		raw, _ := json.Marshal(request)
-		_, f := NewInspectHydratedHandlerWithMixed(nil, lookup)(t.Context(), operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
+		_, f := NewInspectHydratedHandler(lookup)(t.Context(), operation.Request{Name: operation.InspectHydrated, Input: raw, ArtifactStore: root})
 		return f
 	}
 	if f := call(); f != nil || lookup.gets != 1 {

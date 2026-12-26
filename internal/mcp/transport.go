@@ -655,10 +655,7 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 	if failure != nil {
 		var retainedFailure *retainedoperation.Failure
 		if tool.Name == mcpcontract.HydratedTool && errors.As(failure, &retainedFailure) {
-			errorSchema := retainedinspection.DomainErrorEnvelopeSchemaID
-			if retainedFailure.Mixed {
-				errorSchema = retainedinspection.MixedDomainErrorEnvelopeSchemaID
-			}
+			errorSchema := retainedinspection.MixedDomainErrorEnvelopeSchemaID
 			return bindEnvelope(base, tool, envelope{
 				EnvelopeVersion: "1", EnvelopeSchemaID: errorSchema,
 				Tool: tool.Name, RequestID: requestID, Outcome: "DOMAIN_ERROR", OperationStatus: "FAILED", IsError: true,
@@ -1037,12 +1034,8 @@ func (s *Server) callContext(ctx context.Context, base response, raw json.RawMes
 	}
 	if tool.Name == mcpcontract.HydratedTool {
 		switch artifactID {
-		case retainedinspection.SourceProjectionSchemaID:
-			envelopeID = retainedinspection.ArtifactEnvelopeSchemaID
 		case retainedinspection.MixedProjectionSchemaID:
 			envelopeID = retainedinspection.MixedArtifactEnvelopeSchemaID
-		case retainedinspection.SourceProjectionSchemaV3ID:
-			envelopeID = retainedinspection.ArtifactEnvelopeSchemaV3ID
 		}
 	}
 	env := envelope{
@@ -1259,7 +1252,7 @@ func supportsV1Verification(artifactID string) bool {
 func canonicalEnvelopeSchemaID(tool Tool, id string) string {
 	switch tool.EnvelopePolicy {
 	case EnvelopePolicyHydrated:
-		if strings.HasPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-inspect-hydrated-mixed-") || id == retainedinspection.MixedArtifactEnvelopeSchemaID || id == retainedinspection.ArtifactEnvelopeSchemaID || id == retainedinspection.ArtifactEnvelopeSchemaV3ID || id == retainedinspection.DomainErrorEnvelopeSchemaID {
+		if strings.HasPrefix(id, "https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-inspect-hydrated-mixed-") || id == retainedinspection.MixedArtifactEnvelopeSchemaID {
 			return id
 		}
 		return mcpcontract.HydratedEnvelopeID(id)

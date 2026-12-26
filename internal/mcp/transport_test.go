@@ -21,9 +21,9 @@ import (
 	"lsp-trace/internal/schema"
 )
 
-func TestHydratedV3EnvelopeIsCanonical(t *testing.T) {
+func TestHydratedNativeEnvelopeIsCanonical(t *testing.T) {
 	tool := Tool{EnvelopePolicy: EnvelopePolicyHydrated}
-	for _, id := range []string{retainedinspection.ArtifactEnvelopeSchemaID, retainedinspection.ArtifactEnvelopeSchemaV3ID, retainedinspection.DomainErrorEnvelopeSchemaID} {
+	for _, id := range []string{retainedinspection.MixedArtifactEnvelopeSchemaID, retainedinspection.MixedDomainErrorEnvelopeSchemaID} {
 		if got := canonicalEnvelopeSchemaID(tool, id); got != id {
 			t.Fatalf("ASSERT_HYDRATED_CANONICAL_ENVELOPE[%s]: %s", id, got)
 		}

@@ -492,13 +492,6 @@ func newServerRuntimeWithSeedAuthoritiesAndProfileAndArtifactStore(enableLiveLSP
 	if err != nil {
 		return nil, nil, err
 	}
-	var sourceLookup *sourceobject.Store
-	if artifactStore != nil {
-		sourceLookup, err = sourceobject.New(artifactStore, 16<<20)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	var mixedLookup *sourceobject.Store
 	if artifactStore != nil {
 		mixedLookup, err = sourceobject.NewUnbounded(artifactStore)
@@ -506,7 +499,7 @@ func newServerRuntimeWithSeedAuthoritiesAndProfileAndArtifactStore(enableLiveLSP
 			return nil, nil, err
 		}
 	}
-	handlers[operation.InspectHydrated] = retainedoperation.NewInspectHydratedHandlerWithMixed(sourceLookup, mixedLookup)
+	handlers[operation.InspectHydrated] = retainedoperation.NewInspectHydratedHandler(mixedLookup)
 	handlers[operation.VerifyV2] = operation.NewVerifyV2Handler(commandCustodyLoader{})
 	handlers[operation.VerifyRetainedCallsV2] = operation.NewVerifyRetainedCallsV2Handler(commandCustodyLoader{})
 	handlers[operation.ExportRetainedCalls] = operation.ExportRetainedCallsHandler

@@ -15,8 +15,10 @@ import (
 	"lsp-trace/internal/operation"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/retainedinspection"
+	rm "lsp-trace/internal/retainedmanifest"
 	"lsp-trace/internal/retainedoperation"
 	"lsp-trace/internal/retainedprojection"
+	nativefixture "lsp-trace/internal/retainedprojectiontestfixture"
 	"lsp-trace/internal/sourceobject"
 )
 
@@ -83,7 +85,7 @@ func gatewayMatrixCases() []gatewayMatrixCase {
 			},
 		}},
 		{"v1-slice", "lsp_trace_v1_slice", map[string]any{"session_id": "s", "start_mode": "at", "uri": "file:///workspace/main.go", "symbol": "Root"}},
-		{"hydrated", "lsp_trace_v1_inspect_hydrated", map[string]any{"input": `{}`, "node_ids": []any{"n"}}},
+		{"hydrated", "lsp_trace_v1_inspect_hydrated", map[string]any{"mode": "MIXED_REFERENCE_PROJECTION", "manifest": `{}`, "validation": "METADATA", "body": "OMIT", "selections": []any{}}},
 	}
 }
 
@@ -193,47 +195,26 @@ func TestExecuteGatewayNestedDirectMatrix(t *testing.T) {
 	}
 }
 
-func TestInspectHydratedRetainedV2DirectGatewayEnvelopeParity(t *testing.T) {
+func TestInspectHydratedRetiredDirectGatewayRefusal(t *testing.T) {
 	registry := NewRegistry(false)
-	args := map[string]any{
-		"mode":                     "RETAINED_SOURCE_PROJECTION",
-		"retained_source_evidence": map[string]any{"inline_snapshot_v2": "{}"},
-		"selection":                map[string]any{"target": map[string]any{"graph_subject_id": "subject", "logical_source_id": "file:///source.go"}, "selections": []any{map[string]any{"graph_subject_id": "subject", "logical_source_id": "file:///source.go"}}},
-		"projection":               map[string]any{"body": "INCLUDE", "privacy_policy_id": "sha256:" + strings.Repeat("a", 64), "limits": map[string]any{"max_source_bytes": 1024, "max_ranges": 8, "max_objects": 8, "max_work": 1024, "max_response_bytes": 4096}},
-		"resolve_limits":           map[string]any{"max_distinct_objects": 8, "max_unique_source_bytes": 1024, "max_logical_selections": 8},
-	}
-	call := func(executor *gatewayMatrixExecutor, gateway bool) response {
-		server := matrixServer(registry, executor)
-		if gateway {
-			arguments := map[string]any{"request": map[string]any{"operation": mcpcontract.HydratedTool, "arguments": args}}
-			return server.callContext(context.Background(), response{JSONRPC: "2.0", ID: float64(1)}, mustCallParams(t, "lsp_trace_v1_execute", arguments))
+	for _, input := range []map[string]any{
+		{"input": "{}"},
+		{"mode": "RETAINED_SOURCE_PROJECTION", "retained_source_evidence": map[string]any{"inline_snapshot_v2": "{}"}},
+	} {
+		for _, gateway := range []bool{false, true} {
+			executor := matrixExecutor(registry)
+			server := matrixServer(registry, executor)
+			var result response
+			if gateway {
+				args := map[string]any{"request": map[string]any{"operation": mcpcontract.HydratedTool, "arguments": input}}
+				result = server.callContext(context.Background(), response{JSONRPC: "2.0", ID: float64(1)}, mustCallParams(t, "lsp_trace_v1_execute", args))
+			} else {
+				result = directMatrixCall(server, mcpcontract.HydratedTool, input)
+			}
+			if result.Error == nil || len(executor.calls) != 0 {
+				t.Fatalf("retired input reached executor: gateway=%v result=%+v calls=%d", gateway, result, len(executor.calls))
+			}
 		}
-		return directMatrixCall(server, mcpcontract.HydratedTool, args)
-	}
-	assertParity := func(direct, gateway response, schemaID, outcome string) {
-		t.Helper()
-		if direct.Error != nil || gateway.Error != nil {
-			t.Fatalf("ASSERT_INSPECT_HYDRATED_RETAINED_TRANSPORT_ERRORS: direct=%v gateway=%v", direct.Error, gateway.Error)
-		}
-		directEnvelope := direct.Result.(callResult).StructuredContent
-		directBytes, _ := json.Marshal(directEnvelope)
-		gatewayEnvelope := gateway.Result.(callResult).StructuredContent
-		if directEnvelope.EnvelopeSchemaID != schemaID || gatewayEnvelope.DelegatedEnvelope != string(directBytes) || gatewayEnvelope.DelegatedOutcome != outcome {
-			t.Fatalf("ASSERT_INSPECT_HYDRATED_RETAINED_DIRECT_GATEWAY_PARITY: direct=%+v gateway=%+v", directEnvelope, gatewayEnvelope)
-		}
-	}
-	success := func() *gatewayMatrixExecutor {
-		return &gatewayMatrixExecutor{artifacts: map[operation.Name][]byte{operation.InspectHydrated: []byte(`{"schema_version":"lsp-trace.source-projection.v2"}`)}}
-	}
-	assertParity(call(success(), false), call(success(), true), retainedinspection.ArtifactEnvelopeSchemaID, "COMPLETE")
-	failure := func() *gatewayMatrixExecutor {
-		return &gatewayMatrixExecutor{artifacts: map[operation.Name][]byte{}, failure: &operation.Failure{Code: "ADMISSION_FAILED", Diagnostics: []string{"retained snapshot ingress rejected"}, Err: &retainedoperation.Failure{Phase: "INGRESS", State: "ADMISSION_FAILED", Diagnostics: []string{"retained snapshot ingress rejected"}}}}
-	}
-	assertParity(call(failure(), false), call(failure(), true), retainedinspection.DomainErrorEnvelopeSchemaID, "DOMAIN_ERROR")
-	legacy := &gatewayMatrixExecutor{artifacts: map[operation.Name][]byte{}, failure: &operation.Failure{Code: operation.FailureInvalidInput, Diagnostics: []string{"legacy"}}}
-	legacyEnvelope := call(legacy, false).Result.(callResult).StructuredContent
-	if legacyEnvelope.EnvelopeSchemaID != mcpcontract.HydratedEnvelopeID("https://jaresty.github.io/lsp-trace/mcp/schemas/envelope-domain-error.v1.schema.json") {
-		t.Fatalf("ASSERT_INSPECT_HYDRATED_LEGACY_V1_ENVELOPE: %+v", legacyEnvelope)
 	}
 }
 
@@ -254,29 +235,70 @@ func (e op41ConformanceExecutor) Execute(ctx context.Context, request operation.
 	return e.handler(ctx, request)
 }
 
-func TestOperation41RealFixtureDirectGatewayExactParity(t *testing.T) {
-	dir := "../sourceprojection/testdata/crossmode-v2"
-	read := func(name string) []byte {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
+func TestNativeInspectionDirectGatewayExactParity(t *testing.T) {
+	root, err := publication.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	_, parent := nativefixture.MixedReferenceParent(t, true, root)
+	manifest, err := retainedoperation.ExportNativeReference(t.Context(), root, parent, retainedoperation.MixedRetentionLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := rm.CheckMetadataV2(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := retainedinspection.MixedRequest{Mode: retainedinspection.MixedMode, Manifest: string(manifest), Validation: "SEMANTIC", Body: "INCLUDE", Selections: []retainedinspection.MixedSelection{}}
+	var selected sourceobject.Identity
+	for _, o := range m.Observations {
+		if o.Source == nil {
+			continue
 		}
-		return raw
+		for _, b := range m.Bindings {
+			if b.Range == nil {
+				continue
+			}
+			for _, id := range b.Candidates {
+				if id == o.ID {
+					request.Selections = append(request.Selections, retainedinspection.MixedSelection{BindingID: b.ID, ObservationID: id})
+				}
+			}
+		}
+		if len(request.Selections) != 0 {
+			selected = *o.Source
+			break
+		}
+	}
+	if len(request.Selections) == 0 {
+		t.Fatal("no selected source")
+	}
+	store, err := sourceobject.NewUnbounded(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	object, err := store.Get(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var args map[string]any
-	if err := json.Unmarshal(read("retained-request.json"), &args); err != nil {
+	if err := json.Unmarshal(raw, &args); err != nil {
 		t.Fatal(err)
 	}
-	var meta struct {
-		Identity sourceobject.Identity `json:"identity"`
-	}
-	if err := json.Unmarshal(read("source-object.json"), &meta); err != nil {
-		t.Fatal(err)
+	expectedResult, failure := retainedoperation.NewInspectHydratedHandler(store)(t.Context(), operation.Request{Input: raw, ArtifactStore: root})
+	if failure != nil {
+		t.Fatal(failure)
 	}
 	server := func() (*Server, *op41ConformanceLookup) {
-		lookup := &op41ConformanceLookup{id: meta.Identity, raw: read("source-object.bin")}
+		lookup := &op41ConformanceLookup{id: object.Identity, raw: object.Bytes}
 		executor := op41ConformanceExecutor{handler: retainedoperation.NewInspectHydratedHandler(retainedprojection.Lookup(lookup))}
 		s := matrixServer(NewRegistry(false), nil)
+		s.ArtifactStore = root
 		s.Executor = executor
 		s.Executors[OfflineExecutorFamily] = executor
 		return s, lookup
@@ -287,8 +309,8 @@ func TestOperation41RealFixtureDirectGatewayExactParity(t *testing.T) {
 		t.Fatal(direct.Error)
 	}
 	directEnvelope := direct.Result.(callResult).StructuredContent
-	expected := string(read("retained-expected.json"))
-	if directEnvelope.Content == nil || *directEnvelope.Content != expected || directEnvelope.ArtifactSchemaID != retainedinspection.SourceProjectionSchemaID {
+	expected := string(expectedResult.Artifact)
+	if directEnvelope.Content == nil || *directEnvelope.Content != expected || directEnvelope.ArtifactSchemaID != retainedinspection.MixedProjectionSchemaID {
 		t.Fatalf("ASSERT_OP41_DIRECT_EXACT_CONTENT: %+v", directEnvelope)
 	}
 	gatewayServer, gatewayLookup := server()

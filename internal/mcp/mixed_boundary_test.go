@@ -88,7 +88,7 @@ func (e mixedBoundaryExecutor) Execute(ctx context.Context, r operation.Request)
 		if err != nil {
 			panic(err)
 		}
-		result, failure = ro.NewInspectHydratedHandlerWithMixed(nil, lookup)(ctx, r)
+		result, failure = ro.NewInspectHydratedHandler(lookup)(ctx, r)
 	} else {
 		raw, err := ro.ExportNativeReference(ctx, r.ArtifactStore, e.parent, ro.MixedRetentionLimits{})
 		if err != nil {
