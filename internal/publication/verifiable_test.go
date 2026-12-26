@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"lsp-trace/internal/verification"
@@ -46,11 +45,7 @@ func TestPublishVerifiedGenerationProducesExactVerifierMaterial(t *testing.T) {
 	if err := json.Unmarshal(receipt, &receiptDoc); err != nil {
 		t.Fatal(err)
 	}
-	wantDurability := verification.DirectoryDurabilityChecked
-	if runtime.GOOS == "windows" {
-		wantDurability = verification.DirectoryDurabilityUnavailable
-	}
-	if receiptDoc["directory_durability"] != wantDurability {
+	if receiptDoc["directory_durability"] != verification.DirectoryDurabilityChecked {
 		t.Fatalf("ASSERT_VERIFIED_GENERATION_DURABILITY: %v", receiptDoc)
 	}
 }

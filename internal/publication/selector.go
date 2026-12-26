@@ -43,7 +43,7 @@ type Root struct {
 	info            os.FileInfo
 }
 
-// OpenRoot opens one cleaned absolute owner-only directory as a process-lifetime
+// OpenRoot opens one cleaned absolute directory as a process-lifetime
 // publication capability. Relative and symlink roots are rejected rather than
 // converted into ambient filesystem authority.
 func OpenRoot(path string) (*Root, error) {
@@ -63,25 +63,15 @@ func OpenRoot(path string) (*Root, error) {
 	}
 	info, err := file.Stat()
 	if err != nil || !os.SameFile(before, info) {
-		file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New("publication root identity changed")
+		return nil, errors.Join(err, errors.New("publication root identity changed"), file.Close())
 	}
 	handle, err := os.OpenRoot(path)
 	if err != nil {
-		file.Close()
-		return nil, err
+		return nil, errors.Join(err, file.Close())
 	}
 	handleInfo, err := handle.Stat(".")
 	if err != nil || !os.SameFile(info, handleInfo) {
-		handle.Close()
-		file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New("publication root identity changed")
+		return nil, errors.Join(err, errors.New("publication root identity changed"), handle.Close(), file.Close())
 	}
 	// Classify canonical ancestry while the path is still bound to the admitted
 	// directory identity. An ancestor alias must not hide a configured store;
@@ -109,18 +99,16 @@ func (r *Root) Close() error {
 	if r == nil {
 		return nil
 	}
-	var first error
+	var handleErr, fileErr error
 	if r.handle != nil {
-		first = r.handle.Close()
+		handleErr = r.handle.Close()
 		r.handle = nil
 	}
 	if r.file != nil {
-		if err := r.file.Close(); first == nil {
-			first = err
-		}
+		fileErr = r.file.Close()
 		r.file = nil
 	}
-	return first
+	return errors.Join(handleErr, fileErr)
 }
 
 func (r *Root) Path() string {
@@ -195,7 +183,24 @@ func (r *Root) readSelector(selector string, limit int64, distinguishAbsent bool
 	return raw, nil
 }
 
-func existingTarget(root *Root, selector string, distinguishAbsent bool) (*target, error) {
+func existingTarget(root *Root, selector string, distinguishAbsent bool, checkedClose ...func(*os.Root) error) (out *target, returnErr error) {
+	var cleanupErr error
+	closeParent := func(r *os.Root) {
+		if len(checkedClose) == 0 {
+			_ = r.Close()
+			return
+		}
+		cleanupErr = errors.Join(cleanupErr, checkedClose[0](r))
+	}
+	defer func() {
+		if cleanupErr != nil {
+			if out != nil && out.owned {
+				closeParent(out.parent)
+			}
+			out = nil
+			returnErr = errors.Join(returnErr, cleanupErr)
+		}
+	}()
 	if root == nil || root.file == nil || root.handle == nil || selector == "" || strings.IndexByte(selector, 0) >= 0 || filepath.IsAbs(selector) || !filepath.IsLocal(selector) {
 		return nil, errors.New("unsafe selector")
 	}
@@ -209,7 +214,7 @@ func existingTarget(root *Root, selector string, distinguishAbsent bool) (*targe
 		before, err := current.Lstat(part)
 		if err != nil || before.Mode()&os.ModeSymlink != 0 || !before.IsDir() {
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
 			if err != nil && distinguishAbsent && errors.Is(err, os.ErrNotExist) {
 				return nil, err
@@ -219,20 +224,24 @@ func existingTarget(root *Root, selector string, distinguishAbsent bool) (*targe
 		child, err := current.OpenRoot(part)
 		if err != nil {
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
 			return nil, errors.New("unsafe selector component")
 		}
 		after, err := child.Stat(".")
 		if err != nil || !os.SameFile(before, after) {
-			child.Close()
+			closeParent(child)
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
 			return nil, errors.New("selector component identity changed")
 		}
 		if owned {
-			current.Close()
+			closeParent(current)
+		}
+		if cleanupErr != nil {
+			closeParent(child)
+			return nil, cleanupErr
 		}
 		current, owned = child, true
 	}
@@ -269,11 +278,13 @@ type Receipt struct {
 }
 
 type Failure struct {
-	Stage        string `json:"stage"`
-	Code         string `json:"code"`
-	Cleanup      bool   `json:"cleanup"`
-	AtomicRename bool   `json:"atomic_rename"`
-	Truncated    bool   `json:"truncated"`
+	Stage   string `json:"stage"`
+	Code    string `json:"code"`
+	Cleanup bool   `json:"cleanup"`
+	// AtomicRename is the legacy wire name for known final installation.
+	// Immutable publication uses Link, not Rename; this is not a durability claim.
+	AtomicRename bool `json:"atomic_rename"`
+	Truncated    bool `json:"truncated"`
 	cause        error
 }
 
@@ -347,7 +358,26 @@ func capabilityTarget(root *Root, selector string) (*target, error) {
 	return safeTargetWithPathPolicy(root, selector, false)
 }
 
-func safeTargetWithPathPolicy(root *Root, selector string, requirePathIdentity bool) (*target, error) {
+func safeTargetWithPathPolicy(root *Root, selector string, requirePathIdentity bool, checkedClose ...func(*os.Root) error) (out *target, returnErr error) {
+	// Only ordinary immutable publication elects checked acquisition cleanup.
+	// Capability/private callers retain their existing behavior.
+	var cleanupErr error
+	closeParent := func(r *os.Root) {
+		if len(checkedClose) == 0 {
+			_ = r.Close()
+			return
+		}
+		cleanupErr = errors.Join(cleanupErr, checkedClose[0](r))
+	}
+	defer func() {
+		if cleanupErr != nil {
+			if out != nil && out.owned {
+				closeParent(out.parent)
+			}
+			out = nil
+			returnErr = errors.Join(returnErr, cleanupErr)
+		}
+	}()
 	if root == nil || root.file == nil || root.handle == nil || selector == "" || strings.IndexByte(selector, 0) >= 0 || filepath.IsAbs(selector) || !filepath.IsLocal(selector) {
 		return nil, errors.New("unsafe selector")
 	}
@@ -378,7 +408,7 @@ func safeTargetWithPathPolicy(root *Root, selector string, requirePathIdentity b
 		if os.IsNotExist(err) {
 			if err := current.Mkdir(part, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 				if owned {
-					current.Close()
+					closeParent(current)
 				}
 				return nil, err
 			}
@@ -386,27 +416,40 @@ func safeTargetWithPathPolicy(root *Root, selector string, requirePathIdentity b
 		}
 		if err != nil || before.Mode()&os.ModeSymlink != 0 || !before.IsDir() || enforcePOSIXOwnerOnlyMode(runtime.GOOS) && before.Mode().Perm()&0077 != 0 {
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
-			return nil, errors.New("unsafe selector component")
+			if len(checkedClose) == 0 {
+				return nil, errors.New("unsafe selector component")
+			}
+			return nil, errors.Join(errors.New("unsafe selector component"), err)
 		}
 		child, err := current.OpenRoot(part)
 		if err != nil {
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
-			return nil, errors.New("unsafe selector component")
+			if len(checkedClose) == 0 {
+				return nil, errors.New("unsafe selector component")
+			}
+			return nil, errors.Join(errors.New("unsafe selector component"), err)
 		}
 		after, err := child.Stat(".")
 		if err != nil || !os.SameFile(before, after) {
-			child.Close()
+			closeParent(child)
 			if owned {
-				current.Close()
+				closeParent(current)
 			}
-			return nil, errors.New("selector component identity changed")
+			if len(checkedClose) == 0 {
+				return nil, errors.New("selector component identity changed")
+			}
+			return nil, errors.Join(errors.New("selector component identity changed"), err)
 		}
 		if owned {
-			current.Close()
+			closeParent(current)
+		}
+		if cleanupErr != nil {
+			closeParent(child)
+			return nil, cleanupErr
 		}
 		current, owned = child, true
 	}
@@ -414,19 +457,19 @@ func safeTargetWithPathPolicy(root *Root, selector string, requirePathIdentity b
 	name := parts[len(parts)-1]
 	if info, err := current.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if owned {
-			current.Close()
+			closeParent(current)
 		}
 		return nil, errors.New("unsafe final target")
 	} else if err != nil && !os.IsNotExist(err) {
 		if owned {
-			current.Close()
+			closeParent(current)
 		}
 		return nil, err
 	}
 	parentInfo, err := current.Stat(".")
 	if err != nil {
 		if owned {
-			current.Close()
+			closeParent(current)
 		}
 		return nil, err
 	}
@@ -504,16 +547,104 @@ func readPublishedBytes(reader io.Reader, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(reader, limit))
 }
 
+// immutablePublicationOps is invocation-local fault injection for package tests.
+// Production uses the zero value: actual handles and filesystem operations only.
+// It is not an exported filesystem abstraction or a global policy hook.
+type immutablePublicationOps struct {
+	closeFile func(*os.File) error
+	closeRoot func(*os.Root) error
+	remove    func(*os.Root, string) error
+	link      func(*os.Root, string, string) error
+	reader    func(*os.File) io.Reader
+	trace     func(string, TraceEvent)
+}
+
+type immutableCloseError struct{ cause error }
+
+func (e *immutableCloseError) Error() string { return e.cause.Error() }
+func (e *immutableCloseError) Unwrap() error { return e.cause }
+func checkedImmutableClose(err error) error {
+	if err != nil {
+		return &immutableCloseError{cause: err}
+	}
+	return nil
+}
+func (o immutablePublicationOps) closeData(f *os.File) error {
+	if o.closeFile != nil {
+		return checkedImmutableClose(o.closeFile(f))
+	}
+	return checkedImmutableClose(f.Close())
+}
+func (o immutablePublicationOps) closeParent(r *os.Root) error {
+	if o.closeRoot != nil {
+		return checkedImmutableClose(o.closeRoot(r))
+	}
+	return checkedImmutableClose(r.Close())
+}
+
+type immutableContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r immutableContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.r.Read(p[:min(len(p), 32*1024)])
+	if cancelErr := r.ctx.Err(); cancelErr != nil {
+		err = errors.Join(err, cancelErr)
+	}
+	return n, err
+}
+func (o immutablePublicationOps) removeStage(r *os.Root, name string) error {
+	if o.remove != nil {
+		return o.remove(r, name)
+	}
+	return r.Remove(name)
+}
+func (o immutablePublicationOps) install(r *os.Root, stage, name string) error {
+	if o.link != nil {
+		return o.link(r, stage, name)
+	}
+	return r.Link(stage, name)
+}
+func (o immutablePublicationOps) readFrom(f *os.File) io.Reader {
+	if o.reader != nil {
+		return o.reader(f)
+	}
+	return f
+}
+
 func readPublished(parent *os.Root, name string, expectedLen uint64) ([]byte, error) {
+	return readPublishedContext(context.Background(), parent, name, expectedLen, immutablePublicationOps{})
+}
+
+func readPublishedContext(ctx context.Context, parent *os.Root, name string, expectedLen uint64, ops immutablePublicationOps) (raw []byte, err error) {
+	if err = storageContextError(ctx); err != nil {
+		return nil, err
+	}
 	limit, err := publishedReadLimit(expectedLen)
 	if err != nil {
 		return nil, err
+	}
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, errors.New("published target is not a regular file")
 	}
 	file, err := parent.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() {
+		err = errors.Join(err, ops.closeData(file), ctx.Err())
+		if err != nil {
+			raw = nil
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -521,7 +652,10 @@ func readPublished(parent *os.Root, name string, expectedLen uint64) ([]byte, er
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("published target is not a regular file")
 	}
-	return readPublishedBytes(file, limit)
+	if !os.SameFile(before, info) {
+		return nil, errors.New("published target identity changed")
+	}
+	return readPublishedBytes(immutableContextReader{ctx: ctx, r: ops.readFrom(file)}, limit)
 }
 
 func createTemporarySibling(parent *os.Root) (*os.File, string, error) {
@@ -547,38 +681,87 @@ func (p *Publisher) Publish(req Request) Result {
 }
 
 // PublishContext observes cancellation at publication boundaries and once more
-// after readback and storage accounting, before returning a successful receipt.
+// after readback and owned cleanup, before returning a successful receipt.
 // It cannot preempt filesystem calls. An installed immutable target may remain
 // after cancellation; cancellation grants no rollback or root-close authority.
-func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Result) {
+func (p *Publisher) PublishContext(ctx context.Context, req Request) Result {
+	return p.publishContext(ctx, req, immutablePublicationOps{})
+}
+
+func (p *Publisher) publishContext(ctx context.Context, req Request, ops immutablePublicationOps) (result Result) {
+	if err := storageContextError(ctx); err != nil {
+		return failure("context", CodePublicationFailed, true, false, err)
+	}
+	if ops.trace != nil {
+		trace := req.Trace
+		req.Trace = func(e TraceEvent) {
+			if trace != nil {
+				trace(e)
+			}
+			ops.trace(req.Selector, e)
+		}
+	}
 	installed := false
 	cancelled := func() Result { return failure("context", CodePublicationFailed, false, installed, ctx.Err()) }
-	if ctx.Err() != nil {
-		return cancelled()
-	}
 	if StorageReservedSelector(req.Selector) {
 		return failure("storage", CodePublicationFailed, true, false, ErrBoundFilePolicy)
 	}
 	if err := RefuseStrictStorage(req.Root); err != nil {
 		return failure("storage", CodePublicationFailed, true, false, err)
 	}
+	var ownedParent *os.Root
+	var stage *os.File
+	var stageName string
+	var stageParent *os.Root
+	var cleanupErr error
+	removeStage := func() {
+		if stageName != "" {
+			cleanupErr = errors.Join(cleanupErr, ops.removeStage(stageParent, stageName))
+			stageName = "" // attempt only once; failure remains owned residue, not retry authority
+		}
+	}
 	defer func() {
-		if ctx.Err() != nil {
-			result = cancelled()
+		if stage != nil {
+			cleanupErr = errors.Join(cleanupErr, ops.closeData(stage))
+		}
+		removeStage()
+		if ownedParent != nil {
+			cleanupErr = errors.Join(cleanupErr, ops.closeParent(ownedParent))
+		}
+		late := errors.Join(cleanupErr, ctx.Err())
+		if result.Failure != nil {
+			result.Failure.cause = errors.Join(result.Failure.cause, late)
+			var closeFailure *immutableCloseError
+			result.Failure.Cleanup = cleanupErr == nil && !errors.As(result.Failure.cause, &closeFailure)
+			result.Failure.AtomicRename = installed
+		} else if late != nil {
+			stage := "context"
+			if cleanupErr != nil {
+				stage = "cleanup"
+			}
+			result = failure(stage, CodePublicationFailed, cleanupErr == nil, installed, late)
+		}
+		if result.Failure == nil {
+			tracePublication(req, "EXIT", "PUBLISHED", true)
+			if err := ctx.Err(); err != nil {
+				result = failure("context", CodePublicationFailed, true, installed, err)
+			}
 		}
 	}()
 	tracePublication(req, "ENTER", "START", true)
 	if ctx.Err() != nil {
 		return cancelled()
 	}
-	target, err := safeTarget(req.Root, req.Selector)
+	target, err := safeTargetWithPathPolicy(req.Root, req.Selector, true, ops.closeParent)
 	if err != nil {
 		tracePublication(req, "ROOT_NAMESPACE", "INVALID", false)
 		tracePublication(req, "EXIT", "SELECTOR_REJECTED", false)
 		return failure("selector", CodeOutputSelectorUnsafe, true, false, err)
 	}
 	tracePublication(req, "ROOT_NAMESPACE", "PRIVATE_DIRECTORY", true)
-	defer target.close()
+	if target.owned {
+		ownedParent = target.parent
+	}
 	lock := targetLock(target.key)
 	lock.Lock()
 	defer lock.Unlock()
@@ -611,25 +794,33 @@ func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Res
 		tracePublication(req, "EXIT", "STAGE_FAILED", false)
 		return failure("stage", CodePublicationFailed, false, false, err)
 	}
+	stage, stageName, stageParent = tmp, tmpName, target.parent
 	tracePublication(req, "TEMP_CREATE", "CREATED", true)
-	cleanup := false
-	defer func() { _ = target.parent.Remove(tmpName) }()
 	if ctx.Err() != nil {
-		_ = tmp.Close()
 		return cancelled()
 	}
-	if err = writeAll(tmp, req.Bytes); err == nil {
+	for rest := req.Bytes; len(rest) > 0; {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		n := min(len(rest), 32*1024)
+		if err = writeAll(tmp, rest[:n]); err != nil {
+			break
+		}
+		rest = rest[n:]
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
 		err = tmp.Sync()
 	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
+	err = errors.Join(err, ops.closeData(tmp))
+	stage = nil
 	if err != nil {
-		cleanup = target.parent.Remove(tmpName) == nil
 		tracePublication(req, "TEMP_SYNC_CLOSE", "FAILED", false)
 		tracePublication(req, "EXIT", "STAGE_FAILED", false)
-		return failure("stage", CodePublicationFailed, cleanup, false, err)
+		return failure("stage", CodePublicationFailed, false, false, err)
 	}
 	tracePublication(req, "TEMP_SYNC_CLOSE", "SYNCED_CLOSED", true)
 	tracePublication(req, "RENAME", "NOT_USED", true)
@@ -640,8 +831,9 @@ func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Res
 	// A component-relative hard-link install is the available atomic no-replace
 	// namespace primitive. Removing the private sibling after success does not
 	// change the published inode or imply directory-entry crash durability.
-	if err = target.parent.Link(tmpName, target.name); err != nil {
-		cleanup = target.parent.Remove(tmpName) == nil
+	if err = ops.install(target.parent, tmpName, target.name); err != nil {
+		removeStage()
+		cleanup := cleanupErr == nil
 		if errors.Is(err, os.ErrExist) {
 			tracePublication(req, "NO_REPLACE", "TARGET_EXISTS", false)
 			tracePublication(req, "EXIT", "TARGET_EXISTS", false)
@@ -656,9 +848,9 @@ func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Res
 	if ctx.Err() != nil {
 		return cancelled()
 	}
-	cleanup = target.parent.Remove(tmpName) == nil
-	_ = cleanup // post-install cleanup cannot change the committed outcome
-	persisted, err := readPublished(target.parent, target.name, uint64(len(req.Bytes)))
+	removeStage()
+	cleanup := cleanupErr == nil
+	persisted, err := readPublishedContext(ctx, target.parent, target.name, uint64(len(req.Bytes)), ops)
 	if err != nil {
 		tracePublication(req, "REREAD_EQUAL", "REREAD_FAILED", false)
 		tracePublication(req, "EXIT", "REREAD_FAILED", false)
@@ -678,7 +870,6 @@ func (p *Publisher) PublishContext(ctx context.Context, req Request) (result Res
 		Digest: "sha256:" + hex.EncodeToString(sum[:]), ByteLength: uint64(len(persisted)),
 		ArtifactSchemaID: req.ArtifactSchemaID, PublicationMechanism: PublicationMechanism,
 	}}
-	tracePublication(req, "EXIT", "PUBLISHED", true)
 	return result
 }
 

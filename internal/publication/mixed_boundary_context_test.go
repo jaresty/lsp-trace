@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestMixedBoundaryNilContextRefused(t *testing.T) {
+	root, err := OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	p := NewPublisher()
+	for _, result := range []Result{
+		p.PublishContext(nil, Request{Root: root, Selector: "out", Bytes: []byte("exact")}),
+		p.PublishVerifiedGenerationContext(nil, root, []byte("exact"), "fixture"),
+	} {
+		if result.Err() == nil || result.Receipt != nil {
+			t.Fatalf("nil context accepted: %+v", result)
+		}
+	}
+	entries, err := os.ReadDir(root.Path())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("nil context effects: %v %v", entries, err)
+	}
+}
+
 func TestMixedBoundaryPublicationCancellation(t *testing.T) {
 	for _, stage := range []string{"PRE", "ENTER", "TARGET", "TEMP_CREATE", "TEMP_SYNC_CLOSE", "NO_REPLACE", "REREAD_EQUAL", "EXIT", "NONE"} {
 		t.Run(stage, func(t *testing.T) {

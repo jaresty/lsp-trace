@@ -2,7 +2,6 @@ package publication
 
 import (
 	"os"
-	"runtime"
 	"testing"
 )
 
@@ -17,18 +16,19 @@ func TestDirectorySyncResultNotFileSync(t *testing.T) {
 	if got := NewPublisher().Publish(Request{Root: root, Selector: "artifact.json", Bytes: []byte("bytes"), ArtifactSchemaID: "fixture"}); got.Err() != nil {
 		t.Fatal(got.Err())
 	}
+	wantErr := root.file.Sync()
 	checked, err := root.SyncDirectory()
-	if err != nil || checked != (runtime.GOOS != "windows") {
-		t.Fatalf("actual directory result: %v %v", checked, err)
+	if checked != (wantErr == nil) || (err == nil) != (wantErr == nil) {
+		t.Fatalf("actual directory result: %v %v; direct sync: %v", checked, err, wantErr)
 	}
 	if err := root.file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if checked, err := syncDirectory(root.file, "linux"); checked || err == nil {
+	if checked, err := syncDirectory(root.file); checked || err == nil {
 		t.Fatalf("file sync masked directory failure: %v %v", checked, err)
 	}
-	if checked, err := syncDirectory(root.file, "windows"); checked || err != nil {
-		t.Fatalf("unsupported policy: %v %v", checked, err)
+	if checked, err := syncDirectory(nil); checked || err == nil {
+		t.Fatalf("nil directory accepted: %v %v", checked, err)
 	}
 	root.file = nil
 }
@@ -61,9 +61,6 @@ func TestPrivateValidationUsesPinnedRootIdentity(t *testing.T) {
 }
 
 func TestDirectorySyncUsesPinnedRoot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows directory sync unavailable")
-	}
 	path := t.TempDir() + "/parent"
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
@@ -73,10 +70,10 @@ func TestDirectorySyncUsesPinnedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := os.Rename(path, path+"-moved"); err != nil {
-		t.Fatal(err)
-	}
-	if checked, err := root.SyncDirectory(); !checked || err != nil {
-		t.Fatalf("pinned directory: %v %v", checked, err)
+	// No pathname lookup is permitted, even when the diagnostic path is absent.
+	root.path = path + "-absent"
+	wantErr := root.file.Sync()
+	if checked, err := root.SyncDirectory(); checked != (wantErr == nil) || (err == nil) != (wantErr == nil) {
+		t.Fatalf("pinned directory: %v %v; direct sync: %v", checked, err, wantErr)
 	}
 }

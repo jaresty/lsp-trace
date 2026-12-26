@@ -40,10 +40,10 @@ func TestPublishedReaderProductionWiring(t *testing.T) {
 	text := string(raw)
 	start := strings.Index(text, "func readPublished(parent ")
 	end := strings.Index(text, "\nfunc createTemporarySibling(")
-	if start < 0 || end <= start || !strings.Contains(text[start:end], "return readPublishedBytes(file, limit)") || strings.Contains(text[start:end], "io.ReadAll(") {
+	if start < 0 || end <= start || !strings.Contains(text[start:end], "return readPublishedBytes(immutableContextReader{ctx: ctx, r: ops.readFrom(file)}, limit)") || strings.Contains(text[start:end], "io.ReadAll(") {
 		t.Fatal("ASSERT_PRODUCTION_BOUNDED_PRIMITIVE: reread must use the counted bounded primitive")
 	}
-	if !strings.Contains(text, "readPublished(target.parent, target.name, uint64(len(req.Bytes)))") {
+	if !strings.Contains(text, "readPublishedContext(ctx, target.parent, target.name, uint64(len(req.Bytes)), ops)") {
 		t.Fatal("ASSERT_ORIGINAL_PAYLOAD_LENGTH: reread bound must originate in request bytes")
 	}
 }
@@ -180,8 +180,11 @@ func TestPublishRereadPostinstallEnvelope(t *testing.T) {
 			if tc.readError {
 				cause, exit = "published target is not a regular file", "REREAD_FAILED"
 			}
-			if !slices.Contains(events, TraceEvent{Stage: "EXIT", Reason: exit, OK: false}) || f.Unwrap() == nil || f.Unwrap().Error() != cause {
+			if !slices.Contains(events, TraceEvent{Stage: "EXIT", Reason: exit, OK: false}) || f.Unwrap() == nil || !strings.Contains(f.Unwrap().Error(), cause) {
 				t.Fatalf("ASSERT_POSTINSTALL_CAUSE_TRACE: cause=%v events=%v", f.Unwrap(), events)
+			}
+			if tc.name == "cleanup-failure" && !errors.Is(result.Err(), os.ErrNotExist) {
+				t.Fatal("cleanup cause lost")
 			}
 			if _, err := root.handle.Lstat("out"); err != nil {
 				t.Fatalf("ASSERT_FINAL_ENTRY_RETAINED: %v", err)
