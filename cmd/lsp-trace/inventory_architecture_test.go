@@ -23,6 +23,8 @@ func TestInventoryProductionDependencyBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Question-oriented inspect is a direct consumer of the same admitted owner.
+	files = append(files, "inspect_relationships.go")
 	roots := map[string]bool{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {

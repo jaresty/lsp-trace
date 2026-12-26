@@ -280,6 +280,13 @@ assert_contains DOC-REPRESENTATIVE-SESSION qualification/FINAL-REPLAY-QUALIFICAT
 assert_contains DOC-REPRESENTATIVE-EMBER qualification/FINAL-REPLAY-QUALIFICATION.md 'package version `1.0.3` is distinct from semantic protocol identity `ember-glint@1`'
 assert_contains DOC-REPRESENTATIVE-SAFE-OUTPUT qualification/FINAL-REPLAY-QUALIFICATION.md 'publishes atomically without replacement at mode `0600`'
 
+assert_contains DOC-RELATIONSHIP-QUESTION docs/inventory-relationships.md 'lsp-trace inspect INVENTORY callers referenceReader --file inventory/reference.go'
+assert_contains DOC-RELATIONSHIP-OFFLINE docs/inventory-relationships.md 'It never starts a provider'
+assert_contains DOC-RELATIONSHIP-OVERLAP docs/inventory-relationships.md 'graph/source binding UNKNOWN; may overlap graph relations'
+assert_contains DOC-RELATIONSHIP-CONTINUATION docs/inventory-relationships.md 'A finished section retains a validated end-offset cursor'
+assert_contains DOC-RELATIONSHIP-FRONTIER docs/inventory-relationships.md 'no recorded provider query'
+assert_contains DOC-RELATIONSHIP-JSON docs/inventory-relationships.md 'full underlying reader views'
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi

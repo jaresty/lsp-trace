@@ -2,7 +2,40 @@
 
 Use the existing inventory directory and normal user TOML `artifact_store`. No provider/profile, workspace, SQL, schema inspection, Structure download, or endpoint joins are required. This reader supports the provider-reference carrier; other carriers return explicit `UNAVAILABLE` without fallback or reconstruction.
 
-## Discover, choose an exact identity, read callers
+## Ask a question (normal CLI)
+
+```sh
+lsp-trace inspect INVENTORY callers referenceReader --file inventory/reference.go
+lsp-trace inspect INVENTORY callees referenceReader --file inventory/reference.go --size 5
+lsp-trace inspect INVENTORY callers New --file internal/sourceobject/store.go
+```
+
+This is **offline**. The command resolves the saved run from directory metadata and resolves the exact case-sensitive name through the canonical Discovery reader. It never starts a provider, acquires new evidence, requires a human run/node ID, or falls back to a workspace lookup. The existing `inspect INPUT [--json]` saved-native grammar is unchanged: the new grammar is selected only by the second positional word `callers` or `callees`.
+
+Optional `--file` is an exact retained URI, absolute path, or workspace-relative path, not a basename pattern. `--at LINE:COLUMN` requires `--file`; coordinates are one-based in the returned retained position encoding. Ambiguous names print every candidate's location and return nonzero without choosing. Refine with `--file` and `--at`; indistinguishable candidates remain ambiguous. Missing names/files return nonzero with **not found in retained capture**, never a dead-code conclusion. Unsupported evidence returns `UNAVAILABLE`, not an empty successful query.
+
+Default output starts with the selected symbol/location, recorded run status and roots, retained source-binding qualification, and a warning that current-checkout correspondence has not been checked. Retained dates, revisions and source-object references are not freshness proof. Direction status and operation denominators remain visible even with no rows. In particular, `FRONTIER` with zero operations is **no recorded provider query**, not `SUCCESSFUL_EMPTY`.
+
+The two labeled sections are:
+
+1. **Retained graph relations** — readable caller → callee locations and every retained call site.
+2. **Provider-reported observations (graph/source binding UNKNOWN; may overlap graph relations)** — separately reported endpoints and every site. These are not called “additional,” filtered by matching names, merged into graph edges, or treated as independent corroboration. Reused consumers remain attribution of one execution entry rather than duplicate raw rows.
+
+Each row remains separate even when display names/locations are identical. Site multiplicities remain intact. The default omits opaque relation IDs and global dependency dumps, not qualifications.
+
+### Navigation and opt-in detail
+
+`--size N` defaults to 20 rows **per section**; zero means one row, negatives are refused. It is navigation, not a quota or truncation limit. Both sections advance together through the copyable **Next (both sections)** command. Its `--graph-after TOKEN` and `--observations-after TOKEN` independently bind existing state, node, direction and evidence kind. A finished section retains a validated end-offset cursor so it stays empty while the other continues. There is no persistent query session, authentication token or new storage. Changing size is allowed; stale or mismatched cursors fail rather than resetting a section. Copy the entire command, including both cursors and selection qualifiers. Continuations use POSIX-shell single-quote escaping, including paths/names with spaces, quotes and shell metacharacters.
+
+- `--details`: show relation/execution identities and full retained dependency/provenance views. Raw entry payloads remain omitted unless `--raw` is also selected.
+- `--raw`: show original provider entry JSON values alongside readable rows.
+- `--json`: emit `Question`, `Warning`, `Outcome`, `Discovery`, `Graph`, `Observations`, and optional copyable `Next`. `Discovery`, `Graph`, and `Observations` are full underlying reader views for the selected pages, including IDs, raw entries, consumer attribution, directional summaries, global dependencies and validation status, with no metadata cap. Not-found/ambiguous/unavailable answers retain discovery and warning but omit relationship views and exit nonzero. Ambiguous discovery candidates are fully enumerated. This is a derived question report, not a new versioned evidence carrier or authority.
+
+Unknown/duplicate flags, missing values, invalid coordinates, and negative sizes are refused before directory admission. `--artifact-store` is not accepted; the normal user TOML remains authoritative. Reads share the common directory lock and reference owner. As with other inventory reads, reopening an interrupted acquiring snapshot may record interruption; ready retained trials do not change snapshot bytes. No source body hydration or freshness check is implied.
+
+## Low-level reader: discover, choose an exact identity, read callers
+
+The existing structured reader remains available for integrations; ordinary question use does not require these JSON selectors or ID-copy steps.
 
 Discover the run if necessary:
 

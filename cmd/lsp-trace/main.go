@@ -120,6 +120,11 @@ Trace callers or inspect live context at one position (requires a language serve
   lsp-trace trace --at main.go:12:8 --format tree  # user artifact_store/default_profile; cwd workspace
   lsp-trace context --machine --workspace . --server gopls --at main.go:12:8
 
+Ask about retained callers/callees offline (no provider; current checkout correspondence not checked):
+  lsp-trace inspect INVENTORY callers NAME [--file PATH] [--at LINE:COLUMN]
+  lsp-trace inspect INVENTORY callees NAME [--size 20] [--json]
+  Prints separate graph relations and unbound provider observations; copy Next to continue.
+
 Open saved native evidence offline (no provider/source workspace; user-configured global store):
   lsp-trace render saved.json --format tree
   lsp-trace inspect saved.json --json

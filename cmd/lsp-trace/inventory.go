@@ -21,7 +21,13 @@ const inventoryUsage = "inventory read DIRECTORY | read DIRECTORY RUN [SELECTION
 // admission. The exclusive guard then spans state opening, validation, commit
 // and receipt output. Reads participate too: Reopen may persist interruption of
 // an acquiring snapshot. No owner loaded before admission is reused afterward.
-func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
+func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
+	return runInventoryWithQuestion(ctx, args, in, out, stderr, nil)
+}
+
+// The question adapter shares directory admission, configured store and owner
+// lifetime with ordinary reads; it never dispatches or parses rendered JSON.
+func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, question *relationshipQuestion) (code int) {
 	if ctx == nil {
 		fmt.Fprintln(stderr, inv.ErrInvalid)
 		return 1
@@ -242,6 +248,12 @@ func runInventory(ctx context.Context, args []string, in io.Reader, out, stderr 
 				return fail(err)
 			}
 		}
+	}
+	if question != nil {
+		if err = answerRelationshipQuestion(ctx, o, run, *question, out); err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	v, err := o.ReadContext(ctx, run, selection)
 	if err != nil {
