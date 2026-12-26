@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package graphprovenance
 
 import (
@@ -8,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,27 +13,23 @@ import (
 	"time"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/lsp"
 )
 
 func withholdingFixturePrivateV2(t *testing.T, nom, con int) (acquisition.Result, SourcePolicyPrivateV2, map[string][]byte, string) {
 	t.Helper()
-	tmp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tmp)
-	root := t.TempDir()
-	workspace := (&url.URL{Scheme: "file", Path: root}).String()
+	root := sourceReaderWorkspacePrivateV1(t)
+	workspace := fileuri.FromPath(root)
 	p := SourcePolicyPrivateV2{SchemaVersion: VersionSourcePolicyPrivateV2, WorkspaceURI: workspace, SessionID: "owned-v2", Generation: 1, Members: []SourceMemberPrivateV2{}}
 	expected := map[string][]byte{}
 	for i := 0; i < nom+con; i++ {
 		path := filepath.Join(root, fmt.Sprintf("member-%02d.go", i))
 		body := []byte(fmt.Sprintf("package p\n// owned %d\n", i))
-		if err = os.WriteFile(path, body, 0600); err != nil {
+		if err := os.WriteFile(path, body, 0600); err != nil {
 			t.Fatal(err)
 		}
-		uri := (&url.URL{Scheme: "file", Path: path}).String()
+		uri := fileuri.FromPath(path)
 		role := "CONTEXT_ONLY"
 		if i < nom {
 			role = "NOMINATION"
@@ -45,13 +38,14 @@ func withholdingFixturePrivateV2(t *testing.T, nom, con int) (acquisition.Result
 		expected[uri] = body
 	}
 	forbidden := filepath.Join(root, "forbidden.go")
-	if err = os.WriteFile(forbidden, []byte("never read"), 0600); err != nil {
+	if err := os.WriteFile(forbidden, []byte("never read"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	outside := (&url.URL{Scheme: "file", Path: forbidden}).String()
+	outside := fileuri.FromPath(forbidden)
 	zero := uint32(0)
 	target := acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: p.Members[0].URI, Line: &zero, Character: &zero}, UpDepth: 1}
-	req := acquisition.Request{Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "v2", SessionID: p.SessionID, Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: new(64), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	// This fixture exercises the retained Census evidence profile, not native Trace.
+	req := acquisition.Request{RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Mode: acquisition.Incoming, Context: acquisition.AcquisitionContext{ID: "v2", SessionID: p.SessionID, Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 64, MaxRequests: new(64), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	for i, m := range p.Members[1:] {
 		if m.Role != "NOMINATION" {
 			continue
@@ -222,17 +216,10 @@ func TestSourceWithholdingPrivateV2ClosedWire(t *testing.T) {
 	}
 }
 func TestSourceWithholdingPrivateV2NoV1RelabelWithoutFrontier(t *testing.T) {
-	tmp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TMPDIR", tmp)
 	var p SourcePolicyPrivateV1
 	expected := map[string][]byte{}
-	r, _ := coordinatorV2Fixture(t, func(req *acquisition.Request) {
-		u, _ := url.Parse(req.Root.Locator.URI)
-		root := filepath.Dir(u.Path)
-		p = SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: (&url.URL{Scheme: "file", Path: root}).String(), SessionID: req.Context.SessionID, Generation: req.Context.Generation}
+	r, _ := coordinatorSourceFixturePrivate(t, func(req *acquisition.Request, root string) {
+		p = SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: fileuri.FromPath(root), SessionID: req.Context.SessionID, Generation: req.Context.Generation}
 		members := []string{}
 		for i, name := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go"} {
 			body := []byte("package p\n")
@@ -240,7 +227,7 @@ func TestSourceWithholdingPrivateV2NoV1RelabelWithoutFrontier(t *testing.T) {
 			if err := os.WriteFile(path, body, 0600); err != nil {
 				t.Fatal(err)
 			}
-			uri := (&url.URL{Scheme: "file", Path: path}).String()
+			uri := fileuri.FromPath(path)
 			role := "CONTEXT_ONLY"
 			if i < 4 {
 				role = "NOMINATION"
@@ -269,32 +256,53 @@ func TestSourceWithholdingPrivateV2NoV1RelabelWithoutFrontier(t *testing.T) {
 }
 
 func TestSourceWithholdingPrivateV2ReadFaults(t *testing.T) {
-	for _, kind := range []string{"close", "cancel", "symlink"} {
+	for _, kind := range []string{"close", "cancel", "escape"} {
 		t.Run(kind, func(t *testing.T) {
-			r, p, expected, root := withholdingFixturePrivateV2(t, 2, 1)
+			r, p, expected, workspace := withholdingFixturePrivateV2(t, 2, 1)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if kind == "symlink" {
-				path, _ := url.Parse(p.Members[0].URI)
-				if err := os.Remove(path.Path); err != nil {
+			var outsideInfo os.FileInfo
+			if kind == "escape" {
+				outside := filepath.Join(t.TempDir(), "outside.go")
+				if err := os.WriteFile(outside, expected[p.Members[0].URI], 0600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(filepath.Join(root, "forbidden.go"), path.Path); err != nil {
+				var err error
+				outsideInfo, err = os.Stat(outside)
+				if err != nil {
+					t.Fatal(err)
+				}
+				target, err := filepath.Rel(workspace, outside)
+				if err != nil {
+					t.Fatal(err)
+				}
+				memberPath, err := sourceWorkspacePathPrivateV1(p.Members[0].URI)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(memberPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, memberPath); err != nil {
 					t.Fatal(err)
 				}
 			}
 			reads := 0
 			raw, err := captureSourceWithholdingPrivateV2(ctx, r, p, expected, func(c context.Context, root *sourceRootPrivateV1, name string, n int64) ([]byte, error) {
 				root.ops.read = func(f *os.File, b []byte) (int, error) {
-					if f.Name() == "forbidden.go" {
-						t.Fatal("ASSERT_V2_FORBIDDEN_FD")
+					info, err := f.Stat()
+					if err != nil {
+						return 0, err
+					}
+					if outsideInfo != nil && os.SameFile(info, outsideInfo) {
+						t.Fatal("ASSERT_V2_OUTSIDE_FD")
 					}
 					reads++
 					return f.Read(b)
 				}
 				body, err := readSourcePrivateV1(c, root, name, n)
 				if kind == "close" {
-					root.ops.close = func(f *os.File) error { return errors.Join(f.Close(), errors.New("owned injected close failure")) }
+					root.ops.closeRoot = func(r *os.Root) error { return errors.Join(r.Close(), errors.New("owned injected close failure")) }
 				}
 				if kind == "cancel" {
 					cancel()
@@ -320,18 +328,18 @@ func TestSourceWithholdingPrivateV2ReadFaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if kind == "symlink" {
+			if kind == "escape" {
 				found := false
 				for _, row := range e.Evidence.Captures {
 					if row.URI == p.Members[0].URI {
 						found = true
 						if row.Status == "READABLE" || row.Content != nil {
-							t.Fatal("ASSERT_V2_SYMLINK_ZERO_READ")
+							t.Fatal("ASSERT_V2_ESCAPE_NO_CONTENT")
 						}
 					}
 				}
 				if !found || reads == 0 {
-					t.Fatal("ASSERT_V2_SYMLINK_ROWS")
+					t.Fatal("ASSERT_V2_ESCAPE_ROWS")
 				}
 			}
 		})

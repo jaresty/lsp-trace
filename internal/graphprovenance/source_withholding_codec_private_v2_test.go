@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package graphprovenance
 
 import (
@@ -14,10 +12,10 @@ import (
 )
 
 func TestSourceWithholdingPrivateV2RetainedContext(t *testing.T) {
-	r, p, expected, _ := withholdingFixturePrivateV2(t, 1, 0)
+	r, p, expected, workspace := withholdingFixturePrivateV2(t, 1, 0)
 	r.Graph.Invocation.Server.Environment = map[string]string{"FIXTURE_TOKEN": "not-a-real-secret"}
 	r.Graph.Invocation.EffectiveEnvironment = []string{"FIXTURE_TOKEN=not-a-real-secret", "PATH=/fixture/frozen-bin"}
-	r.Graph.Invocation.WorkingDirectory = "/fixture/original-cwd"
+	r.Graph.Invocation.WorkingDirectory = filepath.Join(workspace, "original-cwd")
 	original, err := json.Marshal(r.Graph)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +76,10 @@ func TestSourceWithholdingPrivateV2ExcludedSymlink(t *testing.T) {
 	if err := os.WriteFile(target, []byte("owned forbidden target"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	excluded := filepath.Join(root, "forbidden.go")
 	if err := os.Remove(excluded); err != nil {
 		t.Fatal(err)
@@ -99,7 +101,11 @@ func TestSourceWithholdingPrivateV2ExcludedSymlink(t *testing.T) {
 			return nil
 		}
 		root.ops.read = func(f *os.File, b []byte) (int, error) {
-			if f.Name() == "outside-target.go" {
+			info, err := f.Stat()
+			if err != nil {
+				return 0, err
+			}
+			if os.SameFile(info, targetInfo) {
 				accesses++
 			}
 			return f.Read(b)
@@ -196,7 +202,7 @@ func TestSourceWithholdingPrivateV2CancellationNoOutput(t *testing.T) {
 	out, err = captureSourceWithholdingPrivateV2(ctx2, r, p, expected, func(c context.Context, root *sourceRootPrivateV1, name string, n int64) ([]byte, error) {
 		reads++
 		b, err := readSourcePrivateV1(c, root, name, n)
-		root.ops.close = func(f *os.File) error { closes++; return errors.Join(f.Close(), closeErr) }
+		root.ops.closeRoot = func(r *os.Root) error { closes++; return errors.Join(r.Close(), closeErr) }
 		cancel2()
 		return b, err
 	})

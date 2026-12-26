@@ -1,11 +1,10 @@
-//go:build darwin || linux
-
 package graphprovenance
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -19,11 +18,11 @@ func TestPrivateSourceCodecRetainedContextRoundtrip(t *testing.T) {
 			name = "nondefault-retained-context"
 		}
 		t.Run(name, func(t *testing.T) {
-			r, p, expected, _ := withholdingFixturePrivateV1(t)
+			r, p, expected, workspace := withholdingFixturePrivateV1(t)
 			if nondefault {
 				r.Graph.Invocation.Server.Environment = map[string]string{"FIXTURE_TOKEN": "not-a-real-secret"}
 				r.Graph.Invocation.EffectiveEnvironment = []string{"FIXTURE_TOKEN=not-a-real-secret", "PATH=/fixture/frozen-bin"}
-				r.Graph.Invocation.WorkingDirectory = "/fixture/original-cwd"
+				r.Graph.Invocation.WorkingDirectory = filepath.Join(workspace, "original-cwd")
 			}
 			original, err := json.Marshal(r.Graph)
 			if err != nil {

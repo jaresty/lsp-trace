@@ -23,8 +23,16 @@ bound does not enlarge source capture or artifact limits. The parser checks the
 input length before typed allocation; this is a length gate, not a full allocation
 meter. Exactly 4 MiB padded valid input is permitted; 4 MiB plus one is refused.
 
-The shared no-follow reader refuses symlink components. Workspace-local URIs
-outside policy receive metadata-only `POLICY_WITHHELD` receipts with a private V2
+The shared `os.Root` reader assumes a trusted local workspace of ordinary files.
+Contained relative symlinks are allowed; escaping targets are refused by `os.Root`.
+It checks regularity and opened-file identity, bounds reads, observes cancellation,
+and joins owned close errors while withholding bytes. It does not promise hostile
+replacement resistance, FIFO/device nonblocking opens, atomic no-follow traversal,
+ancestor revalidation, or ctime/link-count/owner/group stability. See
+`../../docs/shared-provenance-source-reader.md` for the complete reader contract.
+Workspace URIs are canonical lexical identities, not live authority; actual reads
+require an exact URI-to-native-path roundtrip on the current host.
+Workspace-local URIs outside policy receive metadata-only `POLICY_WITHHELD` receipts with a private V2
 digest namespace and no file reads. Outside-workspace receipts remain outside
 scope. Readable bytes must equal bound expectations and policy hashes; drift is
 an error, not a source receipt. Budget and unreadability remain honest gaps.

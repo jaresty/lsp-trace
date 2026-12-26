@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +17,7 @@ import (
 	"strings"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graph"
 	"lsp-trace/sessionruntime"
 )
@@ -27,8 +27,6 @@ const PolicySourceWithholdingPrivateV1 = "FROZEN_SIX_POST_CAPTURE_PRIVATE_V1"
 const VersionSourcePolicyPrivateV1 = "lsp-trace.frozen-six-source-policy.private.v1"
 const PolicyWithheldPrivateV1 = "POLICY_WITHHELD"
 const MaxSourceWithholdingPrivateV1 = MaxEnvelopeBytesV2
-
-var errSourcePrivateUnsupportedV1 = errors.New("private no-follow source reads unsupported on this platform")
 
 // Hashes bind the allowed expectations, not the server's analyzed bytes.
 type SourceMemberPrivateV1 struct {
@@ -83,7 +81,7 @@ func BindSourcePrivateV1(ctx context.Context, manager *sessionruntime.Manager, g
 	if !ok || boundWorkspace != workspace {
 		return nil, errors.New("private source workspace differs from bound session")
 	}
-	p := SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: (&url.URL{Scheme: "file", Path: workspace}).String(), SessionID: sessionID, Generation: generation, Members: []SourceMemberPrivateV1{}}
+	p := SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: fileuri.FromPath(workspace), SessionID: sessionID, Generation: generation, Members: []SourceMemberPrivateV1{}}
 	expected := map[string][]byte{}
 	for _, m := range guard.MembersPrivate() {
 		if len(m.Expected) > MaxFileBytes {
@@ -101,8 +99,8 @@ func BindSourcePrivateV1(ctx context.Context, manager *sessionruntime.Manager, g
 	return bound, nil
 }
 func (p SourcePolicyPrivateV1) validate() error {
-	u, err := url.Parse(p.WorkspaceURI)
-	if err != nil || u.Scheme != "file" || u.Host != "" || !filepath.IsAbs(u.Path) || filepath.Clean(u.Path) != u.Path || (&url.URL{Scheme: "file", Path: u.Path}).String() != p.WorkspaceURI || p.SchemaVersion != VersionSourcePolicyPrivateV1 || p.SessionID == "" || len(p.SessionID) > 1024 || len(p.WorkspaceURI) > 8192 || p.Generation == 0 || len(p.Members) != 6 {
+	_, err := fileuri.RetainedURIPath(p.WorkspaceURI)
+	if err != nil || p.SchemaVersion != VersionSourcePolicyPrivateV1 || p.SessionID == "" || len(p.SessionID) > 1024 || len(p.WorkspaceURI) > 8192 || p.Generation == 0 || len(p.Members) != 6 {
 		return errors.New("private six-source policy identity")
 	}
 	nominations := 0
@@ -457,11 +455,13 @@ func captureSourceProfilePrivate(ctx context.Context, r acquisition.Result, p *s
 	if s.Supplies, err = suppliesV2(r, s.WorkspaceURI); err != nil {
 		return nil, err
 	}
-	rootURI, _ := url.Parse(p.workspace)
-	root, rootErr := openSourceRootPrivateV1(ctx, rootURI.Path)
-	if errors.Is(rootErr, errSourcePrivateUnsupportedV1) {
-		return nil, rootErr
+	// Lexical policy admission does not authorize opening a foreign path. Require
+	// the admitted URI to round-trip exactly through this host's native path rules.
+	workspace, err := sourceWorkspacePathPrivateV1(p.workspace)
+	if err != nil {
+		return nil, err
 	}
+	root, rootErr := openSourceRootPrivateV1(ctx, workspace)
 	s.CaptureBudget.RootStatus = "UNAVAILABLE"
 	if rootErr == nil {
 		s.CaptureBudget.RootStatus = "OPENED"

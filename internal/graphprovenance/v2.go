@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/schema"
 	"lsp-trace/internal/source"
@@ -430,7 +430,7 @@ func CaptureV2(ctx context.Context, r acquisition.Result, workspace string) ([]b
 	if _, err = schema.Validate(raw, "v3"); err != nil {
 		return nil, err
 	}
-	e := EvidenceV2{SchemaVersion: VersionV2, Policy: PolicyV2, GraphBytes: raw, GraphDigest: digest(VersionV2+":graph", raw), WorkspaceURI: (&url.URL{Scheme: "file", Path: workspace}).String(), AnalyzedVersion: Unverified, DependencyCompleteness: "UNKNOWN_INCOMPLETE", Acquisition: r, Captures: []Receipt{}, Supplies: []SupplyReceiptV2{}, Bindings: []BindingV2{}}
+	e := EvidenceV2{SchemaVersion: VersionV2, Policy: PolicyV2, GraphBytes: raw, GraphDigest: digest(VersionV2+":graph", raw), WorkspaceURI: fileuri.FromPath(workspace), AnalyzedVersion: Unverified, DependencyCompleteness: "UNKNOWN_INCOMPLETE", Acquisition: r, Captures: []Receipt{}, Supplies: []SupplyReceiptV2{}, Bindings: []BindingV2{}}
 	if err = checkResultV2(e); err != nil {
 		return nil, err
 	}
@@ -555,7 +555,8 @@ func ValidateV2(e EvidenceV2) error {
 	return validateV2Profile(e, nil)
 }
 
-// A nil private policy preserves the historical closed V2 gate exactly.
+// A nil private policy selects the closed ordinary V2 profile. Both profiles
+// validate retained workspace URIs lexically, independently of the current host.
 func validateV2Profile(e EvidenceV2, policy *SourcePolicyPrivateV1) error {
 	var view *sourceProfilePrivate
 	if policy != nil {
@@ -579,8 +580,8 @@ func validateV2ProfilePrivate(e EvidenceV2, policy *sourceProfilePrivate) error 
 	if e.SchemaVersion != version || e.Policy != sourcePolicy || e.AnalyzedVersion != Unverified || e.DependencyCompleteness != "UNKNOWN_INCOMPLETE" {
 		return errors.New("V2 policy/ceiling mismatch")
 	}
-	root, err := url.Parse(e.WorkspaceURI)
-	if err != nil || root.Scheme != "file" || root.Host != "" || !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || (&url.URL{Scheme: "file", Path: root.Path}).String() != e.WorkspaceURI {
+	_, err := fileuri.RetainedURIPath(e.WorkspaceURI)
+	if err != nil {
 		return errors.New("V2 invalid host workspace")
 	}
 	if err = preflightGraphV2(e.GraphBytes); err != nil {

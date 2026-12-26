@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package graphprovenance
 
 import (
@@ -7,31 +5,54 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
+	"lsp-trace/internal/lsp"
 	"lsp-trace/sessionruntime"
 )
 
-func withholdingFixturePrivateV1(t *testing.T) (acquisition.Result, SourcePolicyPrivateV1, map[string][]byte, string) {
+// Same retained Census fixture semantics as coordinatorV2Fixture, with native
+// paths kept separate from canonical URI identities on every host.
+func coordinatorSourceFixturePrivate(t *testing.T, configure func(*acquisition.Request, string)) (acquisition.Result, string) {
 	t.Helper()
-	canonicalTemp, err := filepath.EvalSymlinks(os.TempDir())
+	root := sourceReaderWorkspacePrivateV1(t)
+	uri := fileuri.FromPath(filepath.Join(root, "a.go"))
+	sourceReaderWritePrivateV1(t, filepath.Join(root, "a.go"), []byte("package p\n"))
+	line, char := uint32(0), uint32(0)
+	target := acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}
+	r := acquisition.Request{RootTraversalPolicy: acquisition.CensusFrontiersV1, CompletionPolicy: acquisition.CensusEvidenceV1, Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "context", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: target, Limits: acquisition.Limits{MaxNodes: 10000, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	alias := target
+	alias.ID = "alias"
+	r.RequiredTargets = []acquisition.Target{alias}
+	if configure != nil {
+		configure(&r, root)
+	}
+	client := acquisition.NewWireClient(func(_ context.Context, request acquisition.WireRequest) (json.RawMessage, error) {
+		if request.Method == "textDocument/prepareCallHierarchy" {
+			return json.Marshal([]lsp.CallHierarchyItem{{Name: "A", Kind: 12, URI: uri, Range: lsp.Range{End: lsp.Position{Character: 10}}, SelectionRange: lsp.Range{End: lsp.Position{Character: 1}}, Data: json.RawMessage(`{"large":9007199254740993,"uri":"file:///opaque-not-a-source.go"}`)}})
+		}
+		return json.RawMessage(`[]`), nil
+	})
+	result, err := acquisition.Acquire(context.Background(), client, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMPDIR", canonicalTemp)
-	var root string
-	r, root := coordinatorV2Fixture(t, func(req *acquisition.Request) {
-		u, _ := url.Parse(req.Root.Locator.URI)
-		root = filepath.Dir(u.Path)
+	return result, root
+}
+
+func withholdingFixturePrivateV1(t *testing.T) (acquisition.Result, SourcePolicyPrivateV1, map[string][]byte, string) {
+	t.Helper()
+	r, root := coordinatorSourceFixturePrivate(t, func(req *acquisition.Request, root string) {
 		for _, name := range []string{"b.go", "c.go", "d.go", "e.go", "f.go", "z.go"} {
 			target := req.Root
 			target.ID = "extra" + name
-			target.Locator.URI = (&url.URL{Scheme: "file", Path: filepath.Join(root, name)}).String()
+			target.Locator.URI = fileuri.FromPath(filepath.Join(root, name))
 			req.RequiredTargets = append(req.RequiredTargets, target)
 		}
 		target := req.Root
@@ -39,10 +60,10 @@ func withholdingFixturePrivateV1(t *testing.T) (acquisition.Result, SourcePolicy
 		target.Locator.URI = "file:///outside-frozen-private.go"
 		req.RequiredTargets = append(req.RequiredTargets, target)
 	})
-	p := SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: (&url.URL{Scheme: "file", Path: root}).String(), SessionID: r.Request.Context.SessionID, Generation: r.Request.Context.Generation, Members: []SourceMemberPrivateV1{}}
+	p := SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: fileuri.FromPath(root), SessionID: r.Request.Context.SessionID, Generation: r.Request.Context.Generation, Members: []SourceMemberPrivateV1{}}
 	expected := map[string][]byte{}
 	for i, name := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go"} {
-		uri := (&url.URL{Scheme: "file", Path: filepath.Join(root, name)}).String()
+		uri := fileuri.FromPath(filepath.Join(root, name))
 		b := []byte("package p\n")
 		if err := os.WriteFile(filepath.Join(root, name), b, 0600); err != nil {
 			t.Fatal(err)
@@ -59,6 +80,46 @@ func withholdingFixturePrivateV1(t *testing.T) (acquisition.Result, SourcePolicy
 	}
 	return r, p, expected, root
 }
+func TestSourceWithholdingPrivateWorkspaceURI(t *testing.T) {
+	// Lexical policy admission must have the same result on all hosts, without IO.
+	for _, workspace := range []string{"file:///workspace", "file:///C:/Workspace", "file:///c:/"} {
+		p := SourcePolicyPrivateV1{SchemaVersion: VersionSourcePolicyPrivateV1, WorkspaceURI: workspace, SessionID: "lexical", Generation: 1}
+		q := SourcePolicyPrivateV2{SchemaVersion: VersionSourcePolicyPrivateV2, WorkspaceURI: workspace, SessionID: "lexical", Generation: 1}
+		for i, name := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go"} {
+			uri := strings.TrimSuffix(workspace, "/") + "/" + name
+			role := "CONTEXT_ONLY"
+			if i < 4 {
+				role = "NOMINATION"
+			}
+			hash := sourceHashPrivateV1([]byte("expected"))
+			p.Members = append(p.Members, SourceMemberPrivateV1{uri, hash, role})
+			q.Members = append(q.Members, SourceMemberPrivateV2{uri, hash, role})
+		}
+		beforeP, _ := json.Marshal(p)
+		beforeQ, _ := json.Marshal(q)
+		if err := p.validate(); err != nil {
+			t.Fatal("V1 lexical workspace", workspace, err)
+		}
+		if err := q.validate(); err != nil {
+			t.Fatal("V2 lexical workspace", workspace, err)
+		}
+		afterP, _ := json.Marshal(p)
+		afterQ, _ := json.Marshal(q)
+		if !bytes.Equal(beforeP, afterP) || !bytes.Equal(beforeQ, afterQ) {
+			t.Fatal("policy validation rewrote identity")
+		}
+		for _, invalid := range []string{"file://host/workspace", "file://localhost/workspace", "file:workspace", "file:////server/share", "file:///workspace?x", "file:///workspace?", "file:///workspace#x", "file:///workspace/../other", "file:///workspace/", "file:///C:relative", "file:///a%2Fb", "file:///a%00b", "file:///a%5Cb", "relative"} {
+			p.WorkspaceURI, q.WorkspaceURI = invalid, invalid
+			if err := p.validate(); err == nil || err.Error() != "private six-source policy identity" {
+				t.Fatal("V1 workspace grammar", invalid, err)
+			}
+			if err := q.validate(); err == nil || err.Error() != "private V2 source policy identity" {
+				t.Fatal("V2 workspace grammar", invalid, err)
+			}
+		}
+	}
+}
+
 func TestSourceWithholdingPrivateV1CanonicalKeyPreflight(t *testing.T) {
 	r, p, expected, _ := withholdingFixturePrivateV1(t)
 	raw, err := captureSourceWithholdingPrivateV1(context.Background(), r, p, expected, readSourcePrivateV1)
@@ -313,7 +374,7 @@ func TestSourceWithholdingPrivateV1ExactCapabilityIdentity(t *testing.T) {
 }
 
 func TestSourceWithholdingPrivateV1CapabilityAndV2Isolation(t *testing.T) {
-	r, root := coordinatorV2Fixture(t, nil)
+	r, root := coordinatorSourceFixturePrivate(t, nil)
 	first, err := CaptureV2(context.Background(), r, root)
 	if err != nil {
 		t.Fatal(err)

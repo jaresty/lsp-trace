@@ -9,13 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"unicode/utf8"
 
 	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/sessionruntime"
 )
 
@@ -74,8 +74,8 @@ func (p SourcePolicyPrivateV2) validate() error {
 			return errors.New("private V2 source aggregate metadata bound")
 		}
 	}
-	u, err := url.Parse(p.WorkspaceURI)
-	if err != nil || !utf8.ValidString(p.WorkspaceURI) || !utf8.ValidString(p.SessionID) || u.Scheme != "file" || u.Host != "" || !filepath.IsAbs(u.Path) || filepath.Clean(u.Path) != u.Path || (&url.URL{Scheme: "file", Path: u.Path}).String() != p.WorkspaceURI || p.SchemaVersion != VersionSourcePolicyPrivateV2 {
+	_, err := fileuri.RetainedURIPath(p.WorkspaceURI)
+	if err != nil || !utf8.ValidString(p.WorkspaceURI) || !utf8.ValidString(p.SessionID) || p.SchemaVersion != VersionSourcePolicyPrivateV2 {
 		return errors.New("private V2 source policy identity")
 	}
 	nom, ctx := 0, 0
@@ -126,7 +126,7 @@ func BindSourcePrivateV2(ctx context.Context, m *sessionruntime.Manager, g *sess
 	if !ok || current != workspace {
 		return nil, errors.New("private V2 source workspace mismatch")
 	}
-	workspaceURI := (&url.URL{Scheme: "file", Path: workspace}).String()
+	workspaceURI := fileuri.FromPath(workspace)
 	if len(workspaceURI) > 8192 {
 		return nil, errors.New("private V2 source workspace URI bounds")
 	}
