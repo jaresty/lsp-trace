@@ -6,7 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
+
+	gp "lsp-trace/internal/graphprovenance"
+	rm "lsp-trace/internal/retainedmanifest"
+	rr "lsp-trace/internal/retainedresolver"
 )
 
 func TestCustodyBindingExactPreimagesAndGraphMapping(t *testing.T) {
@@ -42,67 +47,75 @@ func TestCustodyBindingExactPreimagesAndGraphMapping(t *testing.T) {
 	}
 }
 
-func TestCustodyBindingRejectsEquivalentPlanFromDifferentAdmittedCapture(t *testing.T) {
-	rawA := validCustodyArtifact(t)
-	var value any
-	if err := json.Unmarshal(rawA, &value); err != nil {
+func TestNativeCustodyBindsExactManifestPreimages(t *testing.T) {
+	request, root, manifest := nativeCustodyFixture(t)
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, []byte(request.Manifest), "", "  "); err != nil {
 		t.Fatal(err)
 	}
-	rawB, err := json.MarshalIndent(value, "", "  ")
+	originals := []string{request.Manifest, pretty.String()}
+	var previous MixedResult
+	for i, raw := range originals {
+		request.Manifest = raw
+		out, err := ProjectMixed(t.Context(), request, root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got MixedResult
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.ManifestDigest != custodyDigest([]byte(raw)) || got.Parent != manifest.Parent {
+			t.Fatal("native projection lost exact manifest/parent custody")
+		}
+		if i > 0 && (got.ManifestDigest == previous.ManifestDigest || !reflect.DeepEqual(got.Rows, previous.Rows)) {
+			t.Fatal("equivalent visible selections must retain distinct exact manifest identities")
+		}
+		previous = got
+	}
+	// A different parent reference cannot reuse the original namespace binding.
+	substituted := manifest
+	substituted.Parent.Object.ID = strings.Repeat("f", 64)
+	raw, err := json.Marshal(substituted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	admittedA, err := Admit(rawA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admittedB, err := Admit(rawB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binding := admittedA.artifact.DisplayBindings[0]
-	request := Request{Target: Key{binding.GraphSubjectID, binding.LogicalSourceID}, Selections: []Key{{binding.GraphSubjectID, binding.LogicalSourceID}}}
-	planA, err := Select(admittedA, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planB, err := Select(admittedB, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bytesA, _ := planA.Bytes()
-	bytesB, _ := planB.Bytes()
-	if !bytes.Equal(bytesA, bytesB) {
-		t.Fatal("ASSERT_RETAINED_CUSTODY_EQUIVALENT_VISIBLE_PLANS")
-	}
-	if got, err := admittedB.CustodyBinding(planA); err == nil || got != (RetainedCustodyBinding{}) {
-		t.Fatalf("ASSERT_RETAINED_CUSTODY_REJECTS_CROSS_ARTIFACT_PLAN: %+v %v", got, err)
-	}
-	if _, err := admittedB.CustodyBinding(planB); err != nil {
-		t.Fatalf("ASSERT_RETAINED_CUSTODY_ACCEPTS_OWN_PLAN: %v", err)
+	request.Manifest = string(raw)
+	if out, err := ProjectMixed(t.Context(), request, root, nil); err == nil || out != nil {
+		t.Fatal("cross-parent manifest substitution admitted")
 	}
 }
 
-func TestAdmitCopiesRawBytesForCaptureAndSeal(t *testing.T) {
-	raw := validCustodyArtifact(t)
-	original := append([]byte(nil), raw...)
-	admitted, err := Admit(raw)
+func TestNativeAdmissionOwnsRawBytesAndSelectionCapability(t *testing.T) {
+	request, root, _ := nativeCustodyFixture(t)
+	raw := []byte(request.Manifest)
+	manifest, opened, err := rm.AdmitNativeReference(t.Context(), root, raw, gp.NativeRetentionLimits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := admitted.artifact.DisplayBindings[0]
-	request := Request{Target: Key{binding.GraphSubjectID, binding.LogicalSourceID}, Selections: []Key{{binding.GraphSubjectID, binding.LogicalSourceID}}}
-	plan, err := Select(admitted, request)
+	resolve, err := rr.NewNativeResolution(t.Context(), root, raw, nil, rr.Dependencies{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	selected := request.Selections[0]
+	first, err := resolve(selected.BindingID, selected.ObservationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(nil), first.Object.Bytes...)
 	raw[0] ^= 0xff
-	got, err := admitted.CustodyBinding(plan)
-	if err != nil {
-		t.Fatal(err)
+	manifest.Bindings = nil
+	opened.Record.Operations = nil
+	if !gp.NativeSourceMember(opened, first.Object.Identity) {
+		t.Fatal("caller mutation changed private admitted membership")
 	}
-	if got.CaptureID != custodyDigest(original) {
-		t.Fatalf("ASSERT_RETAINED_CUSTODY_ADMIT_RAW_COPY: %s", got.CaptureID)
+	if gp.NativeSourceMember(gp.NativeOpened{Record: opened.Record, Views: opened.Views}, first.Object.Identity) {
+		t.Fatal("presentation snapshots reconstructed a selection capability")
+	}
+	first.Object.Bytes[0] ^= 0xff
+	second, err := resolve(selected.BindingID, selected.ObservationID)
+	if err != nil || !bytes.Equal(second.Object.Bytes, original) {
+		t.Fatal("raw/result mutation changed admitted resolution", err)
 	}
 }
 

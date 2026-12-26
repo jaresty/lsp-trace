@@ -10,7 +10,23 @@ import (
 )
 
 func TestNativeReplayManagedMixedWithoutBodies(t *testing.T) {
-	original, _, _ := mixedEnvelopeFixture(t)
+	for _, tc := range []struct {
+		name       string
+		traversal  acquisition.RootTraversalPolicy
+		completion acquisition.CompletionPolicy
+	}{
+		{"trace", acquisition.IndependentRootsV1, acquisition.RequestScopeV1},
+		{"census", acquisition.CensusFrontiersV1, acquisition.CensusEvidenceV1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testNativeReplayManagedMixedWithoutBodies(t, tc.traversal, tc.completion)
+		})
+	}
+}
+
+func testNativeReplayManagedMixedWithoutBodies(t *testing.T, traversal acquisition.RootTraversalPolicy, completion acquisition.CompletionPolicy) {
+	t.Helper()
+	original, _ := mixedAcquisitionWithPolicies(t, traversal, completion)
 	in := acquisition.ReplayInput{Request: original.Request, Policy: original.Policy, Records: original.Requests}
 	admissions := 0
 	admit := func(rec acquisition.RequestRecord, s acquisition.Supply) (acquisition.SupplyMetadata, error) {
@@ -35,6 +51,9 @@ func TestNativeReplayManagedMixedWithoutBodies(t *testing.T) {
 	out, err := acquisition.ReplayNative(n)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.Result.Request.RootTraversalPolicy != traversal || out.Result.Request.CompletionPolicy != completion || (out.Result.RequestCompletion != nil) != (completion == acquisition.RequestScopeV1) {
+		t.Fatal("replay changed explicit Trace/Census intent or completion semantics")
 	}
 	want, got := original, out.Result
 	want.Requests = nil

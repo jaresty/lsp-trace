@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"lsp-trace/internal/graph"
+	gp "lsp-trace/internal/graphprovenance"
+	ri "lsp-trace/internal/retainedinspection"
+	rr "lsp-trace/internal/retainedresolver"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceprojection"
 	"lsp-trace/internal/v5sourcesnapshotv3"
@@ -30,45 +33,40 @@ func relationFixture(t *testing.T) (Admitted, Request, RelationSelection) {
 	return a, request, selection
 }
 
-func TestRelationV2CompatibilityAndFailClosedSelector(t *testing.T) {
-	typeOf := reflect.TypeOf(RelationSelector{})
-	wantFields := []string{"RelationID", "Caller", "Callee", "Range"}
-	if typeOf.NumField() != len(wantFields) {
-		t.Fatalf("ASSERT_RELATION_SELECTOR_CALLER_AUTHORITY_FIELDS: fields=%d", typeOf.NumField())
+func TestNativeSelectorFailsClosedBeforeReads(t *testing.T) {
+	request, root, _ := nativeCustodyFixture(t)
+	for _, tc := range []struct {
+		name      string
+		selection ri.MixedSelection
+		code      rr.Code
+	}{
+		{"missing-binding", ri.MixedSelection{BindingID: "missing"}, rr.CodeEntryMissing},
+		{"foreign-observation", ri.MixedSelection{BindingID: request.Selections[0].BindingID, ObservationID: "foreign"}, rr.CodeCustodyMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := request
+			input.Selections = append(append([]ri.MixedSelection(nil), request.Selections...), tc.selection)
+			got, err := ProjectNativeObserved(t.Context(), input, root, nil, func(gp.NativeObjectRole, sourceobject.Identity) { t.Fatal("read before complete selection validation") })
+			if got != nil || !rr.IsCode(err, tc.code) || strings.Contains(err.Error(), request.Manifest) {
+				t.Fatal("selector did not fail closed with source-safe error", err)
+			}
+		})
 	}
-	for i, want := range wantFields {
-		if typeOf.Field(i).Name != want {
-			t.Fatalf("ASSERT_RELATION_SELECTOR_CALLER_AUTHORITY_FIELDS[%d]: got=%s want=%s", i, typeOf.Field(i).Name, want)
-		}
-	}
-	raw := validCustodyArtifact(t)
-	a, err := Admit(raw)
+	raw, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := a.DisplayKeys()[0]
-	request := Request{Target: key, Selections: []Key{key}}
-	plan, err := Select(a, request)
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	value["selections"].([]any)[0].(map[string]any)["source_identity"] = "caller-authored"
+	raw, err = json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := plan.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var legacy struct {
-		Ordering   string      `json:"ordering"`
-		Target     Key         `json:"target"`
-		Selections []Selection `json:"selections"`
-	}
-	legacy.Ordering, legacy.Target, legacy.Selections = plan.Ordering, plan.Target, plan.Selections
-	want, _ := json.Marshal(legacy)
-	if !bytes.Equal(got, want) || bytes.Contains(got, []byte(`"relations"`)) {
-		t.Fatalf("ASSERT_RELATION_V2_ENDPOINT_BYTES_COMPATIBLE: got=%s want=%s", got, want)
-	}
-	request.Relations = []RelationSelector{{RelationID: "r", Caller: key, Callee: key, Range: rg(0, 0, 0, 1)}}
-	if p, err := Select(a, request); !reflect.DeepEqual(p, Plan{}) || !IsCode(err, CodeInvalidRequest) || strings.Contains(err.Error(), string(raw)) {
-		t.Fatalf("ASSERT_RELATION_V2_SELECTOR_FAILS_CLOSED_SOURCE_SAFE: plan=%+v err=%v", p, err)
+	if _, err := ri.DecodeMixed(raw); err == nil {
+		t.Fatal("caller-authored source identity accepted")
 	}
 }
 

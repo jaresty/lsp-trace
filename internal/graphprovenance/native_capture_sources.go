@@ -11,7 +11,10 @@ import (
 )
 
 // CaptureNativePostTraversal uses the existing acquisition capture scope and
-// live file-read policies. Export/reopen never call it. No V2 envelope is built.
+// scoped regular-file reader without resource quotas. It assumes a trusted local
+// workspace: containment and actual read bytes are retained, not an atomic
+// no-follow or stable-snapshot guarantee. Export/reopen never call it. No V2
+// envelope is built.
 func CaptureNativePostTraversal(ctx context.Context, r acquisition.Result, workspace string) ([]Receipt, error) {
 	if ctx == nil || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 		return nil, errors.New("canonical host workspace and context required")
@@ -29,7 +32,6 @@ func CaptureNativePostTraversal(ctx context.Context, r acquisition.Result, works
 		defer root.Close()
 	}
 	out := []Receipt{}
-	used, attempts := 0, 0
 	for _, uri := range sourceURIsV2(bindings) {
 		name, status := RelativeURI(workspaceURI, uri)
 		var content []byte
@@ -37,27 +39,22 @@ func CaptureNativePostTraversal(ctx context.Context, r acquisition.Result, works
 			switch {
 			case ctx.Err() != nil:
 				return nil, ctx.Err()
-			case attempts >= MaxFiles || used >= MaxTotalBytes:
-				status = "BUDGET_EXCEEDED"
 			case rootErr != nil:
 				status = "UNREADABLE"
 			default:
-				attempts++
-				limit := min(MaxFileBytes, MaxTotalBytes-used)
-				content, err = source.ReadRegularInputBounded(root, name, int64(limit))
+				content, err = source.ReadRegularInputContext(ctx, root, name)
 				if err != nil {
-					used += limit
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
 					status = "UNREADABLE"
 					switch {
 					case errors.Is(err, os.ErrNotExist):
 						status = "MISSING"
 					case err.Error() == "input must be a regular file":
 						status = "NONREGULAR"
-					case err.Error() == "input exceeds byte limit":
-						status = "BYTE_LIMIT_EXCEEDED"
 					}
 				} else {
-					used += len(content)
 					status = "READABLE"
 				}
 			}

@@ -21,7 +21,14 @@ import (
 	"strings"
 )
 
-func mixedEnvelopeFixture(t *testing.T) (acquisition.Result, []byte, V5Enrichment) {
+// The historical shared fixture models Census frontiers/evidence completion.
+// Trace replay callers select independent-root/request-scope policies explicitly.
+func mixedAcquisitionFixture(t *testing.T) (acquisition.Result, string) {
+	t.Helper()
+	return mixedAcquisitionWithPolicies(t, acquisition.CensusFrontiersV1, acquisition.CensusEvidenceV1)
+}
+
+func mixedAcquisitionWithPolicies(t *testing.T, traversal acquisition.RootTraversalPolicy, completion acquisition.CompletionPolicy) (acquisition.Result, string) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "a.go")
@@ -63,7 +70,7 @@ func mixedEnvelopeFixture(t *testing.T) (acquisition.Result, []byte, V5Enrichmen
 		return acquisition.Supply{URI: l.URI, LanguageID: "go", Observation: observation}, err
 	})
 	line, char := uint32(0), uint32(5)
-	q := acquisition.Request{Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "mixed", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, TopmostSiblings: true, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: 10 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
+	q := acquisition.Request{RootTraversalPolicy: traversal, CompletionPolicy: completion, Mode: acquisition.Slice, Context: acquisition.AcquisitionContext{ID: "mixed", SessionID: "session", Generation: 1, PositionEncoding: "utf-16"}, Root: acquisition.Target{ID: "root", Locator: acquisition.Locator{URI: uri, Line: &line, Character: &char}, DownDepth: 1, UpDepth: 1}, TopmostSiblings: true, Limits: acquisition.Limits{MaxNodes: 100, MaxRequests: new(100), MaxEvidenceBytes: 1 << 20, MaxPathWork: 1000, Timeout: 10 * time.Second, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20, MaxMessages: 64}}
 	bline, bchar := uint32(2), uint32(5)
 	q.RequiredTargets = []acquisition.Target{{ID: "target", Locator: acquisition.Locator{URI: uri, Line: &bline, Character: &bchar}, UpDepth: 1}}
 	r, err := acquisition.AcquireMixed(context.Background(), client, q, func(_ context.Context, _ acquisition.AcquisitionContext, _ acquisition.Supply, method string, _ lsp.Position, _, _ int) (acquisition.DefinitionObservation, error) {
@@ -88,6 +95,12 @@ func mixedEnvelopeFixture(t *testing.T) (acquisition.Result, []byte, V5Enrichmen
 	if len(r.Definitions) == 0 || len(r.References) == 0 || len(r.DefinitionGaps) == 0 || len(r.Omissions) == 0 {
 		t.Fatalf("genuine mixed fixture lacks evidence: D=%d R=%d gaps=%d omissions=%d targets=%+v requests=%+v", len(r.Definitions), len(r.References), len(r.DefinitionGaps), len(r.Omissions), r.Targets, r.Requests)
 	}
+	return r, root
+}
+
+func mixedEnvelopeFixture(t *testing.T) (acquisition.Result, []byte, V5Enrichment) {
+	t.Helper()
+	r, root := mixedAcquisitionFixture(t)
 	carrier, err := CaptureV2(context.Background(), r, root)
 	if err != nil {
 		t.Fatal(err)

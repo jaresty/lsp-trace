@@ -19,7 +19,8 @@ func controlledDescribeFixtureTest(t *testing.T) *ControlledDescribePipeFixture 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Chmod(root, 0700); err != nil {
+	// Explicit ordinary-directory positive control, not a privacy prerequisite.
+	if err = os.Chmod(root, 0755); err != nil {
 		t.Fatal(err)
 	}
 	f, err := NewControlledDescribePipeFixture(root)
@@ -200,13 +201,10 @@ func TestControlledDescribePipeRefusals(t *testing.T) {
 }
 
 func TestControlledDescribePipeConstructorRefusals(t *testing.T) {
-	for _, fault := range []string{"nonempty", "nonprivate", "symlink"} {
+	for _, fault := range []string{"nonempty", "regular-file", "symlink"} {
 		t.Run(fault, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.Chmod(root, 0700); err != nil {
 				t.Fatal(err)
 			}
 			switch fault {
@@ -214,8 +212,11 @@ func TestControlledDescribePipeConstructorRefusals(t *testing.T) {
 				if err = os.WriteFile(filepath.Join(root, "caller"), []byte("caller-owned"), 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "nonprivate":
-				if err = os.Chmod(root, 0755); err != nil {
+			case "regular-file":
+				if err = os.Remove(root); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(root, []byte("not a directory"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			case "symlink":

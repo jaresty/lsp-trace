@@ -64,11 +64,13 @@ func newControlledDescribePipeFixture(root string, failCloseReport bool) (*Contr
 	}
 	rel, err := filepath.Rel(temp, root)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
-		return nil, errors.New("private temporary child required")
+		return nil, errors.New("temporary child directory required")
 	}
 	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-		return nil, errors.Join(errors.New("private directory required"), err)
+	// Ordinary directories are sufficient; this controlled fixture does not
+	// require or claim directory privacy. Identity and owned I/O are checked below.
+	if err != nil || !info.IsDir() {
+		return nil, errors.Join(errors.New("fixture directory required"), err)
 	}
 	handle, err := os.OpenRoot(root)
 	if err != nil {
