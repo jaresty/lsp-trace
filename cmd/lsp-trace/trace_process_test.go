@@ -79,6 +79,32 @@ func TestTraceProcessV5ParityAndNoSeedSpecCustody(t *testing.T) {
 	}
 }
 
+func TestPublicExactSymbolZeroCallTrace(t *testing.T) {
+	workspace := t.TempDir()
+	fake := buildOfflineCLI(t, "fake-lsp", "./cmd/fake-lsp")
+	configureGlobalFixture(t, filepath.Join(workspace, "artifacts"), "")
+	if err := os.Mkdir(filepath.Join(workspace, "artifacts"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "peer.go"), []byte("package fixture\n\nfunc Peer() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	methodLog := filepath.Join(t.TempDir(), "methods.log")
+	args := []string{"--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "--server-env", "LSP_TRACE_FAKE_LSP_TRACE=" + methodLog, "--server-env", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=1", "--file", "peer.go", "--symbol", "Peer", "--down-depth", "1", "--up-depth", "1"}
+	out, stderr, code := captureRun(t, append([]string{"trace"}, args...))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exact zero-call trace: code=%d stderr=%q stdout=%q", code, stderr, out)
+	}
+	record, result := decodeTraceNative(t, out, workspace)
+	methods, err := os.ReadFile(methodLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Nodes) != 1 || len(result.Edges) != 0 || record.Seed != nil || methodCount(methods, "textDocument/documentSymbol") == 0 || methodCount(methods, "textDocument/prepareCallHierarchy") != 1 || methodCount(methods, "callHierarchy/incomingCalls") != 1 || methodCount(methods, "callHierarchy/outgoingCalls") != 1 {
+		t.Fatalf("ASSERT_PUBLIC_EXACT_SYMBOL_ZERO_CALL: nodes=%+v edges=%+v seed=%v methods=%s", result.Nodes, result.Edges, record.Seed, methods)
+	}
+}
+
 func TestTraceProcessRepeatedAtUsesOneMultiTargetV5Acquisition(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\nfunc first() {}\nfunc second() {}\n"), 0o600); err != nil {
@@ -225,6 +251,7 @@ func TestTraceHelpFullStreamAdmissionContract(t *testing.T) {
 }
 
 func TestTraceHelpTokensAreOpaqueServerArguments(t *testing.T) {
+	configureGlobalFixture(t, t.TempDir(), "")
 	workspace := t.TempDir()
 	for _, value := range []string{"--help", "-h", "--format", "--"} {
 		t.Run(value, func(t *testing.T) {

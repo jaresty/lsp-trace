@@ -53,9 +53,10 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := privateNativeStore(t)
+	configureGlobalFixture(t, store, "")
 	selector := filepath.Join(t.TempDir(), "saved.json")
 	methodLog := filepath.Join(t.TempDir(), "methods.log")
-	args := []string{"trace", "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "--server-env", "LSP_TRACE_FAKE_LSP_TRACE=" + methodLog, "--server-env", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=1", "--server-env", "LSP_TRACE_FAKE_LSP_COMPLETION=boundary", "--file", "peer.go", "--symbol", "Peer", "--down-depth", "1", "--up-depth", "0", "--artifact-store", store, "--output", selector, "--request-timeout", "2s", "--timeout", "20s"}
+	args := []string{"trace", "--workspace", workspace, "--server", fake, "--server-env", "LSP_TRACE_FAKE_LSP_DOCUMENT_SYMBOL=process-target", "--server-env", "LSP_TRACE_FAKE_LSP_TRACE=" + methodLog, "--server-env", "LSP_TRACE_FAKE_LSP_EMPTY_LOCATIONS=1", "--server-env", "LSP_TRACE_FAKE_LSP_COMPLETION=boundary", "--file", "peer.go", "--symbol", "Peer", "--down-depth", "1", "--up-depth", "0", "--output", selector, "--request-timeout", "2s", "--timeout", "20s"}
 	if out, stderr, err := offlineCommand(t, binary, args...); err != nil {
 		t.Fatalf("controlled capture: %v %s %s", err, stderr, out)
 	}
@@ -157,7 +158,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 		for _, command := range []string{"render", "inspect"} {
 			for _, format := range []string{"tree", "json"} {
 				t.Run(filepath.Base(input)+"/"+command+"/"+format, func(t *testing.T) {
-					args := []string{command, input, "--artifact-store", store}
+					args := []string{command, input}
 					if command == "render" {
 						args = append(args, "--format", format)
 					} else if format == "json" {
@@ -181,15 +182,17 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, code string
+		store      string
 		args       []string
 	}{
-		{"missing-root", "ARTIFACT_STORE_REQUIRED", []string{"render", direct, "--format", "tree"}},
-		{"wrong-root", "NATIVE_PARENT_UNAVAILABLE", []string{"inspect", direct, "--artifact-store", privateNativeStore(t), "--json"}},
-		{"missing-root-path", "ARTIFACT_STORE_INVALID", []string{"render", direct, "--artifact-store", filepath.Join(t.TempDir(), "missing")}},
-		{"legacy-mode", "UNSUPPORTED_VIEW", []string{"inspect", direct, "--artifact-store", store, "--all-seeds", "--json"}},
-		{"no-provider-flags", "flag provided but not defined", []string{"render", direct, "--artifact-store", store, "--server", fake}},
+		{"missing-root", "ARTIFACT_STORE_REQUIRED", "", []string{"render", direct, "--format", "tree"}},
+		{"wrong-root", "NATIVE_PARENT_UNAVAILABLE", privateNativeStore(t), []string{"inspect", direct, "--json"}},
+		{"missing-root-path", "ARTIFACT_STORE_INVALID", filepath.Join(t.TempDir(), "missing"), []string{"render", direct}},
+		{"legacy-mode", "UNSUPPORTED_VIEW", store, []string{"inspect", direct, "--all-seeds", "--json"}},
+		{"no-provider-flags", "flag provided but not defined", store, []string{"render", direct, "--server", fake}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			configureGlobalFixture(t, tc.store, "")
 			out, stderr, err := offlineCommand(t, binary, tc.args...)
 			if err == nil || out != "" || !strings.Contains(stderr, tc.code) {
 				t.Fatalf("refusal: %v %q %q", err, out, stderr)
@@ -201,7 +204,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 		if err := os.WriteFile(path, expectedJSON, 0600); err != nil {
 			t.Fatal(err)
 		}
-		out, stderr, err := offlineCommand(t, binary, "render", path, "--artifact-store", store)
+		out, stderr, err := offlineCommand(t, binary, "render", path)
 		if err == nil || out != "" || !strings.Contains(stderr, "UNSUPPORTED_FORMAT") || strings.Contains(stderr, "generation selector") {
 			t.Fatalf("derived authority confusion: %v %q %q", err, out, stderr)
 		}
@@ -229,7 +232,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				out, stderr, err := offlineCommand(t, binary, "inspect", selector, "--artifact-store", store, "--json")
+				out, stderr, err := offlineCommand(t, binary, "inspect", selector, "--json")
 				if err == nil || out != "" || !strings.Contains(stderr, tc.code) {
 					t.Fatalf("invalid evidence fabricated view: %v %q %q", err, out, stderr)
 				}
@@ -257,7 +260,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 		if err := os.Symlink(outside, protocol); err != nil {
 			t.Fatal(err)
 		}
-		out, stderr, err := offlineCommand(t, binary, "inspect", direct, "--artifact-store", store, "--json")
+		out, stderr, err := offlineCommand(t, binary, "inspect", direct, "--json")
 		if err == nil || out != "" || !strings.Contains(stderr, "NATIVE_EVIDENCE_UNAVAILABLE") {
 			t.Fatalf("root escape accepted: %v %q %q", err, out, stderr)
 		}
@@ -328,7 +331,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		out, stderr, err := offlineCommand(t, binary, "inspect", path, "--artifact-store", store, "--json")
+		out, stderr, err := offlineCommand(t, binary, "inspect", path, "--json")
 		if err == nil || out != "" || !strings.Contains(stderr, "NATIVE_ADMISSION_FAILED") {
 			t.Fatalf("missing policy interpreted or refusal unclear: %v stdout=%s stderr=%s", err, out, stderr)
 		}
@@ -350,7 +353,7 @@ func TestOfflineSavedNativeProcess(t *testing.T) {
 				signalContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 				defer func() { signalContext = prior }()
 				var out, stderr bytes.Buffer
-				args := []string{direct, "--artifact-store", store}
+				args := []string{direct}
 				code := 0
 				if command == "render" {
 					code = runRender(args, &out, &stderr)

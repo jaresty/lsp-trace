@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-	"time"
 
 	"lsp-trace/internal/seedformat"
 )
 
 func TestTraceExactTargetGrammarAndDefaults(t *testing.T) {
+	configureGlobalFixture(t, t.TempDir(), "")
 	base := []string{"--workspace", t.TempDir(), "--server", "server"}
 	for _, tc := range []struct {
 		name string
@@ -34,6 +34,7 @@ func TestTraceExactTargetGrammarAndDefaults(t *testing.T) {
 }
 
 func TestTraceCanonicalSeedsV2SingleAndMultiTarget(t *testing.T) {
+	configureGlobalFixture(t, t.TempDir(), "")
 	workspace := t.TempDir()
 	cfg, err := parseTrace([]string{"--workspace", workspace, "--server", "server", "--at", "main.go:1:1", "--at", "other.go:2:3"})
 	if err != nil {
@@ -59,9 +60,11 @@ func TestTraceCanonicalSeedsV2SingleAndMultiTarget(t *testing.T) {
 	}
 }
 
-func TestTraceManifestUsesEveryPublicBoundAndSiblingChoice(t *testing.T) {
+func TestTraceManifestPreservesDepthAndSiblingChoice(t *testing.T) {
+	configureGlobalFixture(t, t.TempDir(), "")
 	workspace := t.TempDir()
-	cfg, err := parseTrace([]string{"--workspace", workspace, "--server", "server", "--at", "main.go:1:1", "--down-depth", "7", "--up-depth", "6", "--max-nodes", "55", "--timeout", "9s", "--request-timeout", "3s", "--siblings"})
+	// Depth is requested scope; retired product quota/deadline assertions do not belong here.
+	cfg, err := parseTrace([]string{"--workspace", workspace, "--server", "server", "--at", "main.go:1:1", "--down-depth", "7", "--up-depth", "6", "--siblings"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +76,8 @@ func TestTraceManifestUsesEveryPublicBoundAndSiblingChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Root.DownDepth == nil || *manifest.Root.DownDepth != 7 || manifest.Root.UpDepth == nil || *manifest.Root.UpDepth != 6 || manifest.Limits.MaxNodes == nil || *manifest.Limits.MaxNodes != 55 || manifest.Limits.TimeoutMS == nil || *manifest.Limits.TimeoutMS != int((9*time.Second).Milliseconds()) || manifest.Limits.RequestTimeoutMS == nil || *manifest.Limits.RequestTimeoutMS != int((3*time.Second).Milliseconds()) || !manifest.Expansion.TopmostSiblings {
-		t.Fatalf("ASSERT_TRACE_ALL_PUBLIC_BOUNDS_REACH_TYPED_MANIFEST: %+v", manifest)
+	if manifest.Root.DownDepth == nil || *manifest.Root.DownDepth != 7 || manifest.Root.UpDepth == nil || *manifest.Root.UpDepth != 6 || !manifest.Expansion.TopmostSiblings {
+		t.Fatalf("ASSERT_TRACE_DEPTH_AND_SIBLINGS_REACH_TYPED_MANIFEST: %+v", manifest)
 	}
 }
 

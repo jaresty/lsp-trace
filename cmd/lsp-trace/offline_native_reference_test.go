@@ -17,6 +17,7 @@ func TestOfflineSavedNativeReferenceJSONProcess(t *testing.T) {
 	for _, status := range []string{"FAILED", "UNSUPPORTED", "AMBIGUOUS", "RESOLVED"} {
 		t.Run(status, func(t *testing.T) {
 			store := privateNativeStore(t)
+			configureGlobalFixture(t, store, "")
 			root, err := publication.OpenRoot(store)
 			if err != nil {
 				t.Fatal(err)
@@ -34,7 +35,7 @@ func TestOfflineSavedNativeReferenceJSONProcess(t *testing.T) {
 			}
 			var prior string
 			for _, command := range []string{"inspect", "render"} {
-				args := []string{command, parent, "--artifact-store", store}
+				args := []string{command, parent}
 				if command == "inspect" {
 					args = append(args, "--json")
 				} else {
@@ -55,7 +56,7 @@ func TestOfflineSavedNativeReferenceJSONProcess(t *testing.T) {
 					t.Fatalf("reference status: %+v", report.References)
 				}
 				ref := report.References[0]
-				tree, stderr, err := offlineCommand(t, binary, command, parent, "--artifact-store", store)
+				tree, stderr, err := offlineCommand(t, binary, command, parent)
 				if err != nil {
 					t.Fatalf("saved tree: %v %s", err, stderr)
 				}
