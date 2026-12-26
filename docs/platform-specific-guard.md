@@ -3,9 +3,11 @@
 `platformguard` is a standard-library-only, host-independent discovery guard. It
 has **zero exceptions**: no grandfather baseline, directory exemptions, test-file
 exemption, or allowlist. It reports source mechanisms, not permission to remove
-behavior. This first delivery is a local checker and debt inventory, not source
-cleanup or CI wiring. Required CI enforcement belongs alongside the subsequent
-cleanup, not an assertion that the existing tree is already clean.
+behavior. Platform independence is a primary architectural invariant, governed
+by [CONTRIBUTING.md](../CONTRIBUTING.md). Required CI enforcement must not wait for
+cleanup: remaining debt should fail visibly, without baselines or allowed failures.
+A wired check does not assert that the tree is clean. Native behavioral evidence
+is separately required; see [the capability matrix](platform-independence.md).
 
 ## Run
 
@@ -120,9 +122,9 @@ or reported as type-check failures. Go syntax errors always fail closed.
 
 Every `_test.go` mechanism is marked **test-review** and currently fails the guard.
 Other files are labeled **production** mechanically, not by semantic intent.
-A finding in a portable test may deliberately exercise other platforms and need a
-later explicit classification or redesign. These findings are not proof that all
-flagged tests are product violations; no blanket test exemption is granted.
+A finding in a test may deliberately exercise other platforms; redesign the test
+using shared machinery and literal fixtures rather than exempting it. The label
+is diagnostic, not permission to retain a platform-specific test implementation.
 
 ## Non-findings and blind spots
 
