@@ -2,16 +2,16 @@ package censussourceplan
 
 import (
 	"errors"
-	"net/url"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/fileuri"
 )
 
 func source(workspace, path string) censusacquisition.SourceFile {
-	return censusacquisition.SourceFile{Path: path, URI: (&url.URL{Scheme: "file", Path: filepath.Join(workspace, filepath.FromSlash(path))}).String(), LanguageID: "go"}
+	return censusacquisition.SourceFile{Path: path, URI: fileuri.FromPath(filepath.Join(workspace, filepath.FromSlash(path))), LanguageID: "go"}
 }
 
 func TestBuildExactPartitionAndCanonicalIdentity(t *testing.T) {
@@ -121,7 +121,7 @@ func TestValidateRejectsMalformedExactCoverageWithoutRepair(t *testing.T) {
 func TestBuildRefusesInvalidInputs(t *testing.T) {
 	workspace := t.TempDir()
 	uri := func(path string) string {
-		return (&url.URL{Scheme: "file", Path: filepath.Join(workspace, filepath.FromSlash(path))}).String()
+		return fileuri.FromPath(filepath.Join(workspace, filepath.FromSlash(path)))
 	}
 	for _, tc := range []struct {
 		name      string

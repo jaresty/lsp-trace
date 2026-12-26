@@ -2,11 +2,11 @@ package source
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+
+	"lsp-trace/internal/fileuri"
 )
 
 func FileURI(path string) (string, error) {
@@ -15,11 +15,7 @@ func FileURI(path string) (string, error) {
 		return "", err
 	}
 	abs = filepath.Clean(abs)
-	p := filepath.ToSlash(abs)
-	if runtime.GOOS == "windows" && !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return (&url.URL{Scheme: "file", Path: p}).String(), nil
+	return fileuri.FromPath(abs), nil
 }
 func ResolveTarget(workspace, target string) (string, string, string, error) {
 	w, err := filepath.Abs(workspace)

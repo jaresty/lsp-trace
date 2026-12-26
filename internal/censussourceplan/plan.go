@@ -8,13 +8,13 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"lsp-trace/internal/census"
 	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/fileuri"
 )
 
 const (
@@ -48,15 +48,16 @@ type identityEnvelope struct {
 }
 
 // pathIdentityPolicy keeps path comparison and URI-relative derivation together.
-// Qualified preparation supplies a lexical policy; legacy Build keeps its host
-// behavior. Partitioning, duplicate detection and hashing remain shared.
+// Both policies preserve exact case. Build additionally requires a canonical
+// native workspace; qualified preparation retains its separate lexical root
+// admission. Partitioning, duplicate detection and hashing remain shared.
 type pathIdentityPolicy struct {
 	key      func(string) string
 	relative func(string, string) (string, error)
 }
 
 func legacyPathIdentityPolicy() pathIdentityPolicy {
-	return pathIdentityPolicy{key: platformPathKey, relative: canonicalWorkspaceRelativePath}
+	return pathIdentityPolicy{key: exactPathKey, relative: canonicalWorkspaceRelativePath}
 }
 
 func Build(files []censusacquisition.SourceFile, workspace string, partitionSize int) (Plan, error) {
@@ -190,30 +191,17 @@ func canonicalWorkspaceRelativePath(workspace, rawURI string) (string, error) {
 	if workspace == "" || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 		return "", ErrInvalidIdentity
 	}
-	uriPath, err := canonicalFileURIPath(rawURI)
+	// URI interpretation is lexical, not a conversion back into a host path.
+	// Retained admission also rejects UNC, invalid text and noncanonical roots.
+	relative, err := fileuri.RetainedRelative(workspace, rawURI)
 	if err != nil {
-		return "", err
-	}
-	target := filepath.FromSlash(uriPath)
-	if runtime.GOOS == "windows" && len(target) >= 3 && target[0] == filepath.Separator && target[2] == ':' {
-		target = target[1:]
-	}
-	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
-		return "", ErrInvalidIdentity
-	}
-	relative, err := filepath.Rel(workspace, target)
-	if err != nil || filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", ErrInvalidIdentity
-	}
-	relative = filepath.ToSlash(relative)
-	if !validRelativePath(relative) {
 		return "", ErrInvalidIdentity
 	}
 	return relative, nil
 }
 
-// canonicalFileURIPath is shared by both policies. It rejects URI aliases,
-// hosts, queries and fragments without touching the filesystem.
+// canonicalFileURIPath retains qualified preparation's URI admission. It rejects
+// URI aliases, hosts, queries and fragments without touching the filesystem.
 func canonicalFileURIPath(rawURI string) (string, error) {
 	u, err := url.Parse(rawURI)
 	if err != nil || u.Scheme != "file" || u.Opaque != "" || u.User != nil || u.Host != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
@@ -225,13 +213,8 @@ func canonicalFileURIPath(rawURI string) (string, error) {
 	return u.Path, nil
 }
 
-func platformPathEqual(left, right string) bool {
-	return platformPathKey(left) == platformPathKey(right)
-}
-
-func platformPathKey(value string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(value)
-	}
+// exactPathKey preserves identity bytes on every host; filesystem aliases and
+// case-insensitive lookup do not establish source identity.
+func exactPathKey(value string) string {
 	return value
 }

@@ -37,7 +37,7 @@ func (x *OrderedIdentity) Append(f censusacquisition.SourceFile) error {
 	if err := validate(f, x.workspace); err != nil {
 		return err
 	}
-	k := platformPathKey(f.Path)
+	k := exactPathKey(f.Path)
 	if x.last != "" && k <= x.last {
 		return ErrDuplicateIdentity
 	}

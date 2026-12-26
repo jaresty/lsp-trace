@@ -3,11 +3,51 @@ package source
 import (
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestFileURISharedEncoding(t *testing.T) {
+	root := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Case.go", "space #percent%?é.go"} {
+		absolute := filepath.Join(root, name)
+		relative, err := filepath.Rel(cwd, absolute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Do not use Join here: FileURI itself must clean this spelling.
+		unclean := root + string(filepath.Separator) + "unused" + string(filepath.Separator) + ".." + string(filepath.Separator) + name
+		var canonical string
+		for _, input := range []string{absolute, relative, unclean} {
+			got, err := FileURI(input)
+			if err != nil {
+				t.Fatalf("FileURI(%q): %v", input, err)
+			}
+			u, err := url.Parse(got)
+			wantPath := filepath.ToSlash(absolute)
+			if volume := filepath.VolumeName(absolute); len(volume) == 2 && volume[1] == ':' {
+				wantPath = "/" + wantPath
+			}
+			if err != nil || u.Scheme != "file" || u.Host != "" || u.Path != wantPath || u.RawQuery != "" || u.Fragment != "" {
+				t.Fatalf("encoding %q = %q, parsed=%+v err=%v", input, got, u, err)
+			}
+			if canonical != "" && got != canonical {
+				t.Fatalf("Abs/Clean changed identity: %q != %q", got, canonical)
+			}
+			canonical = got
+		}
+		if strings.Contains(name, "#") && !strings.HasSuffix(canonical, "/space%20%23percent%25%3F%C3%A9.go") {
+			t.Fatalf("special path escaping = %q", canonical)
+		}
+	}
+}
 
 func TestResolveTarget(t *testing.T) {
 	workspace := t.TempDir()
