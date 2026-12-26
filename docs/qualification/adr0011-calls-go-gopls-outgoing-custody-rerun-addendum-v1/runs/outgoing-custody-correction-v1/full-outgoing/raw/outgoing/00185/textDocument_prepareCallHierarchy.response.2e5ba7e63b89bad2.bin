@@ -1,3 +1,0 @@
-Content-Length: 105
-
-{"jsonrpc":"2.0","error":{"code":0,"message":"continuationConstructionError is not a function"},"id":371}

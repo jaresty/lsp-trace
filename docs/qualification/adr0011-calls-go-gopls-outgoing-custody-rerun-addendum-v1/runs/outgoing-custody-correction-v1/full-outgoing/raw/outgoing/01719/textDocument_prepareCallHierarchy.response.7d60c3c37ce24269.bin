@@ -1,3 +1,0 @@
-Content-Length: 108
-
-{"jsonrpc":"2.0","error":{"code":0,"message":"durableReferenceTransitionStore is not a function"},"id":3425}

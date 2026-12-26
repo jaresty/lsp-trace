@@ -1,2 +1,0 @@
-manager_propagation=absent
-sessionruntime_go_diff=empty

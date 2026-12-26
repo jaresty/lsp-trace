@@ -1,1 +1,0 @@
-<Widget value={{this.itemCount}} />

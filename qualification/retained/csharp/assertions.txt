@@ -1,3 +1,0 @@
-protocol support=true
-exact callers=Left,Recursive,Right,StaticButNotExecuted
-all caller/callee edges retain exact non-empty call-site ranges

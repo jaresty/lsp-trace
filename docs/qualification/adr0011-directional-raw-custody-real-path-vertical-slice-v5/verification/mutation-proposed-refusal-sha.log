@@ -1,7 +1,0 @@
-=== RUN   TestV5CausalOver32MiBPreEffect
-    directional_v5_four_causal_private_test.go:395: ASSERT_C4_PRODUCTION_ENTRY PASS
-    directional_v5_four_causal_private_test.go:426: ASSERT_C4_PROPOSED_COMMITMENT
---- FAIL: TestV5CausalOver32MiBPreEffect (0.30s)
-FAIL
-FAIL	lsp-trace/sessionruntime	0.606s
-FAIL

@@ -1,3 +1,0 @@
-Content-Length: 185
-
-{"jsonrpc":"2.0","id":43,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///w/a.go"},"position":{"line":0,"character":0},"context":{"includeDeclaration":true}}}

@@ -1,2 +1,0 @@
-package definition
-func alphaZZ() {}

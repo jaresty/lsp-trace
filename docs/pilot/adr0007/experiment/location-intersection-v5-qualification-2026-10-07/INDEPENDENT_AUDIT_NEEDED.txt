@@ -1,1 +1,0 @@
-STOPPED before repair per instruction; zero producer attempts, zero reviewer attempts, no semantic output.

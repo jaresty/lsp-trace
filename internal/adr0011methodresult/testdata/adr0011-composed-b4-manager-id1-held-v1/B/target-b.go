@@ -1,3 +1,0 @@
-package definition
-
-func betaZZZ() {}
