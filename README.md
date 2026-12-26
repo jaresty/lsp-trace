@@ -153,6 +153,8 @@ directory locators, not a capture-set receipt or completed inventory.
 Provider result-payload/reference evidence is not relabeled as native wire frames.
 Exact source and session/context bindings remain, with CENSUS_FRONTIERS_V1 /
 CENSUS_EVIDENCE_V1 rather than TRACE independent-root/request-scope semantics.
+The census evidence ceiling is authority `0` and source-graph completeness `UNKNOWN`.
+These are evidence qualifications, not additional serialized fields in the common View.
 Structural nominations are provisional, not source authentication or accepted
 feature identity. Failures retain their directory and common state; inspect it
 offline. There is no preparation.json/import step. Do not overwrite, erase another

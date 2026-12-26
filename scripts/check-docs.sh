@@ -111,7 +111,7 @@ assert_contains DOC-SKILL-REF-OFFLINE cmd/lsp-trace/references/offline-evidence.
 assert_contains DOC-SKILL-REF-TRANSPORT cmd/lsp-trace/references/transport-routing.md '# Transport and routing'
 assert_contains DOC-SKILL-REF-BOUNDARIES cmd/lsp-trace/references/evidence-boundaries.md '# Evidence boundaries'
 assert_contains DOC-FEATURE-SKILL-NAME .pi/skills/lsp-trace-feature-inventory/SKILL.md 'name: lsp-trace-feature-inventory'
-assert_contains DOC-FEATURE-SKILL-DESCRIPTION .pi/skills/lsp-trace-feature-inventory/SKILL.md 'description: Use common inventory snapshots'
+assert_contains DOC-FEATURE-SKILL-DESCRIPTION .pi/skills/lsp-trace-feature-inventory/SKILL.md 'description: Use census SCOPE DIRECTORY for authorized source-provider preparation and common directory-only inventory continuation.'
 assert_contains DOC-FEATURE-REF-PREP .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md '# Preparation and reversible grouping'
 assert_contains DOC-FEATURE-REF-ADJUDICATION .pi/skills/lsp-trace-feature-inventory/references/adjudication-and-acceptance.md '# Adjudication and acceptance'
 assert_contains DOC-CALLS-SERVER-ONLY cmd/lsp-trace/references/evidence-boundaries.md 'CALLS records are server-reported Call Hierarchy relations only.'
@@ -134,7 +134,8 @@ assert_contains DOC-LIVE-NO-CENTRALITY cmd/lsp-trace/references/live-tracing.md 
 assert_contains DOC-LIVE-CENSUS-AVAILABLE cmd/lsp-trace/references/live-tracing.md 'Current CLI `census` is AVAILABLE'
 assert_contains DOC-LIVE-CONTEXT-AVAILABLE cmd/lsp-trace/references/live-tracing.md 'The `context` interface accepted in ADR 0006 is AVAILABLE for bounded transient live analysis'
 assert_contains DOC-README-CENSUS-AVAILABLE README.md '### Accountable source-symbol census'
-assert_contains DOC-README-CENSUS-AUTHORITY README.md '`authority` is `0`, `source_graph_complete` is `UNKNOWN`'
+assert_contains DOC-README-CENSUS-AUTHORITY README.md 'The census evidence ceiling is authority `0` and source-graph completeness `UNKNOWN`.'
+assert_contains DOC-README-CENSUS-QUALIFICATION README.md 'These are evidence qualifications, not additional serialized fields in the common View.'
 assert_contains DOC-README-CONTEXT-AVAILABLE README.md '`context` is AVAILABLE for bounded transient live structural analysis'
 assert_contains DOC-README-SYMBOL-CHURN README.md 'context-churn-symbols'
 assert_contains DOC-README-SYMBOL-CHURN-CEILING README.md '`cross_revision_identity=NOT_EVALUATED`'
@@ -156,7 +157,8 @@ assert_same DOC-FEATURE-EMBEDDED-ADJUDICATION .pi/skills/lsp-trace-feature-inven
 assert_same DOC-FEATURE-EMBEDDED-COMMON .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/common-workflow.md
 assert_same DOC-FEATURE-EMBEDDED-RETIRED .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/references/retained-workflow.md
 assert_contains DOC-FEATURE-LEGACY-RETIRED .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'All `lsp-trace census durable` operations are discontinued.'
-assert_contains DOC-FEATURE-NO-MIGRATION .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'It does not migrate or resume an existing legacy run.'
+assert_contains DOC-FEATURE-NO-MIGRATION .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'files and manual artifact-root selectors are not public alternatives. No legacy'
+assert_contains DOC-FEATURE-NO-IMPORT-RESUME .pi/skills/lsp-trace-feature-inventory/references/retained-workflow.md 'store or supplied classic collection is imported, migrated or resumed.'
 assert_not_contains DOC-FEATURE-NO-LEGACY-CONTINUATION .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md 'Use its actual advertised task/work/read/submit contracts'
 assert_not_contains DOC-FEATURE-NO-LEGACY-AGGREGATE .pi/skills/lsp-trace-feature-inventory/references/common-workflow.md 'Retained `aggregate-view` is available'
 assert_contains DOC-FEATURE-ACQUISITION-ESCALATION .pi/skills/lsp-trace-feature-inventory/references/preparation-and-grouping.md 'The common run has no operation to add acquisition to an existing snapshot'
