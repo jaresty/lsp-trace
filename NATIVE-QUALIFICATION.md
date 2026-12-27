@@ -1,7 +1,8 @@
 # Native qualification (experimental)
 
 This is qualification wiring, not a claim that hosted Linux, macOS, or Windows
-has passed. The workflow has not been pushed or deployed. MCP is excluded. Require
+has passed. Hosted status must be checked against the exact pushed revision; it is
+not established by local support tests or this document. MCP is excluded. Require
 all three `minimal-contracts / native (...)` results through repository policy;
 this change does not configure branch protection.
 
@@ -20,7 +21,32 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. Local commands never install/download.
+it does not parse another runner's source. The current explicit selection is 78
+non-live test roots in nine packages (the prior 49, 27 readable/consumer/packet
+roots, and two row-boundary/display regressions), with `LIVE_TEST` separate.
+`internal/readablejson` and `internal/inventoryreading` are selected packages.
+The optional saved-artifact tests `TestRetainedInput`, `TestOfflineBlockedCommunity`
+and `TestOfflineTableAssignmentWindows` are not default qualification roots.
+`TestConsumerCodecBridge` deliberately needs file arguments and is not a no-skip
+root; its package is built and exercised by the Python support tests instead.
+
+`TestRetainedInput` remains unchanged and opt-in via `LSP_TRACE_READABLE_INPUT`;
+it skips when that external artifact is absent. Parent disposition excludes it
+from the default selector. Skip rejection remains unchanged. Selector unit checks
+do not constitute a full native pass.
+
+Local commands never install/download. The Python readable support stage requires
+Go and cached module dependencies: `prepare_bridge` fresh-builds the native Go
+consumer test binary, not a Python codec. Each qualification entry call ignores
+inherited `MINIMAL_READABLE_BRIDGE`, enforces the offline variables below, clears
+GORACE, and validates native GOOS/GOARCH before building. The shared native helper
+supplies GOEXE and removes stale selected output; there is no OS-name branch.
+Only after a successful build is its absolute path passed to child actors. Actors
+use `codec_bytes` with that path after PATH removal; they do not call
+`prepare_bridge` again. Unit tests mock hostile environment/override/native suffix
+and ordering cases; the current-carrier support tests also build and exercise the
+real bridge. These are not hosted or live-provider qualification claims.
+
 Hosted prerequisite setup explicitly installs the pinned toolchain/provider and
 module dependencies before crossing the offline qualification boundary.
 
@@ -58,6 +84,51 @@ exports its selected `MINIMAL_CLI_BINARY`, and passes it unchanged to the e2e
 harness and actors before PATH becomes empty. Direct harness use resolves a native
 path unless explicitly given an absolute already-built binary. Suffix unit tests
 are contracts, not three-OS runtime qualification.
+
+## Assignment text and bounded file display
+
+Assignment text headers are presentation aids, not a second transport. Content
+pages retain root context and task/section identity but do not repeat every
+member ID or every complete record span. The mandatory manifest and native index
+retain exact membership; `inventory read` with the same Packet selection returns
+complete `Packet.Members` and `Packet.Parts[].Records` JSON. Boundary continuation
+headers remain visible. All Content bytes, dictionary definitions, schema columns,
+shared values, nested rows, executions and fields must still be read across every
+required part. A middle window alone is not self-contained evidence.
+
+`--size 1` bounds native parts, not display bytes. Headers and terminal escaping
+can exceed a tool's 50,000-byte window even for one 16,384-byte part. Five saved
+offline first/middle/root/member Views measured below that display ceiling after
+the economical-header repair; this is not a universal bound or current Owner
+admission. Saved format-3 data remains unsupported and is not reopened/migrated.
+
+When fit is unknown, fetch directly to a new file, without passing its full stdout
+through the display tool (substitute exact current bindings and selection):
+
+```sh
+lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --size 1 > assignment.txt
+lsp-trace inventory read DIRECTORY RUN selection.json > assignment.json
+```
+
+Keep the full files. For a deterministic bounded display, read one consecutive
+4,096-character window at a time, incrementing WINDOW from 0 until EOF. This is
+local file viewing, not another native pagination scheme. UTF-8 windows are at
+most 16,384 content bytes; use a fresh output file so offsets cannot mix revisions.
+The example preserves LF/TAB and long lines, never clips an oversized line:
+
+```sh
+python3 -c 'import sys
+with open(sys.argv[1], encoding="utf-8", newline="") as f:
+    for _ in range(int(sys.argv[2])):
+        f.read(4096)
+    text = f.read(4096)
+sys.stdout.buffer.write(text.encode("utf-8"))' assignment.txt WINDOW
+```
+
+An empty window ends this file, not the assignment: follow the native Page.Next
+with the identical selection for every later part. The JSON view, not escaped
+text or its headers, supplies exact raw bytes and full span metadata. Do not treat
+file creation, a prefix, or measured display fit as a reading/semantic receipt.
 
 ## Raw evidence and fixture limits
 

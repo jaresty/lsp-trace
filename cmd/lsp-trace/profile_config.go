@@ -33,6 +33,7 @@ type profileFlags struct {
 }
 
 type resolvedProfile struct {
+	LanguagePolicy *scopejob.LanguagePolicy
 	Command        string
 	Args           []string
 	Environment    []string
@@ -99,6 +100,12 @@ func resolveSharedProvider(workspace string, flags profileFlags, command string)
 			return profile, fmt.Errorf("%w: %q", errProfileNotFound, name)
 		}
 		profile, err = resolveProfileEnvironment(name, declared)
+		if err != nil {
+			return profile, err
+		}
+	}
+	if len(profile.LanguageIDs) > 0 {
+		profile.LanguagePolicy, err = scopejob.FreezeLanguagePolicy(profile.LanguageIDs, config.FileAssociations)
 		if err != nil {
 			return profile, err
 		}

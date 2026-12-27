@@ -144,16 +144,25 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 	p.text("Evidence", string(packet.Evidence))
 	p.text("RequestID", packet.RequestID)
 	p.text("InputSHA256", packet.InputSHA256)
-	p.text("Root", packet.Root)
+	p.text("Format", packet.Version)
+	for _, root := range packet.Roots {
+		p.text("Root", root)
+	}
 	p.printf("Members: %d (original order; structural context, not accepted features)\n", len(packet.Members))
-	for _, m := range packet.Members {
-		p.text("Member", m)
+	if len(packet.Parts) == 0 {
+		for _, m := range packet.Members {
+			p.text("Member", m)
+		}
+	} else {
+		p.printf("Full ordered membership: Packet.Members in the JSON view and the mandatory manifest section; not repeated on content pages. Root context above remains explicit.\n")
 	}
 	if c := packet.Candidate; c != nil {
 		p.printf("Candidate: ID=%s Revision=%d Author=%s Bytes=%d SHA256=%s\n", inventoryBrowseQuote(c.ID), c.Revision, inventoryBrowseQuote(c.Author), c.Bytes, inventoryBrowseQuote(c.SHA256))
 	}
 	p.printf("Coverage:\n%s\nDelivery:\n%s\n", inventoryBrowseBody(packet.Coverage), inventoryBrowseBody(packet.Delivery))
 	p.printf("Limits: --size counts native parts, not output bytes. Metadata and display escaping add bytes; no hard byte bound. Read every required continuation before judgment.\n")
+	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Read all record content, dictionary entries and schema columns across the complete sections.\n")
+	p.printf("If a one-part display exceeds the tool window, save the complete output to a file before display, then read consecutive bounded byte ranges through EOF (including long lines); do not truncate or treat a prefix as complete evidence. Keep the JSON view for exact bytes and spans.\n")
 	p.printf("Host handoff: report NEEDS_EVIDENCE with exact missing locators, or BLOCKED with the blocker, to the parent without respond. Neither is a persisted Answer or an approval/revision.\n")
 	p.printf("Response: the trusted host supplies ACTOR from actual execution identity; a distinct reviewer execution is required, not merely a different string. describe takes exact semantic JSON bytes; approve/revise takes exact plain reason bytes.\n")
 	// Locator metadata is not evidence delivery. In particular, author correction
@@ -184,6 +193,15 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 	}
 	for i, part := range packet.Parts {
 		p.printf("Part %d: Section=%s Member=%s Path=%s Status=%s Offset=%d Total=%d Bytes=%d SHA256=%s\n", i+1, inventoryBrowseQuote(part.Section), inventoryBrowseQuote(part.MemberID), inventoryBrowseQuote(part.ContentPath), inventoryBrowseQuote(part.Status), part.Offset, part.Total, len(part.Content), inventoryBrowseQuote(part.SHA256))
+		if len(part.Records) > 0 {
+			p.printf("Records: %d intersecting; only boundary continuations labeled below (schema columns in complete section; -1 means non-row). Full spans in Packet.Parts[].Records.\n", len(part.Records))
+		}
+		for _, record := range part.Records {
+			before, after := record.Start < part.Offset, record.End > part.Offset+len(part.Content)
+			if before || after {
+				p.printf("Record: Path=%s Schema=%d Bytes=[%d,%d) ContinuesBefore=%t ContinuesAfter=%t\n", inventoryBrowseQuote(record.Path), record.Schema, record.Start, record.End, before, after)
+			}
+		}
 		p.printf("--- BEGIN part %d (display-escaped; LF/TAB preserved) ---\n%s\n--- END part %d (separator newline is not content) ---\n", i+1, inventoryBrowseBody(string(part.Content)), i+1)
 	}
 	return p.err

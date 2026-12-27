@@ -1,0 +1,3173 @@
+{
+  "ReferenceValidation": "GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED; SOURCE_CONTENT_VALIDATION_SELECTED_ONLY",
+  "ReferenceGlobalDependencies": [
+    {
+      "Digest": "sha256:09f00523380a267456ad029e4b2a9f022cdc2415d7c3d5a3d36dc799c6a31ca0",
+      "ByteLength": 41460
+    },
+    {
+      "Digest": "sha256:c8084f5766cd6196e7e344ee984a6a53076cb16d7aaeec4f03a7f08a8d77fc87",
+      "ByteLength": 148
+    },
+    {
+      "Digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "ByteLength": 4
+    },
+    {
+      "Digest": "sha256:e17bc9ca2c614e05c5fded0be064053c824ca6eca66708023ac13a754a04e23d",
+      "ByteLength": 149
+    },
+    {
+      "Digest": "sha256:656e07d3f1bcd7ec8516e7f668395cc35819a74c43dce76ae17bb5f6fdf26011",
+      "ByteLength": 419
+    },
+    {
+      "Digest": "sha256:8862476c104dc17f46e6194f79b241998e7a8a3016cdb6bcc5d4d251d655fd0a",
+      "ByteLength": 185
+    },
+    {
+      "Digest": "sha256:2f6d602090c2ac4e51ddb02cc40517511d0f3ad6b9a0c68f4b70139e57a9a410",
+      "ByteLength": 363
+    },
+    {
+      "Digest": "sha256:801bf4e90165cbd17bec0f9176622561c571bf4492fc56d4fd4c7661635dc5a9",
+      "ByteLength": 185
+    },
+    {
+      "Digest": "sha256:bfb2930df09428b6181029835e2560ae45a027bd5856e25d498eb4c22c614454",
+      "ByteLength": 363
+    },
+    {
+      "Digest": "sha256:6679177622b60251a0aa03468b94c41109a41f75f60cf31d43534faf7f3305a1",
+      "ByteLength": 174
+    },
+    {
+      "Digest": "sha256:874ffb654622ad7a78edd60701406c47e6221647b0587b24c486f949295d8942",
+      "ByteLength": 174
+    },
+    {
+      "Digest": "sha256:7a0fe57496c072c924c752a819ee234c1c53c007b3723b30c1c364ad6243ce55",
+      "ByteLength": 209
+    },
+    {
+      "Digest": "sha256:78dfe0c7786dd620c7fe91ab25bf29cad125e1f2eedc0fbb070ca9c9b07f9ca5",
+      "ByteLength": 370
+    },
+    {
+      "Digest": "sha256:d0c78c4838a567e577df5796d5083091315784df8bec3648bdb5fa1ae045624c",
+      "ByteLength": 453
+    },
+    {
+      "Digest": "sha256:6e7cb3665dd94efdffa91f7a3a6355803d50e2c6a7e9186a4ed767c700d51a93",
+      "ByteLength": 209
+    },
+    {
+      "Digest": "sha256:6eaa86e7108c558fedd50d161d18870ae9a1ff8b11cb43464236fafd043a4357",
+      "ByteLength": 370
+    },
+    {
+      "Digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "ByteLength": 2
+    }
+  ],
+  "ReferenceEvidence": {
+    "Scope": {
+      "Workspace": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source",
+      "Roots": [
+        "."
+      ],
+      "Filters": {
+        "Includes": null,
+        "Excludes": null
+      },
+      "Context": {
+        "id": "inventory-source",
+        "session_id": "ordinary-provider",
+        "generation": 1,
+        "position_encoding": "utf-16"
+      },
+      "DownDepth": 1,
+      "UpDepth": 0,
+      "Limits": {
+        "max_nodes": 0,
+        "max_evidence_bytes": 0,
+        "max_path_work": 0,
+        "timeout": 0,
+        "request_timeout": 0,
+        "max_response_bytes": 0,
+        "max_messages": 0
+      },
+      "Traversal": {
+        "MaxEntries": 0,
+        "MaxAccepted": 0,
+        "MaxWork": 0,
+        "MaxPathBytes": 0,
+        "MaxDepth": 0
+      }
+    },
+    "Files": [
+      {
+        "Path": "go.mod",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/go.mod",
+        "LanguageID": "",
+        "Disposition": ""
+      },
+      {
+        "Path": "tiny.go",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+        "LanguageID": "go",
+        "Disposition": ""
+      }
+    ],
+    "Discovery": {
+      "Session": {
+        "SessionID": "ordinary-provider",
+        "Generation": 1
+      },
+      "Workspace": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source",
+      "Accounting": {
+        "FileDenominator": 2,
+        "Files": [
+          {
+            "Ordinal": 0,
+            "Disposition": "selected"
+          },
+          {
+            "Ordinal": 1,
+            "Disposition": "selected"
+          }
+        ],
+        "SymbolDenominator": 2,
+        "Symbols": [
+          {
+            "Ordinal": 0,
+            "Disposition": "selected"
+          },
+          {
+            "Ordinal": 1,
+            "Disposition": "selected"
+          }
+        ]
+      },
+      "FileLedger": {
+        "denominator": 2,
+        "entries": [
+          {
+            "ordinal": 0,
+            "identity": "go.mod",
+            "disposition": "processed"
+          },
+          {
+            "ordinal": 1,
+            "identity": "tiny.go",
+            "disposition": "processed"
+          }
+        ]
+      },
+      "SymbolLedger": {
+        "denominator": 2,
+        "entries": [
+          {
+            "ordinal": 0,
+            "identity": "tiny.go#1:5:12:Caller:0",
+            "disposition": "prepared"
+          },
+          {
+            "ordinal": 1,
+            "identity": "tiny.go#2:5:12:Callee:1",
+            "disposition": "prepared"
+          }
+        ]
+      },
+      "Targets": [
+        {
+          "CensusOrdinal": 0,
+          "CanonicalSeedV2": "eyJzY2hlbWFfdmVyc2lvbiI6ImxzcC10cmFjZS5zZWVkcy52MiIsImNvb3JkaW5hdGVfY29udmVudGlvbiI6Im9uZS1iYXNlZCIsImRlZmF1bHRzIjp7fSwic2VlZHMiOlt7InR5cGUiOiJwb3NpdGlvbiIsImxhYmVsIjoiY2Vuc3VzLTAwMDAwMCIsInBhdGgiOiJ0aW55LmdvIiwibGluZSI6MiwiY29sdW1uIjo2fV19",
+          "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "LanguageID": "go",
+          "SelectionRange": {
+            "start": {
+              "line": 1,
+              "character": 5
+            },
+            "end": {
+              "line": 1,
+              "character": 11
+            }
+          },
+          "Name": "Caller",
+          "Kind": 12,
+          "Range": {
+            "start": {
+              "line": 1,
+              "character": 0
+            },
+            "end": {
+              "line": 1,
+              "character": 37
+            }
+          },
+          "SymbolIdentity": "tiny.go#1:5:12:Caller:0"
+        },
+        {
+          "CensusOrdinal": 1,
+          "CanonicalSeedV2": "eyJzY2hlbWFfdmVyc2lvbiI6ImxzcC10cmFjZS5zZWVkcy52MiIsImNvb3JkaW5hdGVfY29udmVudGlvbiI6Im9uZS1iYXNlZCIsImRlZmF1bHRzIjp7fSwic2VlZHMiOlt7InR5cGUiOiJwb3NpdGlvbiIsImxhYmVsIjoiY2Vuc3VzLTAwMDAwMSIsInBhdGgiOiJ0aW55LmdvIiwibGluZSI6MywiY29sdW1uIjo2fV19",
+          "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "LanguageID": "go",
+          "SelectionRange": {
+            "start": {
+              "line": 2,
+              "character": 5
+            },
+            "end": {
+              "line": 2,
+              "character": 11
+            }
+          },
+          "Name": "Callee",
+          "Kind": 12,
+          "Range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 30
+            }
+          },
+          "SymbolIdentity": "tiny.go#2:5:12:Callee:1"
+        }
+      ],
+      "EnumerationSymbols": [
+        {
+          "PrepareOutcome": "",
+          "PrepareReason": "",
+          "DeclarationRange": {
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
+          },
+          "SelectionRange": {
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
+          },
+          "Ordinal": 0,
+          "FileOrdinal": 1,
+          "SelectionStart": {
+            "line": 1,
+            "character": 5
+          },
+          "Kind": 12,
+          "Name": "Caller",
+          "Disposition": "selected"
+        },
+        {
+          "PrepareOutcome": "",
+          "PrepareReason": "",
+          "DeclarationRange": {
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
+          },
+          "SelectionRange": {
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
+          },
+          "Ordinal": 1,
+          "FileOrdinal": 1,
+          "SelectionStart": {
+            "line": 2,
+            "character": 5
+          },
+          "Kind": 12,
+          "Name": "Callee",
+          "Disposition": "selected"
+        }
+      ],
+      "ProviderFailures": null,
+      "IncompleteCauses": null,
+      "Complete": true,
+      "Closure": 1,
+      "Observations": null
+    },
+    "Sources": [
+      {
+        "Path": "go.mod",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/go.mod",
+        "LanguageID": "",
+        "Object": {
+          "Digest": "sha256:b8038fd0911e9211764d8841d13ec707f44e6c2522d608bf2ac903710355e720",
+          "ByteLength": 39
+        }
+      },
+      {
+        "Path": "tiny.go",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+        "LanguageID": "go",
+        "Object": {
+          "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+          "ByteLength": 82
+        }
+      }
+    ],
+    "Observations": [
+      {
+        "ID": "discovery-0",
+        "Phase": "discovery",
+        "Method": "textDocument/documentSymbol",
+        "Digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL2dvLm1vZCJ9fQ==",
+        "Result": "bnVsbA==",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ID": "discovery-1",
+        "Phase": "discovery",
+        "Method": "textDocument/documentSymbol",
+        "Digest": "sha256:656e07d3f1bcd7ec8516e7f668395cc35819a74c43dce76ae17bb5f6fdf26011",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifX0=",
+        "Result": "W3sibmFtZSI6IkNhbGxlciIsImRldGFpbCI6ImZ1bmMoKSBpbnQiLCJraW5kIjoxMiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjowfSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6Mzd9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MTF9fX0seyJuYW1lIjoiQ2FsbGVlIiwiZGV0YWlsIjoiZnVuYygpIGludCIsImtpbmQiOjEyLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjB9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjozMH19LCJzZWxlY3Rpb25SYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjoxMX19fV0=",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "discovery-2",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "PREPARED",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+              "Range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "discovery-2",
+        "Phase": "discovery",
+        "Method": "textDocument/prepareCallHierarchy",
+        "Digest": "sha256:2f6d602090c2ac4e51ddb02cc40517511d0f3ad6b9a0c68f4b70139e57a9a410",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sibmFtZSI6IkNhbGxlciIsImtpbmQiOjEyLCJkZXRhaWwiOiJleGFtcGxlLmludmFsaWQvdGlueSDigKIgdGlueS5nbyIsInVyaSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MTF9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MTF9fX1d",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "discovery-3",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "PREPARED",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+              "Range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "discovery-3",
+        "Phase": "discovery",
+        "Method": "textDocument/prepareCallHierarchy",
+        "Digest": "sha256:bfb2930df09428b6181029835e2560ae45a027bd5856e25d498eb4c22c614454",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sibmFtZSI6IkNhbGxlZSIsImtpbmQiOjEyLCJkZXRhaWwiOiJleGFtcGxlLmludmFsaWQvdGlueSDigKIgdGlueS5nbyIsInVyaSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fX1d",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ID": "execution-1",
+        "Phase": "execution",
+        "Method": "source/prepareDocument",
+        "Digest": "",
+        "Error": "",
+        "Params": "eyJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsImxpbmUiOjEsImNoYXJhY3RlciI6NSwibGFuZ3VhZ2VfaWQiOiJnbyJ9",
+        "Result": null,
+        "Supply": {
+          "Path": "tiny.go",
+          "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "LanguageID": "go",
+          "Object": {
+            "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+            "ByteLength": 82
+          }
+        },
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "execution-2",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "PREPARED",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+              "Range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "execution-2",
+        "Phase": "execution",
+        "Method": "textDocument/prepareCallHierarchy",
+        "Digest": "sha256:2f6d602090c2ac4e51ddb02cc40517511d0f3ad6b9a0c68f4b70139e57a9a410",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sibmFtZSI6IkNhbGxlciIsImtpbmQiOjEyLCJkZXRhaWwiOiJleGFtcGxlLmludmFsaWQvdGlueSDigKIgdGlueS5nbyIsInVyaSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MTF9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MTF9fX1d",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ID": "execution-3",
+        "Phase": "execution",
+        "Method": "source/prepareDocument",
+        "Digest": "",
+        "Error": "",
+        "Params": "eyJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsImxpbmUiOjIsImNoYXJhY3RlciI6NSwibGFuZ3VhZ2VfaWQiOiJnbyJ9",
+        "Result": null,
+        "Supply": {
+          "Path": "tiny.go",
+          "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "LanguageID": "go",
+          "Object": {
+            "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+            "ByteLength": 82
+          }
+        },
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "execution-4",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "PREPARED",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+              "Range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "execution-4",
+        "Phase": "execution",
+        "Method": "textDocument/prepareCallHierarchy",
+        "Digest": "sha256:bfb2930df09428b6181029835e2560ae45a027bd5856e25d498eb4c22c614454",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sibmFtZSI6IkNhbGxlZSIsImtpbmQiOjEyLCJkZXRhaWwiOiJleGFtcGxlLmludmFsaWQvdGlueSDigKIgdGlueS5nbyIsInVyaSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fX1d",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "execution-5",
+            "Method": "textDocument/definition",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "LOCATION",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "",
+              "Range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "execution-5",
+        "Phase": "execution",
+        "Method": "textDocument/definition",
+        "Digest": "sha256:7a0fe57496c072c924c752a819ee234c1c53c007b3723b30c1c364ad6243ce55",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MSwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28iLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjoxMX19fV0=",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "execution-7",
+            "Method": "callHierarchy/outgoingCalls",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "OUTGOING_TO",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+              "Range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "execution-7",
+        "Phase": "execution",
+        "Method": "callHierarchy/outgoingCalls",
+        "Digest": "sha256:d0c78c4838a567e577df5796d5083091315784df8bec3648bdb5fa1ae045624c",
+        "Error": "",
+        "Params": "eyJpdGVtIjp7Im5hbWUiOiJDYWxsZXIiLCJraW5kIjoxMiwiZGV0YWlsIjoiZXhhbXBsZS5pbnZhbGlkL3Rpbnkg4oCiIHRpbnkuZ28iLCJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsInJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjEsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjExfX0sInNlbGVjdGlvblJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjEsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjExfX19fQ==",
+        "Result": "W3sidG8iOnsibmFtZSI6IkNhbGxlZSIsImtpbmQiOjEyLCJkZXRhaWwiOiJleGFtcGxlLmludmFsaWQvdGlueSDigKIgdGlueS5nbyIsInVyaSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwicmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fSwic2VsZWN0aW9uUmFuZ2UiOnsic3RhcnQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fSwiZW5kIjp7ImxpbmUiOjIsImNoYXJhY3RlciI6MTF9fX0sImZyb21SYW5nZXMiOlt7InN0YXJ0Ijp7ImxpbmUiOjEsImNoYXJhY3RlciI6Mjd9LCJlbmQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjozM319XX1d",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ReturnedSources": [
+          {
+            "Version": "lsp-trace.result-source-binding.v1",
+            "OperationID": "execution-8",
+            "Method": "textDocument/definition",
+            "Phase": "AFTER_RESULT",
+            "Encoding": "utf-16",
+            "Identity": {
+              "Ordinal": 0,
+              "Role": "LOCATION",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "NodeID": "",
+              "Range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "SelectionRange": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "Outcome": "CAPTURED",
+            "Reason": "",
+            "Source": {
+              "Path": "tiny.go",
+              "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "LanguageID": "go",
+              "Object": {
+                "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                "ByteLength": 82
+              }
+            }
+          }
+        ],
+        "ID": "execution-8",
+        "Phase": "execution",
+        "Method": "textDocument/definition",
+        "Digest": "sha256:6e7cb3665dd94efdffa91f7a3a6355803d50e2c6a7e9186a4ed767c700d51a93",
+        "Error": "",
+        "Params": "eyJ0ZXh0RG9jdW1lbnQiOnsidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28ifSwicG9zaXRpb24iOnsibGluZSI6MiwiY2hhcmFjdGVyIjo1fX0=",
+        "Result": "W3sidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28iLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjoxMX19fV0=",
+        "ErrorCode": null,
+        "ContextStop": ""
+      },
+      {
+        "ID": "execution-10",
+        "Phase": "execution",
+        "Method": "callHierarchy/outgoingCalls",
+        "Digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "Error": "",
+        "Params": "eyJpdGVtIjp7Im5hbWUiOiJDYWxsZWUiLCJraW5kIjoxMiwiZGV0YWlsIjoiZXhhbXBsZS5pbnZhbGlkL3Rpbnkg4oCiIHRpbnkuZ28iLCJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsInJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjIsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjExfX0sInNlbGVjdGlvblJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjIsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjExfX19fQ==",
+        "Result": "W10=",
+        "ErrorCode": null,
+        "ContextStop": ""
+      }
+    ],
+    "Execution": {
+      "Request": {
+        "completion_policy": "CENSUS_EVIDENCE_V1",
+        "root_traversal_policy": "CENSUS_FRONTIERS_V1",
+        "mode": "SLICE",
+        "context": {
+          "id": "inventory-source",
+          "session_id": "ordinary-provider",
+          "generation": 1,
+          "position_encoding": "utf-16"
+        },
+        "root": {
+          "id": "root",
+          "locator": {
+            "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "line": 1,
+            "character": 5,
+            "language_id": "go"
+          },
+          "down_depth": 1,
+          "up_depth": 0
+        },
+        "required_targets": [
+          {
+            "id": "selected-1",
+            "locator": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 2,
+              "character": 5,
+              "language_id": "go"
+            },
+            "down_depth": 1,
+            "up_depth": 0
+          }
+        ],
+        "limits": {
+          "max_nodes": 0,
+          "max_evidence_bytes": 0,
+          "max_path_work": 0,
+          "timeout": 0,
+          "request_timeout": 0,
+          "max_response_bytes": 0,
+          "max_messages": 0
+        }
+      },
+      "Policy": "SLICE_MIXED_RELATION_LAYERS_V1",
+      "PathProjection": "NATIVE_CALLS_CALLER_TO_CALLEE_UNIT_GROUP_HOPS_V1",
+      "Targets": [
+        {
+          "requested": {
+            "id": "root",
+            "locator": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 1,
+              "character": 5,
+              "language_id": "go"
+            },
+            "down_depth": 1,
+            "up_depth": 0
+          },
+          "resolution": {
+            "status": "RESOLVED",
+            "identity": {
+              "id": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+              "name": "Caller",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "selection_range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "prepared": {
+              "name": "Caller",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "selectionRange": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "position": {
+              "line": 1,
+              "character": 5
+            },
+            "request_ids": [
+              "execution-1",
+              "execution-2"
+            ]
+          },
+          "admission": "ADMITTED",
+          "outgoing": {
+            "status": "PARTIAL",
+            "expansions": [
+              {
+                "methods": [
+                  {
+                    "method": "textDocument/definition",
+                    "request_id": "execution-5",
+                    "status": "SUCCESS_NONEMPTY"
+                  },
+                  {
+                    "method": "callHierarchy/outgoingCalls",
+                    "request_id": "execution-7",
+                    "status": "SUCCESS_NONEMPTY"
+                  }
+                ],
+                "node_id": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+                "depth": 0,
+                "status": "SUCCESS_NONEMPTY",
+                "request_id": "execution-7",
+                "cached": false
+              },
+              {
+                "node_id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+                "depth": 1,
+                "status": "FRONTIER",
+                "cached": false
+              }
+            ],
+            "layers": [
+              {
+                "depth": 0,
+                "node_ids": [
+                  "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741"
+                ]
+              },
+              {
+                "depth": 1,
+                "node_ids": [
+                  "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+                ]
+              }
+            ],
+            "frontier_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ],
+            "successful_empty_ids": null,
+            "start_ids": [
+              "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741"
+            ]
+          },
+          "incoming": {
+            "status": "FRONTIER",
+            "expansions": [
+              {
+                "node_id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+                "depth": 0,
+                "status": "FRONTIER",
+                "cached": false
+              }
+            ],
+            "layers": [
+              {
+                "depth": 0,
+                "node_ids": [
+                  "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+                ]
+              }
+            ],
+            "frontier_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ],
+            "successful_empty_ids": null,
+            "start_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ]
+          },
+          "connection": {
+            "direction": "CALLER_TO_CALLEE",
+            "status": "NOT_EVALUABLE",
+            "reason": "endpoint unresolved or not admitted",
+            "path": {
+              "nodes": [],
+              "group_ids": [],
+              "occurrence_ids": []
+            },
+            "work": 0
+          }
+        },
+        {
+          "requested": {
+            "id": "selected-1",
+            "locator": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 2,
+              "character": 5,
+              "language_id": "go"
+            },
+            "down_depth": 1,
+            "up_depth": 0
+          },
+          "resolution": {
+            "status": "RESOLVED",
+            "identity": {
+              "id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+              "name": "Callee",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "selection_range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "prepared": {
+              "name": "Callee",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "selectionRange": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "position": {
+              "line": 2,
+              "character": 5
+            },
+            "request_ids": [
+              "execution-3",
+              "execution-4"
+            ]
+          },
+          "admission": "ADMITTED",
+          "outgoing": {
+            "status": "SUCCESS_NONEMPTY",
+            "expansions": [
+              {
+                "methods": [
+                  {
+                    "method": "textDocument/definition",
+                    "request_id": "execution-8",
+                    "status": "SUCCESS_NONEMPTY"
+                  },
+                  {
+                    "method": "callHierarchy/outgoingCalls",
+                    "request_id": "execution-10",
+                    "status": "SUCCESS_EMPTY"
+                  }
+                ],
+                "node_id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+                "depth": 0,
+                "status": "SUCCESS_NONEMPTY",
+                "request_id": "execution-10",
+                "cached": false
+              }
+            ],
+            "layers": [
+              {
+                "depth": 0,
+                "node_ids": [
+                  "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+                ]
+              }
+            ],
+            "frontier_ids": null,
+            "successful_empty_ids": null,
+            "start_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ]
+          },
+          "incoming": {
+            "status": "NOT_APPLICABLE",
+            "expansions": null,
+            "layers": null,
+            "frontier_ids": null,
+            "successful_empty_ids": null,
+            "start_ids": []
+          },
+          "connection": {
+            "from": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+            "to": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+            "direction": "CALLER_TO_CALLEE",
+            "status": "FOUND",
+            "path": {
+              "nodes": [
+                "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+                "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+              ],
+              "group_ids": [
+                "sha256:306a1a52ee739afa8ac67482f3ff86ba3ec5e1ceec38cf4e36bf7687ec11cb35"
+              ],
+              "occurrence_ids": [
+                [
+                  "/edges/0/call_sites/0"
+                ]
+              ]
+            },
+            "work": 3
+          }
+        }
+      ],
+      "References": null,
+      "Definitions": [
+        {
+          "SourceNodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+          "TargetNodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+          "RequestID": "execution-5",
+          "Ordinal": 0,
+          "SelectionRange": {
+            "start": {
+              "line": 1,
+              "character": 5
+            },
+            "end": {
+              "line": 1,
+              "character": 11
+            }
+          },
+          "BindingRequests": [
+            "execution-3",
+            "execution-2"
+          ]
+        },
+        {
+          "SourceNodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+          "TargetNodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+          "RequestID": "execution-8",
+          "Ordinal": 0,
+          "SelectionRange": {
+            "start": {
+              "line": 2,
+              "character": 5
+            },
+            "end": {
+              "line": 2,
+              "character": 11
+            }
+          },
+          "BindingRequests": [
+            "execution-3",
+            "execution-4"
+          ]
+        }
+      ],
+      "DefinitionGaps": null,
+      "Supplies": [
+        {
+          "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "language_id": "go",
+          "observation": {
+            "Path": "tiny.go",
+            "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "LanguageID": "go",
+            "Object": {
+              "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+              "ByteLength": 82
+            }
+          }
+        },
+        {
+          "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+          "language_id": "go",
+          "observation": {
+            "Path": "tiny.go",
+            "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "LanguageID": "go",
+            "Object": {
+              "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+              "ByteLength": 82
+            }
+          }
+        }
+      ],
+      "EdgeObservations": [
+        {
+          "request_id": "execution-7",
+          "relation_id": "sha256:306a1a52ee739afa8ac67482f3ff86ba3ec5e1ceec38cf4e36bf7687ec11cb35",
+          "call_sites": [
+            {
+              "start": {
+                "line": 1,
+                "character": 27
+              },
+              "end": {
+                "line": 1,
+                "character": 33
+              }
+            }
+          ]
+        }
+      ],
+      "Omissions": null,
+      "Usage": {
+        "nodes": 2,
+        "requests": 8,
+        "evidence_bytes": 4177,
+        "path_work": 3,
+        "prepare_probes": 2
+      },
+      "AcquisitionComplete": false,
+      "Operations": [
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 0,
+            "TargetID": "root",
+            "NodeID": "",
+            "Method": "source/prepareDocument",
+            "Direction": "",
+            "Depth": 0,
+            "Params": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 1,
+              "character": 5,
+              "language_id": "go"
+            },
+            "Source": null,
+            "Dependencies": null,
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 0,
+              "requests": 0,
+              "evidence_bytes": 0,
+              "path_work": 0,
+              "prepare_probes": 0
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-1",
+              "UseID": "use-1",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "language_id": "go",
+                "observation": {
+                  "Path": "tiny.go",
+                  "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "LanguageID": "go",
+                  "Object": {
+                    "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                    "ByteLength": 82
+                  }
+                }
+              },
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 549,
+            "ResponseBytes": 375,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 1,
+            "TargetID": "root",
+            "NodeID": "",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Direction": "",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 1,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-1",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 0,
+              "requests": 1,
+              "evidence_bytes": 549,
+              "path_work": 0,
+              "prepare_probes": 0
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-2",
+              "UseID": "use-2",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": [
+                {
+                  "name": "Caller",
+                  "kind": 12,
+                  "detail": "example.invalid/tiny • tiny.go",
+                  "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "range": {
+                    "start": {
+                      "line": 1,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 1,
+                      "character": 11
+                    }
+                  },
+                  "selectionRange": {
+                    "start": {
+                      "line": 1,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 1,
+                      "character": 11
+                    }
+                  }
+                }
+              ],
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 548,
+            "ResponseBytes": 363,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 2,
+            "TargetID": "selected-1",
+            "NodeID": "",
+            "Method": "source/prepareDocument",
+            "Direction": "",
+            "Depth": 0,
+            "Params": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 2,
+              "character": 5,
+              "language_id": "go"
+            },
+            "Source": null,
+            "Dependencies": null,
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 0,
+              "requests": 2,
+              "evidence_bytes": 1097,
+              "path_work": 0,
+              "prepare_probes": 1
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-3",
+              "UseID": "use-3",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "language_id": "go",
+                "observation": {
+                  "Path": "tiny.go",
+                  "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "LanguageID": "go",
+                  "Object": {
+                    "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                    "ByteLength": 82
+                  }
+                }
+              },
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 549,
+            "ResponseBytes": 375,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 3,
+            "TargetID": "selected-1",
+            "NodeID": "",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Direction": "",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 2,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 0,
+              "requests": 3,
+              "evidence_bytes": 1646,
+              "path_work": 0,
+              "prepare_probes": 1
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-4",
+              "UseID": "use-4",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": [
+                {
+                  "name": "Callee",
+                  "kind": 12,
+                  "detail": "example.invalid/tiny • tiny.go",
+                  "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "range": {
+                    "start": {
+                      "line": 2,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 11
+                    }
+                  },
+                  "selectionRange": {
+                    "start": {
+                      "line": 2,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 11
+                    }
+                  }
+                }
+              ],
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 548,
+            "ResponseBytes": 363,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 4,
+            "TargetID": "root",
+            "NodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+            "Method": "textDocument/definition",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 1,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 4,
+              "evidence_bytes": 2194,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-5",
+              "UseID": "use-5",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": {
+                "Pair": "W3sidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28iLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjoxMX19fV0="
+              }
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 394,
+            "ResponseBytes": 209,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 5,
+            "TargetID": "root",
+            "NodeID": "",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 1,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 5,
+              "evidence_bytes": 2588,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-2",
+              "UseID": "use-6",
+              "Disposition": "REUSED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": [
+                {
+                  "name": "Caller",
+                  "kind": 12,
+                  "detail": "example.invalid/tiny • tiny.go",
+                  "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "range": {
+                    "start": {
+                      "line": 1,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 1,
+                      "character": 11
+                    }
+                  },
+                  "selectionRange": {
+                    "start": {
+                      "line": 1,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 1,
+                      "character": 11
+                    }
+                  }
+                }
+              ],
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 548,
+            "ResponseBytes": 363,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 6,
+            "TargetID": "root",
+            "NodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+            "Method": "callHierarchy/outgoingCalls",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "item": {
+                "name": "Caller",
+                "kind": 12,
+                "detail": "example.invalid/tiny • tiny.go",
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "range": {
+                  "start": {
+                    "line": 1,
+                    "character": 5
+                  },
+                  "end": {
+                    "line": 1,
+                    "character": 11
+                  }
+                },
+                "selectionRange": {
+                  "start": {
+                    "line": 1,
+                    "character": 5
+                  },
+                  "end": {
+                    "line": 1,
+                    "character": 11
+                  }
+                }
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              },
+              {
+                "ExecutionID": "execution-2",
+                "Method": "textDocument/prepareCallHierarchy",
+                "Ordinal": 0
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 5,
+              "evidence_bytes": 2588,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-7",
+              "UseID": "use-7",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": [
+                {
+                  "to": {
+                    "name": "Callee",
+                    "kind": 12,
+                    "detail": "example.invalid/tiny • tiny.go",
+                    "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                    "range": {
+                      "start": {
+                        "line": 2,
+                        "character": 5
+                      },
+                      "end": {
+                        "line": 2,
+                        "character": 11
+                      }
+                    },
+                    "selectionRange": {
+                      "start": {
+                        "line": 2,
+                        "character": 5
+                      },
+                      "end": {
+                        "line": 2,
+                        "character": 11
+                      }
+                    }
+                  },
+                  "fromRanges": [
+                    {
+                      "start": {
+                        "line": 1,
+                        "character": 27
+                      },
+                      "end": {
+                        "line": 1,
+                        "character": 33
+                      }
+                    }
+                  ]
+                }
+              ],
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 823,
+            "ResponseBytes": 453,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 7,
+            "TargetID": "selected-1",
+            "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+            "Method": "textDocument/definition",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 2,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 6,
+              "evidence_bytes": 3411,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-8",
+              "UseID": "use-8",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": {
+                "Pair": "W3sidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28iLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjoxMX19fV0="
+              }
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 394,
+            "ResponseBytes": 209,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 8,
+            "TargetID": "selected-1",
+            "NodeID": "",
+            "Method": "textDocument/prepareCallHierarchy",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "textDocument": {
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go"
+              },
+              "position": {
+                "line": 2,
+                "character": 5
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 7,
+              "evidence_bytes": 3805,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-4",
+              "UseID": "use-9",
+              "Disposition": "REUSED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": [
+                {
+                  "name": "Callee",
+                  "kind": 12,
+                  "detail": "example.invalid/tiny • tiny.go",
+                  "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                  "range": {
+                    "start": {
+                      "line": 2,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 11
+                    }
+                  },
+                  "selectionRange": {
+                    "start": {
+                      "line": 2,
+                      "character": 5
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 11
+                    }
+                  }
+                }
+              ],
+              "Incoming": null,
+              "Outgoing": null,
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 548,
+            "ResponseBytes": 363,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        },
+        {
+          "Scheduled": {
+            "Context": {
+              "id": "inventory-source",
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16"
+            },
+            "Sequence": 9,
+            "TargetID": "selected-1",
+            "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+            "Method": "callHierarchy/outgoingCalls",
+            "Direction": "OUTGOING",
+            "Depth": 0,
+            "Params": {
+              "item": {
+                "name": "Callee",
+                "kind": 12,
+                "detail": "example.invalid/tiny • tiny.go",
+                "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "range": {
+                  "start": {
+                    "line": 2,
+                    "character": 5
+                  },
+                  "end": {
+                    "line": 2,
+                    "character": 11
+                  }
+                },
+                "selectionRange": {
+                  "start": {
+                    "line": 2,
+                    "character": 5
+                  },
+                  "end": {
+                    "line": 2,
+                    "character": 11
+                  }
+                }
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "observation": {
+                "Path": "tiny.go",
+                "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+                "LanguageID": "go",
+                "Object": {
+                  "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+                  "ByteLength": 82
+                }
+              }
+            },
+            "Dependencies": [
+              {
+                "ExecutionID": "execution-3",
+                "Method": "source/prepareDocument",
+                "Ordinal": -1
+              },
+              {
+                "ExecutionID": "execution-4",
+                "Method": "textDocument/prepareCallHierarchy",
+                "Ordinal": 0
+              }
+            ],
+            "ItemCapability": null,
+            "Limits": {
+              "max_nodes": 0,
+              "max_evidence_bytes": 0,
+              "max_path_work": 0,
+              "timeout": 0,
+              "request_timeout": 0,
+              "max_response_bytes": 0,
+              "max_messages": 0
+            },
+            "Before": {
+              "nodes": 2,
+              "requests": 7,
+              "evidence_bytes": 3805,
+              "path_work": 0,
+              "prepare_probes": 2
+            }
+          },
+          "Result": {
+            "Binding": {
+              "ExecutionID": "execution-10",
+              "UseID": "use-10",
+              "Disposition": "ISSUED"
+            },
+            "Value": {
+              "ItemCapabilities": null,
+              "Supply": null,
+              "Symbols": null,
+              "Prepared": null,
+              "Incoming": null,
+              "Outgoing": [],
+              "Locations": null
+            },
+            "Outcome": "SUCCESS",
+            "Reason": "",
+            "CaptureComplete": true,
+            "EvidenceBytes": 372,
+            "ResponseBytes": 2,
+            "LegacyRecord": null,
+            "NativeProof": null,
+            "TransportBytes": 0,
+            "ResponseMessages": 0,
+            "Attempted": null
+          }
+        }
+      ],
+      "LocalUses": null,
+      "SourceBoundaries": null,
+      "Graph": {
+        "schema_version": "lsp-trace.graph.v3",
+        "invocation": {
+          "workspace_uri": "",
+          "target": {
+            "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "line": 1,
+            "column": 5
+          },
+          "server": {
+            "command": "",
+            "arguments": null
+          },
+          "limits": {
+            "max_depth": 0,
+            "max_nodes": 0,
+            "timeout_ms": 0
+          },
+          "request_timeout_ms": 0,
+          "concurrency": 1,
+          "language_id": "go",
+          "expansion": {
+            "topmost_siblings": false,
+            "dispatch_family": false
+          },
+          "trace": {
+            "enabled": false
+          },
+          "output_mode": "",
+          "output_path": "",
+          "seeds": [
+            {
+              "label": "root",
+              "at": "{\"uri\":\"file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go\",\"line\":1,\"character\":5,\"language_id\":\"go\"}",
+              "resolved_uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go"
+            },
+            {
+              "label": "selected-1",
+              "at": "{\"uri\":\"file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go\",\"line\":2,\"character\":5,\"language_id\":\"go\"}",
+              "resolved_uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go"
+            }
+          ],
+          "provenance": {
+            "invocation_id": "inventory-source",
+            "caller": "",
+            "source": "",
+            "source_revision": "",
+            "server_version": "",
+            "timestamp": ""
+          }
+        },
+        "capabilities": {
+          "call_hierarchy_provider": false
+        },
+        "targets": [
+          "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+          "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+        ],
+        "nodes": [
+          {
+            "id": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+            "name": "Caller",
+            "kind": 12,
+            "detail": "example.invalid/tiny • tiny.go",
+            "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "range": {
+              "start": {
+                "line": 1,
+                "character": 5
+              },
+              "end": {
+                "line": 1,
+                "character": 11
+              }
+            },
+            "selection_range": {
+              "start": {
+                "line": 1,
+                "character": 5
+              },
+              "end": {
+                "line": 1,
+                "character": 11
+              }
+            }
+          },
+          {
+            "id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+            "name": "Callee",
+            "kind": 12,
+            "detail": "example.invalid/tiny • tiny.go",
+            "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+            "range": {
+              "start": {
+                "line": 2,
+                "character": 5
+              },
+              "end": {
+                "line": 2,
+                "character": 11
+              }
+            },
+            "selection_range": {
+              "start": {
+                "line": 2,
+                "character": 5
+              },
+              "end": {
+                "line": 2,
+                "character": 11
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "relation_id": "sha256:306a1a52ee739afa8ac67482f3ff86ba3ec5e1ceec38cf4e36bf7687ec11cb35",
+            "caller_node_id": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+            "callee_node_id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+            "call_sites": [
+              {
+                "start": {
+                  "line": 1,
+                  "character": 27
+                },
+                "end": {
+                  "line": 1,
+                  "character": 33
+                }
+              }
+            ]
+          }
+        ],
+        "terminals": null,
+        "frontier": null,
+        "diagnostics": [
+          {
+            "phase": "prepare",
+            "message": "MULTI_TARGET_ACQUISITION_PARTIAL: consult coordinator accounting"
+          }
+        ],
+        "summary": {
+          "node_count": 2,
+          "edge_count": 1,
+          "terminal_count": 0,
+          "cycle_count": 0,
+          "complete": false,
+          "truncated": false
+        },
+        "capability_quality": {
+          "advertised": false,
+          "prepare_succeeded": true,
+          "incoming_request_successes": 1,
+          "incoming_edges": 1,
+          "cross_file_edges": 0,
+          "cross_module_edges": "UNKNOWN",
+          "unresolved_calls": 0,
+          "dynamic_calls": 0
+        },
+        "Seeds": [
+          {
+            "label": "root",
+            "requested_position": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 1,
+              "column": 5
+            },
+            "prepared_target_ids": [
+              "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741"
+            ],
+            "reached_node_ids": [
+              "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ],
+            "reached_relation_ids": [
+              "sha256:306a1a52ee739afa8ac67482f3ff86ba3ec5e1ceec38cf4e36bf7687ec11cb35"
+            ]
+          },
+          {
+            "label": "selected-1",
+            "requested_position": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "line": 2,
+              "column": 5
+            },
+            "prepared_target_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ],
+            "reached_node_ids": [
+              "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865"
+            ]
+          }
+        ],
+        "Tool": {
+          "name": "",
+          "version": ""
+        },
+        "Slice": null
+      }
+    },
+    "Failure": ""
+  },
+  "Structure": {
+    "Roots": [
+      {
+        "Target": "root",
+        "Root": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+        "Endpoint": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+        "Disposition": "BOUND"
+      },
+      {
+        "Target": "selected-1",
+        "Root": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+        "Endpoint": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+        "Disposition": "BOUND"
+      }
+    ],
+    "Communities": [
+      {
+        "ID": "sha256:64e84702f0921c483e937b5c8909f1364bd5d44dfb452848024671709da9621b",
+        "Disposition": "DESCRIBE_TASK",
+        "Members": [
+          "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93"
+        ],
+        "Targets": [
+          "root"
+        ],
+        "Evidence": "sha256:d6d71e302438401df5655a8c9bb9fdeff02d8985c3f2db56ec17954140fe1540"
+      },
+      {
+        "ID": "sha256:9746483ab7a57abe3f729908dc53df065e67ed8afb695e56544211401dc2bd7e",
+        "Disposition": "DESCRIBE_TASK",
+        "Members": [
+          "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82"
+        ],
+        "Targets": [
+          "selected-1"
+        ],
+        "Evidence": "sha256:a6425c1c40d778d7db6b9fbe5d41df5a995b0c740eb5f15a981f926619c7a95e"
+      }
+    ],
+    "Qualification": "Provider result-payload observations, not native wire frames or authenticated custody. CONTENT_SHA256 revision; managed document version NOT_REPORTED; ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. D/R/CALLS and frontiers derive from globally replayed protocol evidence and native source bindings; source content and ranges are verified only when selected. Membership and numerical nominations are structural context, not feature identity.",
+    "Native": null,
+    "Proposal": {
+      "Version": "lsp-trace.structural-grouping-result.v1",
+      "Status": "PROVISIONAL",
+      "Completeness": "UNKNOWN",
+      "Absence": "PROHIBITED",
+      "SourceCeiling": "ANALYZED_VERSION_UNVERIFIED",
+      "Authority": 0,
+      "Accepted": false,
+      "EvidenceKind": "PROVIDER_NATIVE_REFERENCES",
+      "EvidenceSHA256": "sha256:886f47bcc0068599fedb80ae5bfdb0c8c102b2ad0279554021ab370c37a493ba",
+      "Evidence": "eyJWZXJzaW9uIjoibHNwLXRyYWNlLnByb3ZpZGVyLW5hdGl2ZS1yZWZlcmVuY2VzLnYzIiwiU3RhdGUiOnsiRGlnZXN0Ijoic2hhMjU2OjA5ZjAwNTIzMzgwYTI2NzQ1NmFkMDI5ZTRiMmE5ZjAyMmNkYzI0MTVkN2MzZDVhM2QzNmRjNzk5YzZhMzFjYTAiLCJCeXRlTGVuZ3RoIjo0MTQ2MH0sIlNvdXJjZXMiOlt7IlBhdGgiOiJnby5tb2QiLCJVUkkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvZ28ubW9kIiwiTGFuZ3VhZ2VJRCI6IiIsIk9iamVjdCI6eyJEaWdlc3QiOiJzaGEyNTY6YjgwMzhmZDA5MTFlOTIxMTc2NGQ4ODQxZDEzZWM3MDdmNDRlNmMyNTIyZDYwOGJmMmFjOTAzNzEwMzU1ZTcyMCIsIkJ5dGVMZW5ndGgiOjM5fX0seyJQYXRoIjoidGlueS5nbyIsIlVSSSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwiTGFuZ3VhZ2VJRCI6ImdvIiwiT2JqZWN0Ijp7IkRpZ2VzdCI6InNoYTI1Njo1MTE5YWQwMWRmNjg1NmQ0MmYzY2VjNmU3MDViYTY3Yzk0MDk0ZmI5NTY5YjcxODg3YzQ2MmZhYzQ0Yzc3MjM1IiwiQnl0ZUxlbmd0aCI6ODJ9fV0sIk9ic2VydmF0aW9ucyI6W3siSUQiOiJkaXNjb3ZlcnktMCIsIlBhcmFtcyI6eyJEaWdlc3QiOiJzaGEyNTY6YzgwODRmNTc2NmNkNjE5NmU3ZTM0NGVlOTg0YTZhNTMwNzZjYjE2ZDdhYWVlYzRmMDNhN2YwOGE4ZDc3ZmM4NyIsIkJ5dGVMZW5ndGgiOjE0OH0sIlJlc3VsdCI6eyJEaWdlc3QiOiJzaGEyNTY6NzQyMzRlOThhZmU3NDk4ZmI1ZGFmMWYzNmFjMmQ3OGFjYzMzOTQ2NGY5NTA3MDNiOGMwMTk4OTJmOTgyYjkwYiIsIkJ5dGVMZW5ndGgiOjR9fSx7IklEIjoiZGlzY292ZXJ5LTEiLCJQYXJhbXMiOnsiRGlnZXN0Ijoic2hhMjU2OmUxN2JjOWNhMmM2MTRlMDVjNWZkZWQwYmUwNjQwNTNjODI0Y2E2ZWNhNjY3MDgwMjNhYzEzYTc1NGEwNGUyM2QiLCJCeXRlTGVuZ3RoIjoxNDl9LCJSZXN1bHQiOnsiRGlnZXN0Ijoic2hhMjU2OjY1NmUwN2QzZjFiY2Q3ZWM4NTE2ZTdmNjY4Mzk1Y2MzNTgxOWE3NGM0M2RjZTc2YWUxN2JiNWY2ZmRmMjYwMTEiLCJCeXRlTGVuZ3RoIjo0MTl9fSx7IklEIjoiZGlzY292ZXJ5LTIiLCJQYXJhbXMiOnsiRGlnZXN0Ijoic2hhMjU2Ojg4NjI0NzZjMTA0ZGMxN2Y0NmU2MTk0Zjc5YjI0MTk5OGU3YThhMzAxNmNkYjZiY2M1ZDRkMjUxZDY1NWZkMGEiLCJCeXRlTGVuZ3RoIjoxODV9LCJSZXN1bHQiOnsiRGlnZXN0Ijoic2hhMjU2OjJmNmQ2MDIwOTBjMmFjNGU1MWRkYjAyY2M0MDUxNzUxMWQwZjNhZDZiOWEwYzY4ZjRiNzAxMzllNTdhOWE0MTAiLCJCeXRlTGVuZ3RoIjozNjN9fSx7IklEIjoiZGlzY292ZXJ5LTMiLCJQYXJhbXMiOnsiRGlnZXN0Ijoic2hhMjU2OjgwMWJmNGU5MDE2NWNiZDE3YmVjMGY5MTc2NjIyNTYxYzU3MWJmNDQ5MmZjNTZkNGZkNGM3NjYxNjM1ZGM1YTkiLCJCeXRlTGVuZ3RoIjoxODV9LCJSZXN1bHQiOnsiRGlnZXN0Ijoic2hhMjU2OmJmYjI5MzBkZjA5NDI4YjYxODEwMjk4MzVlMjU2MGFlNDVhMDI3YmQ1ODU2ZTI1ZDQ5OGViNGMyMmM2MTQ0NTQiLCJCeXRlTGVuZ3RoIjozNjN9fSx7IklEIjoiZXhlY3V0aW9uLTEiLCJQYXJhbXMiOnsiRGlnZXN0Ijoic2hhMjU2OjY2NzkxNzc2MjJiNjAyNTFhMGFhMDM0NjhiOTRjNDExMDlhNDFmNzVmNjBjZjMxZDQzNTM0ZmFmN2YzMzA1YTEiLCJCeXRlTGVuZ3RoIjoxNzR9LCJTdXBwbHkiOnsiUGF0aCI6InRpbnkuZ28iLCJVUkkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsIkxhbmd1YWdlSUQiOiJnbyIsIk9iamVjdCI6eyJEaWdlc3QiOiJzaGEyNTY6NTExOWFkMDFkZjY4NTZkNDJmM2NlYzZlNzA1YmE2N2M5NDA5NGZiOTU2OWI3MTg4N2M0NjJmYWM0NGM3NzIzNSIsIkJ5dGVMZW5ndGgiOjgyfX19LHsiSUQiOiJleGVjdXRpb24tMiIsIlBhcmFtcyI6eyJEaWdlc3QiOiJzaGEyNTY6ODg2MjQ3NmMxMDRkYzE3ZjQ2ZTYxOTRmNzliMjQxOTk4ZTdhOGEzMDE2Y2RiNmJjYzVkNGQyNTFkNjU1ZmQwYSIsIkJ5dGVMZW5ndGgiOjE4NX0sIlJlc3VsdCI6eyJEaWdlc3QiOiJzaGEyNTY6MmY2ZDYwMjA5MGMyYWM0ZTUxZGRiMDJjYzQwNTE3NTExZDBmM2FkNmI5YTBjNjhmNGI3MDEzOWU1N2E5YTQxMCIsIkJ5dGVMZW5ndGgiOjM2M319LHsiSUQiOiJleGVjdXRpb24tMyIsIlBhcmFtcyI6eyJEaWdlc3QiOiJzaGEyNTY6ODc0ZmZiNjU0NjIyYWQ3YTc4ZWRkNjA3MDE0MDZjNDdlNjIyMTY0N2IwNTg3YjI0YzQ4NmY5NDkyOTVkODk0MiIsIkJ5dGVMZW5ndGgiOjE3NH0sIlN1cHBseSI6eyJQYXRoIjoidGlueS5nbyIsIlVSSSI6ImZpbGU6Ly8vcHJpdmF0ZS92YXIvZm9sZGVycy9iYy9xYmR5NDJ2czRqbjU2endyYjJ5MDlsOW0wMDAwZ24vVC9UZXN0TGl2ZUNlbnN1c1JldGFpbmVkV29ya2Zsb3c5NjAzMDE4MTYvMDAxL3NvdXJjZS90aW55LmdvIiwiTGFuZ3VhZ2VJRCI6ImdvIiwiT2JqZWN0Ijp7IkRpZ2VzdCI6InNoYTI1Njo1MTE5YWQwMWRmNjg1NmQ0MmYzY2VjNmU3MDViYTY3Yzk0MDk0ZmI5NTY5YjcxODg3YzQ2MmZhYzQ0Yzc3MjM1IiwiQnl0ZUxlbmd0aCI6ODJ9fX0seyJJRCI6ImV4ZWN1dGlvbi00IiwiUGFyYW1zIjp7IkRpZ2VzdCI6InNoYTI1Njo4MDFiZjRlOTAxNjVjYmQxN2JlYzBmOTE3NjYyMjU2MWM1NzFiZjQ0OTJmYzU2ZDRmZDRjNzY2MTYzNWRjNWE5IiwiQnl0ZUxlbmd0aCI6MTg1fSwiUmVzdWx0Ijp7IkRpZ2VzdCI6InNoYTI1NjpiZmIyOTMwZGYwOTQyOGI2MTgxMDI5ODM1ZTI1NjBhZTQ1YTAyN2JkNTg1NmUyNWQ0OThlYjRjMjJjNjE0NDU0IiwiQnl0ZUxlbmd0aCI6MzYzfX0seyJJRCI6ImV4ZWN1dGlvbi01IiwiUGFyYW1zIjp7IkRpZ2VzdCI6InNoYTI1Njo4ODYyNDc2YzEwNGRjMTdmNDZlNjE5NGY3OWIyNDE5OThlN2E4YTMwMTZjZGI2YmNjNWQ0ZDI1MWQ2NTVmZDBhIiwiQnl0ZUxlbmd0aCI6MTg1fSwiUmVzdWx0Ijp7IkRpZ2VzdCI6InNoYTI1Njo3YTBmZTU3NDk2YzA3MmM5MjRjNzUyYTgxOWVlMjM0YzFjNTNjMDA3YjM3MjNiMzBjMWMzNjRhZDYyNDNjZTU1IiwiQnl0ZUxlbmd0aCI6MjA5fX0seyJJRCI6ImV4ZWN1dGlvbi03IiwiUGFyYW1zIjp7IkRpZ2VzdCI6InNoYTI1Njo3OGRmZTBjNzc4NmRkNjIwYzdmZTkxYWIyNWJmMjljYWQxMjVlMWYyZWVkYzBmYmIwNzBjYTljOWIwN2Y5Y2E1IiwiQnl0ZUxlbmd0aCI6MzcwfSwiUmVzdWx0Ijp7IkRpZ2VzdCI6InNoYTI1NjpkMGM3OGM0ODM4YTU2N2U1NzdkZjU3OTZkNTA4MzA5MTMxNTc4NGRmOGJlYzM2NDhiZGI1ZmExYWUwNDU2MjRjIiwiQnl0ZUxlbmd0aCI6NDUzfX0seyJJRCI6ImV4ZWN1dGlvbi04IiwiUGFyYW1zIjp7IkRpZ2VzdCI6InNoYTI1Njo4MDFiZjRlOTAxNjVjYmQxN2JlYzBmOTE3NjYyMjU2MWM1NzFiZjQ0OTJmYzU2ZDRmZDRjNzY2MTYzNWRjNWE5IiwiQnl0ZUxlbmd0aCI6MTg1fSwiUmVzdWx0Ijp7IkRpZ2VzdCI6InNoYTI1Njo2ZTdjYjM2NjVkZDk0ZWZkZmZhOTFmN2EzYTYzNTU4MDNkNTBlMmM2YTdlOTE4NmE0ZWQ3NjdjNzAwZDUxYTkzIiwiQnl0ZUxlbmd0aCI6MjA5fX0seyJJRCI6ImV4ZWN1dGlvbi0xMCIsIlBhcmFtcyI6eyJEaWdlc3QiOiJzaGEyNTY6NmVhYTg2ZTcxMDhjNTU4ZmVkZDUwZDE2MWQxODg3MGFlOWExZmY4YjExY2I0MzQ2NDIzNmZhZmQwNDNhNDM1NyIsIkJ5dGVMZW5ndGgiOjM3MH0sIlJlc3VsdCI6eyJEaWdlc3QiOiJzaGEyNTY6NGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSIsIkJ5dGVMZW5ndGgiOjJ9fV19",
+      "Parameters": {
+        "Seed": 1,
+        "Resolution": 1,
+        "MaxNodes": 0,
+        "MaxOccurrences": 0,
+        "PageRankTopK": 0,
+        "HubTopK": 0
+      },
+      "Input": {
+        "Version": "lsp-trace.structural-grouping-input.v1",
+        "SealDigest": "",
+        "EndpointPolicy": "EXACT_NODE_FIELDS_NAMESPACE_LANGUAGE_ENCODING_SUPPLIED_VERSION_BYTES_V1",
+        "WeightPolicy": "CANDIDATE_RAW_CALL_SITE_DR_NONIDENTITY_UNIT_V2",
+        "PolicyStatus": "CANDIDATE_UNQUALIFIED",
+        "Authority": 0,
+        "Accepted": false,
+        "Completeness": "UNKNOWN",
+        "Absence": "PROHIBITED",
+        "SourceCeiling": "ANALYZED_VERSION_UNVERIFIED",
+        "Namespace": {
+          "session_id": "ordinary-provider",
+          "generation": 1,
+          "position_encoding": "utf-16",
+          "collection_epoch": "inventory-source"
+        },
+        "Nodes": [
+          {
+            "ID": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "Node": {
+              "id": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+              "name": "Caller",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              },
+              "selection_range": {
+                "start": {
+                  "line": 1,
+                  "character": 5
+                },
+                "end": {
+                  "line": 1,
+                  "character": 11
+                }
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Witnesses": [
+              {
+                "ExecutionID": "execution-2",
+                "Role": "RETURNED",
+                "Ordinal": 0
+              },
+              {
+                "ExecutionID": "execution-7",
+                "Role": "QUERY",
+                "Ordinal": -1
+              }
+            ]
+          },
+          {
+            "ID": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "Node": {
+              "id": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+              "name": "Callee",
+              "kind": 12,
+              "detail": "example.invalid/tiny • tiny.go",
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              },
+              "selection_range": {
+                "start": {
+                  "line": 2,
+                  "character": 5
+                },
+                "end": {
+                  "line": 2,
+                  "character": 11
+                }
+              }
+            },
+            "Source": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Witnesses": [
+              {
+                "ExecutionID": "execution-10",
+                "Role": "QUERY",
+                "Ordinal": -1
+              },
+              {
+                "ExecutionID": "execution-4",
+                "Role": "RETURNED",
+                "Ordinal": 0
+              },
+              {
+                "ExecutionID": "execution-7",
+                "Role": "RETURNED",
+                "Ordinal": 0
+              }
+            ]
+          }
+        ],
+        "Roots": null,
+        "Occurrences": {
+          "SealDigest": "",
+          "Occurrences": [
+            {
+              "Key": {
+                "ExecutionID": "execution-5",
+                "Method": "textDocument/definition",
+                "Direction": "",
+                "EntryOrdinal": 0,
+                "SiteOrdinal": -1
+              },
+              "Unit": "DEFINITION",
+              "Multiplicity": 1,
+              "Raw": "eyJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsInJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjEsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjExfX19"
+            },
+            {
+              "Key": {
+                "ExecutionID": "execution-7",
+                "Method": "callHierarchy/outgoingCalls",
+                "Direction": "OUTGOING",
+                "EntryOrdinal": 0,
+                "SiteOrdinal": -1
+              },
+              "Unit": "CALL_ENTRY",
+              "Multiplicity": 1,
+              "Raw": "eyJ0byI6eyJuYW1lIjoiQ2FsbGVlIiwia2luZCI6MTIsImRldGFpbCI6ImV4YW1wbGUuaW52YWxpZC90aW55IOKAoiB0aW55LmdvIiwidXJpIjoiZmlsZTovLy9wcml2YXRlL3Zhci9mb2xkZXJzL2JjL3FiZHk0MnZzNGpuNTZ6d3JiMnkwOWw5bTAwMDBnbi9UL1Rlc3RMaXZlQ2Vuc3VzUmV0YWluZWRXb3JrZmxvdzk2MDMwMTgxNi8wMDEvc291cmNlL3RpbnkuZ28iLCJyYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjoxMX19LCJzZWxlY3Rpb25SYW5nZSI6eyJzdGFydCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjV9LCJlbmQiOnsibGluZSI6MiwiY2hhcmFjdGVyIjoxMX19fSwiZnJvbVJhbmdlcyI6W3sic3RhcnQiOnsibGluZSI6MSwiY2hhcmFjdGVyIjoyN30sImVuZCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjMzfX1dfQ=="
+            },
+            {
+              "Key": {
+                "ExecutionID": "execution-7",
+                "Method": "callHierarchy/outgoingCalls",
+                "Direction": "OUTGOING",
+                "EntryOrdinal": 0,
+                "SiteOrdinal": 0
+              },
+              "Unit": "CALL_SITE",
+              "Multiplicity": 1,
+              "Raw": "eyJzdGFydCI6eyJsaW5lIjoxLCJjaGFyYWN0ZXIiOjI3fSwiZW5kIjp7ImxpbmUiOjEsImNoYXJhY3RlciI6MzN9fQ=="
+            },
+            {
+              "Key": {
+                "ExecutionID": "execution-8",
+                "Method": "textDocument/definition",
+                "Direction": "",
+                "EntryOrdinal": 0,
+                "SiteOrdinal": -1
+              },
+              "Unit": "DEFINITION",
+              "Multiplicity": 1,
+              "Raw": "eyJ1cmkiOiJmaWxlOi8vL3ByaXZhdGUvdmFyL2ZvbGRlcnMvYmMvcWJkeTQydnM0am41Nnp3cmIyeTA5bDltMDAwMGduL1QvVGVzdExpdmVDZW5zdXNSZXRhaW5lZFdvcmtmbG93OTYwMzAxODE2LzAwMS9zb3VyY2UvdGlueS5nbyIsInJhbmdlIjp7InN0YXJ0Ijp7ImxpbmUiOjIsImNoYXJhY3RlciI6NX0sImVuZCI6eyJsaW5lIjoyLCJjaGFyYWN0ZXIiOjExfX19"
+            }
+          ],
+          "Facets": [
+            {
+              "ExecutionID": "execution-5",
+              "Method": "textDocument/definition",
+              "State": "OBSERVED_NONEMPTY",
+              "EntryCount": 1,
+              "SiteCount": null
+            },
+            {
+              "ExecutionID": "execution-7",
+              "Method": "callHierarchy/outgoingCalls",
+              "State": "OBSERVED_NONEMPTY",
+              "EntryCount": 1,
+              "SiteCount": 1
+            },
+            {
+              "ExecutionID": "execution-8",
+              "Method": "textDocument/definition",
+              "State": "OBSERVED_NONEMPTY",
+              "EntryCount": 1,
+              "SiteCount": null
+            },
+            {
+              "ExecutionID": "execution-10",
+              "Method": "callHierarchy/outgoingCalls",
+              "State": "OBSERVED_EMPTY",
+              "EntryCount": 0,
+              "SiteCount": 0
+            }
+          ],
+          "Roots": null,
+          "Mass": {
+            "CallEntries": 1,
+            "CallSites": 1,
+            "Definitions": 2,
+            "References": 0
+          }
+        },
+        "Dispositions": [
+          {
+            "Key": {
+              "ExecutionID": "execution-5",
+              "Method": "textDocument/definition",
+              "Direction": "",
+              "EntryOrdinal": 0,
+              "SiteOrdinal": -1
+            },
+            "Kind": "RESOLVES_TO_DEFINITION",
+            "From": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "To": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "Disposition": "IDENTITY_ONLY_EVIDENCE_NOT_WEIGHT",
+            "BindingExecutions": [
+              "execution-2"
+            ],
+            "WeightNumerator": 0,
+            "WeightDenominator": 1
+          },
+          {
+            "Key": {
+              "ExecutionID": "execution-7",
+              "Method": "callHierarchy/outgoingCalls",
+              "Direction": "OUTGOING",
+              "EntryOrdinal": 0,
+              "SiteOrdinal": -1
+            },
+            "Kind": "CALLS",
+            "From": "",
+            "To": "",
+            "Disposition": "ENTRY_EVIDENCE_NOT_WEIGHT",
+            "BindingExecutions": null,
+            "WeightNumerator": 0,
+            "WeightDenominator": 1
+          },
+          {
+            "Key": {
+              "ExecutionID": "execution-7",
+              "Method": "callHierarchy/outgoingCalls",
+              "Direction": "OUTGOING",
+              "EntryOrdinal": 0,
+              "SiteOrdinal": 0
+            },
+            "Kind": "CALLS",
+            "From": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "To": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "Disposition": "INCLUDED_UNIT",
+            "BindingExecutions": null,
+            "WeightNumerator": 1,
+            "WeightDenominator": 1
+          },
+          {
+            "Key": {
+              "ExecutionID": "execution-8",
+              "Method": "textDocument/definition",
+              "Direction": "",
+              "EntryOrdinal": 0,
+              "SiteOrdinal": -1
+            },
+            "Kind": "RESOLVES_TO_DEFINITION",
+            "From": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "To": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "Disposition": "IDENTITY_ONLY_EVIDENCE_NOT_WEIGHT",
+            "BindingExecutions": [
+              "execution-4"
+            ],
+            "WeightNumerator": 0,
+            "WeightDenominator": 1
+          }
+        ],
+        "SourceObservations": [
+          {
+            "ID": "execution-1",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-2/returned-source/0",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-3",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-4/returned-source/0",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-5/returned-source/0",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-7/returned-source/0",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          },
+          {
+            "ID": "execution-8/returned-source/0",
+            "Namespace": {
+              "session_id": "ordinary-provider",
+              "generation": 1,
+              "position_encoding": "utf-16",
+              "collection_epoch": "inventory-source"
+            },
+            "Identity": {
+              "uri": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+              "language_id": "go",
+              "version": 0,
+              "content_sha256": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+            },
+            "Encoding": "utf-16",
+            "RevisionKind": "CONTENT_SHA256",
+            "VersionPresence": "NOT_REPORTED",
+            "Missing": null
+          }
+        ],
+        "Executions": [
+          {
+            "ID": "execution-1",
+            "SourceID": "execution-1",
+            "Order": 4,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-1"
+            }
+          },
+          {
+            "ReturnedSources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-2/returned-source/0"
+            },
+            "ID": "execution-2",
+            "SourceID": "execution-1",
+            "Order": 5,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-1"
+            }
+          },
+          {
+            "ID": "execution-3",
+            "SourceID": "execution-3",
+            "Order": 6,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          },
+          {
+            "ReturnedSources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-4/returned-source/0"
+            },
+            "ID": "execution-4",
+            "SourceID": "execution-3",
+            "Order": 7,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          },
+          {
+            "ReturnedSources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-5/returned-source/0"
+            },
+            "ID": "execution-5",
+            "SourceID": "execution-3",
+            "Order": 8,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          },
+          {
+            "ReturnedSources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-7/returned-source/0"
+            },
+            "ID": "execution-7",
+            "SourceID": "execution-3",
+            "Order": 9,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          },
+          {
+            "ReturnedSources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-8/returned-source/0"
+            },
+            "ID": "execution-8",
+            "SourceID": "execution-3",
+            "Order": 10,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          },
+          {
+            "ID": "execution-10",
+            "SourceID": "execution-3",
+            "Order": 11,
+            "Sources": {
+              "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go": "execution-3"
+            }
+          }
+        ]
+      },
+      "Math": {
+        "Pairs": [
+          {
+            "From": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "To": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "Numerator": "1",
+            "Denominator": "1"
+          }
+        ],
+        "Graph": [
+          {
+            "From": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+            "To": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+            "Weight": 1
+          }
+        ],
+        "Partition": {
+          "Outcome": "COMPLETE",
+          "Algorithm": "gonum.org/v1/gonum/graph/community.LeidenMultiplex@v0.17.1-0.20260426204603-69ca49f456a7;single-directed-unit-layer;all=false;raw-gain-tol-1e-14;policy-v1",
+          "LogicalDigest": "sha256:eb1d8abd96a4f223edc65c67864c74401c42b3add26636ed91d50013fc9c3459",
+          "Resolution": 1,
+          "Seed": 1,
+          "Communities": [
+            {
+              "Members": [
+                "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93"
+              ]
+            },
+            {
+              "Members": [
+                "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82"
+              ]
+            }
+          ]
+        }
+      },
+      "Boundary": null,
+      "BoundaryStatus": "NOT_REQUESTED"
+    },
+    "Gaps": [
+      "The exact provisional partition is computed before ready and retained in the inventory snapshot.",
+      "Discovery complete=true; bounded acquisition complete=false; down/up=1/0"
+    ]
+  },
+  "Run": "4c9841d0c86db961ed94c0aee455be38",
+  "Scope": {
+    "Roots": [
+      "."
+    ]
+  },
+  "Status": "ready",
+  "Failure": "",
+  "Next": null,
+  "Coverage": {
+    "Source": {
+      "Run": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Plan": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Denominator": "selected provider-reported symbols; acquisition and semantic completeness remain separately qualified",
+      "PlanMembers": 2,
+      "EligibleSources": 2,
+      "Ranges": 0,
+      "Members": 0,
+      "Selections": 0,
+      "Calls": 0,
+      "ObservedQueries": 0,
+      "Unavailable": 0,
+      "CandidateRows": 0,
+      "UnknownCandidateRanges": 0,
+      "PartialCandidateRanges": 0,
+      "PartialSelectionRanges": 0
+    },
+    "EvidenceRecords": 2,
+    "Reviewed": 0,
+    "Pending": 2
+  },
+  "Directory": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/inventory"
+}

@@ -1,6 +1,6 @@
 # Experimental census → offline inventory workflow
 
-This additive experiment supports the reference-origin common inventory workflow.
+This experiment supports one current reference-origin inventory workflow: fresh census → provisional Leiden communities → Describe/review/correction.
 It is **provisional, not a replacement product or an accepted semantic inventory**.
 No MCP, native Trace, legacy durable startup, hidden baseline dependency, or
 provider fallback is exposed.
@@ -16,8 +16,20 @@ lsp-trace inspect --help
 
 `SCOPE` is the workspace; `DIRECTORY` must be new and its parent must exist.
 Census uses the existing provider owner, roots `["."]`, down=1 and up=0. It saves
-`inventory.json` and retained reference objects, and records ready only after
-owned provider/transport cleanup. No overwrite or automatic retry is provided.
+`inventory.json` and retained reference objects. After checked provider/transport
+cleanup, the same owner computes the existing directed, unit-occurrence Leiden
+partition in memory (seed=1, resolution=1) and creates one Describe task per
+eligible community. The actual partition, ordered membership, source bindings,
+and acquisition-bound task identities live in that inventory snapshot. Its typed
+partition-detail reference points into the existing artifact store; the complete
+canonical input/math/evidence document is stored there once in reversible readable
+form, not duplicated into the snapshot. There is no separate preparation owner or
+store. No overwrite or automatic retry is provided.
+
+Only current inventory snapshot format 4 is supported. Older inventory snapshots
+are rejected, not migrated, reinterpreted, or silently continued. There is no
+prepare command, group-mode switch, per-symbol fallback, or second startup step.
+Provider evidence/storage versions have their own separate validation contracts.
 
 Read returns the saved Run and one metadata/index entry. Copy actual task IDs,
 revisions, evidence IDs and kinds; follow `Page.Next`. `Next` is page-local, not a
@@ -41,9 +53,16 @@ lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDI
 
 Assignment KIND is exactly `describe` or `review`. Follow every selected packet
 page using the same arguments and `--after TOKEN`. `--member ID` and
-`--section SECTION MEMBER` explicitly select context. The root is always checked;
-reference assignments default to no context bodies. The original author JSON
-schema/instructions are delivered in the packet. `respond describe` is root-only.
+`--section SECTION MEMBER` explicitly select additional context. Every available
+community-member body and its binding/missing-source metadata is included by
+default, including non-root contributors. The `root` section is plural root
+binding metadata; bodies follow in `member` sections. `Packet.Roots` and reviewed
+`Sources` are plural—there is no first-root summary. The original semantic JSON
+schema and group-aware instructions use the existing formatter/review lifecycle.
+`respond describe` describes the provisional community, not an accepted atomic
+feature. Shared run coverage remains separately readable through Coverage and
+Structure; no-target/source-less communities remain visible but create no phantom
+tasks. Zero eligible communities cannot produce a ready inventory.
 
 A correction author reads the explicit `RejectionReading` selector for the latest
 rejected candidate and feedback. Review packets contain the exact current
@@ -54,7 +73,7 @@ fail; an exact previously accepted submission is an idempotent duplicate.
 ## Selected evidence and relationships
 
 Lossless read modes include `Packet`, `Evidence`, `Coverage`, `Structure`,
-`Discovery`, `Relations`, `Rejection`, `Reviewed`, `Grouping`, `GroupIndex`,
+`StructureRead`, `Discovery`, `Relations`, `Rejection`, `Reviewed`, `Grouping`, `GroupIndex`,
 `Index`, and `Export`; select only one mode per request. Metadata does not claim
 source validation. Export validates global provider correspondence but reports
 `ContentValidation: DEFERRED_NOT_READ`. Packet/source reading verifies the exact
@@ -80,6 +99,86 @@ remain separately counted even where another traversal marks the node frontier.
 Unavailable, partial, unknown, successful-empty and observed-nonempty are distinct.
 None establishes repository completeness, runtime behavior, or absence of a call.
 
+### Bounded partition inspection and explicit evidence
+
+`{"Structure":true}` returns the first **actual community** page. It no longer
+implicitly returns the whole structural proposal or hydrated provider evidence.
+Use one `StructureRead` selector and follow every `Page.Next` as `Page.After`:
+
+```sh
+lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"communities","Page":{"Size":8}}}'
+lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"roots","Page":{"Size":8}}}'
+lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"members","Community":"EXACT_COMMUNITY_ID","Page":{"Size":8}}}'
+lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"detail","Page":{"Size":4}}}'
+lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"evidence","Page":{"Size":4}}}'
+```
+
+Kinds are `communities` (default), `roots`, `members`, `detail`, and `evidence`.
+The optional exact `Community` selector is valid only for roots/members. The first
+three return partition rows, including unavailable-source dispositions; they do
+not infer features. Detail returns the complete stored typed partition-detail
+JSON; evidence explicitly hydrates the original provider evidence as reversible
+readable JSON. Neither is an implicit side effect of community inspection.
+Partition inspection cursors bind the partition and selection, not a caller-invented
+grouping. Explicit `evidence` remains available on valid retained failed/canceled
+runs even when no partition was prepared; its cursor binds the retained acquisition,
+content and selector. Other Structure modes still require a partition. Admission
+is unchanged, so unavailable/corrupt retained dependencies still fail closed.
+
+### Reversible readable delivery
+
+Packet root/manifest/dependencies/member-info sections use
+`lsp-trace.readable-json.v2`; member bodies remain exact original source bytes.
+Explicit detail/evidence uses the same codec. Concatenate each section's decoded
+`Content` bytes without separators, checking offsets, total length and whole-section
+digest. JSON transport base64 is only the byte carrier, not the presentation.
+The typed detail envelope contains its readable document under `Structure`.
+
+The document carries the complete grammar, dictionary, ordered object schemas,
+shared source-set values and ordered data. Scalars retain their JSON types:
+
+- `["r",n]` references `dictionary[n]`.
+- `["o",n,values]` is an ordered object with keys `schemas[n]`.
+- `["a",values]` is an array. All original containers are tagged, so original
+  literal arrays resembling these tags cannot be confused with references.
+- `["s",n]` references `shared[n].value`, with the exact declared occurrence count.
+- `["t",n,...rows]` is a nonempty array of ordered objects sharing schema `n`.
+  Each row is a structural list of typed cell values, not a tagged node. Singleton
+  tables remain arrays; empty arrays, null, and mixed ordered layouts stay distinct.
+
+Packet metadata uses `lsp-trace.readable-json.rows.v1`: line breaks between actual
+structural rows, dictionary entries, schemas and shared definitions are inserted
+before native splitting. Record headers identify section-local paths, schema IDs
+and exact byte spans; they are not durable source citations. Read the complete
+schema columns and every value/occurrence. Native parts prefer row line boundaries;
+records exceeding the byte/line bound continue explicitly across parts. Nested
+records can overlap. Concatenate Content only, not display headers. The renderer
+never parses an arbitrary fragment or reconstructs the whole carrier. This
+row-aware boundary presentation is new; historical reading units could split rows
+and strings. No capacity or semantic-comprehension claim follows.
+
+Only exactly equal canonical serialized `Sources` objects share a value. Distinct
+executions, observations, roles, URI/version/observation descriptors and occurrence
+multiplicity remain distinct; null/empty and source order are preserved. Original
+length/digest checks bind exact reconstructed compact Go JSON; noncanonical input
+and invalid UTF-8 carriers are refused rather than normalized. A valid literal
+Unicode replacement rune remains valid source content. Source prose remains visible in the JSON.
+
+**Read every unique dictionary/schema/shared value once PLUS every relevant
+occurrence and role.** Hash verification or following references alone is not
+comprehension. The formatter's request binds section digests and lengths instead
+of duplicating all section bodies; use the packet for complete selected reading.
+The same Describe/review lifecycle remains in place. Every available community
+member, including non-root contributors, is rechecked at submission and review.
+An earlier successful read does not authorize a missing or changed source.
+
+These changes reduce storage and delivery duplication, not the evidence required
+for a claim. They do not guarantee a community fits an author's context. Complete
+section assembly and retained semantic/numerical replay still occur for each
+operation; there is no path/mtime or cross-process verdict cache. No runtime or
+memory bound is claimed. Old captures stay unchanged and require separate explicit
+fresh-census authorization for activation; they are never automatically migrated.
+
 ## Review and grouping
 
 The host supplies execution-derived actor identity. Reviewer and author must be
@@ -100,7 +199,9 @@ lsp-trace inventory cancel DIRECTORY RUN
 bytes encoded as base64 in JSON; alternatively `Review` is an object containing
 `Candidate`, `Approve`, and nonempty `Reason`. `Actor` must match the host argument
 if included. `ReferenceMembers` declares claim-critical context on descriptions;
-review rechecks that context as well as the root.
+review rechecks that context as well as all available community members. Pending
+corrections do not replace the exact last-approved description; reviewed content
+retains plural source bindings and position encodings.
 
 Group-propose and group-review use `read Grouping` and `submit`, not `assignment`.
 Proposal fields are `Groups`, `RejectionConditions`, and `Uncertainty`. Each group
@@ -138,6 +239,25 @@ snapshot hashing/rename remain unchanged. The provider owner manages one foregro
 child, not a process tree; successful shutdown gets one second of cooperative grace.
 
 ## Repeat acceptance
+
+The current grouped path has controlled, dependency-free `TestGrouped*` fixtures
+in `inventory/group_workflow_test.go`. These cover the fresh owner, exact persisted
+partition, complete member delivery, offline continuation, rejection/correction,
+last-approved visibility, unsupported old snapshots, failed preparation, and
+cancellation. Controlled actors are not real independent semantic acceptance.
+Current native/external consumers explicitly collect all community/root pages and
+all detail/evidence parts before the original exact partition/root checks. Compact
+packet metadata is restored with the shared Go codec; source/candidate bytes are
+not decoded as metadata. The Python harness builds a test-only Go codec bridge
+with the existing native build helper before clearing PATH and passes its absolute
+path to its controlled actors. It adds no public CLI command or Python codec.
+`TestCurrentFormatOfflineConsumer` exercises current-format collection and the
+controlled lifecycle against the maintained isolated Go fixture. Historical v2
+fixtures remain historical checks, not current-format producer qualification.
+Live native-runner activation still requires the parent's final coordination.
+The external workflow consumer now expects plural community evidence; its live
+execution remains a later authorized gate. Historical root-oriented fixture
+results do not qualify this new contract.
 
 ```sh
 # From the candidate checkout; Python 3.12+, Go 1.27.4, cached modules,

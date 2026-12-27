@@ -239,7 +239,8 @@ type SourceExclusion struct {
 }
 
 type ExecutionWitness struct {
-	ID, SourceID string
-	Order        int64
-	Sources      map[string]string
+	ReturnedSources map[string]string `json:",omitempty"`
+	ID, SourceID    string
+	Order           int64
+	Sources         map[string]string
 }

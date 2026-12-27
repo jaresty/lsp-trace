@@ -12,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 from workflow_receipts import ChildRecorder, evidence_directory
+from workflow_partition import full_pages, check_packet
 
 binary, directory, run, encoded_task, role, variant = sys.argv[1:]
 if not Path(binary).is_absolute() or not Path(binary).is_file():
@@ -33,10 +34,15 @@ actor = 'controlled-' + role + '-pid-' + str(os.getpid())
 receipt = {'Actor': actor, 'Task': task, 'Qualification': 'Controlled acceptance example; not genuine semantic acceptance of arbitrary repository',
            'RawReceipts': str(recorder.directory)}
 if task['Kind'].startswith('group-'):
-    view = read({'Grouping': True})['Grouping']
+    current = read({'Grouping': True})
+    view = current['Grouping']
     assert view['Task'] == task
+    complete_index = full_pages(read, 'Index')
+    assert current['Coverage']['Pending'] == 0 and all(not r['Pending'] for r in complete_index)
     # Grouping ships exact last-approved descriptions. Validate/read each anew.
     descriptions = view['Unassigned']
+    assert len(descriptions) == len(complete_index) == current['Coverage']['Reviewed']
+    assert {d['Evidence'] for d in descriptions} == {r['Evidence'] for r in complete_index}
     for d in descriptions:
         semantic = json.loads(base64.b64decode(d['Description']))
         assert semantic['target_role'].startswith('Controlled acceptance example')
@@ -44,7 +50,7 @@ if task['Kind'].startswith('group-'):
     receipt['ReadCandidates'] = sorted(eligible)
     if role == 'group-author':
         proposal = {'Groups': [{'id': 'controlled-tiny', 'label': 'Controlled acceptance example: tiny arithmetic',
-                               'reason': 'Only the two independently checked controlled fixture descriptions; not a feature identity claim.',
+                               'reason': 'Only the independently checked controlled community descriptions; not a feature identity claim.',
                                'members': sorted(eligible)}],
                     'RejectionConditions': ['Reject if any exact reviewed candidate changes'],
                     'Uncertainty': 'Controlled acceptance example only; no repository completeness or semantic acceptance.'}
@@ -78,23 +84,19 @@ else:
     for part in parts:
         raw = sections[(part['Section'], part['MemberID'])]
         assert len(raw) == part['Total'] and digest(raw) == part['SHA256']
-    root = sections[('root', p['Root'])].decode()
-    if root == 'func Caller() int { if false { return Caller() }; return Callee() + Callee() }':
-        behavior = 'Controlled acceptance example: returns Callee() + Callee(), with a self-call in an if-false branch; only the retained function body supports this statement.'
-    elif root == 'func Callee() int { return 7 }':
-        behavior = 'Controlled acceptance example: returns integer 7; only the retained function body supports this statement.'
-    else:
-        raise AssertionError('unrecognized controlled fixture: ' + root)
-    receipt.update(Pages=pages, RootSHA256=digest(root.encode()), RequestID=p['RequestID'], InputSHA256=p['InputSHA256'], Sections=[k[0] for k in sections])
+    refs = read({'Export': {}})['References']
+    bodies, behavior = check_packet(p, refs, sections)
+    body_digests = {member: digest(body) for member, body in bodies.items()}
+    receipt.update(Pages=pages, MemberSHA256=body_digests, RequestID=p['RequestID'], InputSHA256=p['InputSHA256'], Sections=[k[0] for k in sections])
     if role == 'author':
         assert task['Kind'] == 'describe'
         assert ('instructions', '') in sections
-        semantic = {'verdict': 'COMPLETE', 'target_role': 'Controlled acceptance example: tiny retained Go function',
+        semantic = {'verdict': 'COMPLETE', 'target_role': 'Controlled acceptance example: tiny retained Go community',
                     'consumer_need': {'status': 'UNRESOLVED', 'value': ''},
                     'provided_behavior': {'value': behavior if variant != 'wrong' else 'Controlled acceptance example: returns 99', 'consumer_relative': False},
                     'boundary_contribution': 'Controlled fixture implementation detail; consumer purpose is not established.',
                     'limitations': ['Controlled acceptance example, not genuine semantic acceptance of arbitrary repository.',
-                                    'Only selected root and original delivered manifest/dependencies read; context bodies not selected.',
+                                    'All community member bodies, plural root bindings and delivered manifest/dependencies read; unrelated run evidence not selected.',
                                     'Provider-reported, analyzed version unverified; completeness unknown; absence prohibited.']}
         answer = {'Actor': actor, 'Description': b64(json.dumps(semantic).encode())}
     else:
@@ -106,5 +108,5 @@ else:
         semantic = json.loads(candidate)
         approved = semantic['provided_behavior']['value'] == behavior and semantic['target_role'].startswith('Controlled acceptance example')
         answer = {'Actor': actor, 'Review': {'Candidate': c['ID'], 'Approve': approved,
-                  'Reason': 'Controlled independent-process review: read every selected packet page, exact candidate and root digest ' + digest(root.encode()) + '. ' + ('Fixture claim matches selected body; not genuine semantic acceptance.' if approved else 'Unsupported fixture behavior; correct the claim against the selected root.')}}
+                  'Reason': 'Controlled independent-process review: read every selected packet page, exact candidate and community body digests ' + json.dumps(body_digests, sort_keys=True) + '. ' + ('Fixture claim matches selected bodies; not genuine semantic acceptance.' if approved else 'Unsupported fixture behavior; correct the claim against the community bodies.')}}
 print(json.dumps({'Answer': answer, 'Evidence': receipt}))

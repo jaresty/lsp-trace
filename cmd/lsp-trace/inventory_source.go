@@ -11,12 +11,14 @@ import (
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
+	"lsp-trace/internal/scopejob"
 	inv "lsp-trace/inventory"
 	"path/filepath"
 	"strings"
 )
 
 type inventorySourceConfig struct {
+	LanguagePolicy     *scopejob.LanguagePolicy `json:",omitempty"`
 	Workspace          string
 	Roots              []string
 	PrunedDirectories  []string `json:",omitempty"`
@@ -28,6 +30,11 @@ type inventorySourceConfig struct {
 
 // Same scope validation as baseline inventory_source.go.
 func (c *inventorySourceConfig) validate() error {
+	if c.LanguagePolicy != nil {
+		if err := c.LanguagePolicy.Validate(); err != nil {
+			return err
+		}
+	}
 	if c.Workspace == "" || len(c.Roots) == 0 || c.Command == "" || c.DownDepth < 0 || c.UpDepth < 0 {
 		return inv.ErrInvalid
 	}
@@ -60,7 +67,7 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, refere
 		if err := client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
 			return err
 		}
-		scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
+		scope := provider.Scope{LanguagePolicy: c.LanguagePolicy.Clone(), Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
 			Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
 		evidence, acquireErr := provider.Acquire(active, client, scope)
 		record, recordErr := evidence.Record()

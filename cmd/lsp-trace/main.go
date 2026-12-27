@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -27,13 +29,24 @@ func run(args []string, out, stderr io.Writer) int {
 func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "Experimental: census SCOPE DIRECTORY | inventory --help | inspect --help")
+		fmt.Fprintln(out, "Experimental: census [--down-depth N] [--up-depth N] SCOPE DIRECTORY | inventory --help | inspect --help")
+		fmt.Fprintln(out, censusDepthHelp)
 		fmt.Fprintln(out, "Offline reference inventory: selected reading, descriptions, independent review/correction, grouping and callers/callees. Provisional; no MCP or native Trace.")
 		return 0
 	}
-	if len(args) == 3 && args[0] == "census" {
-		// Baseline censusrequest defaults, not a new provider scope.
-		o, err := resolveCensusDirectoryOptions(censusCLIOptions{Workspace: args[1], Sources: []string{"."}, DownDepth: 1, UpDepth: 0})
+	if len(args) > 0 && args[0] == "census" {
+		o, destination, err := parseCensusCLIOptions(args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(out, censusUsage)
+			fmt.Fprintln(out, censusDepthHelp)
+			return 0
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			fmt.Fprintln(stderr, censusUsage)
+			return 2
+		}
+		o, err = resolveCensusDirectoryOptions(o)
 		if err != nil {
 			return fail(err)
 		}
@@ -41,7 +54,7 @@ func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		return runCensusDirectory(ctx, args[2], c, out, stderr)
+		return runCensusDirectory(ctx, destination, c, out, stderr)
 	}
 	if len(args) > 0 && args[0] == "inventory" {
 		return runInventoryWithQuestion(ctx, args[1:], os.Stdin, out, stderr, nil)
@@ -57,6 +70,6 @@ func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		return runInventoryWithQuestion(ctx, []string{"read", q.Directory}, nil, out, stderr, &q)
 	}
-	fmt.Fprintln(stderr, "usage: lsp-trace census SCOPE DIRECTORY | inventory read DIRECTORY [SELECTION_JSON]")
+	fmt.Fprintln(stderr, censusUsage+" | inventory read DIRECTORY [SELECTION_JSON]")
 	return 2
 }

@@ -18,9 +18,11 @@ import (
 )
 
 const RetainedRecordVersion = "lsp-trace.provider-native-references.v2"
+const ResultSourceRetainedVersion = "lsp-trace.provider-native-references.v3"
 
 // RetainedSource is a source identity, not an analyzed-version receipt.
 type RetainedSource struct {
+	Kind                  string `json:",omitempty"`
 	Path, URI, LanguageID string
 	Object                sourceobject.Identity
 }
@@ -52,6 +54,7 @@ type referenceInputs struct {
 }
 
 type referenceObservation struct {
+	ReturnedSources                  []ResultSourceReceipt `json:",omitempty"`
 	ID, Phase, Method, Digest, Error string
 	ErrorCode                        *int
 	ContextStop                      acquisition.ContextStopCause
@@ -61,14 +64,15 @@ type referenceObservation struct {
 // params/results are derived from observation refs, never stored a second time.
 // Opaque provider data in this state or protocol tokens may contain snippets.
 type referenceState struct {
-	Scope        Scope
-	Files        []censusacquisition.SourceFile
-	Discovery    censusacquisition.Discovery
-	Sources      []RetainedSource
-	Observations []referenceObservation
-	Execution    recordedExecution
-	Inputs       referenceInputs
-	Failure      string
+	BindingVersion string `json:",omitempty"`
+	Scope          Scope
+	Files          []censusacquisition.SourceFile
+	Discovery      censusacquisition.Discovery
+	Sources        []RetainedSource
+	Observations   []referenceObservation
+	Execution      recordedExecution
+	Inputs         referenceInputs
+	Failure        string
 }
 
 func retainedIdentity(raw []byte) sourceobject.Identity {
@@ -111,7 +115,7 @@ func inputValue[T any](raw []byte) (*T, error) {
 }
 
 func sourceDescriptor(s Source) RetainedSource {
-	return RetainedSource{Path: s.Path, URI: s.URI, LanguageID: s.LanguageID, Object: retainedIdentity(s.Content)}
+	return RetainedSource{Kind: s.Kind, Path: s.Path, URI: s.URI, LanguageID: s.LanguageID, Object: retainedIdentity(s.Content)}
 }
 
 func executionFieldsOf(e acquisition.MixedExecutionResult) recordedExecution {
@@ -139,6 +143,9 @@ func RetainRecord(r Record) (RetainedRecord, []sourceobject.Object, error) {
 		return out, nil, err
 	}
 	out = RetainedRecord{Version: RetainedRecordVersion, Sources: []RetainedSource{}, Observations: []RetainedObservation{}}
+	if r.Version == 2 {
+		out.Version = ResultSourceRetainedVersion
+	}
 	objects := []sourceobject.Object{}
 	seen := map[sourceobject.Identity]bool{}
 	put := func(raw []byte) sourceobject.Identity {
@@ -156,7 +163,7 @@ func RetainRecord(r Record) (RetainedRecord, []sourceobject.Object, error) {
 		out.Sources = append(out.Sources, ref)
 		byURI[s.URI] = ref
 	}
-	state := referenceState{Scope: r.Scope, Files: r.Files, Discovery: r.Discovery, Sources: out.Sources, Failure: r.Failure}
+	state := referenceState{BindingVersion: e.BindingVersion, Scope: r.Scope, Files: r.Files, Discovery: r.Discovery, Sources: out.Sources, Failure: r.Failure}
 	state.Inputs.Scope, err = inputValue[Scope](r.Inputs.Scope)
 	if err != nil {
 		return out, nil, err
@@ -171,7 +178,7 @@ func RetainRecord(r Record) (RetainedRecord, []sourceobject.Object, error) {
 	}
 	for _, o := range r.Observations {
 		ref := RetainedObservation{ID: o.ID, Params: put(o.Params)}
-		meta := referenceObservation{ID: o.ID, Phase: o.Phase, Method: o.Method, Digest: o.Digest, Error: o.Error, ErrorCode: o.ErrorCode, ContextStop: o.ContextStop}
+		meta := referenceObservation{ReturnedSources: o.ReturnedSources, ID: o.ID, Phase: o.Phase, Method: o.Method, Digest: o.Digest, Error: o.Error, ErrorCode: o.ErrorCode, ContextStop: o.ContextStop}
 		if o.Method == "source/prepareDocument" && o.Error == "" {
 			var s Source
 			if err = json.Unmarshal(o.Result, &s); err != nil {
@@ -238,12 +245,12 @@ func RetainRecord(r Record) (RetainedRecord, []sourceobject.Object, error) {
 
 // AdmitRetainedRecord is shape/binding admission only. No Gets or replay claim.
 func AdmitRetainedRecord(r RetainedRecord) error {
-	if r.Version != RetainedRecordVersion || !retainedValid(r.State) {
+	if (r.Version != RetainedRecordVersion && r.Version != ResultSourceRetainedVersion) || !retainedValid(r.State) {
 		return errors.New("native reference version/state")
 	}
 	sources := map[string]RetainedSource{}
 	for _, s := range r.Sources {
-		if s.URI == "" || !retainedValid(s.Object) || sources[s.URI].URI != "" {
+		if s.URI == "" || !retainedValid(s.Object) || sources[s.URI].URI != "" || s.Kind != "" && (r.Version != ResultSourceRetainedVersion || s.Kind != returnedSourceKind) {
 			return errors.New("native source binding")
 		}
 		sources[s.URI] = s
@@ -307,7 +314,7 @@ type referencedSources map[string]RetainedSource
 
 func (r referencedSources) source(s Source) error {
 	ref, ok := r[s.URI]
-	if !ok || ref.Path != s.Path || ref.LanguageID != s.LanguageID || ref.Object.Digest != s.Digest || s.Content != nil {
+	if !ok || ref.Kind != s.Kind || ref.Path != s.Path || ref.LanguageID != s.LanguageID || ref.Object.Digest != s.Digest || s.Content != nil {
 		return errors.New("reference source identity")
 	}
 	return nil
@@ -377,11 +384,14 @@ func ValidateRetained(p RetainedRecord, lookup RetainedLookup) (*ReferenceEviden
 	if !equalJSON(state.Sources, p.Sources) || len(state.Observations) != len(p.Observations) {
 		return nil, errors.New("native metadata bindings")
 	}
-	e := Evidence{Scope: state.Scope, Files: state.Files, Discovery: state.Discovery, Failure: state.Failure, Execution: executionFrom(state.Execution)}
+	if p.Version == ResultSourceRetainedVersion && state.BindingVersion != ResultSourceVersion || p.Version == RetainedRecordVersion && state.BindingVersion != "" {
+		return nil, errors.New("retained result-source version")
+	}
+	e := Evidence{BindingVersion: state.BindingVersion, Scope: state.Scope, Files: state.Files, Discovery: state.Discovery, Failure: state.Failure, Execution: executionFrom(state.Execution)}
 	sourceCheck := referencedSources{}
 	for _, s := range p.Sources {
 		sourceCheck[s.URI] = s
-		e.Sources = append(e.Sources, Source{Path: s.Path, URI: s.URI, LanguageID: s.LanguageID, Digest: s.Object.Digest})
+		e.Sources = append(e.Sources, Source{Kind: s.Kind, Path: s.Path, URI: s.URI, LanguageID: s.LanguageID, Digest: s.Object.Digest})
 	}
 	byID := map[string]Observation{}
 	for i, ref := range p.Observations {
@@ -393,7 +403,7 @@ func ValidateRetained(p RetainedRecord, lookup RetainedLookup) (*ReferenceEviden
 		if err != nil {
 			return nil, err
 		}
-		o := Observation{ID: meta.ID, Phase: meta.Phase, Method: meta.Method, Params: params, Digest: meta.Digest, Error: meta.Error, ErrorCode: meta.ErrorCode, ContextStop: meta.ContextStop}
+		o := Observation{ReturnedSources: meta.ReturnedSources, ID: meta.ID, Phase: meta.Phase, Method: meta.Method, Params: params, Digest: meta.Digest, Error: meta.Error, ErrorCode: meta.ErrorCode, ContextStop: meta.ContextStop}
 		if ref.Supply != nil {
 			if o.Method != "source/prepareDocument" || o.Error != "" || meta.Digest != "" {
 				return nil, errors.New("native supply kind")
@@ -497,6 +507,7 @@ type ReferenceView struct {
 }
 
 type ReferenceObservationView struct {
+	ReturnedSources                  []ResultSourceReceipt `json:",omitempty"`
 	ID, Phase, Method, Digest, Error string
 	Params, Result                   []byte
 	Supply                           *RetainedSource `json:",omitempty"`
@@ -508,7 +519,7 @@ func (r *ReferenceEvidence) View() (ReferenceView, error) {
 	execution, err := marshalExecution(r.e.Execution)
 	observations := make([]ReferenceObservationView, 0, len(r.e.Observations))
 	for i, o := range r.e.Observations {
-		v := ReferenceObservationView{ID: o.ID, Phase: o.Phase, Method: o.Method, Digest: o.Digest, Error: o.Error, Params: o.Params, Result: o.Result, ErrorCode: o.ErrorCode, ContextStop: o.ContextStop, Supply: r.refs.Observations[i].Supply}
+		v := ReferenceObservationView{ReturnedSources: o.ReturnedSources, ID: o.ID, Phase: o.Phase, Method: o.Method, Digest: o.Digest, Error: o.Error, Params: o.Params, Result: o.Result, ErrorCode: o.ErrorCode, ContextStop: o.ContextStop, Supply: r.refs.Observations[i].Supply}
 		if v.Supply != nil {
 			v.Result = nil
 			v.Digest = ""

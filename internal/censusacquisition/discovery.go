@@ -698,7 +698,7 @@ func validateSourceFile(f SourceFile, workspace string) error {
 		return errors.New("path and URI identity mismatch")
 	}
 	switch f.Disposition {
-	case "", census.FileUnreadable, census.FileUnsupported:
+	case "", census.FileExcluded, census.FileUnreadable, census.FileUnsupported:
 		return nil
 	default:
 		return errors.New("enumerator supplied invalid pre-disposition")

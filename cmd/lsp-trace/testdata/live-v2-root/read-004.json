@@ -1,0 +1,59 @@
+{
+  "ReferenceValidation": "REFERENCE_METADATA_BOUND; SEMANTIC_AND_CONTENT_VALIDATION_DEFERRED",
+  "Run": "4c9841d0c86db961ed94c0aee455be38",
+  "Scope": {
+    "Roots": [
+      "."
+    ]
+  },
+  "Status": "ready",
+  "Failure": "",
+  "Index": [
+    {
+      "Evidence": "sha256:a6425c1c40d778d7db6b9fbe5d41df5a995b0c740eb5f15a981f926619c7a95e",
+      "Task": {
+        "ID": "sha256:9d9e318f0db246d6701fffc7e52c060c34a358e2a62185b8fa25c724765b5cf0",
+        "Kind": "describe",
+        "Revision": 1,
+        "Evidence": "sha256:a6425c1c40d778d7db6b9fbe5d41df5a995b0c740eb5f15a981f926619c7a95e"
+      },
+      "CandidateID": "",
+      "ReviewedRevision": 0,
+      "Pending": true
+    }
+  ],
+  "Page": {
+    "Revision": "sha256:b94025d8d4aab8651b6612218fb4382622f48587c1cc0afee1f0d76069880ef0",
+    "Total": 2,
+    "Next": ""
+  },
+  "Next": {
+    "ID": "sha256:9d9e318f0db246d6701fffc7e52c060c34a358e2a62185b8fa25c724765b5cf0",
+    "Kind": "describe",
+    "Revision": 1,
+    "Evidence": "sha256:a6425c1c40d778d7db6b9fbe5d41df5a995b0c740eb5f15a981f926619c7a95e"
+  },
+  "Coverage": {
+    "Source": {
+      "Run": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Plan": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Denominator": "selected provider-reported symbols; acquisition and semantic completeness remain separately qualified",
+      "PlanMembers": 2,
+      "EligibleSources": 2,
+      "Ranges": 0,
+      "Members": 0,
+      "Selections": 0,
+      "Calls": 0,
+      "ObservedQueries": 0,
+      "Unavailable": 0,
+      "CandidateRows": 0,
+      "UnknownCandidateRanges": 0,
+      "PartialCandidateRanges": 0,
+      "PartialSelectionRanges": 0
+    },
+    "EvidenceRecords": 2,
+    "Reviewed": 0,
+    "Pending": 2
+  },
+  "Directory": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/inventory"
+}

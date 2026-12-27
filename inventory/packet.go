@@ -4,6 +4,7 @@ import (
 	json "encoding/json"
 	dr "lsp-trace/internal/describerequest"
 	reading "lsp-trace/internal/inventoryreading"
+	"lsp-trace/internal/readablejson"
 	reflect "reflect"
 )
 
@@ -34,16 +35,18 @@ type PacketCandidate struct {
 
 type PacketPart struct {
 	Section, MemberID, ContentPath, Status string
-	SHA256                                 string // digest of the complete section, not this part
-	Offset, Total                          int    // UTF-8 bytes in that section
-	Content                                []byte // exact bytes; concatenate with no separators
+	SHA256                                 string                // digest of the complete section, not this part
+	Offset, Total                          int                   // UTF-8 bytes in that section
+	Content                                []byte                // exact bytes; concatenate with no separators
+	Records                                []readablejson.Record `json:",omitempty"` // exact structural spans in formatted metadata
 }
 
 type Packet struct {
+	Version                string   `json:",omitempty"`
+	Roots                  []string `json:",omitempty"`
 	Task                   Task
 	Evidence               EvidenceRef
 	RequestID, InputSHA256 string
-	Root                   string
 	Members                []string         // original native selected member order; not accepted features
 	Candidate              *PacketCandidate `json:",omitempty"`
 	Coverage               string
@@ -80,12 +83,10 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	if it == nil || !reflect.DeepEqual(it.Task, q.Task) {
 		return nil, nil, ErrStale
 	}
-	instructions := dr.VariantEPromptPrefix + dr.MixedFolderInstructions
-	var root string
+	instructions := dr.VariantEPromptPrefix + dr.GroupFolderInstructions
 	var ids []string
 	var sections []reading.Section
 	var err error
-	retained := it.Evidence.Retained != nil
 	if reference != nil {
 		if it.Candidate != nil {
 			members := append([]string(nil), q.Members...)
@@ -101,30 +102,27 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 			}
 			q.Members = members
 		}
-		it.Evidence, root, ids, sections, err = reference.sections(it.Evidence, q)
+		it.Evidence, _, ids, sections, err = reference.sections(it.Evidence, q)
 	} else {
 		return nil, nil, ErrUnsupported
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &Packet{Task: it.Task, Evidence: it.Evidence.Ref, RequestID: it.Evidence.Request.RecordID, InputSHA256: it.Evidence.Request.Envelope.InputSHA256, Root: root, Members: ids, Coverage: packetCoverage, AdditionalReading: Selection{Evidence: []EvidenceRef{it.Evidence.Ref}}}
-	if s.Batch.Source != nil {
-		p.SourceReading = &Selection{Structure: true}
-		p.Coverage = "Source-acquired provider-reported symbol assignment; membership is structural context, never feature identity. Read all selected parts and claim-critical member bodies; SourceReading retrieves exact original source bytes, result tokens, method outcomes, logical scope, and structural proposal. Result tokens are not native wire frames. Unread evidence remains unread; analyzed version is unverified; completeness=UNKNOWN; absence=PROHIBITED; authority=0; accepted=false."
-	}
+	p := &Packet{Task: it.Task, Evidence: it.Evidence.Ref, RequestID: it.Evidence.Request.RecordID, InputSHA256: it.Evidence.Request.Envelope.InputSHA256, Members: ids, Coverage: packetCoverage, AdditionalReading: Selection{Evidence: []EvidenceRef{it.Evidence.Ref}}}
 	if reference != nil {
-		p.SourceReading = &Selection{Structure: true}
+		p.SourceReading = &Selection{StructureRead: &StructureRequest{Kind: "evidence"}}
 		p.Coverage = "Source-acquired provider-reported symbol assignment; membership is structural context, never feature identity. Read all selected parts and claim-critical member bodies; SourceReading retrieves acquisition evidence, result tokens, method outcomes, logical scope, and structural proposal; reference-backed source bodies require selected content reading. Result tokens are not native wire frames. Unread evidence remains unread; analyzed version is unverified; completeness=UNKNOWN; absence=PROHIBITED; authority=0; accepted=false."
 		p.Coverage += " Reference-backed selected delivery: unselected member bodies are NOT_DELIVERED, not empty or unavailable. Global discovery/scheduler correspondence uses the explicitly listed native metadata and protocol-token dependencies; unrelated source objects are not fetched. Selected source identity and ranges are verified on resolution. Structural export leaves source content deferred. ReferenceMembers on an answer declares claim-critical context for fresh submission/review validation. AdditionalReading explicitly selects all task members."
 	}
-	if retained {
-		p.Coverage = retainedCoverage + " " + reading.DependenciesCoverage
-		if it.Evidence.Request.Lineage.AlternativeID == "RETAINED_WORKSPACE_REFERENCE_V3" {
-			p.Coverage += " Historical V3 requires the complete shared context before judgment; retrieve PacketRequest.Sections [{Section:shared-context, MemberID:-}] and follow every page. Selective delivery never waives that obligation."
-		} else {
-			p.Coverage += " V4 requires claim-critical context, not every unrelated shared member."
+	if s.Partition != nil {
+		selector, err := reference.groupSelector(it.Evidence.Ref)
+		if err != nil {
+			return nil, nil, err
 		}
+		p.Version = groupReferenceVersion
+		p.Roots = clone(selector.Roots)
+		p.Coverage = packetCoverage + " All community member bodies and missing-source metadata are selected. Root section contains plural bindings, not a first-root body. Metadata and dependencies use reversible readable JSON: read every dictionary/schema/shared value plus every occurrence and role; digests are not comprehension. Member bodies remain exact source bytes. Shared run coverage and excluded/no-target communities require separate StructureRead/Coverage reading; full detail and acquisition evidence are explicit paginated selections."
 	}
 	var first []reading.Section
 	if it.Task.Kind == "review" {
@@ -144,19 +142,23 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		first = []reading.Section{{Section: "instructions", ContentPath: "original Request.Envelope.Prompt prefix", Status: "COMPLETE", Content: []byte(instructions)}}
 	}
 	sections = append(first, sections...)
-	var parts []PacketPart
+	// Index chunk slices without constructing every public part or rehashing the
+	// complete section once per chunk. Only the requested page becomes delivery.
+	type sectionChunks struct {
+		section reading.Section
+		chunks  [][]byte
+	}
+	indexed := make([]sectionChunks, 0, len(sections))
+	total := 0
 	for _, section := range sections {
-		chunks, err := reading.Split(section.Content, 16384, 1000)
+		chunks, err := reading.SplitRecords(section.Content, section.Records, 16384, 1000)
 		if err != nil {
 			return nil, nil, ErrInvalid
 		}
-		offset := 0
-		for _, chunk := range chunks {
-			parts = append(parts, PacketPart{Section: section.Section, MemberID: section.MemberID, ContentPath: section.ContentPath, Status: section.Status, SHA256: digest(section.Content), Offset: offset, Total: len(section.Content), Content: chunk})
-			offset += len(chunk)
-		}
+		indexed = append(indexed, sectionChunks{section, chunks})
+		total += len(chunks)
 	}
-	raw, err := json.Marshal(s)
+	raw, err := json.Marshal(persistedSnapshot(s))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,10 +170,25 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		Sections []PacketSelection
 	}{q.Task, q.Members, q.Sections})
 	revision := digest(append(raw, selection...))
-	start, end, page, err := pageWindow(q.Page, "packet", revision, len(parts))
+	start, end, page, err := pageWindow(q.Page, "packet", revision, total)
 	if err != nil {
 		return nil, nil, err
 	}
-	p.Parts = parts[start:end]
+	ordinal := 0
+	for _, entry := range indexed {
+		section := entry.section
+		offset := 0
+		sum := ""
+		for _, chunk := range entry.chunks {
+			if ordinal >= start && ordinal < end {
+				if sum == "" {
+					sum = digest(section.Content)
+				}
+				p.Parts = append(p.Parts, PacketPart{Section: section.Section, MemberID: section.MemberID, ContentPath: section.ContentPath, Status: section.Status, SHA256: sum, Offset: offset, Total: len(section.Content), Content: chunk, Records: readablejson.RecordsForPart(section.Records, offset, len(chunk))})
+			}
+			offset += len(chunk)
+			ordinal++
+		}
+	}
 	return p, page, nil
 }

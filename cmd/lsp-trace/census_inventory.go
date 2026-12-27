@@ -56,7 +56,7 @@ func censusSourceConfig(o censusCLIOptions) (inventorySourceConfig, error) {
 	c := inventorySourceConfig{Workspace: o.Workspace, Roots: append([]string(nil), o.Sources...),
 		Filters:           censusacquisition.Filters{Includes: append([]string(nil), o.Includes...), Excludes: append([]string(nil), o.Excludes...)},
 		PrunedDirectories: append([]string(nil), o.PrunedDirectories...), DownDepth: o.DownDepth, UpDepth: o.UpDepth,
-		Command: p.Command, Args: args, Env: append(os.Environ(), p.Environment...)}
+		Command: p.Command, Args: args, Env: append(os.Environ(), p.Environment...), LanguagePolicy: p.LanguagePolicy.Clone()}
 	return c, c.validate()
 }
 

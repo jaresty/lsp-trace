@@ -12,7 +12,7 @@ import (
 	provider "lsp-trace/internal/acquisition/provider"
 	dr "lsp-trace/internal/describerequest"
 	pa "lsp-trace/internal/partitionaccounting"
-	tp "lsp-trace/internal/targetpacket"
+	"lsp-trace/internal/publication"
 	os "os"
 	filepath "path/filepath"
 	reflect "reflect"
@@ -29,9 +29,6 @@ type Revision uint64
 
 type EvidenceRef string
 
-// Aliases preserve the existing transport-neutral evidence representation.
-type SourceUnit = tp.PrivateSourceUnit
-
 type Request = dr.Record
 
 type SourceCoverage = pa.Coverage
@@ -39,19 +36,31 @@ type SourceCoverage = pa.Coverage
 type Scope struct{ Roots []string }
 
 type Evidence struct {
-	Ref      EvidenceRef
-	Unit     SourceUnit
-	Request  Request
-	Trace    []byte         // Original bytes, not re-encoded JSON.
-	Retained *RetainedInput `json:",omitempty"` // Explicit original V3/V4 backing, persisted with this evidence.
+	Ref     EvidenceRef
+	Request Request
+	Trace   []byte
+	Sources []ReferenceMember
 }
 
 // StructuralEvidence is an acquisition-produced nomination plus its original
 // native carrier. It is never a semantic proposal or an accepted group.
+type StructuralCommunity struct {
+	ID, Disposition  string
+	Members, Targets []string
+	Evidence         EvidenceRef `json:",omitempty"`
+}
+
 type StructuralEvidence struct {
+	Partition     string                    `json:",omitempty"`
+	Detail        *publication.StoredObject `json:",omitempty"`
+	Kind          string                    `json:",omitempty"`
+	Members       []ReferenceMember         `json:",omitempty"`
+	Parts         []PacketPart              `json:",omitempty"`
+	Roots         []preparedRoot            `json:",omitempty"`
+	Communities   []StructuralCommunity     `json:",omitempty"`
 	Qualification string
 	Native        []byte
-	Proposal      json.RawMessage
+	Proposal      json.RawMessage `json:",omitempty"`
 	Gaps          []string
 }
 
@@ -143,6 +152,7 @@ type snapshot struct {
 	Status, Failure string
 	Batch           Batch
 	Submissions     []submission
+	Partition       *preparationDocument `json:",omitempty"`
 }
 
 type envelope struct {
@@ -224,10 +234,7 @@ func (o *Owner) Start(ctx context.Context, scope Scope) (RunID, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
-	s := snapshot{Version: 1, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
-	if s.Origin == referenceOrigin {
-		s.Version = 2
-	}
+	s := snapshot{Version: 4, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
 	if err := o.save(ctx, s); err != nil {
 		return "", err
 	}
@@ -265,6 +272,17 @@ func (o *Owner) acquisition(ctx context.Context, scope Scope) {
 	if b.Reference != nil && b.Reference.Failure != "" {
 		err = errors.Join(err, errors.New(b.Reference.Failure))
 	}
+	if err == nil && ctx.Err() == nil {
+		reader, e := o.referenceReaderFor(ctx, s)
+		if e == nil {
+			var partition preparationDocument
+			partition, e = prepareReference(ctx, reader)
+			if e == nil || errors.Is(e, errNoEligible) {
+				s.Partition = &partition
+			}
+		}
+		err = errors.Join(err, e)
+	}
 	if ctx.Err() != nil {
 		s.Status = "canceled"
 		s.Failure = errors.Join(ctx.Err(), err).Error()
@@ -297,16 +315,12 @@ func task(run RunID, e EvidenceRef, rev Revision, kind string) Task {
 }
 
 func initial(s snapshot) []Item {
-	if s.Batch.Reference != nil {
-		items := make([]Item, len(s.Batch.Reference.Tasks))
-		for i, selector := range s.Batch.Reference.Tasks {
-			items[i] = Item{Evidence: Evidence{Ref: selector.Ref}, Task: task(s.Run, selector.Ref, 1, "describe")}
-		}
-		return items
+	if s.Partition == nil {
+		return nil
 	}
-	items := make([]Item, len(s.Batch.Evidence))
-	for i, e := range s.Batch.Evidence {
-		items[i] = Item{Evidence: e, Task: task(s.Run, e.Ref, 1, "describe")}
+	items := make([]Item, len(s.Partition.Tasks))
+	for i, selector := range s.Partition.Tasks {
+		items[i] = Item{Evidence: Evidence{Ref: selector.Ref}, Task: task(s.Run, selector.Ref, 1, "describe")}
 	}
 	return items
 }
@@ -456,6 +470,10 @@ func (o *Owner) save(ctx context.Context, s snapshot) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.Partition != nil && (s.Partition.Detail == nil || digest(s.Partition.Structure) != s.Partition.StructureSHA256) {
+		return ErrInvalid
+	}
+	s = persistedSnapshot(s)
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -549,6 +567,9 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	if err = json.Unmarshal(raw, &e); err != nil {
 		return nil, ErrInvalid
 	}
+	if e.State.Version != 4 {
+		return nil, fmt.Errorf("%w: inventory snapshot version %d (expected 4; no migration)", ErrUnsupported, e.State.Version)
+	}
 	canonical, err := json.Marshal(e)
 	if err != nil || !bytes.Equal(raw, canonical) {
 		return nil, ErrInvalid
@@ -556,17 +577,27 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	body, _ := json.Marshal(e.State)
 	s := e.State
 	id, idErr := hex.DecodeString(string(s.Run))
-	if e.Digest != digest(body) || (s.Version != 1 && s.Version != 2) || idErr != nil || len(id) != 16 || RunID(hex.EncodeToString(id)) != s.Run || !validScope(s.Scope) {
+	if e.Digest != digest(body) || idErr != nil || len(id) != 16 || RunID(hex.EncodeToString(id)) != s.Run || !validScope(s.Scope) {
 		return nil, ErrInvalid
 	}
 	if s.Origin != referenceOrigin {
 		return nil, ErrUnsupported
 	}
-	if (s.Version == 2) != (s.Origin == referenceOrigin) {
-		return nil, ErrInvalid
-	}
 	if s.Origin == referenceOrigin && dependencies == nil {
 		return nil, ErrReferenceDependency
+	}
+	if s.Status == "ready" && (s.Partition == nil || len(s.Partition.Tasks) == 0) {
+		return nil, ErrInvalid
+	}
+	if s.Partition != nil {
+		if len(s.Partition.Structure) != 0 {
+			return nil, ErrInvalid
+		}
+		structure, err := resolvePartition(ctx, s.Partition, *dependencies)
+		if err != nil {
+			return nil, err
+		}
+		s.Partition.Structure = structure
 	}
 	o := &Owner{path: path, state: s, references: dependencies}
 	switch s.Status {
@@ -589,6 +620,13 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 		}
 	default:
 		return nil, ErrInvalid
+	}
+	// Full admission once in this reopen operation: retained correspondence and
+	// deterministic numerical replay, not an integrity-only cached verdict.
+	if s.Partition != nil {
+		if _, err = o.referenceReaderFor(ctx, s); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = replay(s); err != nil {
 		return nil, ErrInvalid

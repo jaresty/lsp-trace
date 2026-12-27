@@ -1,0 +1,309 @@
+{
+  "ReferenceValidation": "GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED; SOURCE_CONTENT_VALIDATION_SELECTED_ONLY",
+  "ReferenceGlobalDependencies": [
+    {
+      "Digest": "sha256:09f00523380a267456ad029e4b2a9f022cdc2415d7c3d5a3d36dc799c6a31ca0",
+      "ByteLength": 41460
+    },
+    {
+      "Digest": "sha256:c8084f5766cd6196e7e344ee984a6a53076cb16d7aaeec4f03a7f08a8d77fc87",
+      "ByteLength": 148
+    },
+    {
+      "Digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "ByteLength": 4
+    },
+    {
+      "Digest": "sha256:e17bc9ca2c614e05c5fded0be064053c824ca6eca66708023ac13a754a04e23d",
+      "ByteLength": 149
+    },
+    {
+      "Digest": "sha256:656e07d3f1bcd7ec8516e7f668395cc35819a74c43dce76ae17bb5f6fdf26011",
+      "ByteLength": 419
+    },
+    {
+      "Digest": "sha256:8862476c104dc17f46e6194f79b241998e7a8a3016cdb6bcc5d4d251d655fd0a",
+      "ByteLength": 185
+    },
+    {
+      "Digest": "sha256:2f6d602090c2ac4e51ddb02cc40517511d0f3ad6b9a0c68f4b70139e57a9a410",
+      "ByteLength": 363
+    },
+    {
+      "Digest": "sha256:801bf4e90165cbd17bec0f9176622561c571bf4492fc56d4fd4c7661635dc5a9",
+      "ByteLength": 185
+    },
+    {
+      "Digest": "sha256:bfb2930df09428b6181029835e2560ae45a027bd5856e25d498eb4c22c614454",
+      "ByteLength": 363
+    },
+    {
+      "Digest": "sha256:6679177622b60251a0aa03468b94c41109a41f75f60cf31d43534faf7f3305a1",
+      "ByteLength": 174
+    },
+    {
+      "Digest": "sha256:874ffb654622ad7a78edd60701406c47e6221647b0587b24c486f949295d8942",
+      "ByteLength": 174
+    },
+    {
+      "Digest": "sha256:7a0fe57496c072c924c752a819ee234c1c53c007b3723b30c1c364ad6243ce55",
+      "ByteLength": 209
+    },
+    {
+      "Digest": "sha256:78dfe0c7786dd620c7fe91ab25bf29cad125e1f2eedc0fbb070ca9c9b07f9ca5",
+      "ByteLength": 370
+    },
+    {
+      "Digest": "sha256:d0c78c4838a567e577df5796d5083091315784df8bec3648bdb5fa1ae045624c",
+      "ByteLength": 453
+    },
+    {
+      "Digest": "sha256:6e7cb3665dd94efdffa91f7a3a6355803d50e2c6a7e9186a4ed767c700d51a93",
+      "ByteLength": 209
+    },
+    {
+      "Digest": "sha256:6eaa86e7108c558fedd50d161d18870ae9a1ff8b11cb43464236fafd043a4357",
+      "ByteLength": 370
+    },
+    {
+      "Digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "ByteLength": 2
+    }
+  ],
+  "References": {
+    "Validation": "GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED; SOURCE_CONTENT_VALIDATION_SELECTED_ONLY",
+    "ContentValidation": "DEFERRED_NOT_READ",
+    "GlobalDependencies": [
+      {
+        "Digest": "sha256:09f00523380a267456ad029e4b2a9f022cdc2415d7c3d5a3d36dc799c6a31ca0",
+        "ByteLength": 41460
+      },
+      {
+        "Digest": "sha256:c8084f5766cd6196e7e344ee984a6a53076cb16d7aaeec4f03a7f08a8d77fc87",
+        "ByteLength": 148
+      },
+      {
+        "Digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "ByteLength": 4
+      },
+      {
+        "Digest": "sha256:e17bc9ca2c614e05c5fded0be064053c824ca6eca66708023ac13a754a04e23d",
+        "ByteLength": 149
+      },
+      {
+        "Digest": "sha256:656e07d3f1bcd7ec8516e7f668395cc35819a74c43dce76ae17bb5f6fdf26011",
+        "ByteLength": 419
+      },
+      {
+        "Digest": "sha256:8862476c104dc17f46e6194f79b241998e7a8a3016cdb6bcc5d4d251d655fd0a",
+        "ByteLength": 185
+      },
+      {
+        "Digest": "sha256:2f6d602090c2ac4e51ddb02cc40517511d0f3ad6b9a0c68f4b70139e57a9a410",
+        "ByteLength": 363
+      },
+      {
+        "Digest": "sha256:801bf4e90165cbd17bec0f9176622561c571bf4492fc56d4fd4c7661635dc5a9",
+        "ByteLength": 185
+      },
+      {
+        "Digest": "sha256:bfb2930df09428b6181029835e2560ae45a027bd5856e25d498eb4c22c614454",
+        "ByteLength": 363
+      },
+      {
+        "Digest": "sha256:6679177622b60251a0aa03468b94c41109a41f75f60cf31d43534faf7f3305a1",
+        "ByteLength": 174
+      },
+      {
+        "Digest": "sha256:874ffb654622ad7a78edd60701406c47e6221647b0587b24c486f949295d8942",
+        "ByteLength": 174
+      },
+      {
+        "Digest": "sha256:7a0fe57496c072c924c752a819ee234c1c53c007b3723b30c1c364ad6243ce55",
+        "ByteLength": 209
+      },
+      {
+        "Digest": "sha256:78dfe0c7786dd620c7fe91ab25bf29cad125e1f2eedc0fbb070ca9c9b07f9ca5",
+        "ByteLength": 370
+      },
+      {
+        "Digest": "sha256:d0c78c4838a567e577df5796d5083091315784df8bec3648bdb5fa1ae045624c",
+        "ByteLength": 453
+      },
+      {
+        "Digest": "sha256:6e7cb3665dd94efdffa91f7a3a6355803d50e2c6a7e9186a4ed767c700d51a93",
+        "ByteLength": 209
+      },
+      {
+        "Digest": "sha256:6eaa86e7108c558fedd50d161d18870ae9a1ff8b11cb43464236fafd043a4357",
+        "ByteLength": 370
+      },
+      {
+        "Digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "ByteLength": 2
+      }
+    ],
+    "Version": "lsp-trace.inventory-provider-reference.v4",
+    "Format": "sha256:7719028dd388e2e1da474ab5fda531b8479e45f1eb7dcb315fc35ab881a93e6e",
+    "Qualification": "Provider result-payload observations, not native wire frames or authenticated custody. CONTENT_SHA256 revision; managed document version NOT_REPORTED; ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. D/R/CALLS and frontiers derive from globally replayed protocol evidence and native source bindings; source content and ranges are verified only when selected. Membership and numerical nominations are structural context, not feature identity.",
+    "Workspace": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source",
+    "Context": {
+      "id": "inventory-source",
+      "session_id": "ordinary-provider",
+      "generation": 1,
+      "position_encoding": "utf-16"
+    },
+    "RevisionKind": "CONTENT_SHA256",
+    "DocumentVersion": "NOT_REPORTED",
+    "Acquisition": {
+      "ID": "8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Bytes": 7196
+    },
+    "Sources": [
+      {
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/go.mod",
+        "Object": {
+          "Digest": "sha256:b8038fd0911e9211764d8841d13ec707f44e6c2522d608bf2ac903710355e720",
+          "ByteLength": 39
+        }
+      },
+      {
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+        "Object": {
+          "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+          "ByteLength": 82
+        }
+      }
+    ],
+    "Members": [
+      {
+        "NodeID": "70980ed6457d544396ab5cd9dcb0529454484785cd6afdb019afcf2572415741",
+        "PositionEncoding": "utf-16",
+        "LanguageID": "go",
+        "ID": "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+        "RangeSource": "SERVER_REPORTED_DOCUMENT_SYMBOL",
+        "Range": {
+          "start": {
+            "line": 1,
+            "character": 0
+          },
+          "end": {
+            "line": 1,
+            "character": 37
+          }
+        },
+        "SelectionRange": {
+          "start": {
+            "line": 1,
+            "character": 5
+          },
+          "end": {
+            "line": 1,
+            "character": 11
+          }
+        },
+        "Source": {
+          "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+          "ByteLength": 82
+        },
+        "Status": "CONTENT_DEFERRED",
+        "Gap": ""
+      },
+      {
+        "NodeID": "9847fefd3dc82b2a528d01ed1c63d781dfe69ca4d9d14925798b3ca17ce51865",
+        "PositionEncoding": "utf-16",
+        "LanguageID": "go",
+        "ID": "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82",
+        "URI": "file:///private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/source/tiny.go",
+        "RangeSource": "SERVER_REPORTED_DOCUMENT_SYMBOL",
+        "Range": {
+          "start": {
+            "line": 2,
+            "character": 0
+          },
+          "end": {
+            "line": 2,
+            "character": 30
+          }
+        },
+        "SelectionRange": {
+          "start": {
+            "line": 2,
+            "character": 5
+          },
+          "end": {
+            "line": 2,
+            "character": 11
+          }
+        },
+        "Source": {
+          "Digest": "sha256:5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235",
+          "ByteLength": 82
+        },
+        "Status": "CONTENT_DEFERRED",
+        "Gap": ""
+      }
+    ],
+    "Tasks": [
+      {
+        "Ref": "sha256:d6d71e302438401df5655a8c9bb9fdeff02d8985c3f2db56ec17954140fe1540",
+        "Community": "sha256:64e84702f0921c483e937b5c8909f1364bd5d44dfb452848024671709da9621b",
+        "Roots": [
+          "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93"
+        ],
+        "Targets": [
+          "root"
+        ],
+        "Members": [
+          "sha256:7820ce75593943e61bbe75c77abab52d09f6f41dd2cf5345746acccc24761a93"
+        ]
+      },
+      {
+        "Ref": "sha256:a6425c1c40d778d7db6b9fbe5d41df5a995b0c740eb5f15a981f926619c7a95e",
+        "Community": "sha256:9746483ab7a57abe3f729908dc53df065e67ed8afb695e56544211401dc2bd7e",
+        "Roots": [
+          "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82"
+        ],
+        "Targets": [
+          "selected-1"
+        ],
+        "Members": [
+          "sha256:cc81fe7495e06664a17c56a4749f87de1cd625df4112ec0633c04ffee79efe82"
+        ]
+      }
+    ]
+  },
+  "Run": "4c9841d0c86db961ed94c0aee455be38",
+  "Scope": {
+    "Roots": [
+      "."
+    ]
+  },
+  "Status": "ready",
+  "Failure": "",
+  "Next": null,
+  "Coverage": {
+    "Source": {
+      "Run": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Plan": "sha256:8eea7852174bd3b0513f47c42882210f00f1cc3d2707b1747dfa2fbaeb6f5e01",
+      "Denominator": "selected provider-reported symbols; acquisition and semantic completeness remain separately qualified",
+      "PlanMembers": 2,
+      "EligibleSources": 2,
+      "Ranges": 0,
+      "Members": 0,
+      "Selections": 0,
+      "Calls": 0,
+      "ObservedQueries": 0,
+      "Unavailable": 0,
+      "CandidateRows": 0,
+      "UnknownCandidateRanges": 0,
+      "PartialCandidateRanges": 0,
+      "PartialSelectionRanges": 0
+    },
+    "EvidenceRecords": 2,
+    "Reviewed": 0,
+    "Pending": 2
+  },
+  "Directory": "/private/var/folders/bc/qbdy42vs4jn56zwrb2y09l9m0000gn/T/TestLiveCensusRetainedWorkflow960301816/001/inventory"
+}

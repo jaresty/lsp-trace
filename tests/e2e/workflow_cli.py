@@ -10,6 +10,8 @@ import os
 import tempfile
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
+from workflow_partition import full_pages, collect_structure, check_partition, check_packet, packet_sections, preserve_fixture, EXPECTED_BODIES
+from workflow_readable import prepare_bridge, native_json
 
 ROOT = Path(__file__).resolve().parents[2]
 GOPLS = os.environ.get('MINIMAL_LIVE_GOPLS', '')
@@ -24,6 +26,8 @@ if not BINARY.is_file():
     raise SystemExit('build the selected executable first: ' + str(BINARY))
 evidence = evidence_directory(ROOT, env)
 env['MINIMAL_EVIDENCE_DIR'] = str(evidence)
+prepare_bridge(ROOT, evidence, env)
+os.environ['MINIMAL_READABLE_BRIDGE'] = env['MINIMAL_READABLE_BRIDGE']
 recorder = ChildRecorder(evidence, 'cli')
 log = []
 try:
@@ -44,6 +48,8 @@ try:
             snapshot = destination / 'inventory.json'
             before = snapshot.read_bytes() if not success and snapshot.exists() else None
             result = recorder.run([str(BINARY), *map(str, args)], cwd=base, env=env, stdin=stdin)
+            if args[0] == 'census':
+                preserve_fixture(evidence, Path(args[2]).name, Path(args[2]), store)
             log.append('$ lsp-trace ' + ' '.join(map(str, args)))
             log.append('exit=' + str(result.returncode))
             if result.stderr:
@@ -56,8 +62,22 @@ try:
                 return result.stdout + result.stderr
             return result.stdout if text else json.loads(result.stdout)
 
+        fixture_source = (source / 'tiny.go').read_bytes()
+        (evidence / 'tiny.go').write_bytes(fixture_source)
         acquired = call(['census', source, destination])
-        assert acquired['Status'] == 'ready' and acquired['Coverage']['EvidenceRecords'] >= 2
+        def read(selection=None):
+            return call(['inventory', 'read', destination] + ([] if selection is None else [json.dumps(selection)]))
+        def index():
+            return full_pages(read, 'Index')
+        # ChildRecorder persists exact Structure/native payloads, selected binding
+        # export and every index/coverage page before fixture assertions.
+        initial_structure = collect_structure(read)
+        initial_export = read({'Export': {}})
+        initial_index = index()
+        full_pages(read, 'Coverage')
+        fixture_tasks = check_partition(initial_structure, initial_export['References'], initial_index,
+                                        (source / 'tiny.go').as_uri(), fixture_source)
+        assert acquired['Status'] == 'ready' and acquired['Coverage'] == initial_structure['Coverage']
         assert not (destination / 'inventory.json.inventory-writer').exists()
         ambiguous_source = base / 'ambiguous-source'
         ambiguous_source.mkdir()
@@ -86,10 +106,6 @@ try:
         assert selected['Discovery']['Availability'] == 'AVAILABLE'
         log.append('PASS offline exact discovery')
         # Exact public selections always reopen through a fresh CLI process.
-        def read(selection=None):
-            return call(['inventory', 'read', destination] + ([] if selection is None else [json.dumps(selection)]))
-        def index():
-            return read({'Index': {'Size': 100}})['Index']
         run = acquired['Run']
         def submit(task, answer, success=True):
             return call(['inventory', 'submit', destination, run, task['ID'], task['Revision'], answer['Actor'], '-'],
@@ -108,6 +124,7 @@ try:
                 if members is not None:
                     q['Packet']['Members'] = members
                 v = read(q)
+                assert v['Packet']['Task'] == task
                 all_parts.extend(v['Packet']['Parts'])
                 cursor = v['Page']['Next']
                 if not cursor:
@@ -117,22 +134,28 @@ try:
         first = index()[0]['Task']
         p = packet(first)
         root = next(part for part in p['Parts'] if part['Section'] == 'root')
-        content = base64.b64decode(root['Content'])
+        content = packet_sections(p['Parts'])['root', '-']
         assert root['Status'] == 'COMPLETE' and root['Total'] == len(content)
         assert root['SHA256'] == 'sha256:' + hashlib.sha256(content).hexdigest()
-        assert content in (b'func Caller() int { if false { return Caller() }; return Callee() + Callee() }', b'func Callee() int { return 7 }')
-        assert not any(part['Section'] == 'member' for part in p['Parts'])
-        other = next(m['ID'] for m in export['References']['Members'] if m['ID'] != p['Root'])
+        assert [m['ID'] for m in native_json(content)] == p['Roots']
+        bodies, _ = check_packet(p, export['References'], packet_sections(p['Parts']))
+        # Additional context may come from another community; it is not a root
+        # impersonation and must retain its own source identity/body.
+        other = next(m['ID'] for m in export['References']['Members'] if m['ID'] != p['Members'][0])
         context_packet = packet(first, [other])
-        member = next(part for part in context_packet['Parts'] if part['Section'] == 'member')
-        member_bytes = base64.b64decode(member['Content'])
+        member = next(part for part in context_packet['Parts'] if part['Section'] == 'member' and part['MemberID'] == other)
+        member_bytes = packet_sections(context_packet['Parts'])['member', other]
         assert member['MemberID'] == other and member['Status'] == 'COMPLETE'
         assert member['SHA256'] == 'sha256:' + hashlib.sha256(member_bytes).hexdigest()
-        assert member_bytes != content and context_packet['RequestID'] != p['RequestID']
+        context_sections = packet_sections(context_packet['Parts'])
+        endpoints = native_json(context_sections['dependencies', '-'])['Endpoints']
+        other_name = next(n['Node']['name'] for n in endpoints if n['ID'] == other)
+        assert member_bytes == EXPECTED_BODIES[other_name] and context_packet['RequestID'] != p['RequestID']
+        assert native_json(context_sections['member-info', other]) == next(m for m in export['References']['Members'] if m['ID'] == other)
         cursor = read({'Packet': {'Task': first, 'Page': {'Size': 1}}})['Page']['Next']
         assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': [other], 'Page': {'After': cursor}}})], False)
         assert 'invalid' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': ['not-a-member']}})], False)
-        selected_member = next(m for m in export['References']['Members'] if m['ID'] == p['Root'])
+        selected_member = next(m for m in export['References']['Members'] if m['ID'] == p['Roots'][0])
         source_object = store / selected_member['Source']['Digest'].removeprefix('sha256:')
         source_raw = source_object.read_bytes()
         for corrupt in (False, True):
@@ -183,7 +206,7 @@ try:
         log.append('PASS offline incoming/outgoing, successful-empty, absent, ambiguous discovery and bound pagination; graph/observations remain separate')
 
         # Every author/reviewer reads its own packet in a separate process.
-        stale_index = read({'Index': {'Size': 1}})['Page']['Next']
+        stale_index = 'index/' + read({'Index': {'Size': 1}})['Page']['Revision'] + '/0'
         first_answer = actor(first, 'author', 'wrong')
         submitted = submit(first, first_answer)
         assert not submitted['Receipt']['Duplicate']
@@ -203,8 +226,12 @@ try:
         assert packet(correction)['RejectionReading']['Rejection'] == first['Evidence']
         log.append('PASS independent-process rejection, author-only correction evidence, self-review refusal, stale task/cursor and exact duplicate handling')
 
+        completed_evidence = set()
         for row in index():
             task = row['Task']
+            assert task['Kind'] == 'describe' and row['Evidence'] in fixture_tasks
+            selected_packet = packet(task)
+            check_packet(selected_packet, export['References'], packet_sections(selected_packet['Parts']))
             answer = actor(task, 'author')
             # Exercise the baseline author convenience adapter with exact bytes.
             description_path = base / 'description.json'
@@ -216,9 +243,12 @@ try:
             reason_path = base / 'reason.txt'; reason_path.write_text(approval['Review']['Reason'])
             call(['inventory', 'respond', destination, run, review['ID'], review['Revision'], approval['Actor'], 'approve', approval['Review']['Candidate'], reason_path], text=True)
             assert read({'Rejection': task['Evidence']}).get('Rejection') == (rejected if task['Evidence'] == first['Evidence'] else None)
+            completed_evidence.add(row['Evidence'])
+        assert completed_evidence == set(fixture_tasks)
         completed = read()
+        assert completed['Coverage']['Reviewed'] == len(fixture_tasks)
         assert completed['Coverage']['Pending'] == 0 and completed['Next']['Kind'] == 'group-propose'
-        log.append('PASS real assignments, grounded controlled descriptions, correction and separately executed evidence-reading reviewers; all descriptions reopened approved')
+        log.append('PASS mechanical fixture assignments/corrections and separately executed checks for every actual community; not genuine semantic approval')
         groups = read({'Grouping': True})['Grouping']
         proposal = actor(groups['Task'], 'group-author')
         submit(groups['Task'], proposal)
@@ -240,9 +270,6 @@ try:
         assert 'Page.Next:' in browse
         reviewed_before_correction = {}
         refs = export['References']
-        def locator_range(r):
-            return {end.title(): {axis.title(): value for axis, value in position.items()}
-                    for end, position in r.items()}
         for row in index():
             approved = next(d for d in groups['History'][0]['Descriptions'] if d['Evidence'] == row['Evidence'])
             selection = {'Evidence': row['Evidence'], 'Candidate': approved['Candidate'], 'Revision': row['ReviewedRevision']}
@@ -253,47 +280,38 @@ try:
             assert result['SHA256'] == 'sha256:' + hashlib.sha256(base64.b64decode(result['Description'])).hexdigest()
             tasks = [t for t in refs['Tasks'] if t['Ref'] == row['Evidence']]
             assert len(tasks) == 1
-            roots = [m for m in refs['Members'] if m['ID'] == tasks[0]['Root']]
-            assert len(roots) == 1
-            root_metadata = roots[0]
-            sources = [s for s in refs['Sources'] if s['URI'] == root_metadata['URI']]
-            assert len(sources) == 1 and sources[0]['Object'] == root_metadata['Source']
-            whole_digest = root_metadata['Source']['Digest']
-            assert result['Source'] == {
-                'Version': 'lsp-trace.private.source-admission.v1', 'ID': row['Evidence'],
-                'InputID': root_metadata['ID'], 'SymbolID': root_metadata['ID'],
-                'URI': root_metadata['URI'], 'SourceDigest': whole_digest, 'Revision': whole_digest,
-                'Privacy': '', 'Workspace': refs['Workspace'],
-                'SessionID': refs['Context']['session_id'], 'Generation': refs['Context']['generation'],
-                'PositionEncoding': refs['Context']['position_encoding'], 'DocumentVersion': 'NOT_REPORTED',
-                'DisplayRange': locator_range(root_metadata['Range']),
-                'SelectionRange': locator_range(root_metadata['SelectionRange']),
-                'ClaimCeiling': 'SOURCE_UNIT_ONLY;AUTHORITY_0;ACCEPTED_FALSE;IDENTITY_UNRESOLVED;COMPLETENESS_UNKNOWN;ABSENCE_PROHIBITED',
-            }
-            assert result['Source']['SourceDigest'] not in (result['SHA256'], root['SHA256'])
+            bound = [next(m for m in refs['Members'] if m['ID'] == member) for member in tasks[0]['Members']]
+            assert result['Sources'] == bound and 'Source' not in result
+            assert tasks[0] == fixture_tasks[row['Evidence']]
+            for member in bound:
+                sources = [source for source in refs['Sources'] if source['URI'] == member['URI']]
+                assert len(sources) == 1 and sources[0]['Object'] == member['Source']
+                assert member['PositionEncoding'] == refs['Context']['position_encoding']
+                assert member['NodeID'] and member['Source']['Digest'] != result['SHA256']
             assert result['Candidate'] == selection['Candidate'] and result['Revision'] == selection['Revision']
             assert result['Task'] == row['Task'] and not result['Pending']
             assert result['AdditionalReading']['Evidence'] == [row['Evidence']]
             assert 'DEFERRED' in reviewed_view['ReferenceValidation']
             assert not reviewed_view.get('ReferenceGlobalDependencies') and not reviewed_view.get('ReferenceContentVerified')
-            assert not {'Body', 'Trace', 'Request'} & (result.keys() | result['Source'].keys())
-            # Fresh ordinary reopen still admits acquisition metadata, but neither
-            # selected source nor global evidence objects are needed by Reviewed.
-            unavailable = {store / whole_digest.removeprefix('sha256:')}
+            assert not {'Body', 'Trace', 'Request'} & result.keys()
+            assert all(not {'Body', 'Trace', 'Request'} & member.keys() for member in result['Sources'])
+            # Current-format fresh reopen replays global admission even for
+            # metadata-only Reviewed delivery. Missing dependencies must refuse it.
+            unavailable = {store / member['Source']['Digest'].removeprefix('sha256:') for member in bound}
             unavailable.update(store / d['Digest'].removeprefix('sha256:') for d in export['ReferenceGlobalDependencies'])
             retained = {path: path.read_bytes() for path in unavailable}
             snapshot_before = (destination / 'inventory.json').read_bytes()
             try:
                 for path in retained:
                     path.unlink()
-                assert read({'Reviewed': selection}) == reviewed_view
+                call(['inventory', 'read', destination, json.dumps({'Reviewed': selection})], False)
                 assert (destination / 'inventory.json').read_bytes() == snapshot_before
             finally:
                 for path, raw in retained.items():
                     path.write_bytes(raw)
             reviewed_before_correction[row['Evidence']] = (selection, result)
             call(['inventory', 'browse', destination, run, 'show', row['Evidence'], selection['Candidate'], selection['Revision']], text=True)
-        structure = read({'Structure': True})
+        structure = collect_structure(read)
         assert structure['Structure']['Proposal'] and structure['ReferenceEvidence']
         log.append('PASS grouping proposal/rejection/correction/independent-process approval, reviewed reopen, lossless reviewed reading and browse; structural nominations remain provisional')
         # A new description invalidates current grouping without erasing history.
@@ -303,7 +321,7 @@ try:
         pending_reviewed = read({'Reviewed': old_selection})['Reviewed']
         assert pending_reviewed['Pending'] and pending_reviewed['Task']['Kind'] == 'review'
         assert pending_reviewed['Task'] == next(x['Task'] for x in index() if x['Evidence'] == row['Evidence'])
-        for field in ('Description', 'Bytes', 'SHA256', 'Candidate', 'Revision', 'Source', 'AdditionalReading'):
+        for field in ('Description', 'Bytes', 'SHA256', 'Candidate', 'Revision', 'Sources', 'AdditionalReading'):
             assert pending_reviewed[field] == old_reviewed[field]
         stale_groups = read({'Grouping': True})['Grouping']
         assert stale_groups['Stale'] and not stale_groups['Groups'] and len(stale_groups['History']) == 1
@@ -326,7 +344,7 @@ try:
         global_object = store / export['ReferenceGlobalDependencies'][0]['Digest'].removeprefix('sha256:')
         raw = global_object.read_bytes()
         global_object.unlink()
-        call(['inventory', 'read', destination])  # metadata makes no global-object promise
+        call(['inventory', 'read', destination], False)  # fresh reopen requires global admission
         call(['inventory', 'read', destination, '{"Export":{}}'], False)
         global_object.write_bytes(b'x' * len(raw))
         call(['inventory', 'read', destination, '{"Export":{}}'], False)

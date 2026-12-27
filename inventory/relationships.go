@@ -435,7 +435,7 @@ func (r *referenceReader) readRelationships(state snapshot, selection Selection,
 	revision := digest(revisionRaw)
 	p := r.evidence.Projection()
 	if selection.Discovery != nil {
-		v.Discovery, v.Page, err = discoveryView(r.ctx, revision, p, r.ref, r.ref.Workspace, r.encoding, *selection.Discovery)
+		v.Discovery, v.Page, err = discoveryView(r.ctx, revision, p, state.Batch.Reference, r.ref.Workspace, r.encoding, *selection.Discovery)
 	} else {
 		var observations map[string]json.RawMessage
 		// Only observation rows need original entry tokens. Graph rows and
@@ -452,7 +452,7 @@ func (r *referenceReader) readRelationships(state snapshot, selection Selection,
 				}
 			}
 		}
-		v.Relations, v.Page, err = relationsView(r.ctx, revision, p, r.ref, observations, r.encoding, *selection.Relations)
+		v.Relations, v.Page, err = relationsView(r.ctx, revision, p, state.Batch.Reference, observations, r.encoding, *selection.Relations)
 	}
 	if err == nil && r.evidence.Failure() != "" {
 		const reason = "Partial retained observations; global replay did not complete. No completeness or successful absence is established."

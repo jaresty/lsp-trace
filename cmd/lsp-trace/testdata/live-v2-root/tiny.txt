@@ -1,0 +1,3 @@
+package tiny
+func Caller() int { return Callee() }
+func Callee() int { return 7 }

@@ -60,7 +60,7 @@ func groupIndexView(s snapshot, g GroupingView, p PageRequest) (*GroupIndexView,
 	for _, d := range g.Unassigned {
 		v.Rows = append(v.Rows, GroupIndexRow{Kind: "unassigned", Reviewed: &ReviewedRequest{Evidence: d.Evidence, Candidate: d.Candidate, Revision: d.Revision}})
 	}
-	raw, err := json.Marshal(s)
+	raw, err := json.Marshal(persistedSnapshot(s))
 	if err != nil {
 		return nil, nil, err
 	}

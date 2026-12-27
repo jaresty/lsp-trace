@@ -4,6 +4,7 @@ import (
 	context "context"
 	json "encoding/json"
 	errors "errors"
+	"fmt"
 	ac "lsp-trace/internal/acquisition"
 	lsp "lsp-trace/internal/lsp"
 	ca "lsp-trace/internal/structuralgrouping"
@@ -34,7 +35,7 @@ func (r Record) GroupingInput(ctx context.Context) (ca.MixedGroupingInput, error
 func (r Record) groupingFacts(execution ac.MixedExecutionResult) (ca.GroupingFacts, error) {
 	observations := make([]Observation, 0, len(r.Observations))
 	for _, o := range r.Observations {
-		observations = append(observations, Observation{o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
+		observations = append(observations, Observation{o.ReturnedSources, o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
 	}
 	return groupingFacts(r.Scope, observations, execution, func(o Observation) (Source, error) { var s Source; err := json.Unmarshal(o.Result, &s); return s, err })
 }
@@ -85,7 +86,19 @@ func groupingFacts(scope Scope, observations []Observation, execution ac.MixedEx
 		for k, v := range bindings {
 			snapshot[k] = v
 		}
-		f.Executions = append(f.Executions, ca.GroupingExecution{ID: o.ID, Query: wa.QueryIdentity{Namespace: ns, Source: identities[bindings[uri]], Method: o.Method, Params: o.Params}, Outcome: outcome, Payload: &ca.GroupingPayload{Params: o.Params, Result: o.Result}, Order: int64(i), SourceID: bindings[uri], Sources: snapshot})
+		returned := map[string]string{}
+		for _, receipt := range o.ReturnedSources {
+			returned[receipt.Identity.URI] = "" // Failed capture must not reuse a stale prior supply.
+			if receipt.Source == nil || receipt.Outcome != "CAPTURED" {
+				continue
+			}
+			ref := receipt.Source
+			id := fmt.Sprintf("%s/returned-source/%d", o.ID, receipt.Identity.Ordinal)
+			identity := wa.SourceIdentity{URI: ref.URI, LanguageID: ref.LanguageID, ContentSHA256: ref.Object.Digest}
+			f.Sources = append(f.Sources, ca.SourceObservation{ID: id, Namespace: ns, Identity: identity, Encoding: receipt.Encoding, RevisionKind: "CONTENT_SHA256", VersionPresence: "NOT_REPORTED"})
+			returned[ref.URI] = id
+		}
+		f.Executions = append(f.Executions, ca.GroupingExecution{ReturnedSources: returned, ID: o.ID, Query: wa.QueryIdentity{Namespace: ns, Source: identities[bindings[uri]], Method: o.Method, Params: o.Params}, Outcome: outcome, Payload: &ca.GroupingPayload{Params: o.Params, Result: o.Result}, Order: int64(i), SourceID: bindings[uri], Sources: snapshot})
 	}
 	for _, e := range execution.Operations {
 		f.Uses = append(f.Uses, ca.GroupingUse{ExecutionID: e.Result.Binding.ExecutionID, NodeID: e.Scheduled.NodeID, Dependencies: e.Scheduled.Dependencies})

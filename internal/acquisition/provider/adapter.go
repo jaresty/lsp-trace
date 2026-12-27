@@ -10,6 +10,7 @@ import (
 	censusacquisition "lsp-trace/internal/censusacquisition"
 	jsonrpc "lsp-trace/internal/jsonrpc"
 	lsp "lsp-trace/internal/lsp"
+	"lsp-trace/internal/scopejob"
 	source "lsp-trace/internal/source"
 	os "os"
 	filepath "path/filepath"
@@ -23,6 +24,7 @@ import (
 // Resolution grouping is owned internally by the acquisition executor; callers
 // submit the entire logical scope and never split its discovered denominator.
 type Scope struct {
+	LanguagePolicy     *scopejob.LanguagePolicy `json:",omitempty"`
 	Workspace          string
 	Roots              []string
 	PrunedDirectories  []string `json:",omitempty"`
@@ -34,6 +36,7 @@ type Scope struct {
 }
 
 type Source struct {
+	Kind                          string `json:",omitempty"` // Empty: selected relative path; returned source: strict absolute URI-path descriptor.
 	Path, URI, LanguageID, Digest string
 	Content                       []byte
 }
@@ -43,6 +46,7 @@ type Source struct {
 // bytes. ID is a run-local evidence link, never a JSON-RPC transport request ID.
 // Error is a client-observed error, not an original error-envelope observation.
 type Observation struct {
+	ReturnedSources   []ResultSourceReceipt `json:",omitempty"`
 	ID, Phase, Method string
 	Params, Result    json.RawMessage
 	Digest, Error     string
@@ -55,14 +59,15 @@ type Observation struct {
 // It is not an authenticated or portable carrier; JSON copies cannot recreate
 // this binding. Validate does not re-enumerate a possibly changed filesystem.
 type Evidence struct {
-	invocation   *invocationBinding
-	Scope        Scope
-	Files        []censusacquisition.SourceFile
-	Discovery    censusacquisition.Discovery
-	Sources      []Source
-	Observations []Observation
-	Execution    acquisition.MixedExecutionResult
-	Failure      string // terminal acquisition error; partial observations remain available
+	BindingVersion string `json:",omitempty"`
+	invocation     *invocationBinding
+	Scope          Scope
+	Files          []censusacquisition.SourceFile
+	Discovery      censusacquisition.Discovery
+	Sources        []Source
+	Observations   []Observation
+	Execution      acquisition.MixedExecutionResult
+	Failure        string // terminal acquisition error; partial observations remain available
 }
 
 // Complete is bounded to the selected source scope and requested relation depths.
@@ -79,7 +84,7 @@ func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 // while cancellation returns partial evidence AND the caller's context error.
 func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence, err error) {
 	scope = cloneScope(scope)
-	out = Evidence{Scope: cloneScope(scope), invocation: &invocationBinding{}}
+	out = Evidence{BindingVersion: ResultSourceVersion, Scope: cloneScope(scope), invocation: &invocationBinding{}}
 	defer func() {
 		if err != nil {
 			out.Failure = err.Error()
@@ -103,6 +108,12 @@ func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence
 	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters, scope.PrunedDirectories...)
 	if err != nil {
 		return out, err
+	}
+	out.Files = files
+	if err = applyLanguagePolicy(scope.LanguagePolicy, files); err != nil {
+		raw, marshalErr := json.Marshal(files)
+		out.invocation.files = string(raw)
+		return out, errors.Join(err, marshalErr)
 	}
 	output, err := json.Marshal(files)
 	if err != nil {
@@ -166,6 +177,7 @@ type owner struct {
 	out     *Evidence
 	files   map[string]censusacquisition.SourceFile
 	sources map[string]Source
+	opened  map[string]bool // successful selected DidOpen, never implied by captured bytes
 	slots   map[string]*slot
 	next    int
 }
@@ -184,11 +196,12 @@ func (o *owner) Supply(ctx context.Context, f censusacquisition.SourceFile) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, ok := o.sources[f.URI]; ok {
-		return nil
-	}
-	if _, ok := o.files[f.URI]; !ok {
+	selected, ok := o.files[f.URI]
+	if !ok || !reflect.DeepEqual(selected, f) {
 		return errors.New("OUTSIDE_SOURCE_SCOPE")
+	}
+	if o.opened[f.URI] {
+		return nil
 	}
 	path := filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(f.Path))
 	resolved, err := filepath.EvalSymlinks(path)
@@ -202,19 +215,43 @@ func (o *owner) Supply(ctx context.Context, f censusacquisition.SourceFile) erro
 	if resolved != filepath.Join(workspace, filepath.FromSlash(f.Path)) {
 		return errors.New("source symlink changed")
 	}
-	content, err := os.ReadFile(path)
+	content, _, err := readStableSource(ctx, resolved, nil)
 	if err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	// Returned capture is not a selected supply. Re-read before opening and
+	// refuse a revision/language change instead of overwriting prior evidence.
+	if prior, ok := o.sources[f.URI]; ok && (prior.Digest != digest(content) || prior.LanguageID != f.LanguageID) {
+		return errors.New("SOURCE_CHANGED")
+	}
 	if err = o.client.DidOpen(f.URI, f.LanguageID, string(content)); err != nil {
 		return err
 	}
 	s := Source{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID, Digest: digest(content), Content: content}
+	_, captured := o.sources[f.URI]
+	if o.sources == nil {
+		o.sources = map[string]Source{}
+	}
 	o.sources[f.URI] = s
-	o.out.Sources = append(o.out.Sources, s)
+	if captured {
+		// One content identity per URI; earlier AFTER_RESULT receipts keep their
+		// original absolute descriptor. This row records the later selected supply.
+		for i := range o.out.Sources {
+			if o.out.Sources[i].URI == f.URI {
+				o.out.Sources[i] = s
+				break
+			}
+		}
+	} else {
+		o.out.Sources = append(o.out.Sources, s)
+	}
+	if o.opened == nil {
+		o.opened = map[string]bool{}
+	}
+	o.opened[f.URI] = true
 	return ctx.Err()
 }
 
@@ -233,6 +270,9 @@ func (o *owner) query(ctx context.Context, phase, id, method string, params json
 			code := server.Code
 			ob.ErrorCode = &code
 		}
+	}
+	if err == nil && o.out.BindingVersion == ResultSourceVersion {
+		ob.ReturnedSources = o.captureReturned(ctx, ob, value)
 	}
 	o.out.Observations = append(o.out.Observations, ob)
 	return value, err
@@ -344,9 +384,10 @@ func (o *owner) execute(ctx context.Context, op acquisition.ScheduledOperation, 
 			}
 		}
 	} else if err == nil {
+		index := len(o.out.Observations)
 		r.Value, err = o.query(ctx, "execution", id, op.Method, op.Params)
-		ob = o.out.Observations[len(o.out.Observations)-1]
-		o.out.Observations = o.out.Observations[:len(o.out.Observations)-1]
+		ob = o.out.Observations[index]
+		o.out.Observations = o.out.Observations[:index]
 	}
 	if err != nil {
 		r.Outcome = "FAILED"
@@ -381,6 +422,12 @@ func (e Evidence) Validate() error {
 func (e Evidence) validateContents() error { return e.validateContentsWith(embeddedSourceValidation{}) }
 
 func (e Evidence) validateContentsWith(sourceCheck sourceValidation) error {
+	if err := validateLanguagePolicy(e.Scope.LanguagePolicy, e.Files); err != nil {
+		return err
+	}
+	if err := e.validateReturnedSources(sourceCheck); err != nil {
+		return err
+	}
 	if !reflect.DeepEqual(e.Scope.Limits, e.Execution.Request.Limits) || e.Discovery.Session.SessionID != e.Scope.Context.SessionID || e.Discovery.Session.Generation != e.Scope.Context.Generation {
 		return errors.New("recorded scope settings mismatch")
 	}
@@ -401,7 +448,7 @@ func (e Evidence) validateContentsWith(sourceCheck sourceValidation) error {
 	sources := map[string]Source{}
 	for _, s := range e.Sources {
 		f, ok := allowed[s.URI]
-		if !ok || f.Path != s.Path || f.LanguageID != s.LanguageID {
+		if s.Kind != returnedSourceKind && (!ok || f.Path != s.Path || f.LanguageID != s.LanguageID) {
 			return errors.New("source identity mismatch")
 		}
 		if sourceCheck.source(s) != nil || sources[s.URI].URI != "" {
@@ -475,7 +522,9 @@ func (e Evidence) validateContentsWith(sourceCheck sourceValidation) error {
 	}
 	discovery := censusacquisition.RetainedDiscovery{Workspace: e.Scope.Workspace, Session: e.Discovery.Session, Filters: e.Scope.Filters, Files: e.Files}
 	for _, s := range e.Sources {
-		discovery.Sources = append(discovery.Sources, allowed[s.URI])
+		if s.Kind == "" {
+			discovery.Sources = append(discovery.Sources, allowed[s.URI])
+		}
 	}
 	for _, o := range e.Observations {
 		if o.Phase == "discovery" {

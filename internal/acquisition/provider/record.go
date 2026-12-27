@@ -28,6 +28,7 @@ type Record struct {
 }
 type RecordedInputs struct{ Scope, Files, Request []byte }
 type RecordedObservation struct {
+	ReturnedSources   []ResultSourceReceipt `json:",omitempty"`
 	ID, Phase, Method string
 	Params, Result    []byte
 	Digest, Error     string
@@ -50,8 +51,11 @@ func (e Evidence) Record() (Record, error) {
 	}
 	r := Record{Version: 1, Failure: e.Failure, Scope: e.Scope, Files: e.Files, Discovery: e.Discovery, Sources: e.Sources, Execution: execution,
 		Inputs: RecordedInputs{[]byte(e.invocation.scope), []byte(e.invocation.files), []byte(e.invocation.request)}}
+	if e.BindingVersion == ResultSourceVersion {
+		r.Version = 2
+	}
 	for _, o := range e.Observations {
-		r.Observations = append(r.Observations, RecordedObservation{o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
+		r.Observations = append(r.Observations, RecordedObservation{o.ReturnedSources, o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
 	}
 	// Detach caller-owned mutable memory; this does not transport the private receipt.
 	raw, err := json.Marshal(r)
@@ -64,6 +68,9 @@ func (e Evidence) Record() (Record, error) {
 }
 func (r Record) evidence() (Evidence, error) {
 	e := Evidence{Scope: r.Scope, Files: r.Files, Discovery: r.Discovery, Sources: r.Sources}
+	if r.Version == 2 {
+		e.BindingVersion = ResultSourceVersion
+	}
 	var stored recordedExecution
 	if err := json.Unmarshal(r.Execution, &stored); err != nil {
 		return e, err
@@ -79,7 +86,7 @@ func (r Record) evidence() (Evidence, error) {
 	e.Execution.Graph.Tool = stored.Graph.Tool
 	e.Execution.Graph.Slice = stored.Graph.Slice
 	for _, o := range r.Observations {
-		e.Observations = append(e.Observations, Observation{o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
+		e.Observations = append(e.Observations, Observation{o.ReturnedSources, o.ID, o.Phase, o.Method, o.Params, o.Result, o.Digest, o.Error, o.ErrorCode, o.ContextStop})
 	}
 	byID := map[string]Observation{}
 	for _, o := range e.Observations {
@@ -111,7 +118,7 @@ func (r Record) Projection() (acquisition.MixedExecutionResult, error) {
 }
 
 func (r Record) Validate() error {
-	if r.Version != 1 {
+	if r.Version != 1 && r.Version != 2 {
 		return errors.New("source observation version")
 	}
 	if r.Failure != "" {
@@ -196,6 +203,9 @@ func (r Record) validatePartial() error {
 }
 
 func (e Evidence) validatePartialContents(sourceCheck sourceValidation) error {
+	if err := e.validateReturnedSources(sourceCheck); err != nil {
+		return err
+	}
 	var err error
 	sources := map[string]Source{}
 	for _, s := range e.Sources {

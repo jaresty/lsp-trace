@@ -14,7 +14,7 @@ import (
 func TestSnapshotCleanupAndFormat(t *testing.T) {
 	dir := t.TempDir()
 	o := &Owner{path: filepath.Join(dir, "inventory.json")}
-	s := snapshot{Version: 2, Origin: referenceOrigin, Run: "fixture", Scope: Scope{Roots: []string{"."}}, Status: "acquiring"}
+	s := snapshot{Version: 3, Origin: referenceOrigin, Run: "fixture", Scope: Scope{Roots: []string{"."}}, Status: "acquiring"}
 	if err := o.save(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}

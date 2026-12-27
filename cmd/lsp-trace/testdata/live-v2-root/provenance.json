@@ -1,0 +1,41 @@
+{
+  "qualification": "Exact v2 tiny-fixture responses; no new acquisition. External recursive fixture NOT represented.",
+  "files": [
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/read-001.stdout",
+      "file": "read-001.json",
+      "bytes": 122375,
+      "sha256": "56f61095319c7db8ea7e0cf106f6f355468fadb60819badcf5fd401b8071cab2"
+    },
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/read-002.stdout",
+      "file": "read-002.json",
+      "bytes": 10784,
+      "sha256": "f5c1a38ed3026e2c6048573aa6ab17004136fa042191463597d96adc1b3b773d"
+    },
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/read-003.stdout",
+      "file": "read-003.json",
+      "bytes": 1993,
+      "sha256": "e152427848d90da529282c14f8061164abba52574e4cf9157187069baf2b815a"
+    },
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/read-004.stdout",
+      "file": "read-004.json",
+      "bytes": 1914,
+      "sha256": "781581cc20de0365dff9f8bb78ddba54ead86b7ccbaa4af8bb51ac7d0072dece"
+    },
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/read-005.stdout",
+      "file": "read-005.json",
+      "bytes": 1237,
+      "sha256": "e472b9c599701d85211d45dc7dcd450ab964fb6b57c7a97607d109188ef26f3c"
+    },
+    {
+      "original": "/tmp/lsp-minimal-inventory/evidence/native/run-77nnccwo/workflow/native-fixture-1666629989/tiny.go",
+      "file": "tiny.txt",
+      "bytes": 82,
+      "sha256": "5119ad01df6856d42f3cec6e705ba67c94094fb9569b71887c462fac44c77235"
+    }
+  ]
+}

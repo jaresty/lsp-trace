@@ -67,7 +67,7 @@ func validatePartialLifecycle(e Evidence, inputs referenceInputs) error {
 			}
 		}
 	}
-	return nil
+	return validatePartialLanguagePolicy(e, inputs)
 }
 
 func validatePartialRequest(scope Scope, discovery censusacquisition.Discovery, request acquisition.Request) error {

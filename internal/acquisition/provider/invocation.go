@@ -14,6 +14,7 @@ import (
 type invocationBinding struct{ scope, files, request string }
 
 func cloneScope(s Scope) Scope {
+	s.LanguagePolicy = s.LanguagePolicy.Clone()
 	s.Roots = append([]string(nil), s.Roots...)
 	s.PrunedDirectories = append([]string(nil), s.PrunedDirectories...)
 	s.Filters.Includes = append([]string(nil), s.Filters.Includes...)

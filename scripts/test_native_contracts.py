@@ -93,7 +93,49 @@ class NativeContracts(unittest.TestCase):
 
     def test_single_selection_owner(self):
         self.assertIn('TestOwnedTransportCancellation', check.TEST_NAMES)
+        self.assertEqual({n for n in check.TEST_NAMES if n.startswith('TestLiveFixture')}, {
+            'TestLiveFixturePartitionCorrespondence', 'TestLiveFixturePaginationAndEvidence'})
         self.assertNotIn(check.LIVE_TEST, check.TEST_NAMES)
+        self.assertTrue({'TestPreparationCanonicalPartition', 'TestPreparationPersistedPartition',
+                         'TestPreparationExactRootJoin', 'TestPreparationOwnerRefusal',
+                         'TestPreparationRejectsWithoutFallback'}.issubset(check.TEST_NAMES))
+        self.assertTrue({'TestReturnedSourcesFrontierAndReplay', 'TestReturnedSourcesRefusalsAndChange',
+                         'TestReturnedSourcesReceiptTampering', 'TestReturnedSourcesLegacyCompatibility',
+                         'TestReturnedSourcesQueryBindingBoundary', 'TestReturnedSourcesExcludedCaptureReplay',
+                         'TestReturnedSourcesLocationAndCancellation',
+                         'TestReturnedSourcePolicyConfiguration',
+                         'TestReturnedSourcesLanguageReadProhibition'}.issubset(check.TEST_NAMES))
+        self.assertEqual({name for name in check.TEST_NAMES if name.startswith('TestGrouped')}, {
+            'TestGroupedDescribeWorkflow', 'TestGroupedSnapshotAdmission',
+            'TestGroupedNoEligibleOwner', 'TestGroupedNoEligibleDoesNotReady',
+            'TestGroupedPreparationFailureAndCancellation', 'TestGroupedAssignmentPresentation',
+            'TestGroupedPartitionAdmission'})
+        self.assertEqual({name for name in check.TEST_NAMES if name.startswith('TestReturnedCache')}, {
+            'TestReturnedCacheSelectedSupply', 'TestReturnedCacheFullAcquireReplay'})
+        self.assertFalse({'TestReviewedReferenceSource', 'TestReviewedReferenceMalformedBinding',
+                          'TestReviewedReferenceSelectionAndCorrection'} & set(check.TEST_NAMES))
+        self.assertIn('./internal/acquisition/provider', check.PACKAGES)
+        self.assertTrue({'./internal/readablejson', './internal/inventoryreading'}.issubset(check.PACKAGES))
+        self.assertTrue({
+            'TestRoundTrip', 'TestSourceSetIdentityAndOccurrences', 'TestValidSharedEntryRedirection',
+            'TestRepresentationStrictTypes', 'TestEncodedDepthBound',
+            'TestUnusedMalformedSharedRefused', 'TestIndependentReviewInvalidUTF8Carrier',
+            'TestReadingRowsAndContinuations', 'TestReadingRefusesInvalidCarrier',
+            'TestTableRepresentation', 'TestTableFallbackAndMutations', 'TestNestedRowAlignment',
+            'TestStructureAbsentProposalWire', 'TestCompactPartitionStorageAndReading',
+            'TestCompactFreshMandatorySourceValidation', 'TestCompactPartitionDetailRefusal',
+            'TestCompactCoherentInputCorrespondence', 'TestCurrentFormatOfflineConsumer',
+            'TestCurrentFormatConsumerRefusesBrokenPages', 'TestCompactGroupIndexRevision',
+            'TestIndependentReviewEvidencePages', 'TestIndependentReviewFailedEvidenceAccess',
+            'TestTablePacketCompleteOriginals', 'TestInventoryCompactStructureHelp',
+            'TestTableAssignmentRows', 'TestCensusDepthParsing', 'TestCensusDepthRouting',
+            'TestFittingNestedRowAtPartStart', 'TestAssignmentEconomicalMetadata',
+        }.issubset(check.TEST_NAMES))
+        self.assertFalse({'TestRetainedInput', 'TestConsumerCodecBridge', 'TestOfflineBlockedCommunity',
+                          'TestOfflineTableAssignmentWindows'} & set(check.TEST_NAMES))
+        self.assertNotIn('./internal/inventoryconsumer', check.PACKAGES)
+        self.assertEqual(len(check.TEST_NAMES), 78)
+        self.assertEqual(len(check.PACKAGES), 9)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)

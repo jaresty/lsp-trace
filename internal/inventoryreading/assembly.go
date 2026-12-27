@@ -2,6 +2,7 @@ package inventoryreading
 
 import (
 	errors "errors"
+	"lsp-trace/internal/readablejson"
 	utf8 "unicode/utf8"
 )
 
@@ -17,6 +18,7 @@ type Selection struct{ Section, MemberID string }
 type Section struct {
 	Section, MemberID, ContentPath, Status string
 	Content                                []byte
+	Records                                []readablejson.Record // producer-side row/schema context; never parsed from a part
 }
 
 type Resolve func(Selection) (Section, error)
@@ -53,6 +55,13 @@ func Assemble(members []string, extra []Selection, resolve Resolve) ([]Section, 
 // Concatenation is exact: no separators/newlines are inserted. An empty section
 // remains one empty part; availability belongs to the section, not its length.
 func Split(raw []byte, maxBytes, maxLines int) ([][]byte, error) {
+	return SplitRecords(raw, nil, maxBytes, maxLines)
+}
+
+// SplitRecords prefers complete table rows, including nested rows, when a whole
+// row fits a native part. Oversized rows still use the ordinary exact splitter.
+// The spans come from the complete producer document, never fragment parsing.
+func SplitRecords(raw []byte, records []readablejson.Record, maxBytes, maxLines int) ([][]byte, error) {
 	if maxBytes < 1 || maxLines < 1 || !utf8.Valid(raw) {
 		return nil, ErrInvalid
 	}
@@ -60,6 +69,7 @@ func Split(raw []byte, maxBytes, maxLines int) ([][]byte, error) {
 		return [][]byte{{}}, nil
 	}
 	var parts [][]byte
+	offset := 0
 	for len(raw) > 0 {
 		end := min(len(raw), maxBytes)
 		for end > 0 && end < len(raw) && !utf8.RuneStart(raw[end]) {
@@ -79,11 +89,37 @@ func Split(raw []byte, maxBytes, maxLines int) ([][]byte, error) {
 				}
 			}
 		}
+		// Keep the hard byte/line boundary separate from the ordinary LF
+		// preference: a complete fitting row may end after its last internal LF.
+		limit := end
 		if end < len(raw) && last > 0 {
 			end = last
 		}
+		for _, record := range records {
+			start, stop := record.Start-offset, record.End-offset
+			if record.Schema < 0 || start < 0 || start >= end || stop <= end || stop > len(raw) || stop-start > maxBytes {
+				continue
+			}
+			// Count LF boundaries exactly as Split does, including the trailing
+			// partial line. A too-tall record remains explicitly continued.
+			lines := 0
+			for _, c := range raw[start:stop] {
+				if c == '\n' {
+					lines++
+				}
+			}
+			if lines < maxLines {
+				if stop <= limit {
+					// This also handles start == 0 without emitting an empty part.
+					end = stop
+				} else if start > 0 {
+					end = start
+				}
+			}
+		}
 		parts = append(parts, raw[:end])
 		raw = raw[end:]
+		offset += end
 	}
 	return parts, nil
 }

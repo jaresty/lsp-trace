@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/server"
 	inv "lsp-trace/inventory"
@@ -56,6 +58,20 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	}
 	destination := filepath.Join(base, "inventory")
 	statePath := filepath.Join(destination, "inventory.json")
+	evidenceDir := liveFixtureEvidence(t)
+	t.Cleanup(func() {
+		finalDir := filepath.Join(evidenceDir, "final")
+		if err := os.MkdirAll(finalDir, 0700); err != nil {
+			t.Error(err)
+			return
+		}
+		saveLiveStore(t, finalDir, statePath, store)
+	})
+	fixtureSource, err := os.ReadFile(filepath.Join(fixture, "tiny.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveLiveEvidence(t, evidenceDir, "tiny.go", fixtureSource)
 	closed := 0
 	testHookOwnedTransportClosed = func(p *server.Process, conn *jsonrpc.Conn) error {
 		if p.Cmd.ProcessState == nil || !p.Cmd.ProcessState.Success() {
@@ -84,6 +100,9 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	defer func() { testHookOwnedTransportClosed = nil }()
 	var output, diagnostic bytes.Buffer
 	code := runContext(context.Background(), []string{"census", fixture, destination}, &output, &diagnostic)
+	saveLiveEvidence(t, evidenceDir, "census.stdout", output.Bytes())
+	saveLiveEvidence(t, evidenceDir, "census.stderr", diagnostic.Bytes())
+	saveLiveStore(t, evidenceDir, statePath, store)
 	if code != 0 {
 		t.Fatalf("REAL CENSUS FAILED code=%d stderr=%s stdout=%s", code, diagnostic.String(), output.String())
 	}
@@ -91,8 +110,48 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &acquired); err != nil {
 		t.Fatal(err)
 	}
-	if acquired.Status != "ready" || closed != 1 || acquired.Coverage.EvidenceRecords < 2 {
-		t.Fatalf("not ready with two functions after cleanup: %+v closed=%d", acquired, closed)
+	// Capture native evidence, full pages and source bindings BEFORE semantic assertions.
+	sequence := 0
+	captureRead := func(selection inv.Selection) (inv.View, error) {
+		sequence++
+		raw, _ := json.Marshal(selection)
+		var stdout, stderr bytes.Buffer
+		status := runContext(context.Background(), []string{"inventory", "read", destination, string(raw)}, &stdout, &stderr)
+		prefix := fmt.Sprintf("read-%03d", sequence)
+		saveLiveEvidence(t, evidenceDir, prefix+".selection", raw)
+		saveLiveEvidence(t, evidenceDir, prefix+".stdout", stdout.Bytes())
+		saveLiveEvidence(t, evidenceDir, prefix+".stderr", stderr.Bytes())
+		var v inv.View
+		if status != 0 {
+			return v, fmt.Errorf("read %s: code=%d %s", raw, status, stderr.String())
+		}
+		err := json.Unmarshal(stdout.Bytes(), &v)
+		return v, err
+	}
+	structure, err := collectLiveStructure(captureRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := captureRead(inv.Selection{Export: &inv.ReferenceExportRequest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := collectLivePages(captureRead, "Index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = collectLivePages(captureRead, "Coverage"); err != nil {
+		t.Fatal(err)
+	}
+	canonicalFixture, err := filepath.EvalSymlinks(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = checkLivePartition(structure, exported.References, rows, fileuri.FromPath(filepath.Join(canonicalFixture, "tiny.go")), fixtureSource); err != nil {
+		t.Fatal(err)
+	}
+	if acquired.Status != "ready" || closed != 1 || acquired.Coverage != structure.Coverage {
+		t.Fatalf("not ready with partition-corresponding coverage after cleanup: %+v closed=%d", acquired, closed)
 	}
 	if _, err := os.Stat(statePath + ".inventory-writer"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("guard not released: %v", err)
@@ -114,13 +173,17 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	}
 	output.Reset()
 	diagnostic.Reset()
-	if code = runContext(context.Background(), []string{"census", fixture, failedDir}, &output, &diagnostic); code == 0 {
+	code = runContext(context.Background(), []string{"census", fixture, failedDir}, &output, &diagnostic)
+	saveLiveEvidence(t, evidenceDir, "cleanup-failure.stdout", output.Bytes())
+	saveLiveEvidence(t, evidenceDir, "cleanup-failure.stderr", diagnostic.Bytes())
+	if code == 0 {
 		t.Fatal("cleanup failure returned success")
 	}
 	raw, err := os.ReadFile(filepath.Join(failedDir, "inventory.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	saveLiveEvidence(t, evidenceDir, "cleanup-failure-snapshot.json", raw)
 	var failed struct{ State struct{ Status string } }
 	if err = json.Unmarshal(raw, &failed); err != nil || failed.State.Status != "failed" {
 		t.Fatalf("cleanup failure state: %s %v", raw, err)
@@ -189,8 +252,8 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if err = os.Remove(object); err != nil {
 		t.Fatal(err)
 	}
-	if _, code, diag = read(""); code != 0 {
-		t.Fatalf("metadata incorrectly claimed global object dependency: %s", diag)
+	if _, code, diag = read(""); code == 0 {
+		t.Fatalf("fresh current-format reopen bypassed global admission: %s", diag)
 	}
 	if _, code, _ = read(`{"Export":{}}`); code == 0 {
 		t.Fatal("missing global object accepted")

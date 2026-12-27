@@ -18,13 +18,14 @@ import (
 type GroupingPayload struct{ Params, Result []byte }
 
 type GroupingExecution struct {
-	ID       string
-	Query    wa.QueryIdentity
-	Outcome  string
-	Payload  *GroupingPayload
-	Order    int64 // observed request order, not an invented transport identity
-	SourceID string
-	Sources  map[string]string // URI to actual supply witness available to this execution
+	ReturnedSources map[string]string // Operation-completion bindings; never prior query supplies.
+	ID              string
+	Query           wa.QueryIdentity
+	Outcome         string
+	Payload         *GroupingPayload
+	Order           int64 // observed request order, not an invented transport identity
+	SourceID        string
+	Sources         map[string]string // URI to actual supply witness available to this execution
 }
 
 type GroupingUse struct {
@@ -79,16 +80,22 @@ func ProjectFacts(ctx context.Context, c GroupingFacts, occ MixedOccurrenceInput
 		}
 		executions[e.ID] = e
 		if out.Version == InputVersion {
-			out.Executions = append(out.Executions, ExecutionWitness{e.ID, e.SourceID, e.Order, e.Sources})
+			out.Executions = append(out.Executions, ExecutionWitness{ReturnedSources: e.ReturnedSources, ID: e.ID, SourceID: e.SourceID, Order: e.Order, Sources: e.Sources})
 		}
 	}
 	if out.Version == InputVersion {
 		out.SourceObservations = append([]SourceObservation(nil), c.Sources...)
 	}
 	excludedSources := map[[2]string]bool{}
-	sourceFor := func(execution, uri string) (wa.SourceIdentity, bool) {
+	sourceFor := func(execution, uri string, returned bool) (wa.SourceIdentity, bool) {
 		e := executions[execution]
-		s, ok := sources[e.Sources[uri]]
+		sourceID := e.Sources[uri]
+		if returned {
+			if id, present := e.ReturnedSources[uri]; present {
+				sourceID = id
+			}
+		}
+		s, ok := sources[sourceID]
 		if ok && s.Complete() && s.Identity.URI == uri && s.Namespace == c.Namespace && s.Encoding == c.Namespace.PositionEncoding {
 			return s.Identity, true
 		}
@@ -121,7 +128,7 @@ func ProjectFacts(ctx context.Context, c GroupingFacts, occ MixedOccurrenceInput
 	// These are exact alias witnesses: different transport data may share a node,
 	// but detail, ranges, namespace or supplied-source identity never disappear.
 	add := func(n graph.Node, execution, role string, ordinal int) (string, error) {
-		src, ok := sourceFor(execution, n.URI)
+		src, ok := sourceFor(execution, n.URI, role == "RETURNED")
 		if !ok {
 			return "", nil
 		}
@@ -154,10 +161,10 @@ func ProjectFacts(ctx context.Context, c GroupingFacts, occ MixedOccurrenceInput
 		}
 		return id, nil
 	}
-	endpoint := func(n graph.Node, execution string) string {
+	endpoint := func(n graph.Node, execution string, returned bool) string {
 		// Opaque provider data is retained by native evidence, not node identity.
 		n.Data = nil
-		src, ok := sourceFor(execution, n.URI)
+		src, ok := sourceFor(execution, n.URI, returned)
 		if !ok {
 			return ""
 		}
@@ -272,7 +279,7 @@ func ProjectFacts(ctx context.Context, c GroupingFacts, occ MixedOccurrenceInput
 		var n graph.Node
 		id := ""
 		for ep, node := range nodes {
-			if node.Node.ID == u.NodeID && endpoint(node.Node, e.ID) == ep {
+			if node.Node.ID == u.NodeID && endpoint(node.Node, e.ID, false) == ep {
 				n = node.Node
 				id = ep
 				break
@@ -343,8 +350,9 @@ func ProjectFacts(ctx context.Context, c GroupingFacts, occ MixedOccurrenceInput
 			}
 			// Strict opening already checks every native dependency. Require both source
 			// supplies here as well; a source-less external endpoint is not merged.
-			if _, ok := sourceFor(e.ID, q.Item.URI); ok {
-				d.From, d.To = endpoint(from, e.ID), endpoint(to, e.ID)
+			if _, ok := sourceFor(e.ID, q.Item.URI, false); ok {
+				incoming := o.Key.Direction == ac.IncomingDirection
+				d.From, d.To = endpoint(from, e.ID, incoming), endpoint(to, e.ID, !incoming)
 			}
 		} else {
 			d.Kind = "RESOLVES_TO_DEFINITION"

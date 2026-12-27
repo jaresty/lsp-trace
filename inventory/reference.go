@@ -9,25 +9,21 @@ import (
 	io "io"
 	acquisition "lsp-trace/internal/acquisition"
 	provider "lsp-trace/internal/acquisition/provider"
-	qt "lsp-trace/internal/adr0011querytarget"
 	censusacquisition "lsp-trace/internal/censusacquisition"
-	dr "lsp-trace/internal/describerequest"
 	graph "lsp-trace/internal/graph"
-	reading "lsp-trace/internal/inventoryreading"
 	publication "lsp-trace/internal/publication"
 	sourceobject "lsp-trace/internal/sourceobject"
 	sp "lsp-trace/internal/sourceprojection"
 	strictjson "lsp-trace/internal/strictjson"
 	sg "lsp-trace/internal/structuralgrouping"
-	tp "lsp-trace/internal/targetpacket"
 	reflect "reflect"
 	sort "sort"
 	strings "strings"
 )
 
-const ReferenceVersion = "lsp-trace.inventory-provider-reference.v3"
+const ReferenceVersion = "lsp-trace.inventory-provider-reference.v4"
 
-const referenceAcquisitionVersion = "lsp-trace.inventory-provider-acquisition.v3"
+const referenceAcquisitionVersion = "lsp-trace.inventory-provider-acquisition.v4"
 
 const metadataValidation = "REFERENCE_METADATA_BOUND; SEMANTIC_AND_CONTENT_VALIDATION_DEFERRED"
 
@@ -39,7 +35,7 @@ const referenceOrigin runOrigin = "source-reference"
 
 const acquisitionPrefix = "inventory-provider-"
 
-const referenceFormat = "inventory-provider-selected-reading.v3"
+const referenceFormat = "inventory-provider-selected-reading.v4"
 
 const referenceQualification = "Provider result-payload observations, not native wire frames or authenticated custody. CONTENT_SHA256 revision; managed document version NOT_REPORTED; ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. D/R/CALLS and frontiers derive from globally replayed protocol evidence and native source bindings; source content and ranges are verified only when selected. Membership and numerical nominations are structural context, not feature identity."
 
@@ -52,6 +48,9 @@ var ErrAcquisitionUnavailable = errors.New("inventory: retained acquisition unav
 func referenceFailure(err, contextErr error) string {
 	if contextErr != nil {
 		return contextErr.Error()
+	}
+	if errors.Is(err, errNoEligible) {
+		return errNoEligible.Error()
 	}
 	if errors.Is(err, ErrReferenceDependency) {
 		return ErrReferenceDependency.Error()
@@ -144,6 +143,9 @@ type ReferenceSource struct {
 }
 
 type ReferenceMember struct {
+	NodeID                string `json:",omitempty"` // New format: native node, distinct from qualified endpoint ID.
+	PositionEncoding      string `json:",omitempty"`
+	LanguageID            string `json:",omitempty"`
 	ID, URI, RangeSource  string
 	Range, SelectionRange graph.Range
 	Source                *sourceobject.Identity `json:",omitempty"`
@@ -151,8 +153,9 @@ type ReferenceMember struct {
 }
 
 type ReferenceTask struct {
-	Ref          EvidenceRef
-	Target, Root string
+	Ref                     EvidenceRef
+	Community               string
+	Roots, Targets, Members []string
 }
 
 // SourceReference is inventory-owned metadata, NOT a V5 availability manifest or
@@ -190,9 +193,7 @@ type ReferenceExport struct {
 
 // The formatting fingerprint binds instructions as well as the explicit adapter
 // revision. Changes to assembly/formatter semantics require a revision bump.
-func referenceFormatID() string {
-	return digest([]byte(referenceFormat + "\x00" + dr.VariantEPromptPrefix + dr.MixedFolderInstructions + referenceQualification))
-}
+func referenceFormatID() string { return groupFormatID() }
 
 func storedIdentity(raw []byte) publication.StoredObject {
 	return publication.StoredObject{ID: strings.TrimPrefix(digest(raw), "sha256:"), Bytes: len(raw)}
@@ -287,15 +288,6 @@ func bindReference(b Batch, acquisition publication.StoredObject) Batch {
 	b.Reference.Acquisition = acquisition
 	b.Coverage.Run = "sha256:" + acquisition.ID
 	b.Coverage.Plan = b.Coverage.Run
-	for i := range b.Reference.Tasks {
-		t := &b.Reference.Tasks[i]
-		preimage, _ := json.Marshal(struct {
-			Acquisition  publication.StoredObject
-			Format       string
-			Target, Root string
-		}{acquisition, b.Reference.Format, t.Target, t.Root})
-		t.Ref = EvidenceRef(digest(preimage))
-	}
 	return b
 }
 
@@ -359,74 +351,8 @@ func projectReferenceMetadata(ctx context.Context, scope provider.Scope, discove
 		ref.Members = append(ref.Members, m)
 	}
 	sort.Slice(ref.Members, func(i, j int) bool { return ref.Members[i].ID < ref.Members[j].ID })
-	b.Structure = &StructuralEvidence{Qualification: referenceQualification, Gaps: []string{"Structural nomination is materialized on explicit Structure reading, not cached in state.", fmt.Sprintf("Discovery complete=%t; bounded acquisition complete=%t; down/up=%d/%d", discovery.Complete, execution.AcquisitionComplete, scope.DownDepth, scope.UpDepth)}}
-	for _, t := range execution.Targets {
-		if t.Resolution.Identity == nil {
-			continue
-		}
-		m, ok := byID[t.Resolution.Identity.ID]
-		if !ok || m.Source == nil || m.Source.ByteLength == 0 || m.Range.Start == m.Range.End {
-			continue
-		}
-		ref.Tasks = append(ref.Tasks, ReferenceTask{Target: t.Requested.ID, Root: m.ID})
-	}
-	b.Coverage.EligibleSources = len(ref.Tasks)
+	b.Structure = &StructuralEvidence{Qualification: referenceQualification, Gaps: []string{"The exact provisional partition is computed before ready and retained in the inventory snapshot.", fmt.Sprintf("Discovery complete=%t; bounded acquisition complete=%t; down/up=%d/%d", discovery.Complete, execution.AcquisitionComplete, scope.DownDepth, scope.UpDepth)}}
 	return b, nil
-}
-
-// reviewedReferenceLocator projects admitted metadata only. It does not replay
-// global evidence or verify source bytes/ranges; ordinary reopen admission owns
-// the acquisition binding. Duplicate bindings are invalid even if identical.
-func reviewedReferenceLocator(ref *SourceReference, evidence EvidenceRef) (ReviewedSourceLocator, error) {
-	invalid := ReviewedSourceLocator{}
-	if ref == nil || strings.TrimSpace(string(evidence)) == "" {
-		return invalid, ErrInvalid
-	}
-	var selected *ReferenceTask
-	for i := range ref.Tasks {
-		if ref.Tasks[i].Ref == evidence {
-			if selected != nil {
-				return invalid, ErrInvalid
-			}
-			selected = &ref.Tasks[i]
-		}
-	}
-	if selected == nil || selected.Root == "" || selected.Target == "" {
-		return invalid, ErrInvalid
-	}
-	var root *ReferenceMember
-	for i := range ref.Members {
-		if ref.Members[i].ID == selected.Root {
-			if root != nil {
-				return invalid, ErrInvalid
-			}
-			root = &ref.Members[i]
-		}
-	}
-	if root == nil || root.URI == "" || root.Source == nil || !validDigest(root.Source.Digest) || root.Source.ByteLength == 0 {
-		return invalid, ErrInvalid
-	}
-	var source *ReferenceSource
-	for i := range ref.Sources {
-		if ref.Sources[i].URI == root.URI {
-			if source != nil {
-				return invalid, ErrInvalid
-			}
-			source = &ref.Sources[i]
-		}
-	}
-	if source == nil || source.Object != *root.Source {
-		return invalid, ErrInvalid
-	}
-	return ReviewedSourceLocator{
-		Version: tp.PrivateSourceVersion, ID: string(evidence), InputID: root.ID,
-		URI: root.URI, SourceDigest: root.Source.Digest, Revision: root.Source.Digest,
-		Workspace: ref.Workspace, SessionID: ref.Context.SessionID, Generation: ref.Context.Generation,
-		PositionEncoding: ref.Context.PositionEncoding, SymbolID: root.ID, DocumentVersion: "NOT_REPORTED",
-		DisplayRange:   qt.Range{Start: qt.Position(root.Range.Start), End: qt.Position(root.Range.End)},
-		SelectionRange: qt.Range{Start: qt.Position(root.SelectionRange.Start), End: qt.Position(root.SelectionRange.End)},
-		ClaimCeiling:   tp.PrivateSourceCeiling,
-	}, nil
 }
 
 func referenceRange(m ReferenceMember, raw []byte, encoding string) (string, error) {
@@ -519,24 +445,30 @@ func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) 
 // referenceReader owns only one Read's temporary resolution, never persisted or
 // reused across calls. Parent validation is separate from object availability.
 type referenceReader struct {
-	ctx      context.Context
-	ref      *SourceReference
-	evidence *provider.ReferenceEvidence
-	retained provider.RetainedRecord
-	encoding string
-	deps     ReferenceDependencies
-	objects  map[sourceobject.Identity][]byte
-	used     uint64
-	global   []sourceobject.Identity
-	verified map[string]bool
+	ctx       context.Context
+	ref       *SourceReference
+	evidence  *provider.ReferenceEvidence
+	retained  provider.RetainedRecord
+	encoding  string
+	deps      ReferenceDependencies
+	objects   map[sourceobject.Identity][]byte
+	used      uint64
+	global    []sourceobject.Identity
+	verified  map[string]bool
+	partition *preparationDocument
+	document  *sg.Document // Immutable decoded input, only after this operation's full admission.
 }
 
 func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
-	artifact, err := o.admitReference(ctx, o.state)
+	return o.referenceReaderFor(ctx, o.state)
+}
+
+func (o *Owner) referenceReaderFor(ctx context.Context, state snapshot) (*referenceReader, error) {
+	artifact, err := o.admitReference(ctx, state)
 	if err != nil {
 		return nil, err
 	}
-	r := &referenceReader{ctx: ctx, ref: o.state.Batch.Reference, retained: artifact.Provider, deps: *o.references, objects: map[sourceobject.Identity][]byte{}, verified: map[string]bool{}}
+	r := &referenceReader{ctx: ctx, ref: state.Batch.Reference, retained: artifact.Provider, deps: *o.references, objects: map[sourceobject.Identity][]byte{}, verified: map[string]bool{}}
 	// Global transcript dependency is explicit and separate from source content.
 	r.global, err = provider.GlobalReferenceObjects(artifact.Provider)
 	if err != nil {
@@ -554,6 +486,36 @@ func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
 	}
 	if !reflect.DeepEqual(clone(projection), clone(artifact.Projection)) || !reflect.DeepEqual(artifact.Scope.Roots, scope.Roots) {
 		return nil, ErrInvalid
+	}
+	if state.Partition != nil {
+		if _, err := resolvePartition(ctx, state.Partition, *o.references); err != nil {
+			return nil, err
+		}
+		if err := validatePartition(ctx, state.Partition, state.Batch.Reference); err != nil {
+			return nil, err
+		}
+		var d sg.Document
+		if err := json.Unmarshal(state.Partition.Structure, &d); err != nil {
+			return nil, err
+		}
+		input, err := r.evidence.GroupingInput(ctx)
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(r.retained)
+		if !reflect.DeepEqual(clone(input), clone(d.Input)) || !bytes.Equal(raw, d.Evidence) {
+			return nil, ErrInvalid
+		}
+		roots, err := prepareRoots(ctx, input, r.evidence.Projection())
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(roots, state.Partition.Roots) {
+			return nil, ErrInvalid
+		}
+		r.partition = state.Partition
+		r.document = &d
+		r.ref = effectiveReference(state)
 	}
 	return r, nil
 }
@@ -588,27 +550,34 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 
 func (r *referenceReader) structure(base *StructuralEvidence) (*StructuralEvidence, error) {
 	out := clone(base)
-	if r.evidence.Failure() != "" {
+	if out == nil {
+		out = &StructuralEvidence{Qualification: referenceQualification}
+	}
+	if r.partition == nil {
 		return out, nil
 	}
-	input, err := r.evidence.GroupingInput(r.ctx)
-	if err != nil {
-		return nil, err
+	// Full proposal is an explicit paginated detail selection, never implicit.
+	out.Proposal = nil
+	out.Native = nil
+	out.Roots = clone(r.partition.Roots)
+	for _, c := range r.partition.Communities {
+		g := StructuralCommunity{ID: c.ID, Members: clone(c.Members), Targets: clone(c.Targets), Disposition: "NO_ELIGIBLE_SOURCE"}
+		if len(c.Targets) == 0 {
+			g.Disposition = "NO_SELECTED_TARGET"
+		}
+		for _, task := range r.partition.Tasks {
+			if task.Community == c.ID {
+				g.Disposition = "DESCRIBE_TASK"
+				g.Evidence = task.Ref
+			}
+		}
+		out.Communities = append(out.Communities, g)
 	}
-	raw, err := json.Marshal(r.retained)
-	if err != nil {
-		return nil, err
-	}
-	grouping, err := sg.Compute(r.ctx, input, "PROVIDER_NATIVE_REFERENCES", raw, sg.Parameters{Seed: 1, Resolution: 1})
-	if err != nil {
-		return nil, err
-	}
-	out.Proposal = grouping.Bytes()
 	return out, nil
 }
 
 func validateReferenceSelection(s snapshot, items []Item, q Selection) error {
-	r := &referenceReader{ref: s.Batch.Reference}
+	r := &referenceReader{ref: effectiveReference(s)}
 	if q.Export != nil {
 		_, err := r.export(*q.Export)
 		return err
@@ -674,42 +643,7 @@ func validateReferenceSelection(s snapshot, items []Item, q Selection) error {
 // Source dependencies are selection intent, not persisted validation truth.
 // Every new answer/review rechecks global correspondence, root and declared context.
 func (r *referenceReader) validateSubmission(items []Item, groups GroupingView, id TaskID, answer Answer) error {
-	check := func(ref EvidenceRef, members []string) error {
-		var root string
-		for _, task := range r.ref.Tasks {
-			if task.Ref == ref {
-				root = task.Root
-				break
-			}
-		}
-		if root == "" {
-			return ErrInvalid
-		}
-		seen := map[string]bool{}
-		for _, member := range members {
-			if seen[member] {
-				return ErrInvalid
-			}
-			seen[member] = true
-			if _, err := r.member(member); err != nil {
-				return err
-			}
-		}
-		seen[root] = true
-		for member := range seen {
-			m, err := r.member(member)
-			if err != nil {
-				return err
-			}
-			if m.Source == nil {
-				return ErrInvalid
-			}
-			if _, err = r.body(m); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	check := r.validateGroupSources
 	if id == groups.Task.ID {
 		if len(answer.ReferenceMembers) != 0 {
 			return ErrInvalid
@@ -761,7 +695,11 @@ func (r *referenceReader) body(m ReferenceMember) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("inventory source %s: %w", m.ID, err)
 	}
-	body, err := referenceRange(m, object.Bytes, r.encoding)
+	encoding := r.encoding
+	if m.PositionEncoding != "" {
+		encoding = m.PositionEncoding
+	}
+	body, err := referenceRange(m, object.Bytes, encoding)
 	if err == nil && r.verified != nil {
 		r.verified[m.URI] = true
 	}
@@ -776,7 +714,7 @@ func (r *referenceReader) validation() string {
 }
 
 func (r *referenceReader) export(q ReferenceExportRequest) (*ReferenceExport, error) {
-	out := &ReferenceExport{Validation: r.validation(), ContentValidation: "DEFERRED_NOT_READ", GlobalDependencies: r.global, Version: ReferenceVersion, Format: r.ref.Format, Qualification: referenceQualification, Workspace: r.ref.Workspace, Context: r.ref.Context, RevisionKind: r.ref.RevisionKind, DocumentVersion: r.ref.DocumentVersion, Acquisition: r.ref.Acquisition, Sources: []ReferenceSource{}, Members: []ReferenceMember{}}
+	out := &ReferenceExport{Validation: r.validation(), ContentValidation: "DEFERRED_NOT_READ", GlobalDependencies: r.global, Version: r.ref.Version, Format: r.ref.Format, Qualification: referenceQualification, Workspace: r.ref.Workspace, Context: r.ref.Context, RevisionKind: r.ref.RevisionKind, DocumentVersion: r.ref.DocumentVersion, Acquisition: r.ref.Acquisition, Sources: []ReferenceSource{}, Members: []ReferenceMember{}}
 	ids := q.Members
 	if ids == nil {
 		for _, m := range r.ref.Members {
@@ -804,137 +742,13 @@ func (r *referenceReader) export(q ReferenceExportRequest) (*ReferenceExport, er
 	}
 	out.Tasks = []ReferenceTask{}
 	for _, task := range r.ref.Tasks {
-		if seen[task.Root] {
+		include := false
+		for _, id := range task.Members {
+			include = include || seen[id]
+		}
+		if include {
 			out.Tasks = append(out.Tasks, task)
 		}
 	}
 	return out, nil
-}
-
-func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, string, []string, []reading.Section, error) {
-	var selector *ReferenceTask
-	for i := range r.ref.Tasks {
-		if r.ref.Tasks[i].Ref == e.Ref {
-			selector = &r.ref.Tasks[i]
-			break
-		}
-	}
-	if selector == nil {
-		return e, "", nil, nil, ErrInvalid
-	}
-	root, err := r.member(selector.Root)
-	if err != nil {
-		return e, "", nil, nil, err
-	}
-	ids := make([]string, 0, len(r.ref.Members))
-	for _, m := range r.ref.Members {
-		ids = append(ids, m.ID)
-	}
-	// Validate ALL requested selectors before any source lookup.
-	for _, id := range q.Members {
-		if _, err := r.member(id); err != nil {
-			return e, "", nil, nil, err
-		}
-	}
-	for _, s := range q.Sections {
-		switch s.Section {
-		case "member", "member-info":
-			if _, err := r.member(s.MemberID); err != nil {
-				return e, "", nil, nil, err
-			}
-		case "root", "manifest", "dependencies":
-			if s.MemberID != "-" {
-				return e, "", nil, nil, ErrInvalid
-			}
-		default:
-			return e, "", nil, nil, ErrInvalid
-		}
-	}
-	execution := r.evidence.Projection()
-	var directional any
-	for _, t := range execution.Targets {
-		if t.Requested.ID == selector.Target {
-			directional = struct{ Outgoing, Incoming any }{t.Outgoing, t.Incoming}
-			break
-		}
-	}
-	if directional == nil {
-		return e, "", nil, nil, ErrInvalid
-	}
-	manifest := struct {
-		Version, Format, Qualification string
-		Workspace                      string
-		Context                        acquisition.AcquisitionContext
-		RevisionKind, DocumentVersion  string
-		Acquisition                    publication.StoredObject
-		Selector                       ReferenceTask
-		Members                        []ReferenceMember
-	}{ReferenceVersion, r.ref.Format, referenceQualification, r.ref.Workspace, r.ref.Context, r.ref.RevisionKind, r.ref.DocumentVersion, r.ref.Acquisition, *selector, r.ref.Members}
-	selected := q.Members
-	if selected == nil {
-		selected = []string{}
-	}
-	sections, err := reading.Assemble(selected, q.Sections, func(sel reading.Selection) (reading.Section, error) {
-		s := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE", ContentPath: "retained provider reference/" + sel.Section}
-		if sel.MemberID == "-" {
-			s.MemberID = root.ID
-		}
-		switch sel.Section {
-		case "root", "member":
-			m := root
-			if sel.Section == "member" {
-				m, _ = r.member(sel.MemberID)
-			}
-			body, err := r.body(m)
-			if err != nil {
-				return s, err
-			}
-			s.Content = []byte(body)
-			s.Status = m.Status
-			if s.Status == "CONTENT_DEFERRED" {
-				s.Status = "COMPLETE"
-				if body == "" {
-					s.Status = "EMPTY"
-				}
-			}
-		case "member-info":
-			m, _ := r.member(sel.MemberID)
-			s.Content, _ = json.Marshal(m)
-		case "manifest":
-			s.Content, _ = json.Marshal(manifest)
-		case "dependencies":
-			s.Content, _ = json.Marshal(directional)
-		default:
-			return s, ErrInvalid
-		}
-		return s, nil
-	})
-	if err != nil {
-		return e, "", nil, nil, err
-	}
-	// The formatter receives only selected delivery, plus reference membership.
-	// Exact request identity includes task revision and selection, not page size.
-	packet, _ := json.Marshal(struct {
-		Manifest any
-		Task     Task
-		Members  []string
-		Sections []PacketSelection
-		Delivery []reading.Section
-	}{manifest, q.Task, q.Members, q.Sections, sections})
-	body, err := r.body(root)
-	if err != nil {
-		return e, "", nil, nil, err
-	}
-	u := SourceUnit{Version: tp.PrivateSourceVersion, ID: string(e.Ref), InputID: root.ID, URI: root.URI, SourceDigest: root.Source.Digest, Body: body, ClaimCeiling: tp.PrivateSourceCeiling, Workspace: r.evidence.Scope().Workspace, SessionID: r.evidence.Scope().Context.SessionID, Generation: r.evidence.Scope().Context.Generation, PositionEncoding: r.encoding, SymbolID: root.ID, Revision: root.Source.Digest, DocumentVersion: "NOT_REPORTED"}
-	u.DisplayRange = qt.Range{Start: qt.Position(root.Range.Start), End: qt.Position(root.Range.End)}
-	u.SelectionRange = qt.Range{Start: qt.Position(root.SelectionRange.Start), End: qt.Position(root.SelectionRange.End)}
-	request, err := dr.FormatMixedFolderRequestUnbounded(u, packet)
-	if err != nil {
-		return e, "", nil, nil, err
-	}
-	trace, _ := json.Marshal(manifest)
-	e.Unit = u
-	e.Request = request
-	e.Trace = trace
-	return e, root.ID, ids, sections, nil
 }

@@ -31,14 +31,41 @@ TEST_NAMES = (
     'TestReservedComparisonOnly', 'TestReservedAncestryAndExactMarkers',
     'TestImmutableCleanupFailureNoReceipt', 'TestStoredMetadataMissingCorrupt',
     'TestSnapshotCleanupAndFormat', 'TestRelationshipAvailabilityDistinctions',
-    'TestReviewedReferenceSource', 'TestReviewedReferenceMalformedBinding',
-    'TestReviewedReferenceSelectionAndCorrection',
+    'TestGroupedDescribeWorkflow', 'TestGroupedSnapshotAdmission',
+    'TestGroupedNoEligibleOwner', 'TestGroupedNoEligibleDoesNotReady',
+    'TestGroupedPreparationFailureAndCancellation', 'TestGroupedAssignmentPresentation',
+    'TestGroupedPartitionAdmission',
+    'TestLiveFixturePartitionCorrespondence', 'TestLiveFixturePaginationAndEvidence',
+    'TestPreparationCanonicalPartition', 'TestPreparationPersistedPartition',
+    'TestPreparationExactRootJoin', 'TestPreparationOwnerRefusal',
+    'TestPreparationRejectsWithoutFallback',
+    'TestReturnedSourcesFrontierAndReplay', 'TestReturnedSourcesRefusalsAndChange',
+    'TestReturnedSourcesReceiptTampering', 'TestReturnedSourcesLegacyCompatibility',
+    'TestReturnedSourcesQueryBindingBoundary', 'TestReturnedSourcesExcludedCaptureReplay',
+    'TestReturnedSourcesLocationAndCancellation', 'TestReturnedSourcePolicyConfiguration',
+    'TestReturnedSourcesLanguageReadProhibition',
+    'TestReturnedCacheSelectedSupply', 'TestReturnedCacheFullAcquireReplay',
+    'TestRoundTrip', 'TestSourceSetIdentityAndOccurrences', 'TestValidSharedEntryRedirection',
+    'TestRepresentationStrictTypes', 'TestEncodedDepthBound',
+    'TestUnusedMalformedSharedRefused', 'TestIndependentReviewInvalidUTF8Carrier',
+    'TestReadingRowsAndContinuations', 'TestReadingRefusesInvalidCarrier',
+    'TestTableRepresentation', 'TestTableFallbackAndMutations', 'TestNestedRowAlignment',
+    'TestStructureAbsentProposalWire', 'TestCompactPartitionStorageAndReading',
+    'TestCompactFreshMandatorySourceValidation', 'TestCompactPartitionDetailRefusal',
+    'TestCompactCoherentInputCorrespondence', 'TestCurrentFormatOfflineConsumer',
+    'TestCurrentFormatConsumerRefusesBrokenPages', 'TestCompactGroupIndexRevision',
+    'TestIndependentReviewEvidencePages', 'TestIndependentReviewFailedEvidenceAccess',
+    'TestTablePacketCompleteOriginals', 'TestInventoryCompactStructureHelp',
+    'TestTableAssignmentRows', 'TestCensusDepthParsing', 'TestCensusDepthRouting',
+    'TestFittingNestedRowAtPartStart', 'TestAssignmentEconomicalMetadata',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'
 GOPLS_VERSION = 'golang.org/x/tools/gopls v0.23.0'
 PACKAGES = ['./cmd/lsp-trace', './internal/server', './scripts/platformguard',
-            './internal/publication', './internal/sourceobject', './inventory']
+            './internal/publication', './internal/sourceobject', './inventory',
+            './internal/acquisition/provider', './internal/readablejson',
+            './internal/inventoryreading']
 OFFLINE = dict(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
                GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
 

@@ -17,12 +17,13 @@ import (
 // Index pages record/task metadata; Coverage pages original run-level ranges.
 // There is no inferred relationship between a record and an accounting range.
 type Selection struct {
-	Discovery *DiscoveryRequest       `json:",omitempty"` // Exact retained identity discovery, no source bodies.
-	Relations *RelationsRequest       `json:",omitempty"` // Self-contained graph or provider-observation rows.
-	Export    *ReferenceExportRequest `json:",omitempty"` // Global semantic validation; source content remains deferred.
-	Structure bool                    // Explicit original native carrier and structural nominations.
-	Grouping  bool                    // Explicit readable semantic grouping, current task and revision history.
-	Evidence  []EvidenceRef
+	Discovery     *DiscoveryRequest       `json:",omitempty"` // Exact retained identity discovery, no source bodies.
+	Relations     *RelationsRequest       `json:",omitempty"` // Self-contained graph or provider-observation rows.
+	Export        *ReferenceExportRequest `json:",omitempty"` // Global semantic validation; source content remains deferred.
+	Structure     bool                    // First page of actual communities; no implicit hydrated evidence.
+	StructureRead *StructureRequest       `json:",omitempty"` // Paged communities/roots/members/detail/evidence.
+	Grouping      bool                    // Explicit readable semantic grouping, current task and revision history.
+	Evidence      []EvidenceRef
 	// Rejection explicitly reads the latest rejected candidate and exact feedback
 	// for one evidence record, without source, approved results or older history.
 	// A known record with no rejection returns nil. Valid after cancellation.
@@ -200,6 +201,9 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 	if selection.Structure {
 		modes++
 	}
+	if selection.StructureRead != nil {
+		modes++
+	}
 	if selection.Grouping {
 		modes++
 	}
@@ -233,9 +237,12 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		return View{}, err
 	}
 	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
+	if o.state.Partition != nil {
+		v.Coverage.Source.EligibleSources = len(o.state.Partition.Tasks)
+	}
 	if o.state.Batch.Reference != nil {
 		v.ReferenceValidation = metadataValidation
-		if selection.Discovery != nil || selection.Relations != nil || selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {
+		if selection.Discovery != nil || selection.Relations != nil || selection.Export != nil || selection.Structure || selection.StructureRead != nil || selection.Packet != nil || len(selection.Evidence) != 0 {
 			if err := validateReferenceSelection(o.state, items, selection); err != nil {
 				return View{}, err
 			}
@@ -244,7 +251,9 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 				return View{}, err
 			}
 			v.ReferenceValidation = reference.validation()
-			v.ReferenceGlobalDependencies = reference.global
+			if selection.Export != nil {
+				v.ReferenceGlobalDependencies = reference.global
+			}
 		}
 	}
 	for _, it := range items {
@@ -281,19 +290,17 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		if err != nil {
 			return View{}, err
 		}
-	} else if selection.Structure {
-		v.Structure = o.state.Batch.Structure
-		v.Source = o.state.Batch.Source
-		if reference != nil {
-			native, e := reference.evidence.View()
-			if e != nil {
-				return View{}, e
-			}
-			v.ReferenceEvidence = &native
-			v.Structure, err = reference.structure(v.Structure)
-			if err != nil {
-				return View{}, err
-			}
+	} else if selection.Structure || selection.StructureRead != nil {
+		if reference == nil {
+			return View{}, ErrUnsupported
+		}
+		q := StructureRequest{}
+		if selection.StructureRead != nil {
+			q = *selection.StructureRead
+		}
+		v.Structure, v.Page, err = reference.structurePage(q)
+		if err != nil {
+			return View{}, err
 		}
 	} else if selection.Grouping {
 		v.Grouping = &groups
@@ -324,11 +331,25 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		if err != nil {
 			return View{}, err
 		}
-		if o.state.Batch.Reference != nil {
-			r.Source, err = reviewedReferenceLocator(o.state.Batch.Reference, r.Evidence)
-			if err != nil {
-				return View{}, err
+		if o.state.Partition != nil {
+			r.Version = groupReferenceVersion
+			ref := effectiveReference(o.state)
+			for _, task := range ref.Tasks {
+				if task.Ref == r.Evidence {
+					for _, id := range task.Members {
+						for _, m := range ref.Members {
+							if m.ID == id {
+								r.Sources = append(r.Sources, m)
+							}
+						}
+					}
+				}
 			}
+			if len(r.Sources) == 0 {
+				return View{}, ErrInvalid
+			}
+		} else {
+			return View{}, ErrInvalid
 		}
 		v.Reviewed = r
 		next(it)
@@ -352,9 +373,7 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 				delete(wanted, it.Evidence.Ref)
 				if reference != nil {
 					members := make([]string, 0, len(reference.ref.Members))
-					for _, m := range reference.ref.Members {
-						members = append(members, m.ID)
-					}
+
 					it.Evidence, _, _, _, err = reference.sections(it.Evidence, PacketRequest{Task: it.Task, Members: members})
 					if err != nil {
 						return View{}, err
@@ -370,7 +389,7 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 	} else {
 		// The revision includes acquisition, accepted submissions, and terminal state.
 		// Reopen of unchanged ready state and duplicate acknowledgements preserve it.
-		raw, err := json.Marshal(o.state)
+		raw, err := json.Marshal(persistedSnapshot(o.state))
 		if err != nil {
 			return View{}, err
 		}

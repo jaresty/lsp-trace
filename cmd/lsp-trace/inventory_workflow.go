@@ -18,6 +18,16 @@ import (
 
 const inventoryUsage = "inventory read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] | respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|- | respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
 
+const inventoryStructureHelp = `Structure is bounded partition inspection, not full hydrated evidence. Structure:true returns the first community page.
+Use inline JSON or a selection file, for example:
+  lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"communities","Page":{"Size":8}}}'
+  lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"roots","Page":{"Size":8}}}'
+  lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"members","Community":"EXACT_COMMUNITY_ID","Page":{"Size":8}}}'
+  lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"detail","Page":{"Size":4}}}'
+  lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"evidence","Page":{"Size":4}}}'
+Kinds are communities, roots, members, detail, evidence. Community is optional for roots/members only. Follow Page.Next as Page.After with the identical selector; partition inspection cursors bind the actual partition; evidence cursors bind retained acquisition/content/selector. Explicit evidence remains available for valid failed/canceled runs without a partition; other kinds still require one. Detail/evidence return exact byte parts, not omitted evidence or summaries. Concatenate Content bytes without separators for each section; their digests cover the whole section.
+Packet metadata/dependencies and explicit detail/evidence use lsp-trace.readable-json.v2: homogeneous ordered object arrays use ["t",schema,...rows], with structural value rows and schema columns; singleton tables retain array identity. Packet metadata is row-formatted before splitting; Record headers identify section-local paths, schemas, byte spans and continuation. Read complete schema definitions and all continuations, never fragments alone; read every dictionary, schema and shared value PLUS every occurrence and role. Only byte-identical canonical Sources objects share; executions and observations retain their identities/order. Member bodies remain original source bytes. Request metadata contains section bindings, not duplicate bodies. Integrity/digests are not comprehension; mandatory members are freshly validated at submission/review. No hard byte/context bound or semantic acceptance is implied.`
+
 // Parse input before admission. A single checked lifetime spans reopen, operation,
 // and receipt output; no provider or workspace capability enters continuation.
 func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, question *relationshipQuestion) (code int) {
@@ -31,7 +41,8 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		if _, err := io.WriteString(out, inventoryRelationshipsHelp+"\n"); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe is root-only; submit ReferenceMembers declares claim-critical context. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
+		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe covers one complete provisional structural community; submit ReferenceMembers declares additional claim-critical context. Only inventory snapshot format 4 is supported; older formats are unsupported, never migrated. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
+		fmt.Fprintln(out, inventoryStructureHelp)
 		return 0
 	}
 	if len(args) < 2 {
