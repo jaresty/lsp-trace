@@ -113,6 +113,12 @@ type Item struct {
 	Feedback      *Decision
 }
 
+type Receipt struct {
+	Task      TaskID
+	Revision  Revision
+	Duplicate bool
+}
+
 var (
 	ErrInvalid     = errors.New("inventory: invalid evidence, answer or state")
 	ErrUnsupported = errors.New("inventory: unsupported packet contract")
@@ -356,6 +362,76 @@ func replay(s snapshot) ([]Item, error) {
 	return items, err
 }
 
+func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, answer Answer) (Receipt, error) {
+	if ctx == nil {
+		return Receipt{}, ErrInvalid
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	receipt := Receipt{Task: id, Revision: rev}
+	if err := ctx.Err(); err != nil {
+		return receipt, err
+	}
+	if run == "" || run != o.state.Run {
+		return receipt, ErrInvalid
+	}
+	// JSON cloning replaces malformed UTF-8 in strings. Validate originals
+	// before cloning, fingerprinting, or comparing an accepted retry.
+	if !utf8.ValidString(answer.Actor) || answer.Review != nil &&
+		(!utf8.ValidString(answer.Review.Candidate) || !utf8.ValidString(answer.Review.Reason)) {
+		return receipt, ErrInvalid
+	}
+	r := submission{id, rev, clone(answer)}
+	for _, old := range o.state.Submissions {
+		if old.Task == id {
+			if !reflect.DeepEqual(old, r) {
+				return receipt, ErrStale
+			}
+			if err := ctx.Err(); err != nil {
+				return receipt, err
+			}
+			receipt.Duplicate = true
+			return receipt, nil
+		}
+	}
+	if o.state.Status == "canceled" {
+		return receipt, ErrCanceled
+	}
+	if o.state.Status != "ready" {
+		return receipt, ErrInvalid
+	}
+	items, groups, err := replayWithGroups(o.state)
+	if err != nil {
+		return receipt, err
+	}
+	if o.state.Batch.Reference != nil {
+		reader, e := o.referenceReader(ctx)
+		if e != nil {
+			return receipt, e
+		}
+		if e = reader.validateSubmission(items, groups, id, answer); e != nil {
+			return receipt, e
+		}
+	} else if len(answer.ReferenceMembers) != 0 {
+		return receipt, ErrUnsupported
+	}
+	if id == groups.Task.ID {
+		err = applyGroup(o.state, items, &groups, r)
+	} else {
+		err = apply(o.state, items, r)
+	}
+	if err != nil {
+		return receipt, err
+	}
+	s := clone(o.state)
+	s.Submissions = append(s.Submissions, r)
+	if err = o.save(ctx, s); err != nil {
+		return receipt, err
+	}
+	o.state = s
+	return receipt, nil
+}
+
 func (o *Owner) Cancel(run RunID) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -375,11 +451,6 @@ func (o *Owner) Cancel(run RunID) error {
 	o.state = s
 	return err
 }
-
-// Tests inject failures after real descriptor close or instead of stage removal.
-// Production is nil; tests using these hooks must not run concurrently.
-var testHookSnapshotClosed func() error
-var testHookSnapshotRemove func(string) error
 
 func (o *Owner) save(ctx context.Context, s snapshot) (err error) {
 	if err := ctx.Err(); err != nil {
@@ -532,3 +603,6 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	}
 	return o, nil
 }
+
+var testHookSnapshotClosed func() error
+var testHookSnapshotRemove func(string) error

@@ -2,6 +2,8 @@ package inventory
 
 import (
 	qt "lsp-trace/internal/adr0011querytarget"
+	strings "strings"
+	utf8 "unicode/utf8"
 )
 
 // ReviewedRequest binds one last-approved description, not the current task or
@@ -43,4 +45,44 @@ type ReviewedView struct {
 	Qualification     string
 	Delivery          string
 	AdditionalReading Selection
+}
+
+const reviewedDisposition = "LAST_APPROVED_DESCRIPTION;NOT_GROUP_MEMBERSHIP"
+
+const reviewedQualification = "PROVISIONAL; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; source=ANALYZED_VERSION_UNVERIFIED. Review is not semantic acceptance."
+
+const reviewedDelivery = "Whole exact last-approved description delivered. Source bodies, request transport, trace, shared context, detailed gaps and facet observations: NOT DELIVERED, not absent or unavailable. AdditionalReading retrieves original evidence. This view is not paginated or hard byte bounded."
+
+func reviewedView(items []Item, q ReviewedRequest) (*ReviewedView, Item, error) {
+	if strings.TrimSpace(string(q.Evidence)) == "" || !utf8.ValidString(string(q.Evidence)) || strings.TrimSpace(q.Candidate) == "" || !utf8.ValidString(q.Candidate) || q.Revision == 0 {
+		return nil, Item{}, ErrInvalid
+	}
+	for _, it := range items {
+		if it.Evidence.Ref != q.Evidence {
+			continue
+		}
+		c := it.Reviewed
+		if c == nil {
+			return nil, Item{}, ErrInvalid
+		}
+		if c.ID != q.Candidate || c.Revision != q.Revision {
+			return nil, Item{}, ErrStale
+		}
+		u := it.Evidence.Unit
+		locator := ReviewedSourceLocator{
+			Version: u.Version, ID: u.ID, InputID: u.InputID, URI: u.URI,
+			SourceDigest: u.SourceDigest, Revision: u.Revision, Privacy: u.Privacy, Workspace: u.Workspace,
+			SessionID: u.SessionID, DocumentVersion: u.DocumentVersion, PositionEncoding: u.PositionEncoding,
+			SymbolID: u.SymbolID, Generation: u.Generation, DisplayRange: u.DisplayRange,
+			SelectionRange: u.SelectionRange, ClaimCeiling: u.ClaimCeiling,
+		}
+		return &ReviewedView{
+			Evidence: it.Evidence.Ref, Candidate: c.ID, Revision: c.Revision,
+			Description: c.Description, Bytes: len(c.Description), SHA256: digest(c.Description),
+			Source: locator, Task: it.Task, Pending: pending(it),
+			Disposition: reviewedDisposition, Qualification: reviewedQualification, Delivery: reviewedDelivery,
+			AdditionalReading: Selection{Evidence: []EvidenceRef{it.Evidence.Ref}},
+		}, it, nil
+	}
+	return nil, Item{}, ErrInvalid
 }

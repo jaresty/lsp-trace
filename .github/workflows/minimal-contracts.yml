@@ -1,0 +1,52 @@
+name: minimal-contracts
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Validate qualification guard
+        run: python -m unittest discover -s scripts -p test_native_contracts.py -v
+      - name: Validate e2e support contracts
+        run: python -m unittest discover -s tests/e2e -p "test_*.py" -v
+      - name: Run native contracts and required live workflow
+        run: python scripts/check_native_contracts.py
+      - name: Retain raw native qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimal-contracts-${{ matrix.os }}
+          path: evidence/native/
+          if-no-files-found: error

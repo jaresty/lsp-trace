@@ -9,12 +9,17 @@ import (
 	io "io"
 	acquisition "lsp-trace/internal/acquisition"
 	provider "lsp-trace/internal/acquisition/provider"
+	qt "lsp-trace/internal/adr0011querytarget"
 	censusacquisition "lsp-trace/internal/censusacquisition"
 	dr "lsp-trace/internal/describerequest"
 	graph "lsp-trace/internal/graph"
+	reading "lsp-trace/internal/inventoryreading"
 	publication "lsp-trace/internal/publication"
 	sourceobject "lsp-trace/internal/sourceobject"
+	sp "lsp-trace/internal/sourceprojection"
 	strictjson "lsp-trace/internal/strictjson"
+	sg "lsp-trace/internal/structuralgrouping"
+	tp "lsp-trace/internal/targetpacket"
 	reflect "reflect"
 	sort "sort"
 	strings "strings"
@@ -369,6 +374,18 @@ func projectReferenceMetadata(ctx context.Context, scope provider.Scope, discove
 	return b, nil
 }
 
+func referenceRange(m ReferenceMember, raw []byte, encoding string) (string, error) {
+	rg := sp.Range{Start: sp.Position(m.Range.Start), End: sp.Position(m.Range.End)}
+	result, err := sp.Project([]sp.Candidate{{UnitID: m.ID, CitationID: m.ID, Role: "ENDPOINT", GraphSubjectID: m.ID, LogicalSourceID: m.URI, Range: rg, PositionEncoding: encoding, PrivacyClassification: "HOST_AUTHORIZED_LOCAL"}}, map[string]sp.Source{m.URI: {LogicalSourceID: m.URI, Digest: digest(raw), ByteLength: len(raw), Bytes: raw, Available: true}}, sp.Policy{PolicyID: referenceFormat, BodyRequested: true})
+	if err != nil {
+		return "", err
+	}
+	if len(result.Units) != 1 {
+		return "", ErrInvalid
+	}
+	return result.Units[0].Body, nil
+}
+
 func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquisition, error) {
 	var zero referenceAcquisition
 	if ctx == nil {
@@ -514,6 +531,27 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 	return got, nil
 }
 
+func (r *referenceReader) structure(base *StructuralEvidence) (*StructuralEvidence, error) {
+	out := clone(base)
+	if r.evidence.Failure() != "" {
+		return out, nil
+	}
+	input, err := r.evidence.GroupingInput(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(r.retained)
+	if err != nil {
+		return nil, err
+	}
+	grouping, err := sg.Compute(r.ctx, input, "PROVIDER_NATIVE_REFERENCES", raw, sg.Parameters{Seed: 1, Resolution: 1})
+	if err != nil {
+		return nil, err
+	}
+	out.Proposal = grouping.Bytes()
+	return out, nil
+}
+
 func validateReferenceSelection(s snapshot, items []Item, q Selection) error {
 	r := &referenceReader{ref: s.Batch.Reference}
 	if q.Export != nil {
@@ -578,6 +616,76 @@ func validateReferenceSelection(s snapshot, items []Item, q Selection) error {
 	return nil
 }
 
+// Source dependencies are selection intent, not persisted validation truth.
+// Every new answer/review rechecks global correspondence, root and declared context.
+func (r *referenceReader) validateSubmission(items []Item, groups GroupingView, id TaskID, answer Answer) error {
+	check := func(ref EvidenceRef, members []string) error {
+		var root string
+		for _, task := range r.ref.Tasks {
+			if task.Ref == ref {
+				root = task.Root
+				break
+			}
+		}
+		if root == "" {
+			return ErrInvalid
+		}
+		seen := map[string]bool{}
+		for _, member := range members {
+			if seen[member] {
+				return ErrInvalid
+			}
+			seen[member] = true
+			if _, err := r.member(member); err != nil {
+				return err
+			}
+		}
+		seen[root] = true
+		for member := range seen {
+			m, err := r.member(member)
+			if err != nil {
+				return err
+			}
+			if m.Source == nil {
+				return ErrInvalid
+			}
+			if _, err = r.body(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if id == groups.Task.ID {
+		if len(answer.ReferenceMembers) != 0 {
+			return ErrInvalid
+		}
+		for _, item := range items {
+			if item.Reviewed != nil {
+				if err := check(item.Evidence.Ref, item.Reviewed.ReferenceMembers); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, item := range items {
+		if item.Task.ID == id {
+			members := answer.ReferenceMembers
+			if item.Task.Kind == "review" {
+				if item.Candidate == nil {
+					return ErrInvalid
+				}
+				members = item.Candidate.ReferenceMembers
+				if len(answer.ReferenceMembers) != 0 && !reflect.DeepEqual(answer.ReferenceMembers, members) {
+					return ErrInvalid
+				}
+			}
+			return check(item.Evidence.Ref, members)
+		}
+	}
+	return ErrStale
+}
+
 func (r *referenceReader) member(id string) (ReferenceMember, error) {
 	for _, m := range r.ref.Members {
 		if m.ID == id {
@@ -585,6 +693,24 @@ func (r *referenceReader) member(id string) (ReferenceMember, error) {
 		}
 	}
 	return ReferenceMember{}, ErrInvalid
+}
+
+func (r *referenceReader) body(m ReferenceMember) (string, error) {
+	if m.Status == "UNAVAILABLE" {
+		return "", nil
+	}
+	if m.Source == nil {
+		return "", ErrInvalid
+	}
+	object, err := r.Get(*m.Source)
+	if err != nil {
+		return "", fmt.Errorf("inventory source %s: %w", m.ID, err)
+	}
+	body, err := referenceRange(m, object.Bytes, r.encoding)
+	if err == nil && r.verified != nil {
+		r.verified[m.URI] = true
+	}
+	return body, err
 }
 
 func (r *referenceReader) validation() string {
@@ -628,4 +754,132 @@ func (r *referenceReader) export(q ReferenceExportRequest) (*ReferenceExport, er
 		}
 	}
 	return out, nil
+}
+
+func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, string, []string, []reading.Section, error) {
+	var selector *ReferenceTask
+	for i := range r.ref.Tasks {
+		if r.ref.Tasks[i].Ref == e.Ref {
+			selector = &r.ref.Tasks[i]
+			break
+		}
+	}
+	if selector == nil {
+		return e, "", nil, nil, ErrInvalid
+	}
+	root, err := r.member(selector.Root)
+	if err != nil {
+		return e, "", nil, nil, err
+	}
+	ids := make([]string, 0, len(r.ref.Members))
+	for _, m := range r.ref.Members {
+		ids = append(ids, m.ID)
+	}
+	// Validate ALL requested selectors before any source lookup.
+	for _, id := range q.Members {
+		if _, err := r.member(id); err != nil {
+			return e, "", nil, nil, err
+		}
+	}
+	for _, s := range q.Sections {
+		switch s.Section {
+		case "member", "member-info":
+			if _, err := r.member(s.MemberID); err != nil {
+				return e, "", nil, nil, err
+			}
+		case "root", "manifest", "dependencies":
+			if s.MemberID != "-" {
+				return e, "", nil, nil, ErrInvalid
+			}
+		default:
+			return e, "", nil, nil, ErrInvalid
+		}
+	}
+	execution := r.evidence.Projection()
+	var directional any
+	for _, t := range execution.Targets {
+		if t.Requested.ID == selector.Target {
+			directional = struct{ Outgoing, Incoming any }{t.Outgoing, t.Incoming}
+			break
+		}
+	}
+	if directional == nil {
+		return e, "", nil, nil, ErrInvalid
+	}
+	manifest := struct {
+		Version, Format, Qualification string
+		Workspace                      string
+		Context                        acquisition.AcquisitionContext
+		RevisionKind, DocumentVersion  string
+		Acquisition                    publication.StoredObject
+		Selector                       ReferenceTask
+		Members                        []ReferenceMember
+	}{ReferenceVersion, r.ref.Format, referenceQualification, r.ref.Workspace, r.ref.Context, r.ref.RevisionKind, r.ref.DocumentVersion, r.ref.Acquisition, *selector, r.ref.Members}
+	selected := q.Members
+	if selected == nil {
+		selected = []string{}
+	}
+	sections, err := reading.Assemble(selected, q.Sections, func(sel reading.Selection) (reading.Section, error) {
+		s := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE", ContentPath: "retained provider reference/" + sel.Section}
+		if sel.MemberID == "-" {
+			s.MemberID = root.ID
+		}
+		switch sel.Section {
+		case "root", "member":
+			m := root
+			if sel.Section == "member" {
+				m, _ = r.member(sel.MemberID)
+			}
+			body, err := r.body(m)
+			if err != nil {
+				return s, err
+			}
+			s.Content = []byte(body)
+			s.Status = m.Status
+			if s.Status == "CONTENT_DEFERRED" {
+				s.Status = "COMPLETE"
+				if body == "" {
+					s.Status = "EMPTY"
+				}
+			}
+		case "member-info":
+			m, _ := r.member(sel.MemberID)
+			s.Content, _ = json.Marshal(m)
+		case "manifest":
+			s.Content, _ = json.Marshal(manifest)
+		case "dependencies":
+			s.Content, _ = json.Marshal(directional)
+		default:
+			return s, ErrInvalid
+		}
+		return s, nil
+	})
+	if err != nil {
+		return e, "", nil, nil, err
+	}
+	// The formatter receives only selected delivery, plus reference membership.
+	// Exact request identity includes task revision and selection, not page size.
+	packet, _ := json.Marshal(struct {
+		Manifest any
+		Task     Task
+		Members  []string
+		Sections []PacketSelection
+		Delivery []reading.Section
+	}{manifest, q.Task, q.Members, q.Sections, sections})
+	body, err := r.body(root)
+	if err != nil {
+		return e, "", nil, nil, err
+	}
+	u := SourceUnit{Version: tp.PrivateSourceVersion, ID: string(e.Ref), InputID: root.ID, URI: root.URI, SourceDigest: root.Source.Digest, Body: body, ClaimCeiling: tp.PrivateSourceCeiling, Workspace: r.evidence.Scope().Workspace, SessionID: r.evidence.Scope().Context.SessionID, Generation: r.evidence.Scope().Context.Generation, PositionEncoding: r.encoding, SymbolID: root.ID, Revision: root.Source.Digest, DocumentVersion: "NOT_REPORTED"}
+	u.DisplayRange = qt.Range{Start: qt.Position(root.Range.Start), End: qt.Position(root.Range.End)}
+	u.SelectionRange = qt.Range{Start: qt.Position(root.SelectionRange.Start), End: qt.Position(root.SelectionRange.End)}
+	request, err := dr.FormatMixedFolderRequestUnbounded(u, packet)
+	if err != nil {
+		return e, "", nil, nil, err
+	}
+	trace, _ := json.Marshal(manifest)
+	e.Unit = u
+	e.Request = request
+	e.Trace = trace
+	return e, root.ID, ids, sections, nil
 }

@@ -181,16 +181,47 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 	if run == "" || run != o.state.Run {
 		return View{}, ErrInvalid
 	}
-	// This experimental adapter exposes metadata/index and validated export only.
-	// Unsupported selectors fail before replay or object reads.
-	if selection.Discovery != nil || selection.Relations != nil || selection.Structure || selection.Grouping || selection.Rejection != nil || len(selection.Evidence) != 0 || selection.Coverage != nil || selection.Packet != nil || selection.Reviewed != nil || selection.GroupIndex != nil {
-		return View{}, ErrUnsupported
-	}
 	modes := 0
+	if selection.Discovery != nil {
+		modes++
+		if err := validateDiscovery(*selection.Discovery); err != nil {
+			return View{}, err
+		}
+	}
+	if selection.Relations != nil {
+		modes++
+		if _, err := normalizeRelations(*selection.Relations); err != nil {
+			return View{}, err
+		}
+	}
 	if selection.Export != nil {
 		modes++
 	}
+	if selection.Structure {
+		modes++
+	}
+	if selection.Grouping {
+		modes++
+	}
+	if selection.Rejection != nil {
+		modes++
+	}
+	if len(selection.Evidence) > 0 {
+		modes++
+	}
 	if selection.Index != nil {
+		modes++
+	}
+	if selection.Coverage != nil {
+		modes++
+	}
+	if selection.Packet != nil {
+		modes++
+	}
+	if selection.Reviewed != nil {
+		modes++
+	}
+	if selection.GroupIndex != nil {
 		modes++
 	}
 	if modes > 1 {
@@ -204,7 +235,7 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
 	if o.state.Batch.Reference != nil {
 		v.ReferenceValidation = metadataValidation
-		if selection.Export != nil {
+		if selection.Discovery != nil || selection.Relations != nil || selection.Export != nil || selection.Structure || selection.Packet != nil || len(selection.Evidence) != 0 {
 			if err := validateReferenceSelection(o.state, items, selection); err != nil {
 				return View{}, err
 			}
@@ -233,13 +264,102 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 			v.Next = &t
 		}
 	}
-	if selection.Export != nil {
+	if selection.Discovery != nil || selection.Relations != nil {
+		if reference == nil {
+			err = unavailableRelationships(o.state, selection, &v)
+		} else {
+			err = reference.readRelationships(o.state, selection, &v)
+		}
+		if err != nil {
+			return View{}, err
+		}
+	} else if selection.Export != nil {
 		if reference == nil {
 			return View{}, ErrUnsupported
 		}
 		v.References, err = reference.export(*selection.Export)
 		if err != nil {
 			return View{}, err
+		}
+	} else if selection.Structure {
+		v.Structure = o.state.Batch.Structure
+		v.Source = o.state.Batch.Source
+		if reference != nil {
+			native, e := reference.evidence.View()
+			if e != nil {
+				return View{}, e
+			}
+			v.ReferenceEvidence = &native
+			v.Structure, err = reference.structure(v.Structure)
+			if err != nil {
+				return View{}, err
+			}
+		}
+	} else if selection.Grouping {
+		v.Grouping = &groups
+		if o.state.Status == "ready" && groupPending(groups) {
+			t := groups.Task
+			v.Next = &t
+		}
+	} else if selection.GroupIndex != nil {
+		index, page, err := groupIndexView(o.state, groups, *selection.GroupIndex)
+		if err != nil {
+			return View{}, err
+		}
+		v.GroupIndex, v.Page = index, page
+	} else if selection.Rejection != nil {
+		found := false
+		for _, it := range items {
+			if it.Evidence.Ref == *selection.Rejection {
+				found = true
+				v.Rejection = it.lastRejection
+				break
+			}
+		}
+		if !found {
+			return View{}, ErrInvalid
+		}
+	} else if selection.Reviewed != nil {
+		r, it, err := reviewedView(items, *selection.Reviewed)
+		if err != nil {
+			return View{}, err
+		}
+		v.Reviewed = r
+		next(it)
+	} else if selection.Packet != nil {
+		p, page, err := packetView(o.state, items, *selection.Packet, reference)
+		if err != nil {
+			return View{}, err
+		}
+		v.Packet, v.Page = p, page
+		if v.Status == "ready" {
+			t := p.Task
+			v.Next = &t
+		}
+	} else if len(selection.Evidence) > 0 {
+		wanted := map[EvidenceRef]bool{}
+		for _, ref := range selection.Evidence {
+			wanted[ref] = true
+		}
+		for _, it := range items {
+			if wanted[it.Evidence.Ref] {
+				delete(wanted, it.Evidence.Ref)
+				if reference != nil {
+					members := make([]string, 0, len(reference.ref.Members))
+					for _, m := range reference.ref.Members {
+						members = append(members, m.ID)
+					}
+					it.Evidence, _, _, _, err = reference.sections(it.Evidence, PacketRequest{Task: it.Task, Members: members})
+					if err != nil {
+						return View{}, err
+					}
+				}
+				v.Items = append(v.Items, it)
+				next(it)
+			}
+		}
+		if len(wanted) > 0 {
+			return View{}, ErrInvalid
 		}
 	} else {
 		// The revision includes acquisition, accepted submissions, and terminal state.
@@ -252,7 +372,11 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		p := PageRequest{}
 		kind := "index"
 		total := len(items)
-		if selection.Index != nil {
+		if selection.Coverage != nil {
+			p = *selection.Coverage
+			kind = "coverage"
+			total = len(o.state.Batch.Coverage.Ranges)
+		} else if selection.Index != nil {
 			p = *selection.Index
 		}
 		start, end, page, err := pageWindow(p, kind, revision, total)

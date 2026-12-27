@@ -1,95 +1,110 @@
-# Admission ledger — working experimental slice
+# Admission ledger — offline common workflow expansion
 
-Baseline: `ed95a1381d017ef005874b6f23fd9628cae45fcb`.
-Empty-tree parent: `d9800f8e443058474e0abb346ab84b1a0b55c72b`.
-All extraction used exact baseline Git paths in this worktree, with no checkout
-restoration, source link or module replacement. No excluded historical source
-was read or copied.
+Candidate parent: `0583518016269fd874f16fa269d3e35fddbe1c63`.
+Read-only extraction baseline: `ed95a1381d017ef005874b6f23fd9628cae45fcb`.
+All writes remain in this experiment, uncommitted. Original source was obtained
+with exact baseline Git paths, not checkout restoration, source links, module
+replacement or a hidden runtime fallback. No excluded historical corpus was copied.
+The explicitly requested baseline command docs informed the CLI contract only.
 
-## Exact footprint and correspondence
+## Footprint and correspondence
 
-`ADMISSION.tsv` is the file/declaration ledger, including baseline origins and
-digests. Current admitted source: **108 Go files: 97 production/checker and 11
-tests; 34 local dependency packages**. The checker additionally scans five
-ignored Go evidence/extraction-helper files: 113 paths total. These counts are
-enumerated, not savings or proof of minimality.
+`ADMISSION.tsv` records 138 Go files: **126 production/checker and 12 tests**,
+compared with 108 (97/11) at the parent; 44 local dependency packages versus 34.
+The historical explicit-file expansion guard also scanned seven ignored Go
+extraction/evidence files: 145 paths. The consolidated default gate instead rejects
+untracked Go, including those ignored files; move generated files outside the
+checkout before final qualification. Counts are enumeration, not proof of global minimality.
 
-Of the declaration-extracted core, 858 formatted declarations match the baseline;
-four modified functions and two test-hook declarations are explicitly accounted
-for. The proof is `evidence/declaration-correspondence.tsv`, produced by the
-retained correspondence tool. Formatting comparison ignores imports, not
-declaration bodies. Whole-file restorations and new/adapted boundary files are
-separately recorded in the root ledger.
+The declaration comparison reports **1097 exact formatted baseline declarations**
+and six explicit deltas/additions: four modified functions and two snapshot test
+hooks. Formatting comparison ignores imports, not declaration bodies. Whole-file
+and newly authored boundaries are separately hashed in the ledger. The restored
+`ReadContext`, submission, relationship, selected-source, semantic validators and
+grouping state-machine declarations retain baseline semantics. `grouping.go` owns
+current/stale/history behavior; no `grouping_current.go` exists in this baseline.
 
-## Behavioral admission groups
+## Admitted responsibilities
 
-| Packages/files | Required role |
+| Admission | Required role |
 |---|---|
-| `cmd/lsp-trace` | Restricted census/read dispatch, shared TOML profiles/store selection, directory/writer guard, common-owner start/read, and owned transport. |
-| `internal/server`, `jsonrpc`, `lsp`, `fileuri` | Existing foreground child and protocol lifecycle, exact result tokens, provider requests and URI representation. |
-| `internal/publication`, `sourceobject` | Existing immutable staged/link object publication, source envelope, metadata identities and exact reads. Only ordinary root/object helpers and marker refusal; no native CAS/ledger/journal owner. |
-| `internal/acquisition/provider`, `acquisition`, `censusacquisition` | Existing acquisition, invocation binding, payload decoding, discovery/scheduler correspondence, retained-record reconstruction and replay. |
-| `graph`, `retainedpath`, `source`, `sourcepolicy`, `strictjson`, `objectadmission`, `adr0011methodsyntax`, `discoveryfilter`, `discoveryfailure`, `prepareselector` | Required graph/data models, traversal, payload syntax, path/source constraints, failure classification and replay helpers. |
-| `inventory`, `partitionaccounting` | Common reference owner, canonical snapshots, persisted task/submission validation, metadata pagination and validated export. |
-| `describerequest`, `targetpacket`, `inventoryreading`, `adr0011querytarget` | Exact persisted DTOs, prompt fingerprint constants, and semantic-history validation needed by common reopen. Not exposed as semantic commands or generation services. |
-| `census`, `captureset`, `censusenumerationprojection`, `seedformat`, `acquisitionmanifest`, `operation` | Compiler-visible supporting contracts and validation reached by the existing scheduler/discovery declarations, not restoration of their dispatchers. |
-| `scopejob` | Shared configuration selection validation: selection DTOs/constants, FreezeSelection, validation helpers, ErrInvalid only. |
-| `scripts/platformguard` | Main and tests restored byte-for-byte; zero exceptions, explicit untracked inputs. |
+| Existing acquisition/provider, LSP, transport, source/reference store, config/directory/writer adapters | Real census acquisition, metadata/reference retention, checked cleanup-before-ready, offline admission. |
+| `inventory` expanded declarations | Read/Packet/source selection, Submit, review/rejection/correction, grouping proposal/review/current/history, reviewed/group index, discovery and relationship projections. |
+| `inventory_workflow.go`, `main.go`, typed `inventory_read.go` | Closed reference-origin CLI parser/lifetime, exact baseline assignment/respond/submit/browse/cancel/export contracts plus the earlier inline read convenience. No whole old dispatcher. |
+| `inventory_assignment.go`, `inventory_browse.go`, `inventory_relationships.go`, `census_display.go` | Baseline parsing/presentation/help; no new storage/provider authority. |
+| `inspect_relationships.go` | Exact-name offline caller/callee questions, ambiguity/refinement, separately paged graph/observations. Native-input advertising removed; main supplies the operation context. |
+| `describerequest`, `targetpacket`, `inventoryreading` additions | Existing unbounded formatter/semantic validators and lossless selected-section assembly, not an LLM execution service. |
+| `sourceprojection/core.go`, `sourceposition/offset.go` | Exact existing selected UTF/range projection and validation. Caller: `inventory.referenceRange → sourceprojection.Project`. No live-session or historical derivation adapter admitted; no validator substitution. |
+| `provider/grouping.go`, `structuralgrouping`, `directionalraw` | Existing explicit Structure reading and qualified structural nomination from globally replayed provider evidence. |
+| `programc`, `graphkernel` | Existing pure structural math and full Gonum graph interface. No native admission/worker dispatcher. Common calls pass zero MaxNodes/MaxOccurrences (unbounded); dormant constants/DTOs are not new quotas. |
+| `graphprovenance`, `programcadmission`, `manageddiagnostic`, `workspaceacquisition` declarations | Compiler-required DTOs/constants used by the structural kernel. No private host flow, process wrapper, retained producer or native store restored. |
+| `tests/e2e/workflow_cli.py`, `tests/e2e/workflow_actor.py`, classifier test | External CLI acceptance with real acquisition and separate evidence-reading controlled actors; pure unavailable/empty/partial classification controls. |
 
-The only external modules are baseline pins
-`github.com/BurntSushi/toml v1.4.0` and `golang.org/x/text v0.23.0`;
-go.sum contains only their four relevant baseline lines.
+External dependencies are the original TOML and x/text pins plus baseline
+`gonum.org/v1/gonum v0.17.1-0.20260426204603-69ca49f456a7`, already present in local
+module cache. Only its two exact baseline sum lines were added. All builds used
+GOPROXY/GOSUMDB off, local toolchain, GOWORK off and readonly module mode; no download.
 
-## Explicit semantic deltas
+## Explicit behavior deltas and preservation
 
-1. Publication's `canonicalFinalComponent` uses NFC/lowercase universally, only
-   for reserved comparisons. Approved tightening on Linux-like hosts. Exact
-   marker lookup remains filesystem-dependent; no filename/ID normalization.
-2. Reference-only owner admission: `reopen` and
-   `Owner.validateSnapshotBatch` refuse non-reference origins. The actual
-   reference-admission/replay branches are unchanged, not bypassed.
-3. `Owner.ReadContext` rejects non-index/export selectors before reading.
-   Unsupported execution branches were removed; persisted DTOs and history
-   validators remain. No submission API is exposed by the CLI.
-4. `Owner.save` preserves canonical serialization/hash/rename but joins owned
-   close and failed-stage removal errors. Two nil production hooks support
-   focused cleanup tests.
-5. `inventorySourceAcquire` retains original Initialize/Acquire/Record/
-   ReferenceBatch/Shutdown behavior but requires reference dependencies and
-   uses `withServerTransport`. Cleanup errors are no longer ignored.
-   Success gets one-second cooperative exit grace; failure/cancellation is
-   immediate. A nil production cleanup hook proves ordering/injects errors.
-6. The read adapter checks root-close and guard-release errors in exit status.
-   The CLI only exposes the requested two operations and literal JSON selectors;
-   it does not restore the original broad dispatcher.
+1. The prior metadata/export-only `ReadContext` guard is removed by restoring the
+   baseline read implementation. CLI adds the selected common workflow, not legacy
+   source/retained startup, MCP or native Trace.
+2. Existing reference-only `reopen` and `Owner.validateSnapshotBatch` remain exact
+   experiment adaptations; unsupported origins fail, not migrate. `packetView`
+   explicitly refuses non-reference execution instead of importing retained/mixed
+   packet producers. Retained DTOs/history compatibility constants remain only
+   where required by persisted shapes; no old producer is exposed.
+3. Checked `Owner.save` and its two nil-production hooks remain unchanged from the
+   parent. Canonical snapshot serialization, digest domains, task/revision/cursor
+   binding, source/reference formats and prompt fingerprints are unchanged.
+4. Shared configuration/store separation, NFC/lowercase reserved admission-name
+   comparison, exact marker lookups, checked object staging, owned direct-child
+   cleanup and cleanup-before-ready are unchanged.
+5. The new dispatcher shares one checked root/guard lifetime for all commands.
+   It parses answer input before opening state, preserves raw description/reason
+   bytes, and never infers actor identity or approves automatically. Root close
+   and guard-release errors affect success even after a possible state commit.
+6. Independent execution is a host obligation. Actor inequality is enforced, but
+   strings alone are not proof. Acceptance uses distinct deterministic processes
+   that reread actual CLI evidence and explicitly mark every authored claim as a
+   controlled example, not genuine repository semantic acceptance.
 
-No source/reference object format, version, hash domain, snapshot shape, URI
-identity, task hash, or prompt fingerprint is intentionally changed. The exact
-fingerprint constants are retained without importing a semantic generation engine.
+## Qualification and known limits
 
-## Known excess and reduction boundary
+Historical expansion records `evidence/expansion-final-check.txt` and
+`evidence/expansion-race.txt` describe the prior checkpoint and named race tests;
+they do not qualify the subsequently consolidated harness. Historical native
+qualification evidence in a separate worktree is not this candidate's result.
+`evidence/declaration-correspondence.tsv` records exact declarations.
+The shared binary path is `evidence/('lsp-trace' + GOEXE)`, queried through the
+standard toolchain before PATH removal, with absolute `MINIMAL_CLI_BINARY` injection
+for offline harnesses. Target/host toolchain disagreement refuses native evidence;
+failed builds cannot reuse stale output. No OS-specific filename branch is used.
+`tests/e2e/workflow_binary.py` and its focused tests own this resolution contract.
+`scripts/check_native_contracts.py` is now the single qualification owner;
+`check_checkpoint.py` is only a compatibility entrypoint. Named selection, custody,
+build and required live gates are not duplicated. The real subprocess e2e harness
+and each actor retain raw child outputs under unique `evidence/native/run-*`
+directories. Local and CI use the same commands in `NATIVE-QUALIFICATION.md`.
+Explicit local offline-only results are not full qualification; CI requires live
+execution and default tracked discovery. The final staged combined gate remains
+parent-owned and pending this consolidation's integration.
 
-The working closure retains DTOs for non-exposed read modes, validation of
-preexisting authored histories, method dependencies, and general scheduler/parser
-branches beyond the tiny fixture. Their file names do not establish runtime use.
-This is known compile/compatibility support, not a claim of global minimality.
+Live acceptance verifies exact selected bytes/digests and missing/corrupt source
+failure with provider/source unavailable; named callers/callees, true same-name
+ambiguity/refinement, multi-page independent relationship sections, absent symbols,
+successful-empty versus incoming unqueried/frontier; exact assignments, rejection,
+correction, stale/self-review refusal; grouping rejection/correction/approval and
+history-preserving regroup after description changes. Every relevant transition
+reopens through a new CLI process. No snapshot is fabricated or directly edited.
+Unavailable provider-state controls are pure classifier tests, not live provider
+UNSUPPORTED observations. This is one-host evidence, not a general semantic or
+cross-platform qualification.
 
-After the real workflow passed, unsupported read-mode checks/coverage-selection
-branches were simplified and the same harness passed again. Further reduction
-must preserve and rerun this workflow, rather than replacing validation or
-changing identities. The earlier broad, noncompiling generated closure was
-pruned before acceptance; no whole ancestor tree or unrelated dispatcher entered.
-
-## Verification and support artifacts
-
-Named tests cover shared configuration separation, process/transport lifecycle,
-publication/source-object integrity and cleanup, snapshot cleanup, and the
-unchanged guard. `TestLiveCensusRetainedWorkflow` uses real gopls and the actual
-dispatcher/owner; `scripts/workflow_cli.py` uses the built binary externally.
-See `evidence/workflow-live.txt` and `evidence/workflow-cli.txt`.
-
-`scripts/check_checkpoint.py` keeps the offline environment, local-resolution
-check, explicit-source guard, named tests and opt-in live gates repeatable.
-`README.md` documents use and limits. `evidence/` contains ignored logs,
-extraction/correspondence tools, snapshots of extraction inputs and the binary;
-those are not production admissions. No commits or staging performed.
+Known compile support includes structural math's generic boundary/DTO types and
+non-exposed compatibility constants. No claim of globally smallest closure is made.
+Native Windows hosted qualification remains pending. The separately reported tiny
+clangd/C success is partial, not any-LSP support: existing profile language IDs do
+not propagate through `censusSourceConfig` to `inventorySourceConfig`; no guessed
+language stamping or unrelated repair was performed here.

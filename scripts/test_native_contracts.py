@@ -1,0 +1,152 @@
+"""Small negative contract tests; no Go or language-server subprocesses."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import check_native_contracts as check
+
+
+class NativeContracts(unittest.TestCase):
+    def test_required_provider(self):
+        for env in ({}, {'MINIMAL_LIVE_GOPLS': 'gopls'}):
+            with self.assertRaisesRegex(RuntimeError, 'live is required'):
+                check.provider_path(env)
+        with tempfile.NamedTemporaryFile() as f:
+            self.assertEqual(check.provider_path({'MINIMAL_LIVE_GOPLS': f.name}), f.name)
+        check.validate_provider(check.GOPLS_VERSION + '\n')
+        with self.assertRaisesRegex(RuntimeError, 'unexpected gopls'):
+            check.validate_provider('golang.org/x/tools/gopls v0.0.0')
+
+    def test_missing_provider_fails_default_before_go_and_records_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with patch.dict(check.os.environ, {}, clear=True), \
+                    patch.object(check, 'new_evidence', return_value=directory), \
+                    patch.object(check.Recorder, 'command', return_value='fixture revision') as command, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'live is required'):
+                    check.main([])
+            self.assertTrue(all(call.args[0][0] == 'git' for call in command.call_args_list))
+            status = json.loads((directory / 'status.json').read_text())
+            self.assertEqual(status['mode'], 'required-live')
+            self.assertEqual(status['status'], 'failed')
+            self.assertIn('live is required', status['error'])
+
+    def test_untracked_including_ignored_go(self):
+        check.validate_tracking({'a.go'}, {'a.go'})
+        with self.assertRaisesRegex(RuntimeError, 'untracked Go'):
+            check.validate_tracking({'a.go'}, {'a.go', 'ignored.go'})
+        with self.assertRaisesRegex(RuntimeError, 'no tracked'):
+            check.validate_tracking(set(), set())
+
+    def test_dependency_custody(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            record = {'ImportPath': 'lsp-trace/cmd/lsp-trace', 'Dir': str(root / 'cmd'),
+                      'Module': {'Main': True, 'Dir': str(root)}}
+            check.validate_dependencies([record], root)
+            for change in ({'Dir': str(root.parent)}, {'Module': {'Replace': {'Dir': str(root)}}},
+                           {'Module': {'Main': False, 'Dir': str(root)}}, {'DepsErrors': ['broken']}):
+                with self.assertRaises(RuntimeError):
+                    check.validate_dependencies([dict(record, **change)], root)
+            with self.assertRaisesRegex(RuntimeError, 'no candidate'):
+                check.validate_dependencies([], root)
+
+    def test_selected_test_events(self):
+        expected = {('p', 'TestOne')}
+        events = [{'Action': 'run', 'Package': 'p', 'Test': 'TestOne'},
+                  {'Action': 'pass', 'Package': 'p', 'Test': 'TestOne'},
+                  {'Action': 'pass', 'Package': 'p'}]
+        encode = lambda values: '\n'.join(map(json.dumps, values))
+        check.validate_tests(encode(events), expected)
+        for values, selected in (([], expected), (events, set()), (events[:-1], expected),
+                                 (events[1:], expected)):
+            with self.assertRaises(RuntimeError):
+                check.validate_tests(encode(values), selected)
+        for action in ('skip', 'fail'):
+            for test in ('TestOne', 'TestOne/subcase', None):
+                with self.assertRaisesRegex(RuntimeError, 'skipped/failed'):
+                    check.validate_tests(encode(events + [{'Action': action, 'Package': 'p', 'Test': test}]), expected)
+        with self.assertRaises(ValueError):
+            check.validate_tests('not JSON', expected)
+        for malformed in ([], None, {}, {'Action': 'mystery', 'Package': 'p'},
+                          {'Action': 'pass', 'Package': 1}):
+            with self.assertRaisesRegex(RuntimeError, 'malformed'):
+                check.validate_tests(encode(events + [malformed]), expected)
+        unexpected = {'Action': 'run', 'Package': 'p', 'Test': 'TestUnexpected'}
+        with self.assertRaisesRegex(RuntimeError, 'absent or unexpected'):
+            check.validate_tests(encode(events + [unexpected]), expected)
+
+    def test_nonzero_and_raw_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), {})
+            recorder.real_run = lambda *a, **k: check.subprocess.CompletedProcess(a[0], 7, '{"raw":true}', 'diagnostic')
+            with self.assertRaisesRegex(RuntimeError, 'command failed'):
+                recorder.command(['controlled'])
+            self.assertEqual((Path(tmp) / '001.stdout').read_text(), '{"raw":true}')
+            self.assertEqual(json.loads((Path(tmp) / '001.json').read_text())['returncode'], 7)
+            recorder.real_run = lambda *a, **k: check.subprocess.CompletedProcess(a[0], 0, 'ok', '')
+            self.assertEqual(recorder.command(['controlled']), 'ok')
+
+    def test_single_selection_owner(self):
+        self.assertIn('TestOwnedTransportCancellation', check.TEST_NAMES)
+        self.assertNotIn(check.LIVE_TEST, check.TEST_NAMES)
+        self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
+        import check_checkpoint
+        self.assertIs(check_checkpoint.main, check.main)
+
+    def test_explicit_local_modes_never_downgrade_ci(self):
+        with patch.dict(check.os.environ, {}, clear=True):
+            self.assertFalse(check.options([]).offline_only)
+            self.assertFalse(check.options([]).include_untracked_go)
+            self.assertTrue(check.options(['--offline-only']).offline_only)
+            self.assertTrue(check.options(['--include-untracked-go']).include_untracked_go)
+        with patch.dict(check.os.environ, {'GITHUB_ACTIONS': 'true'}):
+            for flag in ('--offline-only', '--include-untracked-go'):
+                with self.assertRaisesRegex(RuntimeError, 'CI requires live'):
+                    check.options([flag])
+
+    def test_unique_evidence_runs(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'EVIDENCE', Path(tmp)):
+            first, second = check.new_evidence(), check.new_evidence()
+            self.assertNotEqual(first, second)
+            self.assertTrue(first.is_dir() and second.is_dir())
+
+    def test_actual_python_subprocess_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), check.os.environ.copy())
+            output = recorder.command([check.sys.executable, '-c',
+                                       'import sys; print("child stdout"); print("child stderr", file=sys.stderr)'])
+            self.assertEqual(output, 'child stdout\n')
+            self.assertEqual((Path(tmp) / '001.stderr').read_text(), 'child stderr\n')
+
+    def test_e2e_entrypoints_resolve_from_unrelated_cwd(self):
+        # No provider, no binary, no live subprocess: imports must succeed first.
+        with tempfile.TemporaryDirectory() as tmp:
+            env = check.os.environ.copy()
+            env.pop('MINIMAL_LIVE_GOPLS', None)
+            p = check.subprocess.run([check.sys.executable, str(check.E2E / 'workflow_cli.py')],
+                                     cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('set MINIMAL_LIVE_GOPLS', p.stderr)
+            self.assertNotIn('ModuleNotFoundError', p.stderr)
+            p = check.subprocess.run([check.sys.executable, str(check.E2E / 'workflow_actor.py'),
+                                     'relative', 'directory', 'run', '{}', 'author', 'valid'],
+                                     cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('absolute executable path', p.stderr)
+
+    def test_checked_failure_keeps_raw_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), {})
+            with self.assertRaises(check.subprocess.CalledProcessError):
+                recorder.capture([check.sys.executable, '-c', 'print("raw failure"); raise SystemExit(3)'],
+                                 capture_output=True, check=True)
+            self.assertEqual((Path(tmp) / '001.stdout').read_text(), 'raw failure\n')
+
+
+if __name__ == '__main__':
+    unittest.main()

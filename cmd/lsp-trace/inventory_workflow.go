@@ -1,0 +1,233 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"lsp-trace/internal/sourceobject"
+	"lsp-trace/internal/strictjson"
+	inv "lsp-trace/inventory"
+)
+
+const inventoryUsage = "inventory read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] | respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|- | respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
+
+// Parse input before admission. A single checked lifetime spans reopen, operation,
+// and receipt output; no provider or workspace capability enters continuation.
+func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, question *relationshipQuestion) (code int) {
+	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	usage := func() int { fmt.Fprintln(stderr, "usage: lsp-trace "+inventoryUsage); return 2 }
+	if ctx == nil {
+		return fail(inv.ErrInvalid)
+	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(out, "usage: lsp-trace "+inventoryUsage)
+		if _, err := io.WriteString(out, inventoryRelationshipsHelp+"\n"); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe is root-only; submit ReferenceMembers declares claim-critical context. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
+		return 0
+	}
+	if len(args) < 2 {
+		return usage()
+	}
+	var run inv.RunID
+	var task inv.TaskID
+	var revision inv.Revision
+	var answer inv.Answer
+	var receipt *inv.Receipt
+	selection := inv.Selection{Grouping: true}
+	var err error
+	discover, summary := false, false
+	decode := func(raw []byte, value any) error {
+		if !utf8.Valid(raw) || !json.Valid(raw) || strictjson.RejectDuplicates(raw) != nil {
+			return inv.ErrInvalid
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		return d.Decode(value)
+	}
+	input := func(file string, value any) error {
+		var raw []byte
+		var e error
+		if file == "" || file == "-" {
+			if in == nil {
+				return inv.ErrInvalid
+			}
+			raw, e = io.ReadAll(in)
+		} else {
+			raw, e = os.ReadFile(file)
+		}
+		if e != nil {
+			return e
+		}
+		return decode(raw, value)
+	}
+	switch args[0] {
+	case "read":
+		selection = inv.Selection{}
+		if len(args) > 4 {
+			return usage()
+		}
+		discover = len(args) == 2 || len(args) == 3 && strings.HasPrefix(strings.TrimSpace(args[2]), "{")
+		summary = len(args) == 2 || len(args) == 3 && !discover
+		if discover && len(args) == 3 {
+			err = decode([]byte(args[2]), &selection)
+		}
+		if !discover {
+			run = inv.RunID(args[2])
+		}
+		if len(args) == 4 {
+			err = input(args[3], &selection)
+		}
+	case "assignment":
+		run, selection, err = parseInventoryAssignment(args)
+	case "respond":
+		selection = inv.Selection{}
+		var response inventoryResponse
+		response, err = parseInventoryResponse(args)
+		if err == nil {
+			run, task, revision = response.run, response.task, response.revision
+			answer, err = response.answer(in)
+		}
+	case "submit":
+		if len(args) != 6 && len(args) != 7 {
+			return usage()
+		}
+		run, task = inv.RunID(args[2]), inv.TaskID(args[3])
+		var n uint64
+		n, err = strconv.ParseUint(args[4], 10, 64)
+		revision = inv.Revision(n)
+		if err == nil {
+			file := ""
+			if len(args) == 7 {
+				file = args[6]
+			}
+			err = input(file, &answer)
+		}
+		if err == nil && answer.Actor != "" && answer.Actor != args[5] {
+			err = inv.ErrInvalid
+		}
+		answer.Actor = args[5]
+	case "browse":
+		run, selection, err = parseInventoryBrowse(args)
+	case "export-references":
+		if len(args) < 3 {
+			return usage()
+		}
+		run = inv.RunID(args[2])
+		selection = inv.Selection{Export: &inv.ReferenceExportRequest{}}
+		if len(args) > 3 {
+			selection.Export.Members = append([]string(nil), args[3:]...)
+		}
+	case "cancel":
+		if len(args) != 3 {
+			return usage()
+		}
+		run = inv.RunID(args[2])
+	default:
+		return usage()
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if err = ctx.Err(); err != nil {
+		return fail(err)
+	}
+	layout, err := resolveInventoryDirectory(args[1])
+	if err != nil {
+		return fail(err)
+	}
+	root, err := openConfiguredArtifactStore("")
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if e := root.Close(); e != nil {
+			fmt.Fprintln(stderr, "inventory: store close:", e)
+			code = 1
+		}
+	}()
+	objects, err := sourceobject.NewUnbounded(root)
+	if err != nil {
+		return fail(err)
+	}
+	path, release, err := inventoryAdmit(layout.Snapshot)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if e := release(); e != nil {
+			fmt.Fprintln(stderr, "inventory: guard release; state may already be committed:", e)
+			code = 1
+		}
+	}()
+	owner, err := inv.ReopenReferenceContext(ctx, path, inv.ReferenceDependencies{Artifacts: root, Objects: objects})
+	if err != nil {
+		return fail(err)
+	}
+	if discover {
+		run = owner.CurrentRun()
+	}
+	switch args[0] {
+	case "submit", "respond":
+		r, e := owner.Submit(ctx, run, task, revision, answer)
+		if e != nil {
+			return fail(e)
+		}
+		receipt = &r
+	case "cancel":
+		if err = owner.Cancel(run); err != nil {
+			return fail(err)
+		}
+	}
+	if question != nil {
+		if err = answerRelationshipQuestion(ctx, owner, run, *question, out); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	view, err := owner.ReadContext(ctx, run, selection)
+	if err != nil {
+		return fail(err)
+	}
+	if summary && view.Coverage.Pending == 0 {
+		groups, e := owner.ReadContext(ctx, run, inv.Selection{Grouping: true})
+		if e != nil {
+			return fail(e)
+		}
+		view.Grouping, view.Next, view.Status = groups.Grouping, groups.Next, groups.Status
+	}
+	if err = ctx.Err(); err != nil {
+		return fail(err)
+	}
+	switch args[0] {
+	case "assignment":
+		err = renderInventoryAssignment(out, selection, view)
+	case "respond":
+		err = renderInventoryResponse(out, run, view.Status, receipt)
+	case "browse":
+		err = renderInventoryBrowse(out, layout.Directory, selection, view)
+	default:
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		err = encoder.Encode(struct {
+			inv.View
+			Receipt   *inv.Receipt `json:",omitempty"`
+			Directory string
+		}{view, receipt, layout.Directory})
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if err = ctx.Err(); err != nil {
+		return fail(err)
+	}
+	return 0
+}

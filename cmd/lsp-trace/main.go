@@ -2,13 +2,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"lsp-trace/internal/strictjson"
-	inv "lsp-trace/inventory"
 	"os"
 	"os/signal"
 )
@@ -31,8 +27,8 @@ func run(args []string, out, stderr io.Writer) int {
 func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "Experimental: census SCOPE DIRECTORY | inventory read DIRECTORY [SELECTION_JSON]")
-		fmt.Fprintln(out, "Read modes: metadata/index or validated Export only. Provisional provider observations; no Describe/review/group/MCP delivery.")
+		fmt.Fprintln(out, "Experimental: census SCOPE DIRECTORY | inventory --help | inspect --help")
+		fmt.Fprintln(out, "Offline reference inventory: selected reading, descriptions, independent review/correction, grouping and callers/callees. Provisional; no MCP or native Trace.")
 		return 0
 	}
 	if len(args) == 3 && args[0] == "census" {
@@ -47,29 +43,19 @@ func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		return runCensusDirectory(ctx, args[2], c, out, stderr)
 	}
-	if (len(args) == 3 || len(args) == 4) && args[0] == "inventory" && args[1] == "read" {
-		q := inv.Selection{}
-		if len(args) == 4 {
-			raw := []byte(args[3])
-			if err := strictjson.RejectDuplicates(raw); err != nil {
-				return fail(err)
-			}
-			// Closed two-mode public selector, not the broader semantic API.
-			var allowed struct {
-				Index  *inv.PageRequest
-				Export *inv.ReferenceExportRequest
-			}
-			d := json.NewDecoder(bytes.NewReader(raw))
-			d.DisallowUnknownFields()
-			if err := d.Decode(&allowed); err != nil {
-				return fail(err)
-			}
-			if !json.Valid(raw) {
-				return fail(inv.ErrInvalid)
-			}
-			q.Index, q.Export = allowed.Index, allowed.Export
+	if len(args) > 0 && args[0] == "inventory" {
+		return runInventoryWithQuestion(ctx, args[1:], os.Stdin, out, stderr, nil)
+	}
+	if len(args) > 0 && args[0] == "inspect" {
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(out, inspectRelationshipsUsage)
+			return 0
 		}
-		return runInventoryRead(ctx, args[2], q, out, stderr)
+		q, err := parseRelationshipQuestion(args[1:])
+		if err != nil {
+			return fail(err)
+		}
+		return runInventoryWithQuestion(ctx, []string{"read", q.Directory}, nil, out, stderr, &q)
 	}
 	fmt.Fprintln(stderr, "usage: lsp-trace census SCOPE DIRECTORY | inventory read DIRECTORY [SELECTION_JSON]")
 	return 2

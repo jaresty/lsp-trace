@@ -1,13 +1,14 @@
 package provider
 
 import (
-	json "encoding/json"
-	errors "errors"
-	fmt "fmt"
-	acquisition "lsp-trace/internal/acquisition"
-	censusacquisition "lsp-trace/internal/censusacquisition"
-	graph "lsp-trace/internal/graph"
-	reflect "reflect"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/graph"
 )
 
 // Record is a portable observation, NOT invocation authority or authenticated
@@ -25,9 +26,7 @@ type Record struct {
 	Execution    []byte
 	Inputs       RecordedInputs
 }
-
 type RecordedInputs struct{ Scope, Files, Request []byte }
-
 type RecordedObservation struct {
 	ID, Phase, Method string
 	Params, Result    []byte
@@ -63,7 +62,6 @@ func (e Evidence) Record() (Record, error) {
 	err = json.Unmarshal(raw, &out)
 	return out, err
 }
-
 func (r Record) evidence() (Evidence, error) {
 	e := Evidence{Scope: r.Scope, Files: r.Files, Discovery: r.Discovery, Sources: r.Sources}
 	var stored recordedExecution
@@ -141,16 +139,13 @@ func (r Record) Validate() error {
 // The graph's external MarshalJSON is a separate report projection, not a
 // round-trip format for scheduler state. Retain its actual fields explicitly.
 type executionFields acquisition.MixedExecutionResult
-
 type graphFields graph.Result
-
 type recordedGraph struct {
 	graphFields
 	Seeds []graph.SeedResult
 	Tool  graph.ToolIdentity
 	Slice *graph.SliceEvidence
 }
-
 type recordedExecution struct {
 	executionFields
 	Graph recordedGraph

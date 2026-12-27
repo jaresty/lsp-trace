@@ -2,6 +2,7 @@ package provider
 
 import (
 	bytes "bytes"
+	context "context"
 	hex "encoding/hex"
 	json "encoding/json"
 	errors "errors"
@@ -12,6 +13,7 @@ import (
 	graph "lsp-trace/internal/graph"
 	sourceobject "lsp-trace/internal/sourceobject"
 	strictjson "lsp-trace/internal/strictjson"
+	sg "lsp-trace/internal/structuralgrouping"
 	strings "strings"
 )
 
@@ -465,6 +467,23 @@ func ValidateRetained(p RetainedRecord, lookup RetainedLookup) (*ReferenceEviden
 	return &ReferenceEvidence{e: e, sources: p.Sources, refs: p}, nil
 }
 
+func (r *ReferenceEvidence) GroupingInput(ctx context.Context) (sg.MixedGroupingInput, error) {
+	if r.e.Failure != "" {
+		return sg.MixedGroupingInput{}, errors.New("partial source record has no grouping admission")
+	}
+	facts, err := groupingFacts(r.e.Scope, r.e.Observations, r.e.Execution, func(o Observation) (Source, error) {
+		var ref RetainedSource
+		if err := decodeReference(o.Result, &ref); err != nil {
+			return Source{}, err
+		}
+		return Source{Path: ref.Path, URI: ref.URI, LanguageID: ref.LanguageID, Digest: ref.Object.Digest}, nil
+	})
+	if err != nil {
+		return sg.MixedGroupingInput{}, err
+	}
+	return sg.ProjectGroupingFactsV2(ctx, facts)
+}
+
 // ReferenceView is explicit evidence delivery, not a byte-identical legacy Record.
 // Local supplies are native bindings; other result and parameter bytes are exact.
 type ReferenceView struct {
@@ -483,4 +502,18 @@ type ReferenceObservationView struct {
 	Supply                           *RetainedSource `json:",omitempty"`
 	ErrorCode                        *int
 	ContextStop                      acquisition.ContextStopCause
+}
+
+func (r *ReferenceEvidence) View() (ReferenceView, error) {
+	execution, err := marshalExecution(r.e.Execution)
+	observations := make([]ReferenceObservationView, 0, len(r.e.Observations))
+	for i, o := range r.e.Observations {
+		v := ReferenceObservationView{ID: o.ID, Phase: o.Phase, Method: o.Method, Digest: o.Digest, Error: o.Error, Params: o.Params, Result: o.Result, ErrorCode: o.ErrorCode, ContextStop: o.ContextStop, Supply: r.refs.Observations[i].Supply}
+		if v.Supply != nil {
+			v.Result = nil
+			v.Digest = ""
+		}
+		observations = append(observations, v)
+	}
+	return ReferenceView{r.e.Scope, r.e.Files, r.e.Discovery, r.sources, observations, execution, r.e.Failure}, err
 }
