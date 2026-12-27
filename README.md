@@ -157,13 +157,23 @@ Claims have no timeout. Mutating CLI commands may return busy while the writer g
 Acquisition packet errors preserve the claim in `PostAssignmentError`; retry the same
 request or release it. No model is invoked. See the harness workflow for recovery.
 Both submission commands emit one JSON schema: `Accepted: true`, `Receipt`, and
-`Directory`, with either the subsequent native `View` or `PostSubmissionError`.
-If submission succeeds but its subsequent view/context check fails, the CLI attempts
-that accepted acknowledgement and exits 1, with a distinct post-submission diagnostic.
+`Directory` only, with no implicit context read or unrelated descriptions.
+Cancellation after successful submission still attempts that accepted acknowledgement
+and exits 1 with a post-submission context diagnostic.
 There is no legacy text or compatibility output mode. Failed submission emits no
 acknowledgement. Output-device failure can prevent delivery; no second acknowledgement
 is attempted. See the workflow's error/exit contract before treating a nonzero exit
 as rejection or retrying an answer.
+
+The product-owned [lsp-trace-feature-inventory skill](cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md)
+is the canonical passive-CLI/autonomous-savant workflow. Retrieve its exact embedded
+bytes with `lsp-trace skills show lsp-trace-feature-inventory` (also discoverable via
+`lsp-trace skills --help`). This read-only command needs no configuration, provider or
+store; it has no installer or mutable-filesystem fallback. The host starts independent
+savants once; each uses a stable identity and private durable operation journal to pull,
+read and submit its own work. No central runner, per-task parent dispatch or model SDK
+is required. Prior-contributor review eligibility is broader than genuine independence;
+the skill documents that ceiling and the additional operating discipline.
 
 ## Selected evidence and relationships
 

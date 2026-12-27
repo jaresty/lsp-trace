@@ -29,10 +29,13 @@ func run(args []string, out, stderr io.Writer) int {
 func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "Experimental: census [--down-depth N] [--up-depth N] SCOPE DIRECTORY | inventory --help | inspect --help")
+		fmt.Fprintln(out, "Experimental: census [--down-depth N] [--up-depth N] SCOPE DIRECTORY | inventory --help | inspect --help | skills show lsp-trace-feature-inventory")
 		fmt.Fprintln(out, censusDepthHelp)
 		fmt.Fprintln(out, "Offline reference inventory: selected reading, descriptions, independent review/correction, grouping and callers/callees. Provisional; no MCP or native Trace.")
 		return 0
+	}
+	if len(args) > 0 && args[0] == "skills" {
+		return runSkills(args[1:], out, stderr)
 	}
 	if len(args) > 0 && args[0] == "census" {
 		o, destination, err := parseCensusCLIOptions(args[1:])

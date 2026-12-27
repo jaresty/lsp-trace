@@ -134,7 +134,14 @@ class NativeContracts(unittest.TestCase):
         self.assertFalse({'TestRetainedInput', 'TestConsumerCodecBridge', 'TestOfflineBlockedCommunity',
                           'TestOfflineTableAssignmentWindows'} & set(check.TEST_NAMES))
         self.assertNotIn('./internal/inventoryconsumer', check.PACKAGES)
-        self.assertEqual(len(check.TEST_NAMES), 92)
+        self.assertTrue({
+            'TestSnapshotConcurrentReadPublication', 'TestSnapshotPublicationWithOpenReader',
+            'TestInventoryWriterGuardLifetime', 'TestInventoryReadersWithWriterGuard',
+            'TestPacketContinuationTaskLocal', 'TestPacketContinuationFreshSourceValidation',
+            'TestPacketRevisionDependencies', 'TestInventorySavedOperationRecovery',
+        }.issubset(check.TEST_NAMES))
+        self.assertIn('TestEmbeddedSkillCommand', check.TEST_NAMES)
+        self.assertEqual(len(check.TEST_NAMES), 101)
         self.assertEqual(len(check.PACKAGES), 9)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint

@@ -1,9 +1,15 @@
 # Inventory harness workflow
 
-The harness owns model invocation, execution identity and independent review. The
-CLI allocates persisted work, reads native selections, optionally exports selected
-pages, and accepts fenced native answers. No model SDK, autostart, batch API or
-autonomous model orchestration is provided. `respond --next` is not implemented.
+The host starts independent savants once with a configured binary, user configuration,
+inventory directory, stable worker identity, private work directory and explicit budget.
+Each savant pulls and submits its own assignments; there is no parent dispatch per task.
+The CLI is passive: it allocates persisted work, reads native selections, optionally
+exports selected pages, and accepts fenced native answers. No model SDK, autostart,
+daemon, execution API, central runner or batch API is provided. `respond --next` is
+not implemented. The canonical operating skill is
+[lsp-trace-feature-inventory](../cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md).
+Retrieve its exact compiled bytes with `lsp-trace skills show lsp-trace-feature-inventory`;
+this read-only command does not initialize configuration, a provider or an artifact store.
 Only snapshot format 5 is supported. Format 4 is refused and remains untouched;
 conversion and automatic reacquisition are not implemented.
 
@@ -112,11 +118,11 @@ not secrets or proof of independent execution.
 
 ## 2. Read a bounded author assignment (optional export)
 
-The harness may consume native Selection/View packets directly with `inventory read`,
+Each savant may consume native Selection/View packets directly with `inventory read`,
 or use `inventory assignment` without `--out` for display-escaped text. Bundle export
 is an existing optional convenience, not a prerequisite or a new lifecycle. The
-examples below choose exported files for worker handoff; a packet-native harness
-can pass the same selected evidence and active instructions without creating bundles.
+examples below use exported files; a packet-native savant can read the same selected
+evidence and active instructions without creating bundles.
 
 ```sh
 lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE describe --out author-001
@@ -153,9 +159,10 @@ The short author prompt is:
 > scope, narrow unsupported claims and report precise missing context. Write exact
 > semantic JSON to response.json.
 
-Pass the bundle filesystem location to the author. The native instructions carry the
-schema; do not create a separate prompt-specific semantic envelope. Keep useful
-supported invariants and questions within that schema.
+The author reads its own saved bundle. The native instructions carry the schema;
+do not create a separate prompt-specific semantic envelope. Keep all useful distinct
+evidence-backed invariants and questions within that schema, without a count cap,
+padding or mandatory extra exploration.
 
 ## 3. Retrieve only claim-critical context
 
@@ -186,7 +193,7 @@ code evidence. No new context selector or source capture is introduced here.
 
 ## 4. Submit and use the current-record receipt
 
-The parent supplies AUTHOR_EXECUTION_ID from the actual author execution:
+Use the savant's stable, host-configured AUTHOR_EXECUTION_ID (the claim's Worker):
 
 ```sh
 lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID describe author-001/response.json --assignment ASSIGNMENT_ID
@@ -199,8 +206,8 @@ accepts a native Answer JSON file:
 Answer.Description is a JSON-encoded byte slice (base64 in Go's native JSON encoding),
 not an invented wrapper for semantic output. Set Actor to the actual execution ID,
 or omit it and supply it as the CLI actor argument. Set Answer.Assignment to the
-allocated fence ID; Actor must equal its Worker. The parent can construct that
-native Answer using the existing inventory API/JSON encoder.
+allocated fence ID; Actor must equal its Worker. The submitting savant constructs that
+native Answer using a standard JSON encoder, preserving exact semantic bytes.
 
 ```sh
 lsp-trace inventory submit DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID answer.json
@@ -212,16 +219,15 @@ and not a historical transition receipt. Exact retries can therefore return a la
 binding, including a correction task or reviewed marker. Failed persistence returns
 no accepted receipt or Current binding. Grouping submissions omit Current because this is a record entry.
 
-Submission and presentation have distinct outcomes. A failed submission exits 1 with
-`submission failed` on stderr and no acknowledgement on stdout. After successful
-submission, both commands attempt exactly one JSON object:
+Submission and receipt delivery have distinct outcomes. A failed submission exits 1
+with `submission failed` on stderr and no acknowledgement on stdout. After successful
+submission, both commands attempt exactly one JSON object with only `Accepted: true`,
+`Receipt`, and `Directory`. No implicit ReadContext or unrelated descriptions are
+included. Read any subsequent context explicitly with a native selection.
 
-- `Accepted: true`, `Receipt`, and `Directory` always identify acceptance.
-- `View` contains the subsequent native grouping view when that read and context
-  check succeed. This is not a global next-task selector.
-- `PostSubmissionError` replaces `View` when the read/context check fails; no partial
-  view is exposed. Stderr explicitly says submission was accepted and post-submission
-  presentation failed, and the command exits 1.
+Cancellation after Submit still attempts this accepted receipt, then exits 1 with a
+post-submission context diagnostic. It cannot undo acceptance. Acquisition's separate
+`PostAssignmentError` contract is unchanged.
 
 Normal success exits 0. There is no legacy text response or compatibility output mode;
 `respond` and `submit` differ in input convenience, not acknowledgement format.
@@ -244,7 +250,7 @@ pending task, so dispatch according to its returned Kind, never an assumed next 
 lsp-trace inventory assignment DIRECTORY RUN REVIEW_TASK REV EVIDENCE review --out review-001
 ```
 
-Dispatch a separate reviewer execution with this short prompt:
+An independently started reviewer claims the review and follows these instructions:
 
 > Read brief.md and packet.json. Independently review the exact candidate against
 > code evidence only in packets, exported parts and native selections. Disclose
@@ -260,8 +266,8 @@ and receipt. The response is native `Decision` JSON:
 {"Candidate":"EXACT_CANDIDATE_ID","Approve":false,"Reason":"Source-qualified findings, actual coverage and unread limits"}
 ```
 
-The parent wraps this object as Answer.Review, sets the actual reviewer execution ID
-as Actor, and submits with the exact review Task/Revision. Alternatively, extract the
+The reviewer saves this object, wraps it as Answer.Review with its allocated Assignment
+and stable Worker as Actor, and submits with the exact review Task/Revision. Alternatively, extract the
 exact Reason string into a file and use the convenient `respond` input command:
 
 ```sh
@@ -273,6 +279,12 @@ lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID 
 A different Actor string is not proof of independence. Do not pass author private
 reasoning, author reports, previous review conclusions or rejection history into the
 independent reviewer. Packet review input remains candidate plus original evidence.
+Native eligibility only excludes the current candidate author: earlier authors and
+reviewers may claim corrected work. That is a known independence ceiling, not permission
+to self-review through revision or identity rotation. Each savant uses its own history
+to refuse work it authored, corrected or judged, deliberately releases such a claim,
+and reports the need for an independent worker. Grouping views expose feedback/history;
+that exposure does not establish independent review and must not become its evidence.
 
 ## 6. Correct or continue
 
@@ -280,7 +292,7 @@ A revise response returns Current with a higher-revision describe task and no ca
 Acquire its pending correction under a new request, then read a fresh author packet
 (optionally export it). The correction author may read its explicit RejectionReading
 selector for the last rejected candidate and feedback. Submit the corrected description,
-then dispatch another independent review of the new exact candidate.
+then leave the new exact candidate pending for another independent savant to claim.
 
 Approval returns Current.ReviewedRevision and Pending=false for that record. These are
 protocol markers, not global completeness or production acceptance. Continue from the

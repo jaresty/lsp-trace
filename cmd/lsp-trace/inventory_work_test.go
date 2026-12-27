@@ -145,6 +145,24 @@ func TestInventoryWorkCLI(t *testing.T) {
 	if code != 0 || json.Unmarshal(raw, &ack) != nil || !ack.Accepted {
 		t.Fatal("native submit", code, stderr, string(raw))
 	}
+	// Complete the reject -> correction -> fresh independent approval cycle.
+	// This is a controlled CLI fixture, not a semantic/model independence trial.
+	target, _ := json.Marshal(ack.Receipt.Current.Task)
+	code, raw, stderr = invokeWorkCLI(t, []string{"read", dir, "--worker", "author", "--request", "self-review", "--task", string(target)}, "")
+	var self inventoryWorkResult
+	if code != 0 || json.Unmarshal(raw, &self) != nil || self.Disposition != "blocked" || self.Assignment != nil {
+		t.Fatal("correction self-review allowed", code, stderr, string(raw))
+	}
+	code, raw, stderr = invokeWorkCLI(t, []string{"read", dir, "--worker", "fresh-reviewer", "--request", "corrected-review", "--task", string(target)}, "")
+	work = inventoryWorkResult{}
+	if code != 0 || json.Unmarshal(raw, &work) != nil || work.Assignment == nil || work.View.Packet.Candidate.ID != ack.Receipt.Current.CandidateID {
+		t.Fatal("corrected exact candidate", code, stderr, string(raw))
+	}
+	task = work.Assignment.Task
+	code, raw, stderr = invokeWorkCLI(t, []string{"respond", dir, string(run), string(task.ID), fmt.Sprint(task.Revision), "fresh-reviewer", "approve", work.View.Packet.Candidate.ID, "-", "--assignment", work.Assignment.ID}, "controlled independent approval")
+	if code != 0 || json.Unmarshal(raw, &ack) != nil || !ack.Accepted || ack.Receipt.Current.Pending || ack.Receipt.Current.ReviewedRevision != 2 {
+		t.Fatal("corrected approval", code, stderr, string(raw))
+	}
 }
 
 func TestInventoryWorkPresentationReceipt(t *testing.T) {

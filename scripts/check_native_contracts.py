@@ -65,6 +65,11 @@ TEST_NAMES = (
     'TestAssignmentNoWorkReceipts', 'TestAssignmentImmutableFenceAdmission',
     'TestAssignmentTargetedCorrectionLifecycle', 'TestAssignmentCorrectionSupersedesGrouping',
     'TestAssignmentTargetedConcurrent', 'TestInventoryTargetedCorrectionCLI',
+    'TestSnapshotConcurrentReadPublication', 'TestSnapshotPublicationWithOpenReader',
+    'TestInventoryWriterGuardLifetime', 'TestInventoryReadersWithWriterGuard',
+    'TestPacketContinuationTaskLocal', 'TestPacketContinuationFreshSourceValidation',
+    'TestPacketRevisionDependencies', 'TestInventorySavedOperationRecovery',
+    'TestEmbeddedSkillCommand',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

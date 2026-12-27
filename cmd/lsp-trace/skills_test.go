@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Same controlled re-exec approach as inventory_work_test.go, but invoke main
+// itself so the executable's routing and exit status are included. No provider.
+func TestEmbeddedSkillProcessHelper(t *testing.T) {
+	raw := os.Getenv("CONTROLLED_SKILL_ARGS")
+	if raw == "" {
+		return
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		t.Fatal(err)
+	}
+	os.Args = append([]string{os.Args[0]}, args...)
+	main()
+}
+
+type skillShortWriter struct{}
+
+func (skillShortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+type skillErrorWriter struct{}
+
+func (skillErrorWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestEmbeddedSkillCommand(t *testing.T) {
+	const name = "lsp-trace-feature-inventory"
+	source, err := os.ReadFile(filepath.Join("embedded-skills", name, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"skills", "show", name}
+	// Invalid configuration would fail if this route initialized ordinary CLI state.
+	config := fixtureConfig(t, "not valid TOML = [")
+	t.Run("exact-bytes", func(t *testing.T) {
+		var out, stderr bytes.Buffer
+		if code := run(args, &out, &stderr); code != 0 || stderr.Len() != 0 || !bytes.Equal(out.Bytes(), source) {
+			t.Fatalf("embedded byte identity: code=%d stderr=%q equal=%v", code, &stderr, bytes.Equal(out.Bytes(), source))
+		}
+	})
+	t.Run("invalid-arguments", func(t *testing.T) {
+		for _, argv := range [][]string{{"skills"}, {"skills", "show"}, {"skills", "show", "unknown"}, {"skills", "show", "../" + name}, {"skills", "show", name, "extra"}, {"skills", "install", name}, {"skills", "--help", "extra"}} {
+			var out, stderr bytes.Buffer
+			if code := run(argv, &out, &stderr); code == 0 || out.Len() != 0 || stderr.Len() == 0 || (!strings.Contains(stderr.String(), "usage:") && !strings.Contains(stderr.String(), "unknown skill")) {
+				t.Errorf("invalid args %q: code=%d out=%q stderr=%q", argv, code, &out, &stderr)
+			}
+		}
+	})
+	t.Run("help", func(t *testing.T) {
+		for _, argv := range [][]string{{"--help"}, {"skills", "--help"}, {"skills", "-h"}} {
+			var out, stderr bytes.Buffer
+			if code := run(argv, &out, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "skills show "+name) {
+				t.Errorf("discovery help %q: code=%d out=%q stderr=%q", argv, code, &out, &stderr)
+			}
+		}
+	})
+	t.Run("output-failure", func(t *testing.T) {
+		for _, argv := range [][]string{args, {"skills", "--help"}} {
+			for _, writer := range []io.Writer{skillErrorWriter{}, skillShortWriter{}} {
+				var stderr bytes.Buffer
+				if code := run(argv, writer, &stderr); code == 0 || !strings.Contains(stderr.String(), "skills: output failed:") {
+					t.Errorf("output error hidden: code=%d stderr=%q", code, &stderr)
+				}
+			}
+		}
+	})
+	t.Run("executable-unrelated-cwd-empty-path", func(t *testing.T) {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cwd := t.TempDir()
+		decoy := filepath.Join(cwd, "embedded-skills", name, "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(decoy), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(decoy, []byte("MUTABLE DECOY, NOT EMBEDDED"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		workspaceConfig := filepath.Join(cwd, ".lsp-trace.toml")
+		if err := os.WriteFile(workspaceConfig, []byte("invalid workspace TOML = ["), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			args    []string
+			success bool
+		}{{args, true}, {[]string{"skills", "show", "unknown"}, false}} {
+			encoded, _ := json.Marshal(tc.args)
+			cmd := exec.Command(executable, "-test.run=^TestEmbeddedSkillProcessHelper$")
+			cmd.Dir = cwd
+			for _, entry := range os.Environ() {
+				key, _, _ := strings.Cut(entry, "=")
+				if !strings.EqualFold(key, "PATH") && !strings.EqualFold(key, "CONTROLLED_SKILL_ARGS") {
+					cmd.Env = append(cmd.Env, entry)
+				}
+			}
+			cmd.Env = append(cmd.Env, "PATH=", "CONTROLLED_SKILL_ARGS="+string(encoded))
+			var out, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &stderr
+			err := cmd.Run()
+			if tc.success {
+				if err != nil || stderr.Len() != 0 || !bytes.Equal(out.Bytes(), source) {
+					t.Fatalf("executable payload: %v stderr=%q equal=%v", err, &stderr, bytes.Equal(out.Bytes(), source))
+				}
+			} else if err == nil || out.Len() != 0 || !strings.Contains(stderr.String(), "unknown skill") {
+				t.Fatalf("executable unknown skill: %v out=%q stderr=%q", err, &out, &stderr)
+			}
+		}
+		entries, err := os.ReadDir(cwd)
+		if err != nil || len(entries) != 2 {
+			t.Fatal("unexpected filesystem effects", entries, err)
+		}
+		raw, err := os.ReadFile(decoy)
+		if err != nil || string(raw) != "MUTABLE DECOY, NOT EMBEDDED" {
+			t.Fatal("decoy altered", err)
+		}
+	})
+	raw, err := os.ReadFile(config)
+	if err != nil || string(raw) != "not valid TOML = [" {
+		t.Fatal("configuration altered", err)
+	}
+}

@@ -102,6 +102,18 @@ func TestInventoryTargetedCorrectionCLI(t *testing.T) {
 	if !r.Receipt.Current.Pending || r.Receipt.Current.Task.Kind != "review" {
 		t.Fatal("postapproval correction not submitted", r)
 	}
+	// Document the present admission ceiling, not a stronger independence claim:
+	// only the current candidate author is excluded. Earlier authors/reviewers
+	// can claim corrected work; a savant must additionally enforce its own history.
+	for _, prior := range []string{"author", "reviewer"} {
+		allowed := acquire(prior, "history-"+prior, &r.Receipt.Current.Task)
+		if allowed.Assignment == nil || allowed.Assignment.Task != r.Receipt.Current.Task {
+			t.Fatal("review-history admission changed; update the documented ceiling", prior, allowed)
+		}
+		if code, _, stderr := invokeWorkCLI(t, []string{"release", dir, string(run), allowed.Assignment.ID, prior}, ""); code != 0 {
+			t.Fatal(stderr)
+		}
+	}
 	review = acquire("independent-reviewer", "correction-review", &r.Receipt.Current.Task)
 	r = respond(review, "approve", r.Receipt.Current.CandidateID, "controlled independent correction review")
 	if r.Receipt.Current.Pending || r.Receipt.Current.ReviewedRevision != target.Revision {

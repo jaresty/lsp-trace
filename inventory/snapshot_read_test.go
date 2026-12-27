@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"sync"
 	"testing"
 )
@@ -85,10 +84,12 @@ func TestSnapshotConcurrentReadPublication(t *testing.T) {
 	testHookSnapshotClosed = nil
 	if writeErr != nil {
 		var linkErr *os.LinkError
-		if runtime.GOOS != "windows" || !errors.As(writeErr, &linkErr) || linkErr.Op != "rename" {
+		// Test the publication contract, not an OS name: a filesystem may
+		// refuse rename over an open reader. Other failures remain fatal.
+		if !errors.As(writeErr, &linkErr) || linkErr.Op != "rename" {
 			t.Fatal(writeErr)
 		}
-		t.Logf("Windows replacement refused concurrent open reader; retry after readers close: %v", writeErr)
+		t.Logf("Replacement refused concurrent open reader; retry after readers close: %v", writeErr)
 		after, err := os.ReadFile(o.path)
 		if err != nil || !bytes.Equal(old, after) || len(o.state.Assignments) != 0 {
 			t.Fatal("failed publication changed state", err)
@@ -146,10 +147,12 @@ func TestSnapshotPublicationWithOpenReader(t *testing.T) {
 	}
 	if writeErr != nil {
 		var linkErr *os.LinkError
-		if runtime.GOOS != "windows" || !errors.As(writeErr, &linkErr) || linkErr.Op != "rename" {
+		// Both outcomes are portable: successful replacement retains the
+		// old descriptor; refused replacement must leave all state unchanged.
+		if !errors.As(writeErr, &linkErr) || linkErr.Op != "rename" {
 			t.Fatal(writeErr)
 		}
-		t.Logf("Windows open reader refused replacement: %v", writeErr)
+		t.Logf("Open reader refused replacement: %v", writeErr)
 		current, err := os.ReadFile(o.path)
 		if err != nil || !bytes.Equal(old, current) || len(o.state.Assignments) != 0 {
 			t.Fatal("failed replacement changed snapshot", err)

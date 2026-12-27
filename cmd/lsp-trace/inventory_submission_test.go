@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,12 +16,11 @@ import (
 // Controlled persistence seam, not a provider or real inventory. Cancel only
 // after the answer has been written successfully, never before the save.
 type submissionFixture struct {
-	path                 string
-	afterSave, afterRead func()
-	readErr              error
-	reads                int
-	selection            inv.Selection
-	receipt              inv.Receipt
+	path      string
+	afterSave func()
+	readErr   error
+	reads     int
+	receipt   inv.Receipt
 }
 
 func (f *submissionFixture) Submit(_ context.Context, _ inv.RunID, _ inv.TaskID, _ inv.Revision, answer inv.Answer) (inv.Receipt, error) {
@@ -31,7 +29,6 @@ func (f *submissionFixture) Submit(_ context.Context, _ inv.RunID, _ inv.TaskID,
 		err = os.WriteFile(f.path, raw, 0600)
 	}
 	if err != nil {
-		// Identifying fields in a failed Submit result are not acceptance.
 		return f.receipt, err
 	}
 	if f.afterSave != nil {
@@ -39,68 +36,65 @@ func (f *submissionFixture) Submit(_ context.Context, _ inv.RunID, _ inv.TaskID,
 	}
 	return f.receipt, nil
 }
-func (f *submissionFixture) ReadContext(ctx context.Context, run inv.RunID, selection inv.Selection) (inv.View, error) {
+
+// Retained for acquisition's separate PostAssignmentError test, and as a tripwire:
+// a successful submission must not read or leak this unrelated description.
+func (f *submissionFixture) ReadContext(_ context.Context, _ inv.RunID, _ inv.Selection) (inv.View, error) {
 	f.reads++
-	f.selection = selection
-	if f.readErr != nil {
-		return inv.View{Status: "partial-invalid-view"}, f.readErr
-	}
-	if err := ctx.Err(); err != nil {
-		return inv.View{}, err
-	}
-	if f.afterRead != nil {
-		f.afterRead()
-	}
-	return inv.View{Run: run, Status: "ready"}, nil
+	return inv.View{Status: "unrelated-description-secret"}, f.readErr
 }
 
 type failingReceiptWriter struct{ calls int }
 
 func (w *failingReceiptWriter) Write([]byte) (int, error) { w.calls++; return 0, io.ErrClosedPipe }
 
-type cancelReceiptWriter struct {
-	io.Writer
+type countingReceiptWriter struct {
+	bytes.Buffer
+	calls  int
 	cancel context.CancelFunc
 }
 
-func (w cancelReceiptWriter) Write(p []byte) (int, error) {
-	n, err := w.Writer.Write(p)
-	w.cancel()
+func (w *countingReceiptWriter) Write(p []byte) (int, error) {
+	w.calls++
+	n, err := w.Buffer.Write(p)
+	if w.cancel != nil {
+		w.cancel()
+	}
 	return n, err
 }
 
-// respond and submit dispatch to this same production function, with no output
-// mode flag. Tests exercise the persistence/presentation boundary without a CLI
-// store hook, external provider, or real inventory.
+// respond and submit share this production function; these cases isolate save,
+// cancellation and delivery without introducing any store/provider test hook.
 func TestInventorySubmissionReceipt(t *testing.T) {
-	for _, failure := range []string{"none", "cancel-after-save", "read-admission", "cancel-after-read", "cancel-during-output", "save", "output"} {
+	for _, failure := range []string{"none", "cancel-after-save", "cancel-during-output", "save", "output", "output-after-cancel"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			f := &submissionFixture{path: filepath.Join(t.TempDir(), "answer.json"), receipt: inv.Receipt{Assignment: "fence", Task: "task", Revision: 1, Current: &inv.IndexEntry{Evidence: "evidence", Task: inv.Task{ID: "review", Revision: 1, Kind: "review"}, CandidateID: "candidate", Pending: true}}}
-			switch failure {
-			case "cancel-after-save":
+			if failure == "cancel-after-save" || failure == "output-after-cancel" {
 				f.afterSave = cancel
-			case "read-admission":
-				f.readErr = errors.New("injected view admission failure")
-			case "cancel-after-read":
-				f.afterRead = cancel
-			case "save":
+			}
+			if failure == "save" {
 				f.path = t.TempDir()
 			}
 			answer := inv.Answer{Assignment: "fence", Actor: "author", Description: []byte(`{"verdict":"ABSTAINED"}`)}
-			var out, stderr bytes.Buffer
-			var writer io.Writer = &out
+			var stderr bytes.Buffer
+			out := &countingReceiptWriter{}
+			var writer io.Writer = out
 			broken := &failingReceiptWriter{}
-			if failure == "output" {
+			if failure == "output" || failure == "output-after-cancel" {
 				writer = broken
-			} else if failure == "cancel-during-output" {
-				writer = cancelReceiptWriter{Writer: &out, cancel: cancel}
+			}
+			if failure == "cancel-during-output" {
+				out.cancel = cancel
 			}
 			code := runInventorySubmission(ctx, f, "directory", "run", "task", 1, answer, writer, &stderr)
+			if f.reads != 0 {
+				t.Errorf("submission read unrelated context: %d", f.reads)
+			}
 			if failure == "save" {
-				if code != 1 || out.Len() != 0 || f.reads != 0 || !strings.Contains(stderr.String(), "submission failed:") || strings.Contains(stderr.String(), "accepted") {
-					t.Fatalf("failed save acknowledged: code=%d out=%s err=%s reads=%d", code, &out, &stderr, f.reads)
+				if code != 1 || out.calls != 0 || !strings.Contains(stderr.String(), "submission failed:") || strings.Contains(stderr.String(), "accepted") {
+					t.Fatalf("failed save acknowledged: code=%d out=%s err=%s", code, &out.Buffer, &stderr)
 				}
 				return
 			}
@@ -109,45 +103,45 @@ func TestInventorySubmissionReceipt(t *testing.T) {
 			if err != nil || !bytes.Equal(raw, wantRaw) {
 				t.Fatalf("not durably submitted: %s %v", raw, err)
 			}
-			if f.reads != 1 || !f.selection.Grouping {
-				t.Fatal("read contract changed", f.reads, f.selection)
-			}
-			if failure == "output" {
-				if code != 1 || broken.calls != 1 || !strings.Contains(stderr.String(), "delivery not guaranteed") {
+			if failure == "output" || failure == "output-after-cancel" {
+				if code != 1 || broken.calls != 1 || !strings.Contains(stderr.String(), "submission accepted; receipt output failed (delivery not guaranteed):") {
 					t.Fatalf("output failure retried or hidden: %d %d %s", code, broken.calls, &stderr)
 				}
 				return
 			}
-			postFailure := failure != "none" && failure != "cancel-during-output"
-			if failure == "cancel-during-output" {
-				if code != 1 || !strings.Contains(stderr.String(), "submission accepted; post-submission context failed:") {
-					t.Errorf("late cancellation classification: %d %s", code, &stderr)
+			if failure == "none" {
+				if code != 0 || stderr.Len() != 0 {
+					t.Errorf("success failed: %d %s", code, &stderr)
 				}
-			} else if postFailure {
-				if code != 1 || !strings.Contains(stderr.String(), "submission accepted; post-submission presentation failed:") {
-					t.Errorf("failure classification: %d %s", code, &stderr)
-				}
-			} else if code != 0 || stderr.Len() != 0 {
-				t.Errorf("success failed: %d %s", code, &stderr)
+			} else if code != 1 || !strings.Contains(stderr.String(), "submission accepted; post-submission context failed:") {
+				t.Errorf("cancellation classification: %d %s", code, &stderr)
 			}
-			var got inventorySubmissionResult
-			decoder := json.NewDecoder(&out)
+			if out.calls != 1 {
+				t.Errorf("output attempts: %d", out.calls)
+			}
+			if bytes.Contains(out.Bytes(), []byte("unrelated-description-secret")) {
+				t.Error("unrelated description leaked")
+			}
+			// Independent wire schema: adding a field to the production type must fail.
+			var got struct {
+				Accepted  bool
+				Receipt   inv.Receipt
+				Directory string
+			}
+			decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
 			decoder.DisallowUnknownFields()
 			if err := decoder.Decode(&got); err != nil {
-				t.Fatal("accepted receipt missing or malformed", err)
+				t.Fatal("narrow accepted receipt missing or malformed", err)
 			}
 			if err := decoder.Decode(new(any)); err != io.EOF {
 				t.Fatal("duplicate JSON acknowledgement", err)
 			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(out.Bytes(), &keys); err != nil || len(keys) != 3 {
+				t.Fatal("success schema is not exactly three fields", keys, err)
+			}
 			if !got.Accepted || got.Receipt.Assignment != "fence" || got.Receipt.Task != "task" || got.Receipt.Current == nil || got.Receipt.Current.CandidateID != "candidate" || got.Directory != "directory" {
 				t.Fatalf("acceptance/receipt lost: %+v", got)
-			}
-			if postFailure {
-				if got.View != nil || got.PostSubmissionError == "" {
-					t.Fatalf("failed view/error distinction lost: %+v", got)
-				}
-			} else if got.View == nil || got.View.Status != "ready" || got.View.Run != "run" || got.PostSubmissionError != "" {
-				t.Fatalf("successful view lost: %+v", got)
 			}
 		})
 	}

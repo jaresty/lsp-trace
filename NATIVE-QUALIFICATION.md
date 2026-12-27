@@ -21,9 +21,13 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 78
-non-live test roots in nine packages (the prior 49, 27 readable/consumer/packet
-roots, and two row-boundary/display regressions), with `LIVE_TEST` separate.
+it does not parse another runner's source. The current explicit selection is 101
+non-live test roots in nine packages, with `LIVE_TEST` separate. This includes the
+seven parallel-reading/publication/packet-local roots and saved-operation recovery
+(92 to 100), then `TestEmbeddedSkillCommand` (100 to 101). The latter checks canonical
+embedded bytes, argument/output failures and the executable's production main under
+an unrelated working directory, empty PATH and invalid config using controlled re-exec.
+The selector unit test pins membership and the actual changed count.
 `internal/readablejson` and `internal/inventoryreading` are selected packages.
 The optional saved-artifact tests `TestRetainedInput`, `TestOfflineBlockedCommunity`
 and `TestOfflineTableAssignmentWindows` are not default qualification roots.
@@ -61,6 +65,14 @@ named non-live tests run, but neither live workflow runs. Its status is
 `--include-untracked-go` flag passes every on-disk Go file to the guard, including
 ignored Go; a live result with this flag is labeled development-only, not tracked
 qualification. GitHub Actions rejects either flag. No CI case becomes compile-only.
+
+The snapshot open-reader tests assert portable publication behavior rather than
+branching on runtime OS: either replacement succeeds with the old descriptor coherent,
+or a rename failure leaves persisted/in-memory state unchanged and a retry succeeds
+after readers close. No test exemption or weakened guard is used. Hosted Windows
+execution is still required; local tests or cross-compilation do not establish it.
+The correction/restart fixtures prove native CLI mechanics with stable workers and
+saved exact responses, not actual model restart or an autonomous savant grouping trial.
 
 ## Custody, target and executable
 
