@@ -75,6 +75,10 @@ TEST_NAMES = (
     'TestReadOperationContinuation', 'TestReadOperationAuthority',
     'TestReadOperationClaimBoundary', 'TestReadOperationImmutableBinding',
     'TestInventoryReadOperationDelivery',
+    'TestInventoryClaimBundleDescribe', 'TestInventoryClaimBundlePreflight',
+    'TestInventoryClaimBundleDelivery', 'TestInventoryClaimBundleFailures',
+    'TestInventoryClaimBundleCommittedRetry', 'TestInventoryClaimBundlePublicationRetry',
+    'TestInventoryClaimBundleLifecycle',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

@@ -16,7 +16,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory read DIRECTORY --worker WORKER --request REQUEST [--task TASK_JSON] | release DIRECTORY RUN ASSIGNMENT WORKER | read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] [--out NEW_DIRECTORY] | respond DIRECTORY RUN TASK REV WORKER describe CONTENT_FILE|- --assignment ID | respond DIRECTORY RUN TASK REV WORKER approve|revise CANDIDATE REASON_FILE|- --assignment ID | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
+const inventoryUsage = "inventory read DIRECTORY --worker WORKER --request REQUEST [--task TASK_JSON] [--out NEW_DIRECTORY] | release DIRECTORY RUN ASSIGNMENT WORKER | read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] [--out NEW_DIRECTORY] | respond DIRECTORY RUN TASK REV WORKER describe CONTENT_FILE|- --assignment ID | respond DIRECTORY RUN TASK REV WORKER approve|revise CANDIDATE REASON_FILE|- --assignment ID | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
 
 const inventoryStructureHelp = `Structure is bounded partition inspection, not full hydrated evidence. Structure:true returns the first community page.
 Use inline JSON or a selection file, for example:
@@ -45,6 +45,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		}
 		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe covers one complete provisional structural community; submit ReferenceMembers declares additional claim-critical context. Only inventory snapshot format 5 is supported; older formats are unsupported, never migrated. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
 		fmt.Fprintln(out, "Pull loop: read DIRECTORY --worker WORKER --request REQUEST commits one claim before returning Selection/View. Request IDs are run-wide; exact worker/request retries return the original disposition, never another task. Successful waiting/blocked/complete results are persisted: retry returns the original result; a later poll requires a new request. New requests return assignment, waiting, complete (including grouping), or blocked. Optional --task TASK_JSON deliberately claims an exact current record Task (ID/Kind/Revision/Evidence), including post-approval correction; ordinary acquisition never reopens approved records. Conflicting target or targeting-mode reuse fails. Description transitions supersede obsolete active grouping claims. Claims have no timeout. release DIRECTORY RUN ASSIGNMENT WORKER requires the exact active fence. respond requires trailing --assignment ID; submit requires Answer.Assignment. Actor must match Worker. PostAssignmentError retains a committed claim when packet delivery fails. Ordinary read/assignment selectors never allocate and fully admit one coherent published snapshot without the writer guard. Only mutations, including worker/request reads and waiting outcomes, hold the guard before reopen through output. Busy is retryable after the writer guard is released; no automatic stale-guard recovery.")
+		fmt.Fprintln(out, "Claim bundle: add --out NEW_DIRECTORY to worker/request read. Preflight prepares a temporary sibling before acquisition; existing destinations are refused. The same single native View supplies request.json, claim.json, brief.md and packet/manifest/exact part files (candidate.json only when complete); grouping uses grouping.json, no-work/inactive replay invents no packet. Stdout remains one native work JSON. BundleError reports postcommit publication failure separately from PostAssignmentError; neither rolls back work. Retry the same worker/request/optional target with an unused output directory, not a new claim. --out is not request identity. Persist request bindings before invocation: bundle request.json is not a precommit journal. Read brief/files, continue only if needed, save answer, respond, retain receipt. Delivered is not read or sufficient. Continuations use the actual executable with quoted selectors, not PATH.")
 		fmt.Fprintln(out, inventoryStructureHelp)
 		fmt.Fprintln(out, "Handoff: inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --out NEW_DIRECTORY exports exactly one selected native page (packet.json authoritative; brief.md, manifest.json and raw part files derived). Existing destinations are refused. No model is invoked; see docs/inventory-harness-workflow.md. Receipt.Current is the submitted record at response time, including retries, not global Next. respond and submit both emit JSON: Accepted, Receipt, Directory only; no implicit context read. Post-submit cancellation or receipt delivery failure exits 1 without undoing acceptance. Independent savants use cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md; the host starts them once, not per assignment.")
 		return 0
@@ -56,7 +57,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	var task inv.TaskID
 	var revision inv.Revision
 	var answer inv.Answer
-	var assignmentOutput string
+	var assignmentOutput, claimOutput string
 	var worker, request, releaseID string
 	var target *inv.Task
 	selection := inv.Selection{Grouping: true}
@@ -89,19 +90,31 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	switch args[0] {
 	case "read":
 		selection = inv.Selection{}
-		if (len(args) == 6 || len(args) == 8) && args[2] == "--worker" && args[4] == "--request" {
-			worker, request = args[3], args[5]
-			if !inventoryArgument(worker) || !inventoryArgument(request) {
-				return fail(inv.ErrInvalid)
+		if len(args) > 2 && strings.HasPrefix(args[2], "--") {
+			seen := map[string]bool{}
+			for rest := args[2:]; len(rest) > 0; rest = rest[2:] {
+				if len(rest) < 2 || seen[rest[0]] || !inventoryArgument(rest[1]) || strings.HasPrefix(rest[1], "--") {
+					return fail(inv.ErrInvalid)
+				}
+				seen[rest[0]] = true
+				switch rest[0] {
+				case "--worker":
+					worker = rest[1]
+				case "--request":
+					request = rest[1]
+				case "--out":
+					claimOutput = rest[1]
+				case "--task":
+					target = &inv.Task{}
+					if err = decode([]byte(rest[1]), target); err != nil {
+						return fail(err)
+					}
+				default:
+					return fail(inv.ErrInvalid)
+				}
 			}
-			if len(args) == 8 {
-				if args[6] != "--task" {
-					return usage()
-				}
-				target = &inv.Task{}
-				if err = decode([]byte(args[7]), target); err != nil {
-					return fail(err)
-				}
+			if worker == "" || request == "" {
+				return fail(inv.ErrInvalid)
 			}
 			discover = true
 			break
@@ -183,6 +196,14 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	if err != nil {
 		return fail(err)
 	}
+	var bundle *inventoryOutput
+	if claimOutput != "" {
+		bundle, err = prepareInventoryOutput(ctx, claimOutput)
+		if err != nil {
+			return fail(err)
+		}
+		defer bundle.cleanup()
+	}
 	root, err := openConfiguredArtifactStore("")
 	if err != nil {
 		return fail(err)
@@ -246,7 +267,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		if e != nil {
 			return fail(e)
 		}
-		return renderInventoryWork(ctx, reader, layout.Directory, run, work, out, stderr)
+		return renderInventoryWorkBundle(ctx, reader, layout.Directory, run, work, bundle, worker, request, target, out, stderr)
 	}
 	if args[0] == "release" {
 		work, e := owner.ReleaseWork(ctx, run, releaseID, worker)

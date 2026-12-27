@@ -18,7 +18,8 @@ import (
 // package's TestReadOperationSingleAdmission pins its expensive-admission count.
 func TestInventoryReadOperationDelivery(t *testing.T) {
 	dir, run := workCLIFixture(t)
-	code, raw, stderr := invokeWorkCLI(t, []string{"read", dir, "--worker", "author", "--request", "one-shot"}, "")
+	claimDirectory := filepath.Join(t.TempDir(), "claim")
+	code, raw, stderr := invokeWorkCLI(t, []string{"read", dir, "--worker", "author", "--request", "one-shot", "--out", claimDirectory}, "")
 	var work inventoryWorkResult
 	if code != 0 || json.Unmarshal(raw, &work) != nil || work.View == nil || work.Selection == nil {
 		t.Fatalf("claim: %d %s", code, stderr)
@@ -49,6 +50,15 @@ func TestInventoryReadOperationDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(*work.View, baseline)
+	claimPacket, err := os.ReadFile(filepath.Join(claimDirectory, "packet.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundled inv.View
+	if err := json.Unmarshal(claimPacket, &bundled); err != nil {
+		t.Fatal(err)
+	}
+	same(bundled, baseline)
 	selection, _ := json.Marshal(work.Selection)
 	code, raw, stderr = invokeWorkCLI(t, []string{"read", dir, string(selection)}, "")
 	var read inv.View

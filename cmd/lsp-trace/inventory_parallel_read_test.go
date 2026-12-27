@@ -30,13 +30,17 @@ func TestInventoryWriterGuardLifetime(t *testing.T) {
 	out := &inventoryOutputBarrier{entered: make(chan struct{}), release: make(chan struct{})}
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
+	bundle := filepath.Join(t.TempDir(), "claim")
 	go func() {
-		done <- runInventoryWithQuestion(context.Background(), []string{"read", dir, "--worker", "first", "--request", "first"}, nil, out, &stderr, nil)
+		done <- runInventoryWithQuestion(context.Background(), []string{"read", dir, "--worker", "first", "--request", "first", "--out", bundle}, nil, out, &stderr, nil)
 	}()
 	select {
 	case <-out.entered: // Claim is committed; writer still owns the output lifetime.
 	case code := <-done:
 		t.Fatalf("writer ended before output: %d %s", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(bundle, "claim.json")); err != nil {
+		t.Error("bundle not published before stdout", err)
 	}
 	code, _, diagnostic := invokeWorkCLI(t, []string{"read", dir}, "")
 	if code != 0 {

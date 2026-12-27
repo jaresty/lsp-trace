@@ -22,11 +22,72 @@ files, the raw artifact store, or prior semantic conclusions. This restricts age
 evidence access, not the native CLI reader's internal access to retained source
 objects. It is an operating contract, not an agent security sandbox.
 
+## Minimal path: claim, read, respond, retain receipt
+
+Use the host's absolute executable path as `BIN`, authorized inventory as `DIR`,
+and stable worker identity as `WORKER`. Save the unique `REQUEST`, optional exact
+`--task` target, and command bindings **before invoking**. The CLI does not persist
+that local journal for you.
+
+```sh
+"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" --out claim-001
+# Read claim-001/brief.md, then its relevant part files and complete candidate.json
+# for review. No Python decoder or redundant initial assignment export is needed.
+# Follow the brief's assignment --out continuation only if more context is needed.
+"$BIN" inventory respond "$DIR" "$RUN" "$TASK" "$REV" "$WORKER" describe response.json --assignment "$ASSIGNMENT"
+# Retain and inspect Accepted, Receipt and Directory; review uses approve/revise below.
+```
+
+Take `RUN`, `TASK`, `REV`, and `ASSIGNMENT` from `claim.json`, never guessed values.
+Save exact response bytes before responding. A delivered page is not evidence read;
+reading it does not by itself establish sufficiency. Select claim-critical context,
+qualify unread scope, and stop rather than force an unsupported answer.
+
 ## 1. Acquire work explicitly
 
 ```sh
-lsp-trace inventory read DIRECTORY --worker WORKER_EXECUTION_ID --request UNIQUE_REQUEST_ID
+"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" [--out NEW_DIRECTORY]
 ```
+
+The bracketed option is optional syntax, not literal shell text. Omitting `--out`
+preserves ordinary native JSON. With `--out`, stdout still contains exactly one
+native work response; files use that same single selected ReadOperation, not a
+second read or admission. The native response remains authoritative, not a filesystem
+ledger. Output paths are presentation only and are not part of native request identity.
+
+The output must not exist and its parent must exist. A temporary sibling is prepared
+before acquisition, so obvious invalid/existing destinations cause no persisted claim
+mutation. This is not a race, permissions-after-preflight, disk-space, crash, or power-loss
+guarantee. Publication rechecks the destination and never overwrites a known destination;
+no merging or magical reuse of a partial folder. Ordinary failures clean up the temporary
+sibling. Hostile filesystem races are outside this local export contract.
+
+Every published claim bundle contains:
+- `request.json`: schema `lsp-trace.inventory-claim-request.v1`, with `Schema`,
+  `Directory`, `Binary` (the running executable's absolute path), `Worker`, `Request`,
+  and optional `Target` (the exact Task). It contains no copied environment or credentials.
+  This is replay metadata, not an executable command, authentication, or a durable journal.
+- `claim.json`: full native work JSON, matching stdout on successful publication.
+- `brief.md`: selected role/reading guidance or a short actual disposition.
+
+Packet claims also contain `packet.json`, `manifest.json`, exact `part-*.bin`, and
+`candidate.json` only when the complete exact candidate is on the delivered page.
+Grouping remains legitimate automatic work: `grouping.json` preserves the returned
+View, including readable grouping content and native qualifications; the brief gives
+proposal/review instructions. No packet is fabricated and eligibility is not filtered.
+Waiting/blocked/complete and inactive replay have only the request, claim and brief.
+A failed packet read likewise invents no packet.
+
+After commit, publication failure exits 1 with a separate `BundleError` field and
+explicit stderr diagnostic; the native committed response is still attempted once on
+stdout. `PostAssignmentError` remains the selected-read failure field. Cancellation,
+write/rename failure or broken stdout never rolls back the claim. If output is ambiguous,
+retry the **same worker/request/target**; use a new unused output destination if necessary.
+The retry recovers the original native disposition (or that claim's current inactive
+status), never an extra task. A published bundle may already exist even if stdout failed.
+Until publication succeeds, `request.json` is not available as a recovery record:
+persist-before-invocation remains the caller's responsibility. No new local journal
+or crash-recovery promise is introduced.
 
 The JSON result contains `Run`, `Directory`, `Worker`, `Request`, `Disposition`, and,
 when allocated, `Assignment`, `Selection` and native `View`. Assignment contains the
@@ -59,7 +120,7 @@ outcomes. No automatic timeout exists.
 
 ```sh
 # Copy the full current Task from Index or Receipt.Current into CURRENT_TASK_JSON.
-lsp-trace inventory read DIRECTORY --worker CORRECTION_WORKER --request NEW_REQUEST --task "$CURRENT_TASK_JSON"
+"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" --task "$CURRENT_TASK_JSON" --out correction-001
 ```
 
 `--task` accepts inline JSON with exactly the existing Task fields: `ID`, `Kind`,
@@ -83,7 +144,7 @@ release/completion can advance without changing identity. This detects inconsist
 rebinding at admission, not wholesale hostile-history replacement or authentication.
 
 ```sh
-lsp-trace inventory release DIRECTORY RUN ASSIGNMENT_ID WORKER_EXECUTION_ID
+"$BIN" inventory release "$DIR" "$RUN" "$ASSIGNMENT" "$WORKER"
 ```
 
 Release requires the exact active ID and worker. Its pending task becomes eligible
@@ -95,7 +156,7 @@ before removal; claim release is a separate explicit operation, not guard deleti
 The writer guard covers only mutations, starting **before reopen** and lasting through
 receipt output: worker/request reads (including waiting/blocked/complete outcomes and
 retries), release, respond, submit and cancel. Ordinary reads, assignment display or
-`--out` export, browse, export-references and offline relationship questions do not
+`assignment --out` export, browse, export-references and offline relationship questions do not
 acquire or remove that guard. Assignment export writes only its requested new export,
 not inventory state.
 
@@ -140,14 +201,13 @@ not secrets or proof of independent execution.
 
 ## 2. Read a bounded author assignment (optional export)
 
-Each savant may consume native Selection/View packets directly with `inventory read`,
-or use `inventory assignment` without `--out` for display-escaped text. Bundle export
-is an existing optional convenience, not a prerequisite or a new lifecycle. The
-examples below use exported files; a packet-native savant can read the same selected
-evidence and active instructions without creating bundles.
+Read the claim bundle's brief and relevant files first; do not export the initial page
+again. A packet-native savant may instead consume returned Selection/View directly.
+`inventory assignment` without `--out` displays escaped text; its existing optional
+export is useful for continuation or selected context, not a new lifecycle.
 
 ```sh
-lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE describe --out author-001
+"$BIN" inventory assignment "$DIR" "$RUN" "$TASK" "$REV" "$EVIDENCE" describe --after "$NEXT" --out author-next
 ```
 
 `--size N`, `--after TOKEN`, `--member ID` and `--section SECTION MEMBER` retain their
@@ -159,7 +219,7 @@ a seven-byte identifier is not evidence that its enclosing definition was read.
 The output directory must not exist; its parent must exist. Export writes a temporary
 sibling and renames only after all files succeed. On ordinary failure there is no
 complete-looking destination. Existing directories are never merged or overwritten.
-No source bytes are echoed to stdout when saving.
+Assignment export prints only a saved message; claim `read --out` still emits native JSON.
 
 - `packet.json`: the unchanged native Selection plus View, including Task, candidate
   binding, member identities, selected parts and cursors. **Authoritative.**
@@ -193,6 +253,9 @@ one selection does not establish full evidence or semantic completeness. Packet.
 retains full native ordered membership. Bodies absent from the page are NOT_DELIVERED,
 not empty or unavailable. Follow the brief's continuation command into a fresh output
 directory when needed; it preserves selections and uses the current Page.Next cursor.
+Generated continuation quotes every shell argument and uses the actual running executable,
+not a `lsp-trace` PATH assumption. If relocating the executable, use the host's explicit
+absolute `BIN` with the identical arguments. No environment secrets are copied.
 Do not reuse a cursor after a task transition or presentation revision.
 
 Retrieve code evidence only through the existing native selections and their exported
@@ -215,10 +278,10 @@ code evidence. No new context selector or source capture is introduced here.
 
 ## 4. Submit and use the current-record receipt
 
-Use the savant's stable, host-configured AUTHOR_EXECUTION_ID (the claim's Worker):
+Use the savant's stable, host-configured Worker, not a new execution label:
 
 ```sh
-lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID describe author-001/response.json --assignment ASSIGNMENT_ID
+"$BIN" inventory respond "$DIR" "$RUN" "$TASK" "$REV" "$WORKER" describe response.json --assignment "$ASSIGNMENT"
 ```
 
 Both `respond` and `submit` emit the same JSON acknowledgement, including
@@ -226,13 +289,13 @@ Both `respond` and `submit` emit the same JSON acknowledgement, including
 `respond` accepts the convenient description/reason inputs shown above; `submit`
 accepts a native Answer JSON file:
 Answer.Description is a JSON-encoded byte slice (base64 in Go's native JSON encoding),
-not an invented wrapper for semantic output. Set Actor to the actual execution ID,
+not an invented wrapper for semantic output. Set Actor to the stable claimed Worker,
 or omit it and supply it as the CLI actor argument. Set Answer.Assignment to the
 allocated fence ID; Actor must equal its Worker. The submitting savant constructs that
 native Answer using a standard JSON encoder, preserving exact semantic bytes.
 
 ```sh
-lsp-trace inventory submit DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID answer.json
+"$BIN" inventory submit "$DIR" "$RUN" "$TASK" "$REV" "$WORKER" answer.json
 ```
 
 On success, acquire the next assignment with a new request ID. Receipt.Current is
@@ -269,7 +332,7 @@ that claim's Task.ID, Task.Revision and Task.Evidence; the allocator may return 
 pending task, so dispatch according to its returned Kind, never an assumed next record:
 
 ```sh
-lsp-trace inventory assignment DIRECTORY RUN REVIEW_TASK REV EVIDENCE review --out review-001
+"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" --out review-001
 ```
 
 An independently started reviewer claims the review and follows these instructions:
@@ -293,9 +356,9 @@ and stable Worker as Actor, and submits with the exact review Task/Revision. Alt
 exact Reason string into a file and use the convenient `respond` input command:
 
 ```sh
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID revise CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
+"$BIN" inventory respond "$DIR" "$RUN" "$TASK" "$REV" "$WORKER" revise "$CANDIDATE" reason.txt --assignment "$ASSIGNMENT"
 # Or approve, only for the reviewer's actual approval decision:
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID approve CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
+"$BIN" inventory respond "$DIR" "$RUN" "$TASK" "$REV" "$WORKER" approve "$CANDIDATE" reason.txt --assignment "$ASSIGNMENT"
 ```
 
 A different Actor string is not proof of independence. Do not pass author private

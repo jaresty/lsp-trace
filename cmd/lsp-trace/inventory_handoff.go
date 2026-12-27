@@ -54,20 +54,47 @@ func exportInventoryAssignment(ctx context.Context, directory, output string, se
 	if ctx == nil || selection.Packet == nil || view.Packet == nil || view.Page == nil {
 		return inv.ErrInvalid
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	output = filepath.Clean(output)
-	if _, err := os.Lstat(output); err == nil {
-		return fmt.Errorf("assignment output already exists: %w", os.ErrExist)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	temporary, err := os.MkdirTemp(filepath.Dir(output), ".inventory-handoff-")
+	bundle, err := prepareInventoryOutput(ctx, output)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temporary)
+	defer bundle.cleanup()
+	if err := writeInventoryAssignment(ctx, directory, bundle.temporary, bundle.output, selection, view); err != nil {
+		return err
+	}
+	return bundle.publish(ctx)
+}
+
+// Preparation is intentionally separate: claim callers do this before Acquire.
+// No filesystem output is an inventory ledger or rollback mechanism.
+type inventoryOutput struct{ temporary, output string }
+
+func prepareInventoryOutput(ctx context.Context, output string) (*inventoryOutput, error) {
+	if ctx == nil {
+		return nil, inv.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	output = filepath.Clean(output)
+	if _, err := os.Lstat(output); err == nil {
+		return nil, fmt.Errorf("inventory output already exists: %w", os.ErrExist)
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	temporary, err := os.MkdirTemp(filepath.Dir(output), ".inventory-handoff-")
+	if err != nil {
+		return nil, err
+	}
+	return &inventoryOutput{temporary: temporary, output: output}, nil
+}
+
+func (b *inventoryOutput) cleanup() { _ = os.RemoveAll(b.temporary) }
+
+func writeInventoryAssignment(ctx context.Context, directory, temporary, output string, selection inv.Selection, view inv.View) error {
+	if selection.Packet == nil || view.Packet == nil || view.Page == nil {
+		return inv.ErrInvalid
+	}
 	write := func(name string, raw []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -138,7 +165,11 @@ func exportInventoryAssignment(ctx context.Context, directory, output string, se
 	}
 	fmt.Fprintln(&brief, "\n## Remaining reading\n\nPacket.Members preserves full ordered membership. Compare member IDs and offsets above against it; members absent here are NOT_DELIVERED, not unavailable. Follow Page.Next for remaining selected sections. Select claim-critical members/sections without fetching all metadata. Packet.AdditionalReading, SourceReading and (author only) RejectionReading are exact native read selectors; use inventory read with that selector. Inspect metadata dictionary/schema/occurrence context only when needed for a claim. Source ranges may be identifiers rather than full definitions; retain rangeSource/status qualifications.")
 	if view.Page.Next != "" {
-		args := []string{"lsp-trace", "inventory", "assignment", directory, string(view.Run), string(packet.Task.ID), fmt.Sprint(packet.Task.Revision), string(packet.Task.Evidence), packet.Task.Kind}
+		binary, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		args := []string{binary, "inventory", "assignment", directory, string(view.Run), string(packet.Task.ID), fmt.Sprint(packet.Task.Revision), string(packet.Task.Evidence), packet.Task.Kind}
 		if selection.Packet.Page.Size != 0 {
 			args = append(args, "--size", fmt.Sprint(selection.Packet.Page.Size))
 		}
@@ -156,7 +187,7 @@ func exportInventoryAssignment(ctx context.Context, directory, output string, se
 	} else {
 		fmt.Fprintln(&brief, "\nPage.Next is empty: no more parts in this selection, not proof of complete evidence or source.")
 	}
-	fmt.Fprintln(&brief, "\nThe harness invokes models and supplies actual execution IDs as Actor. Distinct labels alone do not establish independent review. Report NEEDS_EVIDENCE with exact missing locators or BLOCKED to the parent without submitting; these are not persisted Answer variants.")
+	fmt.Fprintln(&brief, "\nUse the stable claimed Worker as Actor and the exact Assignment.ID when responding. Distinct worker labels alone do not establish independent review. If evidence is insufficient, report exact missing locators without forcing a submission; NEEDS_EVIDENCE and BLOCKED are not persisted Answer variants.")
 	if err := writeJSON("manifest.json", struct {
 		Run       inv.RunID
 		Task      inv.Task
@@ -170,15 +201,19 @@ func exportInventoryAssignment(ctx context.Context, directory, output string, se
 	if err := write("brief.md", []byte(brief.String())); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (b *inventoryOutput) publish(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// Recheck for ordinary competing publication; hostile filesystem races are
 	// outside this local export contract. Never overwrite a known destination.
-	if _, err := os.Lstat(output); err == nil {
+	if _, err := os.Lstat(b.output); err == nil {
 		return os.ErrExist
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return os.Rename(temporary, output)
+	return os.Rename(b.temporary, b.output)
 }

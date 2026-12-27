@@ -148,7 +148,13 @@ class NativeContracts(unittest.TestCase):
             'TestReadOperationClaimBoundary', 'TestReadOperationImmutableBinding',
             'TestInventoryReadOperationDelivery',
         }.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.TEST_NAMES), 110)
+        self.assertTrue({
+            'TestInventoryClaimBundleDescribe', 'TestInventoryClaimBundlePreflight',
+            'TestInventoryClaimBundleDelivery', 'TestInventoryClaimBundleFailures',
+            'TestInventoryClaimBundleCommittedRetry', 'TestInventoryClaimBundlePublicationRetry',
+            'TestInventoryClaimBundleLifecycle',
+        }.issubset(check.TEST_NAMES))
+        self.assertEqual(len(check.TEST_NAMES), 117)
         self.assertEqual(len(check.PACKAGES), 9)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
