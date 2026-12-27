@@ -30,7 +30,16 @@ type CitationSuggestionsV2 struct {
 	Limitations          []string `json:"limitations"`
 }
 
+// InvariantV2 records a source-qualified observation or documented intent, not proof.
+type InvariantV2 struct {
+	Statement string   `json:"statement"`
+	Kind      string   `json:"kind"`
+	Evidence  []string `json:"evidence"`
+}
+
 type SemanticResponseV2 struct {
+	Invariants           []InvariantV2          `json:"invariants,omitempty"`
+	Questions            []string               `json:"questions,omitempty"`
 	Verdict              string                 `json:"verdict"`
 	TargetRole           string                 `json:"target_role"`
 	ConsumerNeed         ConsumerNeedV2         `json:"consumer_need"`
@@ -62,7 +71,7 @@ func parseSemanticResponseV2(raw []byte, bounded bool) (SemanticResponseV2, []by
 	if err := json.Unmarshal(raw, &members); err != nil {
 		return semantic, nil, ErrSemanticSyntaxV2
 	}
-	allowed := map[string]bool{"verdict": true, "target_role": true, "consumer_need": true, "provided_behavior": true, "boundary_contribution": true, "limitations": true, "citation_suggestions": true}
+	allowed := map[string]bool{"verdict": true, "target_role": true, "consumer_need": true, "provided_behavior": true, "boundary_contribution": true, "limitations": true, "citation_suggestions": true, "invariants": true, "questions": true}
 	for key := range members {
 		if !allowed[key] {
 			return semantic, nil, ErrSemanticSchemaV2
@@ -75,6 +84,11 @@ func parseSemanticResponseV2(raw []byte, bounded bool) (SemanticResponseV2, []by
 	}
 	if suggestion, present := members["citation_suggestions"]; present && bytes.Equal(bytes.TrimSpace(suggestion), []byte("null")) {
 		return semantic, nil, ErrSemanticValueV2
+	}
+	for _, key := range []string{"invariants", "questions"} {
+		if value, present := members[key]; present && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return semantic, nil, ErrSemanticValueV2
+		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -120,6 +134,21 @@ func validateSemanticV2Kind(s SemanticResponseV2, bounded bool) error {
 			return errors.New("invalid semantic response v2 limitation")
 		}
 	}
+	for _, invariant := range s.Invariants {
+		if !textValid(invariant.Statement) || (invariant.Kind != "observed" && invariant.Kind != "intended") || len(invariant.Evidence) == 0 {
+			return errors.New("invalid semantic response v2 invariant")
+		}
+		for _, locator := range invariant.Evidence {
+			if !textValid(locator) {
+				return errors.New("invalid semantic response v2 invariant evidence")
+			}
+		}
+	}
+	for _, question := range s.Questions {
+		if !textValid(question) {
+			return errors.New("invalid semantic response v2 question")
+		}
+	}
 	if s.CitationSuggestions != nil {
 		for _, ids := range [][]string{s.CitationSuggestions.TargetRole, s.CitationSuggestions.ConsumerNeed, s.CitationSuggestions.ProvidedBehavior, s.CitationSuggestions.BoundaryContribution, s.CitationSuggestions.Limitations} {
 			if bounded && len(ids) > 8 {
@@ -157,6 +186,17 @@ func (s CitationSuggestionsV2) Clone() CitationSuggestionsV2 {
 
 // Clone returns a semantic value with independent limitations and suggestions.
 func (s SemanticResponseV2) Clone() SemanticResponseV2 {
+	if s.Invariants != nil {
+		invariants := make([]InvariantV2, len(s.Invariants))
+		copy(invariants, s.Invariants)
+		for i := range invariants {
+			invariants[i].Evidence = append([]string(nil), invariants[i].Evidence...)
+		}
+		s.Invariants = invariants
+	}
+	if s.Questions != nil {
+		s.Questions = append([]string{}, s.Questions...)
+	}
 	if s.Limitations != nil {
 		cloned := make([]string, len(s.Limitations))
 		copy(cloned, s.Limitations)

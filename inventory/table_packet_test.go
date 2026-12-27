@@ -23,7 +23,14 @@ func TestTablePacketCompleteOriginals(t *testing.T) {
 		packet, parts := readWholePacket(t, owner, run, entry.Task)
 		type key struct{ section, member string }
 		bodies := map[key][]byte{}
+		metadataSeen := false
 		for _, part := range parts {
+			if part.Section == "root" || part.Section == "manifest" || part.Section == "dependencies" || part.Section == "member-info" {
+				metadataSeen = true
+			}
+			if part.Section == "member" && metadataSeen {
+				t.Fatal("community body appeared after detailed metadata")
+			}
 			k := key{part.Section, part.MemberID}
 			if part.Offset != len(bodies[k]) {
 				t.Fatal("contiguous packet offsets")
@@ -95,7 +102,7 @@ func TestTablePacketCompleteOriginals(t *testing.T) {
 		if json.Unmarshal(manifest, &decoded) != nil || len(decoded.Members) != len(selector.Members) {
 			t.Fatal("manifest denominator")
 		}
-		if len(bodies) != 4+2*len(packet.Members) {
+		if len(bodies) != 6+2*len(packet.Members) {
 			t.Fatal("complete section denominator")
 		}
 	}

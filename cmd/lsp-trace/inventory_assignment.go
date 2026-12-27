@@ -29,7 +29,7 @@ func parseInventoryAssignment(args []string) (inv.RunID, inv.Selection, error) {
 	if err != nil || rev == 0 || (args[6] != "describe" && args[6] != "review") {
 		return invalid()
 	}
-	q := inv.PacketRequest{Task: inv.Task{ID: inv.TaskID(args[3]), Revision: inv.Revision(rev), Evidence: inv.EvidenceRef(args[5]), Kind: args[6]}, Page: inv.PageRequest{Size: 8}}
+	q := inv.PacketRequest{Task: inv.Task{ID: inv.TaskID(args[3]), Revision: inv.Revision(rev), Evidence: inv.EvidenceRef(args[5]), Kind: args[6]}, Page: inv.PageRequest{}}
 	seen := map[string]bool{}
 	for rest := args[7:]; len(rest) > 0; {
 		flag := rest[0]
@@ -145,6 +145,7 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 	p.text("RequestID", packet.RequestID)
 	p.text("InputSHA256", packet.InputSHA256)
 	p.text("Format", packet.Version)
+	p.text("Presentation", packet.Presentation)
 	for _, root := range packet.Roots {
 		p.text("Root", root)
 	}
@@ -154,14 +155,14 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 			p.text("Member", m)
 		}
 	} else {
-		p.printf("Full ordered membership: Packet.Members in the JSON view and the mandatory manifest section; not repeated on content pages. Root context above remains explicit.\n")
+		p.printf("Full ordered membership: Packet.Members in the JSON view and the later manifest section; not repeated on content pages. Root context above remains explicit.\n")
 	}
 	if c := packet.Candidate; c != nil {
 		p.printf("Candidate: ID=%s Revision=%d Author=%s Bytes=%d SHA256=%s\n", inventoryBrowseQuote(c.ID), c.Revision, inventoryBrowseQuote(c.Author), c.Bytes, inventoryBrowseQuote(c.SHA256))
 	}
 	p.printf("Coverage:\n%s\nDelivery:\n%s\n", inventoryBrowseBody(packet.Coverage), inventoryBrowseBody(packet.Delivery))
-	p.printf("Limits: --size counts native parts, not output bytes. Metadata and display escaping add bytes; no hard byte bound. Read every required continuation before judgment.\n")
-	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Read all record content, dictionary entries and schema columns across the complete sections.\n")
+	p.printf("Limits: --size counts native parts, not output bytes. The default reaches the first small member body. Selective reading is permitted; follow claim-critical continuations and disclose unread scope.\n")
+	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Inspect dictionary/schema/occurrence context when relying on metadata; full metadata follows the source sections.\n")
 	p.printf("If a one-part display exceeds the tool window, save the complete output to a file before display, then read consecutive bounded byte ranges through EOF (including long lines); do not truncate or treat a prefix as complete evidence. Keep the JSON view for exact bytes and spans.\n")
 	p.printf("Host handoff: report NEEDS_EVIDENCE with exact missing locators, or BLOCKED with the blocker, to the parent without respond. Neither is a persisted Answer or an approval/revision.\n")
 	p.printf("Response: the trusted host supplies ACTOR from actual execution identity; a distinct reviewer execution is required, not merely a different string. describe takes exact semantic JSON bytes; approve/revise takes exact plain reason bytes.\n")

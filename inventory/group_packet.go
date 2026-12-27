@@ -2,10 +2,12 @@ package inventory
 
 import (
 	"encoding/json"
+	"fmt"
 	dr "lsp-trace/internal/describerequest"
 	reading "lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/readablejson"
 	sg "lsp-trace/internal/structuralgrouping"
+	"strings"
 )
 
 const groupSharedReadingScope = "SharedReading selects only the first actual-community metadata page; follow Page.Next. It is not full shared acquisition or partition evidence. Use StructureRead Kind detail or evidence and read all of their parts explicitly; Packet.SourceReading selects acquisition evidence."
@@ -68,7 +70,17 @@ func (r *referenceReader) validateGroupSources(ref EvidenceRef, extra []string) 
 
 // Scoped context retains cross-community links and unavailable facets. Shared
 // run accounting and the complete raw acquisition remain separate selections.
-func (r *referenceReader) groupContext(t ReferenceTask) (any, error) {
+type groupPacketContext struct {
+	Qualification    string
+	Dispositions     []sg.MixedGroupingDisposition
+	Occurrences      []sg.MixedOccurrence
+	Facets           []sg.MixedFacet
+	SourceExclusions []sg.SourceExclusion
+	Executions       []sg.ExecutionWitness
+	Endpoints        []sg.MixedGroupingNode
+}
+
+func (r *referenceReader) groupContext(t ReferenceTask) (*groupPacketContext, error) {
 	d := r.document
 	if d == nil {
 		// Fresh controlled preparation/offline byte qualification has no admitted
@@ -99,15 +111,7 @@ func (r *referenceReader) groupContext(t ReferenceTask) (any, error) {
 			}
 		}
 	}
-	out := struct {
-		Qualification    string
-		Dispositions     []sg.MixedGroupingDisposition
-		Occurrences      []sg.MixedOccurrence
-		Facets           []sg.MixedFacet
-		SourceExclusions []sg.SourceExclusion
-		Executions       []sg.ExecutionWitness
-		Endpoints        []sg.MixedGroupingNode
-	}{Qualification: referenceQualification}
+	out := &groupPacketContext{Qualification: referenceQualification}
 	contextNodes := map[string]bool{}
 	for id := range nodes {
 		contextNodes[id] = true
@@ -219,6 +223,7 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 			section.Content, _ = json.Marshal(m)
 		case "member":
 			m, _ := r.member(sel.MemberID)
+			section.ContentPath = memberSourceLocator(m)
 			body, err := r.body(m)
 			if err != nil {
 				return section, err
@@ -248,8 +253,42 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 	if err != nil {
 		return e, "", nil, nil, err
 	}
+	// Presentation only: retain every assembled section verbatim, but put exact
+	// bodies before the detailed reversible metadata. No new source queries.
+	var overview strings.Builder
+	fmt.Fprintf(&overview, "Community %s: %d roots, %d community members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.Community, len(t.Roots), len(t.Members), len(members))
+	fmt.Fprintln(&overview, "Reading guide: start with member bodies below; selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
+	names := map[string]string{}
+	for _, n := range context.Endpoints {
+		names[n.ID] = n.Node.Name
+	}
+	for _, m := range members {
+		fmt.Fprintf(&overview, "%s name=%q %s status=%s gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.Gap)
+	}
+	ordered := []reading.Section{{Section: "overview", Status: "COMPLETE", ContentPath: "community reading guide", Content: []byte(overview.String())}}
+	for _, section := range sections {
+		if section.Section == "member" {
+			ordered = append(ordered, section)
+		}
+	}
+	var relations strings.Builder
+	fmt.Fprintf(&relations, "Provider-reported scoped relationships: %d dispositions, %d facets. Observations are not runtime use, semantic identity or proof of absence. Full observations, occurrence multiplicity, facets and exclusions remain in dependencies below.\n", len(context.Dispositions), len(context.Facets))
+	for i, d := range context.Dispositions {
+		if i == 12 {
+			fmt.Fprintln(&relations, "Preview ends after 12 dispositions; follow Page.Next to full dependencies.")
+			break
+		}
+		fmt.Fprintf(&relations, "%s %s -> %s disposition=%s method=%s\n", d.Kind, d.From, d.To, d.Disposition, d.Key.Method)
+	}
+	ordered = append(ordered, reading.Section{Section: "relationships", Status: "COMPLETE", ContentPath: "qualified relationship preview; full dependencies follow", Content: []byte(relations.String())})
+	for _, section := range sections {
+		if section.Section != "member" {
+			ordered = append(ordered, section)
+		}
+	}
+	sections = ordered
 	// Bind every selected byte without embedding a second base64 copy of delivery.
-	// These descriptors are not reading: packet sections remain mandatory.
+	// These descriptors are not reading; selected delivery is not comprehension.
 	type sectionIdentity struct {
 		Section, MemberID, Status, SHA256 string
 		Bytes                             int
@@ -273,4 +312,8 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 	e.Trace, _ = json.Marshal(manifest)
 	e.Sources = members
 	return e, "", ids, sections, nil
+}
+
+func memberSourceLocator(m ReferenceMember) string {
+	return fmt.Sprintf("%s [%d:%d-%d:%d; zero-based %s]", m.URI, m.Range.Start.Line, m.Range.Start.Character, m.Range.End.Line, m.Range.End.Character, m.PositionEncoding)
 }

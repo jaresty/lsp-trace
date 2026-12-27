@@ -45,20 +45,39 @@ lsp-trace inventory read DIRECTORY '{"Export":{}}'
 lsp-trace inventory read DIRECTORY RUN selection.json
 lsp-trace inventory read DIRECTORY RUN - < selection.json
 
-lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --size 8
+lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND
 lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR describe description.json
 lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER revise CANDIDATE reason.txt
 lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDIDATE reason.txt
 ```
 
-Assignment KIND is exactly `describe` or `review`. Follow every selected packet
-page using the same arguments and `--after TOKEN`. `--member ID` and
-`--section SECTION MEMBER` explicitly select additional context. Every available
-community-member body and its binding/missing-source metadata is included by
-default, including non-root contributors. The `root` section is plural root
-binding metadata; bodies follow in `member` sections. `Packet.Roots` and reviewed
-`Sources` are plural—there is no first-root summary. The original semantic JSON
-schema and group-aware instructions use the existing formatter/review lifecycle.
+Assignment KIND is exactly `describe` or `review`. Source-first presentation delivers
+short active instructions, the exact candidate for review, a community overview,
+then all `member` source bodies with file/range locators before detailed metadata.
+Without `--size` (or with zero), a page contains three author or four review parts,
+so a small singleton source appears on the first page. Explicit `--size` still counts
+parts, not bytes. Larger bodies/communities continue with `--after TOKEN` and the
+same task/member/section arguments; no source or observation is dropped.
+
+Selective provisional authoring and independent spot review are permitted. Support
+central claims with inspected source and necessary context; disclose unread scope
+and missing critical evidence. Read the exact review candidate completely.
+`COMPLETE` is a response verdict, not exhaustive reading or semantic acceptance.
+The original semantic JSON schema is unchanged; keep specific supported central
+fields rather than replacing them with generic limitation paragraphs.
+
+Every community member, including non-root contributors, remains accessible. After
+bodies comes a qualified relationship preview, then the full `root`, `manifest`,
+`dependencies` and `member-info` sections through the same `Page.Next` continuation.
+The preview is not exhaustive; full observations and missing-source reasons remain
+in detailed metadata. `--member ID` and `--section SECTION MEMBER` add context;
+they do not implement metadata-only lazy fetching. `AdditionalReading` selects
+original task evidence; `SourceReading` selects paginated acquisition evidence.
+Archived original prompts are metadata, not current exhaustive-reading instructions.
+`Packet.Roots` and reviewed `Sources` remain plural—there is no first-root summary.
+Presentation revision `source-first-invariants-v2` binds packet cursors (old cursors are stale),
+not persisted format-4 acquisition identity. Existing format-4 runs remain admitted
+without migration or reacquisition. The formatter/review lifecycle is unchanged.
 `respond describe` describes the provisional community, not an accepted atomic
 feature. Shared run coverage remains separately readable through Coverage and
 Structure; no-target/source-less communities remain visible but create no phantom
@@ -149,8 +168,8 @@ shared source-set values and ordered data. Scalars retain their JSON types:
 Packet metadata uses `lsp-trace.readable-json.rows.v1`: line breaks between actual
 structural rows, dictionary entries, schemas and shared definitions are inserted
 before native splitting. Record headers identify section-local paths, schema IDs
-and exact byte spans; they are not durable source citations. Read the complete
-schema columns and every value/occurrence. Native parts prefer row line boundaries;
+and exact byte spans; they are not durable source citations. When relying on
+metadata, inspect relevant values with their schema/occurrence context. Native parts prefer row line boundaries;
 records exceeding the byte/line bound continue explicitly across parts. Nested
 records can overlap. Concatenate Content only, not display headers. The renderer
 never parses an arbitrary fragment or reconstructs the whole carrier. This
@@ -164,10 +183,11 @@ length/digest checks bind exact reconstructed compact Go JSON; noncanonical inpu
 and invalid UTF-8 carriers are refused rather than normalized. A valid literal
 Unicode replacement rune remains valid source content. Source prose remains visible in the JSON.
 
-**Read every unique dictionary/schema/shared value once PLUS every relevant
-occurrence and role.** Hash verification or following references alone is not
-comprehension. The formatter's request binds section digests and lengths instead
-of duplicating all section bodies; use the packet for complete selected reading.
+**Selective reading does not establish unread claims.** Inspect dictionary/schema/
+shared values and occurrence roles needed for the claims you make. Hash verification
+or following references alone is not comprehension. The formatter's request binds
+section digests and lengths instead of duplicating all section bodies; the packet
+retains complete delivery for readers who need it.
 The same Describe/review lifecycle remains in place. Every available community
 member, including non-root contributors, is rechecked at submission and review.
 An earlier successful read does not authorize a missing or changed source.
@@ -176,8 +196,9 @@ These changes reduce storage and delivery duplication, not the evidence required
 for a claim. They do not guarantee a community fits an author's context. Complete
 section assembly and retained semantic/numerical replay still occur for each
 operation; there is no path/mtime or cross-process verdict cache. No runtime or
-memory bound is claimed. Old captures stay unchanged and require separate explicit
-fresh-census authorization for activation; they are never automatically migrated.
+memory bound is claimed. Unsupported older-format captures stay unchanged and require
+separate explicit fresh-census authorization for activation; they are never
+automatically migrated. This presentation update does not invalidate current format-4 runs.
 
 ## Review and grouping
 
@@ -194,6 +215,8 @@ lsp-trace inventory browse DIRECTORY RUN show EVIDENCE CANDIDATE AUTHORED_REV
 lsp-trace inventory export-references DIRECTORY RUN
 lsp-trace inventory cancel DIRECTORY RUN
 ```
+
+Descriptions optionally include `invariants` entries `{statement, kind: "observed"|"intended", evidence: [locator]}` and a separate `questions` string list. Include all useful distinct supported invariants from already inspected evidence, without a count cap or mandatory extra exploration: observations are analyzed-version bounded, intended invariants require cited documented contracts, and unverified questions are not invariants. Original required description fields remain required; old descriptions remain valid.
 
 `submit` accepts the existing `Answer` JSON: `Description` and `Grouping` are exact
 bytes encoded as base64 in JSON; alternatively `Review` is an object containing

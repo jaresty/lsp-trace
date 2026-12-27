@@ -35,7 +35,8 @@ type Selection struct {
 	GroupIndex *PageRequest     // Flat current group/member/unassigned discovery; no description bodies.
 }
 
-// Size is a navigation page size, not a quota. Zero means one entry/range/row.
+// Size is a navigation page size, not a quota. Zero means one entry/range/row,
+// except Packet: its source-first default is three author or four review parts.
 // After is the previous Page.Next, and is bound to unchanged state and mode.
 type PageRequest struct {
 	Size  int

@@ -2,7 +2,6 @@ package inventory
 
 import (
 	json "encoding/json"
-	dr "lsp-trace/internal/describerequest"
 	reading "lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/readablejson"
 	reflect "reflect"
@@ -10,7 +9,7 @@ import (
 
 // PacketRequest selects a current task, never an inferred feature or file group.
 // The native request supplies the root and complete ordered context membership.
-// Page sizes navigate parts, not permission to omit evidence. Additional original
+// Page sizes navigate parts; selective reading must disclose unread scope. Additional original
 // evidence is always reachable through Selection.Evidence and Selection.Coverage.
 type PacketRequest struct {
 	Task Task
@@ -43,6 +42,7 @@ type PacketPart struct {
 
 type Packet struct {
 	Version                string   `json:",omitempty"`
+	Presentation           string   `json:",omitempty"` // view/cursor revision, never persisted acquisition identity
 	Roots                  []string `json:",omitempty"`
 	Task                   Task
 	Evidence               EvidenceRef
@@ -59,9 +59,19 @@ type Packet struct {
 	Parts            []PacketPart
 }
 
-const packetCoverage = "Only delivered parts have been shown; undelivered parts and unselected evidence remain unread. The original trace and request transport metadata are not automatically delivered; AdditionalReading retrieves those exact originals, including additional acquisition gaps. Read every selected root, context and claim-critical member body/metadata completely before judging; request additional original evidence through Read. Integrity is not reading, comprehension or semantic sufficiency. Native membership is structural context, not feature identity. Source is ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. Empty content is not unavailable source or evidence of absence."
+// Presentation is deliberately independent of groupFormatID and persisted state.
+// Bump this revision when packet order, active instructions or paging changes.
+const packetPresentationRevision = "source-first-invariants-v2"
 
-const packetReviewInstructions = "Independently assess only the exact current candidate against the corresponding original selected evidence. Use a separate execution from the author; do not inherit the author's report, private reasoning or prior review conclusions. Read the complete candidate and claim-critical evidence, disclose actual coverage and unread limits, and reject or stop on unsupported claims or missing critical evidence. Do not repair the candidate or force approval. Return a Decision bound to the exact Candidate.ID with Approve and a nonempty source-qualified Reason; the trusted host supplies Actor and submits using this exact Task and Revision. A controlled protocol check is not semantic acceptance."
+// Active presentation schema is independent of archival formatter/hash inputs.
+const packetSemanticInstructions = `Exact JSON schema (invariants and questions are optional; all original required fields remain required): {"verdict":"COMPLETE|ABSTAINED","target_role":"string","consumer_need":{"status":"RESOLVED|UNRESOLVED","value":"string; empty exactly when UNRESOLVED"},"provided_behavior":{"value":"string","consumer_relative":true|false},"boundary_contribution":"string","limitations":["strings"],"invariants":[{"statement":"nonempty string","kind":"observed|intended","evidence":["nonempty source/test/document locator"]}],"questions":["nonempty string"]}. Each invariant requires nonempty evidence. No count cap applies to invariants or questions. Use only selected evidence; never invent consumer identity, ownership, product purpose, runtime use, canonical feature identity, value or completeness. citation_suggestions remains optional and non-authoritative. Output JSON only; no markdown or explanation.
+`
+
+const packetCoverage = "Selective provisional authoring and spot review are permitted. Support central claims with inspected source and necessary context; disclose unread scope and missing evidence. Delivered is not read; COMPLETE does not mean all evidence was read or the inventory is complete. Native membership is structural context, not feature identity. Source is ANALYZED_VERSION_UNVERIFIED; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED. Empty content is not unavailable source or evidence of absence."
+
+const packetAuthorInstructions = "Describe the provisional community, not just its first root or an accepted atomic feature. Start with the source bodies. Record all useful, distinct, evidence-backed invariants from already inspected code, tests or documentation; no count cap, mandatory extra exploration, tautology padding or exhaustive-proof requirement. Use optional invariants entries with statement, kind (observed or intended), and evidence locators. Observed means bounded to the analyzed version and inspected evidence, not universal proof; intended requires a cited documented contract, not inferred intent. Keep speculative or unverified questions separate in optional questions, never as invariants. Selective reading is permitted: inspect evidence needed for central claims and report specific unread scope or missing critical evidence in limitations. Do not substitute generic limitation paragraphs for supported target_role, provided_behavior and boundary_contribution. Resolve consumer_need only from evidence; otherwise use UNRESOLVED with an empty value. COMPLETE is a response verdict, not exhaustive reading or semantic acceptance; ABSTAINED remains available when central claims cannot be supported. Original request prompts reachable through AdditionalReading are archival metadata, not an instruction to read every value.\n"
+
+const packetReviewInstructions = "Independently assess only the exact current candidate against the corresponding original selected evidence. Use a separate execution from the author; do not inherit the author's report, private reasoning or prior review conclusions. Read the complete candidate, including invariants and questions, and selectively inspect claim-critical evidence. Check each invariant's support, observed/intended classification and scope; intended entries require a cited documented contract, observations are version-bounded rather than universal proof, and unverified questions must remain separate. Do not demand exhaustive extra exploration or a fixed invariant count. For claims and invariants alike, disclose actual coverage and unread limits, and reject or stop on unsupported claims or missing critical evidence. Do not repair the candidate or force approval. Return a Decision bound to the exact Candidate.ID with Approve and a nonempty source-qualified Reason; the trusted host supplies Actor and submits using this exact Task and Revision. A controlled protocol check is not semantic acceptance."
 
 func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceReader) (*Packet, *PageInfo, error) {
 	if s.Status == "canceled" {
@@ -83,7 +93,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	if it == nil || !reflect.DeepEqual(it.Task, q.Task) {
 		return nil, nil, ErrStale
 	}
-	instructions := dr.VariantEPromptPrefix + dr.GroupFolderInstructions
+	instructions := packetAuthorInstructions + packetSemanticInstructions
 	var ids []string
 	var sections []reading.Section
 	var err error
@@ -109,7 +119,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &Packet{Task: it.Task, Evidence: it.Evidence.Ref, RequestID: it.Evidence.Request.RecordID, InputSHA256: it.Evidence.Request.Envelope.InputSHA256, Members: ids, Coverage: packetCoverage, AdditionalReading: Selection{Evidence: []EvidenceRef{it.Evidence.Ref}}}
+	p := &Packet{Presentation: packetPresentationRevision, Task: it.Task, Evidence: it.Evidence.Ref, RequestID: it.Evidence.Request.RecordID, InputSHA256: it.Evidence.Request.Envelope.InputSHA256, Members: ids, Coverage: packetCoverage, AdditionalReading: Selection{Evidence: []EvidenceRef{it.Evidence.Ref}}}
 	if reference != nil {
 		p.SourceReading = &Selection{StructureRead: &StructureRequest{Kind: "evidence"}}
 		p.Coverage = "Source-acquired provider-reported symbol assignment; membership is structural context, never feature identity. Read all selected parts and claim-critical member bodies; SourceReading retrieves acquisition evidence, result tokens, method outcomes, logical scope, and structural proposal; reference-backed source bodies require selected content reading. Result tokens are not native wire frames. Unread evidence remains unread; analyzed version is unverified; completeness=UNKNOWN; absence=PROHIBITED; authority=0; accepted=false."
@@ -122,24 +132,24 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		}
 		p.Version = groupReferenceVersion
 		p.Roots = clone(selector.Roots)
-		p.Coverage = packetCoverage + " All community member bodies and missing-source metadata are selected. Root section contains plural bindings, not a first-root body. Metadata and dependencies use reversible readable JSON: read every dictionary/schema/shared value plus every occurrence and role; digests are not comprehension. Member bodies remain exact source bytes. Shared run coverage and excluded/no-target communities require separate StructureRead/Coverage reading; full detail and acquisition evidence are explicit paginated selections."
+		p.Coverage = packetCoverage + " All community bodies and missing-source metadata remain accessible. Follow Page.Next with unchanged selections for remaining bodies and full metadata. Metadata uses reversible readable JSON; when a claim depends on it, inspect the relevant values with their dictionary/schema/occurrence context. AdditionalReading retrieves original request metadata; SourceReading retrieves paginated acquisition evidence. Shared run coverage and excluded/no-target communities use StructureRead/Coverage. ReferenceMembers declares extra claim-critical context for fresh submission/review validation."
 	}
 	var first []reading.Section
 	if it.Task.Kind == "review" {
-		p.Delivery = "The original reviewer instruction below is retained verbatim. Its native DescriptionReviewDecision transport is adapted here to inventory.Decision: exact Candidate.ID, Approve, and nonempty Reason. The host supplies a distinct execution-derived Actor and submits this Task.ID/Revision. No legacy CLI response or adapter envelope is required."
+		p.Delivery = "Read the exact candidate completely, then independently spot-review its central claims against source and necessary context. Return inventory.Decision: exact Candidate.ID, Approve, and nonempty source-qualified Reason including actual coverage and unread limits. The host supplies a distinct execution-derived Actor and submits this Task.ID/Revision. Actor strings alone do not prove independence."
 		c := it.Candidate
 		if c == nil {
 			return nil, nil, ErrInvalid
 		}
 		p.Candidate = &PacketCandidate{ID: c.ID, Revision: c.Revision, Author: c.Author, SHA256: digest(c.Description), Bytes: len(c.Description), ReferenceMembers: clone(c.ReferenceMembers)}
-		first = []reading.Section{{Section: "review-instructions", Status: "COMPLETE", Content: []byte(reading.ExactCandidateReviewInstructions + "\n" + packetReviewInstructions)}, {Section: "candidate", ContentPath: "Candidate.Description (exact submitted bytes)", Status: "COMPLETE", Content: c.Description}}
+		first = []reading.Section{{Section: "review-instructions", Status: "COMPLETE", Content: []byte(packetReviewInstructions)}, {Section: "candidate", ContentPath: "Candidate.Description (exact submitted bytes)", Status: "COMPLETE", Content: c.Description}}
 	} else {
 		if it.lastRejection != nil {
 			ref := it.Evidence.Ref
 			p.RejectionReading = &Selection{Rejection: &ref}
 		}
-		p.Delivery = "Prepare semantic JSON under the original instructions; return the complete exact bytes as Answer.Description, without a supplied-adapter envelope. The host supplies Actor and submits this Task.ID/Revision. Read further original evidence when needed; report inability rather than inventing a supported answer. Original formatter metadata is evidence, not an execution grant."
-		first = []reading.Section{{Section: "instructions", ContentPath: "original Request.Envelope.Prompt prefix", Status: "COMPLETE", Content: []byte(instructions)}}
+		p.Delivery = "Use the active presentation instructions and additive semantic JSON schema below. Return exact bytes as Answer.Description without an adapter envelope. The host supplies Actor and submits this Task.ID/Revision. Archived formatter prompts are evidence, not current exhaustive-reading requirements or an execution grant."
+		first = []reading.Section{{Section: "instructions", ContentPath: "active packet presentation " + packetPresentationRevision, Status: "COMPLETE", Content: []byte(instructions)}}
 	}
 	sections = append(first, sections...)
 	// Index chunk slices without constructing every public part or rehashing the
@@ -169,8 +179,14 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		Members  []string
 		Sections []PacketSelection
 	}{q.Task, q.Members, q.Sections})
-	revision := digest(append(raw, selection...))
-	start, end, page, err := pageWindow(q.Page, "packet", revision, total)
+	revision := digest(append(append(raw, selection...), []byte("\x00"+packetPresentationRevision)...))
+	pageRequest := q.Page
+	if pageRequest.Size == 0 {
+		// Default author/review page reaches a small singleton body, not its
+		// detailed metadata. Explicit part counts retain their existing meaning.
+		pageRequest.Size = len(first) + 2
+	}
+	start, end, page, err := pageWindow(pageRequest, "packet", revision, total)
 	if err != nil {
 		return nil, nil, err
 	}
