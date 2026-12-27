@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"lsp-trace/internal/acquisition"
+	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/censusacquisition"
+	"lsp-trace/internal/discoveryfilter"
+	"lsp-trace/internal/fileuri"
+	"lsp-trace/internal/jsonrpc"
+	"lsp-trace/internal/lsp"
+	inv "lsp-trace/inventory"
+	"path/filepath"
+	"strings"
+)
+
+type inventorySourceConfig struct {
+	Workspace          string
+	Roots              []string
+	PrunedDirectories  []string `json:",omitempty"`
+	Filters            censusacquisition.Filters
+	DownDepth, UpDepth int
+	Command            string
+	Args, Env          []string
+}
+
+// Same scope validation as baseline inventory_source.go.
+func (c *inventorySourceConfig) validate() error {
+	if c.Workspace == "" || len(c.Roots) == 0 || c.Command == "" || c.DownDepth < 0 || c.UpDepth < 0 {
+		return inv.ErrInvalid
+	}
+	for _, root := range c.Roots {
+		if strings.TrimSpace(root) == "" {
+			return inv.ErrInvalid
+		}
+	}
+	if err := discoveryfilter.ValidatePatterns(c.Filters.Includes, c.Filters.Excludes); err != nil {
+		return err
+	}
+	workspace, err := filepath.Abs(c.Workspace)
+	if err != nil {
+		return err
+	}
+	workspace, err = filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return err
+	}
+	c.Workspace = workspace
+	return nil
+}
+
+// Reference-only extraction of the original provider callback. The same Acquire,
+// Record, ReferenceBatch, and shutdown paths remain; embedded SourceBatch startup
+// is not exposed. Cleanup completes (and its error is joined) before return to Owner.
+func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, references inv.ReferenceDependencies) (b inv.Batch, err error) {
+	err = withServerTransport(ctx, c.Command, c.Args, c.Env, func(active context.Context, conn *jsonrpc.Conn) error {
+		client := lsp.NewClient(conn)
+		if err := client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
+			return err
+		}
+		scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
+			Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
+		evidence, acquireErr := provider.Acquire(active, client, scope)
+		record, recordErr := evidence.Record()
+		var retainErr error
+		if recordErr == nil {
+			var raw []byte
+			raw, retainErr = json.Marshal(record)
+			if retainErr == nil {
+				b, retainErr = inv.ReferenceBatch(context.WithoutCancel(active), raw, references)
+			}
+		}
+		if active.Err() == nil {
+			retainErr = errors.Join(retainErr, client.Shutdown(active))
+		}
+		return errors.Join(acquireErr, recordErr, retainErr)
+	})
+	return b, err
+}

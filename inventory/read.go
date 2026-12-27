@@ -1,0 +1,286 @@
+package inventory
+
+import (
+	context "context"
+	json "encoding/json"
+	errors "errors"
+	provider "lsp-trace/internal/acquisition/provider"
+	pa "lsp-trace/internal/partitionaccounting"
+	sourceobject "lsp-trace/internal/sourceobject"
+	sort "sort"
+	strconv "strconv"
+	strings "strings"
+)
+
+// Selection has mutually exclusive modes. Zero value discovers one metadata entry;
+// it never returns item bodies. Evidence explicitly selects original records.
+// Index pages record/task metadata; Coverage pages original run-level ranges.
+// There is no inferred relationship between a record and an accounting range.
+type Selection struct {
+	Discovery *DiscoveryRequest       `json:",omitempty"` // Exact retained identity discovery, no source bodies.
+	Relations *RelationsRequest       `json:",omitempty"` // Self-contained graph or provider-observation rows.
+	Export    *ReferenceExportRequest `json:",omitempty"` // Global semantic validation; source content remains deferred.
+	Structure bool                    // Explicit original native carrier and structural nominations.
+	Grouping  bool                    // Explicit readable semantic grouping, current task and revision history.
+	Evidence  []EvidenceRef
+	// Rejection explicitly reads the latest rejected candidate and exact feedback
+	// for one evidence record, without source, approved results or older history.
+	// A known record with no rejection returns nil. Valid after cancellation.
+	Rejection  *EvidenceRef
+	Index      *PageRequest
+	Coverage   *PageRequest
+	Packet     *PacketRequest
+	Reviewed   *ReviewedRequest // Exact last-approved description; no source bodies or history.
+	GroupIndex *PageRequest     // Flat current group/member/unassigned discovery; no description bodies.
+}
+
+// Size is a navigation page size, not a quota. Zero means one entry/range/row.
+// After is the previous Page.Next, and is bound to unchanged state and mode.
+type PageRequest struct {
+	Size  int
+	After string
+}
+
+type PageInfo struct {
+	Revision string
+	Total    int
+	Next     string
+}
+
+// IndexEntry identifies an existing evidence record and its current protocol
+// task, not a feature, grouping, or assembled semantic assignment packet.
+type IndexEntry struct {
+	Evidence         EvidenceRef
+	Task             Task
+	CandidateID      string
+	ReviewedRevision Revision
+	Pending          bool
+}
+
+type CoverageRange = pa.Range
+
+// SourceSummary contains only run-wide accounting identities and observation
+// counts. Counts of partial/unknown ranges preserve qualifications; none of
+// these counts asserts complete source or semantic coverage. Full unchanged
+// range detail remains available through the separate Coverage selection.
+type SourceSummary struct {
+	Run, Plan, Denominator                                                                string
+	PlanMembers, EligibleSources                                                          int
+	Ranges, Members, Selections, Calls, ObservedQueries, Unavailable                      int
+	CandidateRows, UnknownCandidateRanges, PartialCandidateRanges, PartialSelectionRanges int
+}
+
+type Coverage struct {
+	Source                             SourceSummary
+	EvidenceRecords, Reviewed, Pending int // Run-wide, not the selected page.
+}
+
+type View struct {
+	Discovery                   *DiscoveryView          `json:",omitempty"`
+	Relations                   *RelationsView          `json:",omitempty"`
+	ReferenceValidation         string                  `json:",omitempty"`
+	ReferenceGlobalDependencies []sourceobject.Identity `json:",omitempty"`
+	ReferenceContentVerified    []string                `json:",omitempty"`
+	ReferenceEvidence           *provider.ReferenceView `json:",omitempty"`
+	References                  *ReferenceExport        `json:",omitempty"`
+	Source                      *provider.Record        `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
+	Grouping                    *GroupingView           `json:",omitempty"`
+	GroupIndex                  *GroupIndexView         `json:",omitempty"`
+	Structure                   *StructuralEvidence     `json:",omitempty"`
+	Run                         RunID
+	Scope                       Scope
+	Status                      string // acquiring, ready, reviewed, failed, interrupted, canceled
+	Failure                     string
+	Items                       []Item          `json:",omitempty"`
+	Index                       []IndexEntry    `json:",omitempty"`
+	CoverageDetails             []CoverageRange `json:",omitempty"` // Explicit run-range pages only.
+	Packet                      *Packet         `json:",omitempty"`
+	Rejection                   *Rejection      `json:",omitempty"`
+	Reviewed                    *ReviewedView   `json:",omitempty"`
+	Page                        *PageInfo       `json:",omitempty"`
+	Next                        *Task           // Pending task within this selected content or index page only.
+	Coverage                    Coverage
+}
+
+func sourceSummary(c SourceCoverage) SourceSummary {
+	s := SourceSummary{Run: c.Run, Plan: c.Plan, Denominator: c.Denominator, PlanMembers: c.PlanMembers, EligibleSources: c.EligibleSources, Ranges: len(c.Ranges)}
+	for _, r := range c.Ranges {
+		s.Members += len(r.Members)
+		s.Selections += len(r.Selections)
+		s.Calls += len(r.Calls)
+		s.ObservedQueries += len(r.ObservedQueries)
+		s.Unavailable += len(r.Unavailable)
+		if r.SelectionPartial {
+			s.PartialSelectionRanges++
+		}
+		if r.Candidates == nil {
+			s.UnknownCandidateRanges++
+		} else {
+			s.CandidateRows += len(r.Candidates.Rows)
+			if r.Candidates.Partial {
+				s.PartialCandidateRanges++
+			}
+		}
+	}
+	return s
+}
+
+func pending(it Item) bool {
+	return it.Candidate != nil || it.Reviewed == nil || it.Feedback != nil && !it.Feedback.Approve
+}
+
+// pageWindow rejects changed snapshots instead of silently skipping or repeating
+// entries. Tokens are navigation positions, not signed execution capabilities.
+// Changing page size is allowed: the next offset still starts after the last row.
+func pageWindow(p PageRequest, kind, revision string, total int) (int, int, *PageInfo, error) {
+	if p.Size < 0 {
+		return 0, 0, nil, ErrInvalid
+	}
+	if p.Size == 0 {
+		p.Size = 1
+	}
+	start := 0
+	if p.After != "" {
+		parts := strings.Split(p.After, "/")
+		if len(parts) != 3 || parts[0] != kind || !validDigest(parts[1]) {
+			return 0, 0, nil, ErrInvalid
+		}
+		if parts[1] != revision {
+			return 0, 0, nil, ErrStale
+		}
+		n, err := strconv.Atoi(parts[2])
+		if err != nil || n < 0 || n > total || strconv.Itoa(n) != parts[2] {
+			return 0, 0, nil, ErrInvalid
+		}
+		start = n
+	}
+	count := min(p.Size, total-start)
+	end := start + count
+	page := &PageInfo{Revision: revision, Total: total}
+	if end < total {
+		page.Next = kind + "/" + revision + "/" + strconv.Itoa(end)
+	}
+	return start, end, page, nil
+}
+
+func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection) (out View, err error) {
+	if ctx == nil {
+		return View{}, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return View{}, err
+	}
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			out = View{}
+			err = errors.Join(err, e)
+		}
+	}()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if run == "" || run != o.state.Run {
+		return View{}, ErrInvalid
+	}
+	// This experimental adapter exposes metadata/index and validated export only.
+	// Unsupported selectors fail before replay or object reads.
+	if selection.Discovery != nil || selection.Relations != nil || selection.Structure || selection.Grouping || selection.Rejection != nil || len(selection.Evidence) != 0 || selection.Coverage != nil || selection.Packet != nil || selection.Reviewed != nil || selection.GroupIndex != nil {
+		return View{}, ErrUnsupported
+	}
+	modes := 0
+	if selection.Export != nil {
+		modes++
+	}
+	if selection.Index != nil {
+		modes++
+	}
+	if modes > 1 {
+		return View{}, ErrInvalid
+	}
+	var reference *referenceReader
+	items, groups, err := replayWithGroups(o.state)
+	if err != nil {
+		return View{}, err
+	}
+	v := View{Run: run, Scope: o.state.Scope, Status: o.state.Status, Failure: o.state.Failure, Coverage: Coverage{Source: sourceSummary(o.state.Batch.Coverage), EvidenceRecords: len(items)}}
+	if o.state.Batch.Reference != nil {
+		v.ReferenceValidation = metadataValidation
+		if selection.Export != nil {
+			if err := validateReferenceSelection(o.state, items, selection); err != nil {
+				return View{}, err
+			}
+			reference, err = o.referenceReader(ctx)
+			if err != nil {
+				return View{}, err
+			}
+			v.ReferenceValidation = reference.validation()
+			v.ReferenceGlobalDependencies = reference.global
+		}
+	}
+	for _, it := range items {
+		if it.Reviewed != nil {
+			v.Coverage.Reviewed++
+		}
+		if pending(it) {
+			v.Coverage.Pending++
+		}
+	}
+	if v.Status == "ready" && len(items) > 0 && v.Coverage.Pending == 0 && !groupPending(groups) {
+		v.Status = "reviewed"
+	}
+	next := func(it Item) {
+		if v.Status == "ready" && pending(it) && v.Next == nil {
+			t := it.Task
+			v.Next = &t
+		}
+	}
+	if selection.Export != nil {
+		if reference == nil {
+			return View{}, ErrUnsupported
+		}
+		v.References, err = reference.export(*selection.Export)
+		if err != nil {
+			return View{}, err
+		}
+	} else {
+		// The revision includes acquisition, accepted submissions, and terminal state.
+		// Reopen of unchanged ready state and duplicate acknowledgements preserve it.
+		raw, err := json.Marshal(o.state)
+		if err != nil {
+			return View{}, err
+		}
+		revision := digest(raw)
+		p := PageRequest{}
+		kind := "index"
+		total := len(items)
+		if selection.Index != nil {
+			p = *selection.Index
+		}
+		start, end, page, err := pageWindow(p, kind, revision, total)
+		if err != nil {
+			return View{}, err
+		}
+		v.Page = page
+		if kind == "coverage" {
+			v.CoverageDetails = o.state.Batch.Coverage.Ranges[start:end]
+		} else {
+			for _, it := range items[start:end] {
+				entry := IndexEntry{Evidence: it.Evidence.Ref, Task: it.Task, Pending: pending(it)}
+				if it.Candidate != nil {
+					entry.CandidateID = it.Candidate.ID
+				}
+				if it.Reviewed != nil {
+					entry.ReviewedRevision = it.Reviewed.Revision
+				}
+				v.Index = append(v.Index, entry)
+				next(it)
+			}
+		}
+	}
+	if reference != nil {
+		for uri := range reference.verified {
+			v.ReferenceContentVerified = append(v.ReferenceContentVerified, uri)
+		}
+		sort.Strings(v.ReferenceContentVerified)
+	}
+	return clone(v), nil
+}
