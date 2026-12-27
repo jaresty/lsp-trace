@@ -222,6 +222,8 @@ func bindPartition(p *preparationDocument, ref *SourceReference) error {
 		p.Members = append(p.Members, m)
 	}
 	sort.Slice(p.Members, func(i, j int) bool { return p.Members[i].ID < p.Members[j].ID })
+	// Structure is unchanged while binding communities; hash it once per invocation.
+	partitionDigest := digest(p.Structure)
 	for _, community := range p.Communities {
 		roots := []string{}
 		targets := []string{}
@@ -253,7 +255,7 @@ func bindPartition(p *preparationDocument, ref *SourceReference) error {
 			Version, Format, Partition string
 			Acquisition                any
 			Selector                   ReferenceTask
-		}{groupReferenceVersion, groupFormatID(), digest(p.Structure), ref.Acquisition, selector})
+		}{groupReferenceVersion, groupFormatID(), partitionDigest, ref.Acquisition, selector})
 		selector.Ref = EvidenceRef(digest(raw))
 		p.Tasks = append(p.Tasks, selector)
 	}
