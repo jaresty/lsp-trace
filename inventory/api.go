@@ -99,6 +99,7 @@ type Decision struct {
 // not accepted from model-authored JSON. Distinct strings alone do not prove
 // independent execution. The host dispatches author and reviewer separately.
 type Answer struct {
+	Assignment       string // Exact persisted assignment fence; supplied by the host.
 	Actor            string
 	Description      []byte
 	Grouping         []byte // Exact group proposal JSON; mutually exclusive with Description/Review.
@@ -123,9 +124,10 @@ type Item struct {
 }
 
 type Receipt struct {
-	Task      TaskID
-	Revision  Revision
-	Duplicate bool
+	Assignment string
+	Task       TaskID
+	Revision   Revision
+	Duplicate  bool
 	// Current is the submitted record at response time, not the original transition.
 	// It is omitted for grouping submissions and unsuccessful persistence.
 	Current *IndexEntry `json:",omitempty"`
@@ -155,6 +157,7 @@ type snapshot struct {
 	Status, Failure string
 	Batch           Batch
 	Submissions     []submission
+	Assignments     []Assignment
 	Partition       *preparationDocument `json:",omitempty"`
 }
 
@@ -237,7 +240,7 @@ func (o *Owner) Start(ctx context.Context, scope Scope) (RunID, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
 	}
-	s := snapshot{Version: 4, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
+	s := snapshot{Version: 5, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
 	if err := o.save(ctx, s); err != nil {
 		return "", err
 	}
@@ -385,7 +388,7 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	receipt := Receipt{Task: id, Revision: rev}
+	receipt := Receipt{Task: id, Revision: rev, Assignment: answer.Assignment}
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}
@@ -422,6 +425,16 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 	if o.state.Status != "ready" {
 		return receipt, ErrInvalid
 	}
+	claim := -1
+	for i, a := range o.state.Assignments {
+		if a.ID == answer.Assignment && a.Worker == answer.Actor && a.Task.ID == id && a.Task.Revision == rev && a.Disposition == "active" {
+			claim = i
+			break
+		}
+	}
+	if claim < 0 {
+		return receipt, ErrStale
+	}
 	items, groups, err := replayWithGroups(o.state)
 	if err != nil {
 		return receipt, err
@@ -447,6 +460,14 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 	}
 	s := clone(o.state)
 	s.Submissions = append(s.Submissions, r)
+	s.Assignments[claim].Disposition = "completed"
+	// A description transition already supersedes grouping in replay. Fence any
+	// in-flight grouping work in the same commit; accepted receipts stay intact.
+	for i, a := range s.Assignments {
+		if a.Disposition == "active" && (a.Task.Kind == "group-propose" || a.Task.Kind == "group-review") && !currentClaimTask(s, a) {
+			s.Assignments[i].Disposition = "superseded"
+		}
+	}
 	if err = o.save(ctx, s); err != nil {
 		return receipt, err
 	}
@@ -478,6 +499,11 @@ func (o *Owner) Cancel(run RunID) error {
 	}
 	s := clone(o.state)
 	s.Status = "canceled"
+	for i := range s.Assignments {
+		if s.Assignments[i].Disposition == "active" {
+			s.Assignments[i].Disposition = "canceled"
+		}
+	}
 	err := o.save(context.Background(), s)
 	// Even a failed persistence attempt must stop active work in this owner.
 	if err != nil {
@@ -588,8 +614,8 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	if err = json.Unmarshal(raw, &e); err != nil {
 		return nil, ErrInvalid
 	}
-	if e.State.Version != 4 {
-		return nil, fmt.Errorf("%w: inventory snapshot version %d (expected 4; no migration)", ErrUnsupported, e.State.Version)
+	if e.State.Version != 5 {
+		return nil, fmt.Errorf("%w: inventory snapshot version %d (expected 5; no migration)", ErrUnsupported, e.State.Version)
 	}
 	canonical, err := json.Marshal(e)
 	if err != nil || !bytes.Equal(raw, canonical) {
@@ -652,12 +678,14 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	if _, err = replay(s); err != nil {
 		return nil, ErrInvalid
 	}
+	if err = validateAssignments(s); err != nil {
+		return nil, err
+	}
 	if s.Status == "acquiring" {
 		s.Status = "interrupted"
 		s.Failure = "acquisition outcome unknown; not replayed"
-		if err = o.save(ctx, s); err != nil {
-			return nil, err
-		}
+		// Reopen reports interruption without rewriting a read-only snapshot.
+		// No provider is resumed; a later explicit mutation may persist it.
 		o.state = s
 	}
 	return o, nil

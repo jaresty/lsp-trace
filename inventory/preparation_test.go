@@ -100,7 +100,7 @@ func TestPreparationPersistedPartition(t *testing.T) {
 	if err = retainPartition(context.Background(), &p, deps); err != nil {
 		t.Fatal(err)
 	}
-	s := persistedSnapshot(snapshot{Version: 4, Partition: &p})
+	s := persistedSnapshot(snapshot{Version: 5, Partition: &p})
 	raw, _ := json.Marshal(s)
 	var round snapshot
 	if json.Unmarshal(raw, &round) != nil || !reflect.DeepEqual(round, s) || len(round.Partition.Structure) != 0 || round.Partition.Detail == nil {

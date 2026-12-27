@@ -131,7 +131,7 @@ func TestSourceFirstPresentation(t *testing.T) {
 			t.Fatal("missing source became empty/available or lost its reason")
 		}
 	})
-	t.Run("format-four-reopens-unchanged", func(t *testing.T) {
+	t.Run("format-five-reopens-unchanged", func(t *testing.T) {
 		before, err := os.ReadFile(o.path)
 		if err != nil {
 			t.Fatal(err)
@@ -140,8 +140,8 @@ func TestSourceFirstPresentation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if reopened.state.Version != 4 || effectiveReference(reopened.state).Format != oldFormat {
-			t.Fatal("pre-presentation format-4 binding changed")
+		if reopened.state.Version != 5 || effectiveReference(reopened.state).Format != oldFormat {
+			t.Fatal("pre-presentation format-5 binding changed")
 		}
 		if _, err = reopened.ReadContext(context.Background(), run, Selection{Packet: &PacketRequest{Task: task}}); err != nil {
 			t.Fatal(err)
@@ -152,7 +152,7 @@ func TestSourceFirstPresentation(t *testing.T) {
 		}
 	})
 	t.Run("review-exact-candidate-first", func(t *testing.T) {
-		if _, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "fixture-author", Description: controlledDescription}); err != nil {
+		if _, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "fixture-author", Description: controlledDescription}); err != nil {
 			t.Fatal(err)
 		}
 		current, err := replay(o.state)

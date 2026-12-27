@@ -31,7 +31,15 @@ def digest(raw):
 def b64(raw):
     return base64.b64encode(raw).decode()
 actor = 'controlled-' + role + '-pid-' + str(os.getpid())
-receipt = {'Actor': actor, 'Task': task, 'Qualification': 'Controlled acceptance example; not genuine semantic acceptance of arbitrary repository',
+acquire_args = [binary, 'inventory', 'read', directory, '--worker', actor, '--request', actor]
+# Exact record targeting preserves deliberate post-approval corrections; grouping
+# still uses its existing global pending stage.
+if not task['Kind'].startswith('group-'):
+    acquire_args += ['--task', json.dumps(task)]
+allocated = json.loads(recorder.run(acquire_args, check=True).stdout)
+assert allocated['Disposition'] == 'assignment' and allocated['Assignment']['Task'] == task
+assignment = allocated['Assignment']['ID']
+receipt = {'Assignment': assignment, 'Actor': actor, 'Task': task, 'Qualification': 'Controlled acceptance example; not genuine semantic acceptance of arbitrary repository',
            'RawReceipts': str(recorder.directory)}
 if task['Kind'].startswith('group-'):
     current = read({'Grouping': True})
@@ -109,4 +117,5 @@ else:
         approved = semantic['provided_behavior']['value'] == behavior and semantic['target_role'].startswith('Controlled acceptance example')
         answer = {'Actor': actor, 'Review': {'Candidate': c['ID'], 'Approve': approved,
                   'Reason': 'Controlled independent-process review: read every selected packet page, exact candidate and community body digests ' + json.dumps(body_digests, sort_keys=True) + '. ' + ('Fixture claim matches selected bodies; not genuine semantic acceptance.' if approved else 'Unsupported fixture behavior; correct the claim against the community bodies.')}}
+answer['Assignment'] = assignment
 print(json.dumps({'Answer': answer, 'Evidence': receipt}))

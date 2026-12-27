@@ -26,12 +26,12 @@ canonical input/math/evidence document is stored there once in reversible readab
 form, not duplicated into the snapshot. There is no separate preparation owner or
 store. No overwrite or automatic retry is provided.
 
-Only current inventory snapshot format 4 is supported. Older inventory snapshots
+Only current inventory snapshot format 5 is supported. Older inventory snapshots
 are rejected, not migrated, reinterpreted, or silently continued. There is no
 prepare command, group-mode switch, per-symbol fallback, or second startup step.
 Provider evidence/storage versions have their own separate validation contracts.
 
-Read returns the saved Run and one metadata/index entry. Copy actual task IDs,
+Ordinary read returns the saved Run and one metadata/index entry without claiming work. Explicit `read DIRECTORY --worker WORKER --request REQUEST` persists an assignment before returning its native packet; use this pull loop for execution. Copy actual task IDs,
 revisions, evidence IDs and kinds; follow `Page.Next`. `Next` is page-local, not a
 whole-run completion signal. After all descriptions are approved, the default
 read exposes the grouping task.
@@ -47,9 +47,11 @@ lsp-trace inventory read DIRECTORY RUN - < selection.json
 
 lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND
 lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --out NEW_BUNDLE
-lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR describe description.json
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER revise CANDIDATE reason.txt
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDIDATE reason.txt
+lsp-trace inventory read DIRECTORY --worker AUTHOR --request UNIQUE_REQUEST
+lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR describe description.json --assignment ASSIGNMENT_ID
+lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER revise CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
+lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
+lsp-trace inventory release DIRECTORY RUN ASSIGNMENT_ID WORKER
 ```
 
 Assignment KIND is exactly `describe` or `review`. Source-first presentation delivers
@@ -79,8 +81,20 @@ original task evidence; `SourceReading` selects paginated acquisition evidence.
 Archived original prompts are metadata, not current exhaustive-reading instructions.
 `Packet.Roots` and reviewed `Sources` remain plural—there is no first-root summary.
 Presentation revision `root-first-packet-only-v4` binds packet cursors (old cursors are stale),
-not persisted format-4 acquisition identity. Existing format-4 runs remain admitted
-without migration or reacquisition. The formatter/review lifecycle is unchanged.
+not retained acquisition identity. Snapshot format 5 adds canonical assignment history.
+Format-4 inventories are refused and left untouched; conversion is not implemented.
+The Describe/review/correction lifecycle is preserved behind fenced acquisition.
+Ordinary acquisition selects pending work only; deliberate post-approval correction
+uses an explicit exact current Task selector (not an unclaimed direct submission):
+
+```sh
+# CURRENT_TASK_JSON is the full Task object returned by Index or Receipt.Current.
+lsp-trace inventory read DIRECTORY --worker CORRECTION_WORKER --request NEW_REQUEST --task "$CURRENT_TASK_JSON"
+```
+
+The object contains exact `ID`, `Kind`, `Revision`, and `Evidence`. Targeting supports
+current record describe/review tasks, including an approved record's next describe
+revision. It does not retarget grouping; grouping retains ordinary acquisition.
 `respond describe` describes the provisional community, not an accepted atomic
 feature. Shared run coverage remains separately readable through Coverage and
 Structure; no-target/source-less communities remain visible but create no phantom
@@ -116,12 +130,28 @@ The harness, not the CLI, invokes authors and independent reviewers. Successful
 `respond` and `submit` JSON acknowledgements include `Receipt.Current`: the submitted record's
 current Task/Evidence/CandidateID/ReviewedRevision/Pending at response time, including
 exact retries after advancement. This is not global `Next` or an immutable original
-transition; grouping receipts omit it. Use it directly for the next review/correction
-assignment. See [the reusable harness procedure](docs/inventory-harness-workflow.md)
+transition; grouping receipts omit it. Acquire a new claim for subsequent review/correction;
+Current is not permission to bypass allocation. See [the reusable harness procedure](docs/inventory-harness-workflow.md)
 for short worker prompts, native response submission and correction loops. This is
 mechanical handoff support, not a model runner, autonomous orchestrator or batch API.
 Bundle export is optional; native Selection/View packets need no filesystem bundle.
-Global `next`, `respond --next`, and parallel assignment allocation are not implemented.
+Parallel allocation uses explicit `read --worker --request`; `respond --next` is not implemented.
+Request IDs are run-wide and immutable. Successful waiting/blocked/complete results
+are persisted too: exact retry returns the original result, even after work changes.
+A later poll requires a new request. Allocated requests return their claim's current
+active/completed/released/canceled/superseded disposition, never another task.
+Conflicting worker, target, or ordinary-versus-targeted reuse fails. Parse, busy and
+precommit errors do not record a successful request. A new request returns assignment,
+waiting (all globally unfinished tasks—or the exact target—are in flight), complete
+(including grouping review), or blocked. Self-review is blocked.
+Fence IDs bind immutable run/nonce/request/worker/full Task/allocation position/target/
+original outcome fields using the existing digest helper; mutable disposition is separate.
+This is canonical data consistency, not authentication or hostile-history security.
+Release requires exact active assignment and worker; replacement gets a distinct fence.
+Claims have no timeout. CLI processes may return busy while the command guard is held.
+`Answer.Assignment` and matching Actor/task/revision are required by `submit` too.
+Acquisition packet errors preserve the claim in `PostAssignmentError`; retry the same
+request or release it. No model is invoked. See the harness workflow for recovery.
 Both submission commands emit one JSON schema: `Accepted: true`, `Receipt`, and
 `Directory`, with either the subsequent native `View` or `PostSubmissionError`.
 If submission succeeds but its subsequent view/context check fails, the CLI attempts
@@ -238,9 +268,9 @@ These changes reduce storage and delivery duplication, not the evidence required
 for a claim. They do not guarantee a community fits an author's context. Complete
 section assembly and retained semantic/numerical replay still occur for each
 operation; there is no path/mtime or cross-process verdict cache. No runtime or
-memory bound is claimed. Unsupported older-format captures stay unchanged and require
-separate explicit fresh-census authorization for activation; they are never
-automatically migrated. This presentation update does not invalidate current format-4 runs.
+memory bound is claimed. Unsupported older-format inventories stay unchanged and
+cannot be continued by this format-5 CLI. Conversion is not implemented; no migration
+or reacquisition is performed by continuation commands.
 
 ## Review and grouping
 
@@ -273,7 +303,9 @@ Proposal fields are `Groups`, `RejectionConditions`, and `Uncertainty`. Each gro
 has `id`, `label`, `reason`, and `members` containing exact eligible **reviewed
 candidate IDs**, not source/node IDs. Rejection enables correction. Approval
 preserves immutable history. Later description transitions invalidate current
-grouping without erasing history; regroup against current reviewed candidates.
+grouping without erasing history; regroup against current reviewed candidates. An
+active targeted correction counts as unfinished work. A submitted description transition
+also fences obsolete active grouping claims as `superseded`; accepted receipts survive.
 Numerical structural nominations are not semantic approval or feature identity.
 
 ## Configuration and ownership

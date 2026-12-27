@@ -1,10 +1,11 @@
 # Inventory harness workflow
 
 The harness owns model invocation, execution identity and independent review. The
-CLI reads native selections, optionally exports selected pages, and accepts native
-answers. No model SDK, autostart, batch API or autonomous orchestration is provided
-by this increment. Global `next`, `respond --next`, and parallel assignment allocation
-are not implemented; their continuation design is separate from this handoff checkpoint.
+CLI allocates persisted work, reads native selections, optionally exports selected
+pages, and accepts fenced native answers. No model SDK, autostart, batch API or
+autonomous model orchestration is provided. `respond --next` is not implemented.
+Only snapshot format 5 is supported. Format 4 is refused and remains untouched;
+conversion and automatic reacquisition are not implemented.
 
 **Packets and native selections ARE the sole code-evidence environment** for both
 author and reviewer. Exported packet parts are permitted reading views. There is no
@@ -15,17 +16,81 @@ files, the raw artifact store, or prior semantic conclusions. This restricts age
 evidence access, not the native CLI reader's internal access to retained source
 objects. It is an operating contract, not an agent security sandbox.
 
-## 1. Select an existing task
+## 1. Acquire work explicitly
 
-Use the existing index for progress, not an invented queue:
+```sh
+lsp-trace inventory read DIRECTORY --worker WORKER_EXECUTION_ID --request UNIQUE_REQUEST_ID
+```
+
+The JSON result contains `Run`, `Directory`, `Worker`, `Request`, `Disposition`, and,
+when allocated, `Assignment`, `Selection` and native `View`. Assignment contains the
+fence ID, nonce, request/worker, full Task, optional Target, original Outcome/Reason,
+allocation position At, and mutable Disposition.
+The claim is persisted before its packet is read. Ordinary reads and `assignment`
+only select evidence: they never acquire more work. Use the existing index for progress:
 
 ```sh
 lsp-trace inventory read DIRECTORY '{"Index":{"Size":8}}'
 ```
 
-Use the returned Run and exact entry Task.ID, Revision, Evidence and Kind. Follow
-Page.Next in the same index selector as Page.After when needed. Page-local Next is
-not global completion. Do not launch census again to continue an existing run.
+Use the allocation's exact Assignment.Task and Assignment.ID for execution. Follow
+native Page.Next with the same selector as Page.After for more evidence; do not call
+acquisition to paginate. Page-local Next is not completion. Do not launch census again.
+
+`assignment` is actionable; `waiting` means all globally unfinished tasks are in flight;
+`complete` includes grouping approval; `blocked` identifies terminal run state or a
+worker that cannot independently review the remaining candidates. Grouping is offered
+only after pending descriptions/reviews finish and uses the existing Grouping view.
+A retry of an allocated request returns that same claim, including `completed`,
+`released`, `canceled`, or `superseded`. Successful waiting/blocked/complete results
+are also persisted and reserve the request ID: exact retry returns the original
+outcome/reason, not a new selection. Use a new request for a later poll or new work.
+Request IDs are unique across workers within a run; conflicting worker, target or
+targeting-mode reuse fails. Busy, parse and precommit errors are not successful
+outcomes. No automatic timeout exists.
+
+### Deliberate post-approval correction
+
+```sh
+# Copy the full current Task from Index or Receipt.Current into CURRENT_TASK_JSON.
+lsp-trace inventory read DIRECTORY --worker CORRECTION_WORKER --request NEW_REQUEST --task "$CURRENT_TASK_JSON"
+```
+
+`--task` accepts inline JSON with exactly the existing Task fields: `ID`, `Kind`,
+`Revision`, and `Evidence`. It selects an exact current record describe/review task;
+an approved record retains its next describe revision for deliberate correction.
+Wrong/stale bindings fail before recording success. The targeted request acquires an
+ordinary exclusive claim and returns the same native packet. Grouping still uses
+ordinary acquisition, not `--task`. Default acquisition never automatically reopens
+approved records. An active targeted correction counts as unfinished work and gates
+new grouping allocation; another request for the same active target returns waiting.
+A targeted waiting retry stays waiting after release—use a new request to try again.
+
+The correction is submitted through ordinary fenced respond/submit, independently
+reviewed, and regrouped through the existing lifecycle. Description transitions
+supersede obsolete in-flight grouping claims; those requests return `superseded`,
+with no executable selection. Accepted submissions/receipts are not erased.
+
+Fence IDs bind immutable run/nonce/request/worker/full Task/allocation position/target/
+original outcome data with the existing digest helper. Disposition is separate so
+release/completion can advance without changing identity. This detects inconsistent
+rebinding at admission, not wholesale hostile-history replacement or authentication.
+
+```sh
+lsp-trace inventory release DIRECTORY RUN ASSIGNMENT_ID WORKER_EXECUTION_ID
+```
+
+Release requires the exact active ID and worker. Its pending task becomes eligible
+again with a new fence. Old responses cannot advance it. Cancel invalidates all active
+claims. CLI contention may return `snapshot busy`; retry the same request after the
+other command finishes. A crashed command guard requires operator-established quiescence
+before removal; claim release is a separate explicit operation, not guard deletion.
+
+If packet delivery fails after allocation, JSON retains Assignment and Selection with
+`PostAssignmentError` instead of View, and exits 1. Retry the same request to recover
+or release. Output-device failure can prevent acknowledgement delivery, so do not
+invent a new request after ambiguous output. Claims/requests are correlation fences,
+not secrets or proof of independent execution.
 
 ## 2. Read a bounded author assignment (optional export)
 
@@ -106,7 +171,7 @@ code evidence. No new context selector or source capture is introduced here.
 The parent supplies AUTHOR_EXECUTION_ID from the actual author execution:
 
 ```sh
-lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID describe author-001/response.json
+lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID describe author-001/response.json --assignment ASSIGNMENT_ID
 ```
 
 Both `respond` and `submit` emit the same JSON acknowledgement, including
@@ -115,15 +180,16 @@ Both `respond` and `submit` emit the same JSON acknowledgement, including
 accepts a native Answer JSON file:
 Answer.Description is a JSON-encoded byte slice (base64 in Go's native JSON encoding),
 not an invented wrapper for semantic output. Set Actor to the actual execution ID,
-or omit it and supply it as the CLI actor argument. The parent can construct that
+or omit it and supply it as the CLI actor argument. Set Answer.Assignment to the
+allocated fence ID; Actor must equal its Worker. The parent can construct that
 native Answer using the existing inventory API/JSON encoder.
 
 ```sh
 lsp-trace inventory submit DIRECTORY RUN TASK REV AUTHOR_EXECUTION_ID answer.json
 ```
 
-On success, use Receipt.Current directly for the next assignment; no extra index read
-is required. Current is the **submitted record at response time**, not global Next
+On success, acquire the next assignment with a new request ID. Receipt.Current is
+useful progress metadata, not authorization to submit an unclaimed next task. Current is the **submitted record at response time**, not global Next
 and not a historical transition receipt. Exact retries can therefore return a later
 binding, including a correction task or reviewed marker. Failed persistence returns
 no accepted receipt or Current binding. Grouping submissions omit Current because this is a record entry.
@@ -152,7 +218,9 @@ output. An exact retry retains existing replay semantics and may return a later 
 
 ## 5. Independently review the exact candidate
 
-Use Current.Task.ID, Current.Task.Revision and Current.Evidence:
+Acquire with the independent reviewer execution's worker ID and a new request. Use
+that claim's Task.ID, Task.Revision and Task.Evidence; the allocator may return another
+pending task, so dispatch according to its returned Kind, never an assumed next record:
 
 ```sh
 lsp-trace inventory assignment DIRECTORY RUN REVIEW_TASK REV EVIDENCE review --out review-001
@@ -179,9 +247,9 @@ as Actor, and submits with the exact review Task/Revision. Alternatively, extrac
 exact Reason string into a file and use the convenient `respond` input command:
 
 ```sh
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID revise CANDIDATE reason.txt
+lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID revise CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
 # Or approve, only for the reviewer's actual approval decision:
-lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID approve CANDIDATE reason.txt
+lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER_EXECUTION_ID approve CANDIDATE reason.txt --assignment REVIEW_ASSIGNMENT_ID
 ```
 
 A different Actor string is not proof of independence. Do not pass author private
@@ -191,11 +259,16 @@ independent reviewer. Packet review input remains candidate plus original eviden
 ## 6. Correct or continue
 
 A revise response returns Current with a higher-revision describe task and no candidate.
-Read a fresh author packet (optionally export it). The correction author may read its explicit RejectionReading
+Acquire its pending correction under a new request, then read a fresh author packet
+(optionally export it). The correction author may read its explicit RejectionReading
 selector for the last rejected candidate and feedback. Submit the corrected description,
 then dispatch another independent review of the new exact candidate.
 
 Approval returns Current.ReviewedRevision and Pending=false for that record. These are
 protocol markers, not global completeness or production acceptance. Continue from the
-existing paginated index for other records. Preserve analyzed-version, source-coverage
+explicit acquisition loop for other records and grouping. To deliberately correct an
+approved description, use the exact current Task with `--task` as above. Index cursors
+bind snapshot state. Packet cursors exclude claim-only acquisition/release bookkeeping,
+but semantic submissions and task transitions can still stale them. On stale cursors
+reread the same explicit selector from its start, never reacquire a different assignment. Preserve analyzed-version, source-coverage
 and provisional qualifications in any delivered inventory.

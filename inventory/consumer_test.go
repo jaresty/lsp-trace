@@ -139,7 +139,7 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 		return packet
 	}
 	checkPacket(task)
-	if _, err = o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-consumer-author", Description: controlledDescription}); err != nil {
+	if _, err = fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-consumer-author", Description: controlledDescription}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := replay(o.state)
@@ -153,7 +153,7 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 		}
 	}
 	packet := checkPacket(review.Task)
-	if _, err = o.Submit(context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "controlled-consumer-reviewer", Review: &Decision{Candidate: packet.Candidate.ID, Approve: true, Reason: "Controlled exact consumer protocol only"}}); err != nil {
+	if _, err = fixtureSubmit(t, o, context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "controlled-consumer-reviewer", Review: &Decision{Candidate: packet.Candidate.ID, Approve: true, Reason: "Controlled exact consumer protocol only"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = ReopenReferenceContext(context.Background(), o.path, deps); err != nil {
@@ -211,13 +211,13 @@ func TestCompactGroupIndexRevision(t *testing.T) {
 	}
 	for _, entry := range v.Index[:2] {
 		task := entry.Task
-		if _, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "author", Description: controlledDescription}); err != nil {
+		if _, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "author", Description: controlledDescription}); err != nil {
 			t.Fatal(err)
 		}
 		items, _ := replay(o.state)
 		for _, item := range items {
 			if item.Task.Evidence == task.Evidence {
-				if _, err := o.Submit(context.Background(), run, item.Task.ID, item.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: item.Candidate.ID, Approve: true, Reason: "controlled"}}); err != nil {
+				if _, err := fixtureSubmit(t, o, context.Background(), run, item.Task.ID, item.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: item.Candidate.ID, Approve: true, Reason: "controlled"}}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -247,8 +247,9 @@ func TestCompactGroupIndexRevision(t *testing.T) {
 		t.Fatal("row meaning changed")
 	}
 	items, _ := replay(o.state)
-	task := items[0].Task
-	if _, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "correction", Description: controlledDescription}); err != nil {
+	// Another pending description transition invalidates the global cursor.
+	task := items[2].Task
+	if _, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "correction", Description: controlledDescription}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.ReadContext(context.Background(), run, Selection{GroupIndex: &PageRequest{After: first.Page.Next}}); !errors.Is(err, ErrStale) {

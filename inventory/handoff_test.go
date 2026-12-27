@@ -34,7 +34,7 @@ func TestPacketOnlyEvidenceContract(t *testing.T) {
 			t.Error("active instruction revision not bumped")
 		}
 		if role == "describe" {
-			r, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription})
+			r, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,26 +49,26 @@ func TestReceiptCurrentRecord(t *testing.T) {
 	ctx := context.Background()
 	original := v.Index[0].Task
 	answer := Answer{Actor: "author", Description: controlledDescription}
-	r, err := o.Submit(ctx, run, original.ID, original.Revision, answer)
+	r, err := fixtureSubmit(t, o, ctx, run, original.ID, original.Revision, answer)
 	if err != nil || r.Current == nil || r.Current.Task.Kind != "review" || r.Current.CandidateID == "" || r.Current.Evidence != original.Evidence {
 		t.Fatalf("describe binding: %+v %v", r, err)
 	}
 	review := *r.Current
-	r, err = o.Submit(ctx, run, review.Task.ID, review.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: review.CandidateID, Reason: "controlled revision"}})
+	r, err = fixtureSubmit(t, o, ctx, run, review.Task.ID, review.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: review.CandidateID, Reason: "controlled revision"}})
 	if err != nil || r.Current == nil || r.Current.Task.Kind != "describe" || r.Current.Task.Revision != original.Revision+1 || !r.Current.Pending || r.Current.CandidateID != "" {
 		t.Fatalf("revise binding: %+v %v", r, err)
 	}
 	next := *r.Current
-	retry, err := o.Submit(ctx, run, original.ID, original.Revision, answer)
+	retry, err := fixtureSubmit(t, o, ctx, run, original.ID, original.Revision, answer)
 	if err != nil || !retry.Duplicate || retry.Current == nil || *retry.Current != next {
 		t.Fatalf("current retry: %+v %v", retry, err)
 	}
-	r, err = o.Submit(ctx, run, next.Task.ID, next.Task.Revision, answer)
+	r, err = fixtureSubmit(t, o, ctx, run, next.Task.ID, next.Task.Revision, answer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	review = *r.Current
-	r, err = o.Submit(ctx, run, review.Task.ID, review.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: review.CandidateID, Approve: true, Reason: "controlled approval"}})
+	r, err = fixtureSubmit(t, o, ctx, run, review.Task.ID, review.Task.Revision, Answer{Actor: "reviewer", Review: &Decision{Candidate: review.CandidateID, Approve: true, Reason: "controlled approval"}})
 	if err != nil || r.Current == nil || r.Current.ReviewedRevision != review.Task.Revision || r.Current.Pending {
 		t.Fatalf("approved binding: %+v %v", r, err)
 	}
@@ -76,13 +76,13 @@ func TestReceiptCurrentRecord(t *testing.T) {
 	if err := o.Cancel(run); err != nil {
 		t.Fatal(err)
 	}
-	retry, err = o.Submit(ctx, run, original.ID, original.Revision, answer)
+	retry, err = fixtureSubmit(t, o, ctx, run, original.ID, original.Revision, answer)
 	if err != nil || !retry.Duplicate || retry.Current == nil || *retry.Current != approved {
 		t.Fatalf("canceled duplicate: %+v %v", retry, err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	retry, err = o.Submit(canceled, run, original.ID, original.Revision, answer)
+	retry, err = fixtureSubmit(t, o, canceled, run, original.ID, original.Revision, answer)
 	if !errors.Is(err, context.Canceled) || retry.Current != nil {
 		t.Fatal("canceled context exposed binding", retry, err)
 	}
@@ -91,16 +91,27 @@ func TestReceiptCurrentRecord(t *testing.T) {
 func TestReceiptFailedSaveHasNoCurrent(t *testing.T) {
 	b, deps, _ := sourceBatch(t)
 	o, run, v := startGroupFixture(t, b, deps, nil)
-	// Ordinary save failure: the proposed snapshot destination is a directory.
+	task := v.Index[0].Task
+	token, err := fixtureAssignment(t, o, run, task.ID, "author")
+	if err != nil {
+		t.Fatal("claim control", err)
+	}
+	// Ordinary Submit save failure after successful acquisition: destination is a directory.
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	if err := os.Mkdir(blocked, 0700); err != nil {
 		t.Fatal(err)
 	}
 	o.path = blocked
-	task := v.Index[0].Task
-	r, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "author", Description: controlledDescription})
+	r, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Assignment: token, Actor: "author", Description: controlledDescription})
 	if err == nil || r.Current != nil || len(o.state.Submissions) != 0 {
 		t.Fatalf("failed persistence exposed binding: %+v %v", r, err)
+	}
+	if len(o.state.Assignments) != 1 || o.state.Assignments[0].Disposition != "active" || r.Assignment != o.state.Assignments[0].ID {
+		t.Fatal("test did not reach claimed Submit save failure")
+	}
+	var renameError *os.LinkError
+	if !errors.As(err, &renameError) || renameError.Op != "rename" || renameError.New != blocked {
+		t.Fatalf("expected Submit snapshot rename failure, got %v", err)
 	}
 }
 
@@ -115,7 +126,7 @@ func TestReceiptPostSubmissionReadFailure(t *testing.T) {
 			answer := Answer{Actor: "author", Description: controlledDescription}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			r, err := o.Submit(ctx, run, task.ID, task.Revision, answer)
+			r, err := fixtureSubmit(t, o, ctx, run, task.ID, task.Revision, answer)
 			if err != nil || r.Current == nil {
 				t.Fatalf("submission failed: %+v %v", r, err)
 			}
@@ -144,7 +155,7 @@ func TestReceiptPostSubmissionReadFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			retry, err := reopened.Submit(context.Background(), run, task.ID, task.Revision, answer)
+			retry, err := fixtureSubmit(t, reopened, context.Background(), run, task.ID, task.Revision, answer)
 			if err != nil || !retry.Duplicate || retry.Current == nil || *retry.Current != *r.Current {
 				t.Fatalf("durable acceptance lost: %+v %v", retry, err)
 			}

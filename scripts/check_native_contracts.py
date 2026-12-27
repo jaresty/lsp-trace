@@ -58,6 +58,13 @@ TEST_NAMES = (
     'TestTablePacketCompleteOriginals', 'TestInventoryCompactStructureHelp',
     'TestTableAssignmentRows', 'TestCensusDepthParsing', 'TestCensusDepthRouting',
     'TestFittingNestedRowAtPartStart', 'TestAssignmentEconomicalMetadata',
+    'TestAssignmentsPullLifecycle', 'TestAssignmentsPersistenceAndCancellation',
+    'TestAssignmentsAdmission', 'TestAssignmentsConcurrentOwner', 'TestInventoryWorkCLI',
+    'TestInventoryWorkPresentationReceipt', 'TestInventoryWorkTwoProcesses',
+    'TestInventorySubmissionReceipt',
+    'TestAssignmentNoWorkReceipts', 'TestAssignmentImmutableFenceAdmission',
+    'TestAssignmentTargetedCorrectionLifecycle', 'TestAssignmentCorrectionSupersedesGrouping',
+    'TestAssignmentTargetedConcurrent', 'TestInventoryTargetedCorrectionCLI',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

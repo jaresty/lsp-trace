@@ -42,7 +42,7 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 	if json.Unmarshal(raw, &disk) != nil {
 		t.Fatal("snapshot JSON")
 	}
-	if disk.State.Version != 4 || disk.State.Partition.Detail == nil || len(disk.State.Partition.Structure) != 0 {
+	if disk.State.Version != 5 || disk.State.Partition.Detail == nil || len(disk.State.Partition.Structure) != 0 {
 		t.Fatal("snapshot embeds full detail")
 	}
 	restored, err := resolvePartition(context.Background(), disk.State.Partition, deps)
@@ -265,9 +265,12 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 			t.Fatal("source body bytes changed", err)
 		}
 	}
+	if _, err := fixtureAssignment(t, o, run, selected.ID, "author"); err != nil {
+		t.Fatal(err)
+	}
 	before, _ := json.Marshal(o.state)
 	objects.deny = true
-	if _, err := o.Submit(context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err == nil {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err == nil {
 		t.Fatal("cached reading authorized missing mandatory non-root source")
 	}
 	after, _ := json.Marshal(o.state)
@@ -275,7 +278,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 		t.Fatal("refused submission mutated state")
 	}
 	objects.deny = false
-	if _, err := o.Submit(context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err != nil {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := replay(o.state)
@@ -289,7 +292,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 		}
 	}
 	objects.deny = true
-	if _, err := o.Submit(context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "independent-reviewer", Review: &Decision{Candidate: review.Candidate.ID, Approve: true, Reason: "Controlled protocol only"}}); err == nil {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "independent-reviewer", Review: &Decision{Candidate: review.Candidate.ID, Approve: true, Reason: "Controlled protocol only"}}); err == nil {
 		t.Fatal("review reused stale mandatory-source validation")
 	}
 }

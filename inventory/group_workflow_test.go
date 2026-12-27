@@ -290,7 +290,7 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 	}
 	submit := func(task Task, a Answer) {
 		t.Helper()
-		if _, err := o.Submit(context.Background(), run, task.ID, task.Revision, a); err != nil {
+		if _, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, a); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,7 +310,7 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 	if !bytes.Equal(candidate, controlledDescription) || packet.RejectionReading != nil {
 		t.Fatal("review changed bytes or inherited rejection")
 	}
-	if _, err := o.Submit(context.Background(), run, review.ID, review.Revision, Answer{Actor: "controlled-author", Review: &Decision{Candidate: items[0].Candidate.ID, Approve: true, Reason: "fixture"}}); !errors.Is(err, ErrInvalid) {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, review.ID, review.Revision, Answer{Actor: "controlled-author", Review: &Decision{Candidate: items[0].Candidate.ID, Approve: true, Reason: "fixture"}}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("author self review allowed")
 	}
 	submit(review, Answer{Actor: "controlled-reviewer", Review: &Decision{Candidate: items[0].Candidate.ID, Approve: true, Reason: "Controlled protocol approval; not semantic acceptance"}})
@@ -351,15 +351,19 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 	if _, err := o.ReadContext(context.Background(), run, Selection{Reviewed: &q}); !errors.Is(err, ErrStale) {
 		t.Fatal("old reviewed selection not stale")
 	}
+	items, _ = replay(o.state)
+	q.Candidate, q.Revision = items[0].Reviewed.ID, items[0].Reviewed.Revision
+	final, err := o.ReadContext(context.Background(), run, Selection{Reviewed: &q})
+	if err != nil || !bytes.Equal(final.Reviewed.Description, correction) {
+		t.Fatal("correction replay lost", err)
+	}
 	reopened, err := ReopenReferenceContext(context.Background(), o.path, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	items, _ = replay(reopened.state)
-	q.Candidate, q.Revision = items[0].Reviewed.ID, items[0].Reviewed.Revision
-	final, err := reopened.ReadContext(context.Background(), run, Selection{Reviewed: &q})
-	if err != nil || !bytes.Equal(final.Reviewed.Description, correction) {
-		t.Fatal("offline correction lost", err)
+	if !bytes.Equal(items[0].Reviewed.Description, correction) {
+		t.Fatal("offline correction lost")
 	}
 	discovered, err := reopened.ReadContext(context.Background(), run, Selection{Discovery: &DiscoveryRequest{Name: "F0", Page: PageRequest{Size: 100}}})
 	if err != nil || discovered.Discovery == nil {
@@ -390,7 +394,7 @@ func TestGroupedSnapshotAdmission(t *testing.T) {
 	if v.Status != "ready" {
 		t.Fatal(v.Failure)
 	}
-	for _, version := range []int{1, 2, 3, 5} {
+	for _, version := range []int{1, 2, 3, 4, 6} {
 		s := clone(o.state)
 		s.Version = version
 		body, _ := json.Marshal(s)
@@ -503,7 +507,7 @@ func TestGroupedNoEligibleDoesNotReady(t *testing.T) {
 	if !noTarget {
 		t.Fatal("no-target community disposition missing")
 	}
-	bad := snapshot{Version: 4, Origin: referenceOrigin, Run: "00112233445566778899aabbccddeeff", Scope: Scope{Roots: []string{"."}}, Status: "ready", Batch: Batch{Reference: ref}, Partition: &p}
+	bad := snapshot{Version: 5, Origin: referenceOrigin, Run: "00112233445566778899aabbccddeeff", Scope: Scope{Roots: []string{"."}}, Status: "ready", Batch: Batch{Reference: ref}, Partition: &p}
 	body, _ := json.Marshal(bad)
 	encoded, _ := json.Marshal(envelope{Digest: digest(body), State: bad})
 	path := filepath.Join(t.TempDir(), "invalid-ready.json")

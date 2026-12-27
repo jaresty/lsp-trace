@@ -218,7 +218,7 @@ try:
         review = next(row['Task'] for row in index() if row['Evidence'] == first['Evidence'])
         decision = actor(review, 'reviewer')
         assert not decision['Review']['Approve']
-        assert 'invalid' in submit(review, dict(decision, Actor=first_answer['Actor']), False)
+        assert 'stale' in submit(review, dict(decision, Actor=first_answer['Actor']), False)
         submit(review, decision)
         rejected = read({'Rejection': first['Evidence']})['Rejection']
         assert rejected['Feedback']['Candidate'] == decision['Review']['Candidate']
@@ -236,12 +236,12 @@ try:
             # Exercise the baseline author convenience adapter with exact bytes.
             description_path = base / 'description.json'
             description_path.write_bytes(base64.b64decode(answer['Description']))
-            call(['inventory', 'respond', destination, run, task['ID'], task['Revision'], answer['Actor'], 'describe', description_path], text=True)
+            call(['inventory', 'respond', destination, run, task['ID'], task['Revision'], answer['Actor'], 'describe', description_path, '--assignment', answer['Assignment']], text=True)
             review = next(x['Task'] for x in index() if x['Evidence'] == task['Evidence'])
             approval = actor(review, 'reviewer')
             assert approval['Review']['Approve']
             reason_path = base / 'reason.txt'; reason_path.write_text(approval['Review']['Reason'])
-            call(['inventory', 'respond', destination, run, review['ID'], review['Revision'], approval['Actor'], 'approve', approval['Review']['Candidate'], reason_path], text=True)
+            call(['inventory', 'respond', destination, run, review['ID'], review['Revision'], approval['Actor'], 'approve', approval['Review']['Candidate'], reason_path, '--assignment', approval['Assignment']], text=True)
             assert read({'Rejection': task['Evidence']}).get('Rejection') == (rejected if task['Evidence'] == first['Evidence'] else None)
             completed_evidence.add(row['Evidence'])
         assert completed_evidence == set(fixture_tasks)
@@ -254,7 +254,7 @@ try:
         submit(groups['Task'], proposal)
         groups = read({'Grouping': True})['Grouping']
         rejection = actor(groups['Task'], 'group-reviewer', 'reject')
-        assert 'invalid' in submit(groups['Task'], dict(rejection, Actor=proposal['Actor']), False)
+        assert 'stale' in submit(groups['Task'], dict(rejection, Actor=proposal['Actor']), False)
         submit(groups['Task'], rejection)
         groups = read({'Grouping': True})['Grouping']
         assert groups['Rejection']['Candidate']['ID'] == rejection['Review']['Candidate']
@@ -314,7 +314,12 @@ try:
         structure = collect_structure(read)
         assert structure['Structure']['Proposal'] and structure['ReferenceEvidence']
         log.append('PASS grouping proposal/rejection/correction/independent-process approval, reviewed reopen, lossless reviewed reading and browse; structural nominations remain provisional')
-        # A new description invalidates current grouping without erasing history.
+        # Ordinary acquisition never automatically reopens approved descriptions.
+        done = call(['inventory', 'read', destination, '--worker', 'completion-check',
+                     '--request', 'completion-check'])
+        assert done['Disposition'] == 'complete' and 'Assignment' not in done
+        assert len(read({'Grouping': True})['Grouping']['History']) == 1
+        # The actor deliberately acquires this exact current Task with --task.
         row = index()[0]
         submit(row['Task'], actor(row['Task'], 'author'))
         old_selection, old_reviewed = reviewed_before_correction[row['Evidence']]
@@ -325,6 +330,10 @@ try:
             assert pending_reviewed[field] == old_reviewed[field]
         stale_groups = read({'Grouping': True})['Grouping']
         assert stale_groups['Stale'] and not stale_groups['Groups'] and len(stale_groups['History']) == 1
+        # The old successful complete request remains a receipt, not a fresh poll.
+        retry = call(['inventory', 'read', destination, '--worker', 'completion-check',
+                      '--request', 'completion-check'])
+        assert retry == done
         review = next(x['Task'] for x in index() if x['Evidence'] == row['Evidence'])
         submit(review, actor(review, 'reviewer'))
         groups = read({'Grouping': True})['Grouping']
@@ -333,7 +342,7 @@ try:
         submit(groups['Task'], actor(groups['Task'], 'group-reviewer'))
         assert read()['Status'] == 'reviewed'
         assert len(read({'Grouping': True})['Grouping']['History']) == 2
-        log.append('PASS post-approval description correction stales grouping; historical revisions preserved and regrouped')
+        log.append('PASS targeted post-approval correction stales grouping; durable history preserved and regrouped')
         acquisition = store / ('inventory-provider-' + export['References']['Acquisition']['ID'] + '.json')
         raw = acquisition.read_bytes()
         acquisition.unlink()

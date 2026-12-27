@@ -14,7 +14,7 @@ import (
 func inventoryArgument(s string) bool { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
 
 // Parsing is independent of admission and stdin. The caller supplies every task
-// binding; this adapter never discovers tasks or follows a continuation itself.
+// binding; this evidence adapter never acquires work or follows a continuation itself.
 func parseInventoryAssignment(args []string) (inv.RunID, inv.Selection, error) {
 	invalid := func() (inv.RunID, inv.Selection, error) { return "", inv.Selection{}, inv.ErrInvalid }
 	if len(args) < 7 || args[0] != "assignment" {
@@ -73,13 +73,16 @@ type inventoryResponse struct {
 	task                         inv.TaskID
 	revision                     inv.Revision
 	actor, mode, candidate, file string
+	assignment                   string
 }
 
 func parseInventoryResponse(args []string) (inventoryResponse, error) {
 	var r inventoryResponse
-	if len(args) < 8 || args[0] != "respond" {
+	if len(args) < 10 || args[0] != "respond" || args[len(args)-2] != "--assignment" || !inventoryArgument(args[len(args)-1]) {
 		return r, inv.ErrInvalid
 	}
+	assignment := args[len(args)-1]
+	args = args[:len(args)-2]
 	for _, s := range args[1:] {
 		if !inventoryArgument(s) {
 			return r, inv.ErrInvalid
@@ -89,7 +92,7 @@ func parseInventoryResponse(args []string) (inventoryResponse, error) {
 	if err != nil || rev == 0 {
 		return r, inv.ErrInvalid
 	}
-	r = inventoryResponse{run: inv.RunID(args[2]), task: inv.TaskID(args[3]), revision: inv.Revision(rev), actor: args[5], mode: args[6]}
+	r = inventoryResponse{run: inv.RunID(args[2]), task: inv.TaskID(args[3]), revision: inv.Revision(rev), actor: args[5], mode: args[6], assignment: assignment}
 	switch r.mode {
 	case "describe":
 		if len(args) != 8 {
@@ -110,7 +113,7 @@ func parseInventoryResponse(args []string) (inventoryResponse, error) {
 func (r inventoryResponse) answer(in io.Reader) (inv.Answer, error) {
 	// Actor is a host argument, never part of worker-authored content. This boundary
 	// is the same as submit; different actor strings cannot establish independence.
-	a := inv.Answer{Actor: r.actor}
+	a := inv.Answer{Actor: r.actor, Assignment: r.assignment}
 	var raw []byte
 	var err error
 	if r.file == "-" {
@@ -165,7 +168,7 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Inspect dictionary/schema/occurrence context when relying on metadata; full metadata follows the source sections.\n")
 	p.printf("If a one-part display exceeds the tool window, save the complete output to a file before display, then read consecutive bounded byte ranges through EOF (including long lines); do not truncate or treat a prefix as complete evidence. Keep the JSON view for exact bytes and spans.\n")
 	p.printf("Host handoff: report NEEDS_EVIDENCE with exact missing locators, or BLOCKED with the blocker, to the parent without respond. Neither is a persisted Answer or an approval/revision.\n")
-	p.printf("Response: the trusted host supplies ACTOR from actual execution identity; a distinct reviewer execution is required, not merely a different string. describe takes exact semantic JSON bytes; approve/revise takes exact plain reason bytes.\n")
+	p.printf("Response: the trusted host supplies ACTOR from actual execution identity and the persisted assignment ID (--assignment ID); a distinct reviewer execution is required, not merely a different string. describe takes exact semantic JSON bytes; approve/revise takes exact plain reason bytes.\n")
 	// Locator metadata is not evidence delivery. In particular, author correction
 	// feedback remains an explicit Selection.Rejection read, never reviewer input.
 	locator := func(name string, s any) {

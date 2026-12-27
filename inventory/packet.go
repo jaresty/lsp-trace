@@ -154,7 +154,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 			ref := it.Evidence.Ref
 			p.RejectionReading = &Selection{Rejection: &ref}
 		}
-		p.Delivery = "Use the active presentation instructions and additive semantic JSON schema below. Return exact bytes as Answer.Description without an adapter envelope. The host supplies Actor and submits this Task.ID/Revision. Archived formatter prompts are evidence, not current exhaustive-reading requirements or an execution grant."
+		p.Delivery = "Use the active presentation instructions and additive semantic JSON schema below. Return exact bytes as Answer.Description without an adapter envelope. The host supplies Actor and the persisted Assignment fence, and submits this Task.ID/Revision. Archived formatter prompts are evidence, not current exhaustive-reading requirements or an execution grant."
 		first = []reading.Section{{Section: "instructions", ContentPath: "active packet presentation " + packetPresentationRevision, Status: "COMPLETE", Content: []byte(instructions)}}
 	}
 	sections = append(first, sections...)
@@ -174,7 +174,11 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		indexed = append(indexed, sectionChunks{section, chunks})
 		total += len(chunks)
 	}
-	raw, err := json.Marshal(persistedSnapshot(s))
+	// Allocation/release bookkeeping does not change packet evidence. Keep it
+	// in canonical persistence/admission, but not in evidence continuation IDs.
+	packetState := persistedSnapshot(s)
+	packetState.Assignments = nil
+	raw, err := json.Marshal(packetState)
 	if err != nil {
 		return nil, nil, err
 	}

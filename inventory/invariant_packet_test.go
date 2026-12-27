@@ -112,7 +112,7 @@ func TestInvariantPacketRoundTrip(t *testing.T) {
 		t.Fatalf("previous cursor: %v", err)
 	}
 	raw := invariantDescription(t, `"invariants":[{"statement":"Controlled observation","kind":"observed","evidence":["selected.go:1"]},{"statement":"Controlled intent","kind":"intended","evidence":["fixture-contract.md:1"]}],"questions":["Unverified deployment?"]`)
-	if _, err := o.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "fixture-author", Description: raw}); err != nil {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, task.ID, task.Revision, Answer{Actor: "fixture-author", Description: raw}); err != nil {
 		t.Fatal(err)
 	}
 	items, err = replay(o.state)
@@ -133,7 +133,7 @@ func TestInvariantPacketRoundTrip(t *testing.T) {
 	if !bytes.Equal(candidate, raw) || !bytes.Equal(review.Candidate.Description, raw) {
 		t.Fatal("candidate bytes rewritten")
 	}
-	if _, err := o.Submit(context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "fixture-reviewer", Review: &Decision{Candidate: review.Candidate.ID, Approve: true, Reason: "Controlled protocol check only; not semantic acceptance"}}); err != nil {
+	if _, err := fixtureSubmit(t, o, context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "fixture-reviewer", Review: &Decision{Candidate: review.Candidate.ID, Approve: true, Reason: "Controlled protocol check only; not semantic acceptance"}}); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := ReopenReferenceContext(context.Background(), o.path, deps)

@@ -77,7 +77,7 @@ func TestInventorySubmissionReceipt(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			f := &submissionFixture{path: filepath.Join(t.TempDir(), "answer.json"), receipt: inv.Receipt{Task: "task", Revision: 1, Current: &inv.IndexEntry{Evidence: "evidence", Task: inv.Task{ID: "review", Revision: 1, Kind: "review"}, CandidateID: "candidate", Pending: true}}}
+			f := &submissionFixture{path: filepath.Join(t.TempDir(), "answer.json"), receipt: inv.Receipt{Assignment: "fence", Task: "task", Revision: 1, Current: &inv.IndexEntry{Evidence: "evidence", Task: inv.Task{ID: "review", Revision: 1, Kind: "review"}, CandidateID: "candidate", Pending: true}}}
 			switch failure {
 			case "cancel-after-save":
 				f.afterSave = cancel
@@ -88,7 +88,7 @@ func TestInventorySubmissionReceipt(t *testing.T) {
 			case "save":
 				f.path = t.TempDir()
 			}
-			answer := inv.Answer{Actor: "author", Description: []byte(`{"verdict":"ABSTAINED"}`)}
+			answer := inv.Answer{Assignment: "fence", Actor: "author", Description: []byte(`{"verdict":"ABSTAINED"}`)}
 			var out, stderr bytes.Buffer
 			var writer io.Writer = &out
 			broken := &failingReceiptWriter{}
@@ -139,7 +139,7 @@ func TestInventorySubmissionReceipt(t *testing.T) {
 			if err := decoder.Decode(new(any)); err != io.EOF {
 				t.Fatal("duplicate JSON acknowledgement", err)
 			}
-			if !got.Accepted || got.Receipt.Task != "task" || got.Receipt.Current == nil || got.Receipt.Current.CandidateID != "candidate" || got.Directory != "directory" {
+			if !got.Accepted || got.Receipt.Assignment != "fence" || got.Receipt.Task != "task" || got.Receipt.Current == nil || got.Receipt.Current.CandidateID != "candidate" || got.Directory != "directory" {
 				t.Fatalf("acceptance/receipt lost: %+v", got)
 			}
 			if postFailure {

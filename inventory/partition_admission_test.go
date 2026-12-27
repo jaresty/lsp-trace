@@ -104,6 +104,9 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 		{"boundary", func(d *sg.Document) { d.BoundaryStatus = "COMPUTED" }},
 		{"coherent-pair-and-graph", func(d *sg.Document) { d.Math.Graph[0].Weight = 999; d.Math.Pairs[0].Numerator = "999" }},
 	}
+	if _, err := fixtureAssignment(t, owner, run, view.Index[0].Task.ID, "controlled-author"); err != nil {
+		t.Fatal(err)
+	}
 	for _, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
 			s := clone(owner.state)
@@ -121,6 +124,9 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 			if err = bindPartition(s.Partition, s.Batch.Reference); err != nil {
 				t.Fatal(err)
 			}
+			// Bind the fixture fence to the mutated task so submission reaches
+			// numerical admission rather than failing earlier at fence lookup.
+			s.Assignments[0].Task = initial(s)[0].Task
 			path := writeSnapshot(s)
 			before, _ := json.Marshal(s)
 			if _, err = ReopenReferenceContext(context.Background(), path, deps); !errors.Is(err, ErrInvalid) {
@@ -132,7 +138,7 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 				t.Errorf("rehashed numerical result admitted by Structure: %v", err)
 			}
 			task := initial(s)[0].Task
-			if _, err = corrupted.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription}); !errors.Is(err, ErrInvalid) {
+			if _, err = fixtureSubmit(t, corrupted, context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription}); !errors.Is(err, ErrInvalid) {
 				t.Errorf("rehashed numerical result admitted by Submit: %v", err)
 			}
 			after, _ := json.Marshal(corrupted.state)
@@ -163,7 +169,7 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 			t.Fatal("verification rewrote snapshot", err)
 		}
 		task := view.Index[0].Task
-		if _, err = reopened.Submit(context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription}); err != nil {
+		if _, err = fixtureSubmit(t, reopened, context.Background(), run, task.ID, task.Revision, Answer{Actor: "controlled-author", Description: controlledDescription}); err != nil {
 			t.Fatal(err)
 		}
 	})

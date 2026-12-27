@@ -14,7 +14,7 @@ func TestInventoryCompactStructureHelp(t *testing.T) {
 	if code != 0 || stderr.Len() != 0 {
 		t.Fatalf("help failed: %d %s", code, stderr.String())
 	}
-	for _, text := range []string{"snapshot format 4", "never migrated", "StructureRead", `"communities"`, `"roots"`, `"members"`, `"detail"`, `"evidence"`, "Page.After", "occurrence and role context", "root-first-packet-only-v4", "--out NEW_DIRECTORY", "Receipt.Current", "respond and submit both emit JSON", "PostSubmissionError", "packet.json authoritative", "Selective provisional authoring", "without changing format-4 acquisition identity", "Member bodies remain original source bytes", "freshly validated at submission/review"} {
+	for _, text := range []string{"snapshot format 5", "never migrated", "StructureRead", `"communities"`, `"roots"`, `"members"`, `"detail"`, `"evidence"`, "Page.After", "occurrence and role context", "root-first-packet-only-v4", "--out NEW_DIRECTORY", "Receipt.Current", "respond and submit both emit JSON", "PostSubmissionError", "packet.json authoritative", "Selective provisional authoring", "without changing retained acquisition identity", "Member bodies remain original source bytes", "freshly validated at submission/review"} {
 		if !strings.Contains(out.String(), text) {
 			t.Fatalf("missing help contract: %q", text)
 		}
