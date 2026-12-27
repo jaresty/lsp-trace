@@ -126,6 +126,9 @@ type Receipt struct {
 	Task      TaskID
 	Revision  Revision
 	Duplicate bool
+	// Current is the submitted record at response time, not the original transition.
+	// It is omitted for grouping submissions and unsuccessful persistence.
+	Current *IndexEntry `json:",omitempty"`
 }
 
 var (
@@ -404,7 +407,12 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 			if err := ctx.Err(); err != nil {
 				return receipt, err
 			}
+			items, _, err := replayWithGroups(o.state)
+			if err != nil {
+				return receipt, err
+			}
 			receipt.Duplicate = true
+			receipt.Current = submittedCurrent(items, run, id, rev)
 			return receipt, nil
 		}
 	}
@@ -443,7 +451,20 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 		return receipt, err
 	}
 	o.state = s
+	receipt.Current = submittedCurrent(items, run, id, rev)
 	return receipt, nil
+}
+
+// Bind a historical describe/review task to its evidence record, then project
+// that record's current replayed state. Never select the global next task.
+func submittedCurrent(items []Item, run RunID, id TaskID, rev Revision) *IndexEntry {
+	for _, it := range items {
+		if task(run, it.Evidence.Ref, rev, "describe").ID == id || task(run, it.Evidence.Ref, rev, "review").ID == id {
+			entry := indexEntry(it)
+			return &entry
+		}
+	}
+	return nil
 }
 
 func (o *Owner) Cancel(run RunID) error {

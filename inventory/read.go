@@ -59,6 +59,17 @@ type IndexEntry struct {
 	Pending          bool
 }
 
+func indexEntry(it Item) IndexEntry {
+	entry := IndexEntry{Evidence: it.Evidence.Ref, Task: it.Task, Pending: pending(it)}
+	if it.Candidate != nil {
+		entry.CandidateID = it.Candidate.ID
+	}
+	if it.Reviewed != nil {
+		entry.ReviewedRevision = it.Reviewed.Revision
+	}
+	return entry
+}
+
 type CoverageRange = pa.Range
 
 // SourceSummary contains only run-wide accounting identities and observation
@@ -414,13 +425,7 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 			v.CoverageDetails = o.state.Batch.Coverage.Ranges[start:end]
 		} else {
 			for _, it := range items[start:end] {
-				entry := IndexEntry{Evidence: it.Evidence.Ref, Task: it.Task, Pending: pending(it)}
-				if it.Candidate != nil {
-					entry.CandidateID = it.Candidate.ID
-				}
-				if it.Reviewed != nil {
-					entry.ReviewedRevision = it.Reviewed.Revision
-				}
+				entry := indexEntry(it)
 				v.Index = append(v.Index, entry)
 				next(it)
 			}

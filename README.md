@@ -46,6 +46,7 @@ lsp-trace inventory read DIRECTORY RUN selection.json
 lsp-trace inventory read DIRECTORY RUN - < selection.json
 
 lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND
+lsp-trace inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --out NEW_BUNDLE
 lsp-trace inventory respond DIRECTORY RUN TASK REV AUTHOR describe description.json
 lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER revise CANDIDATE reason.txt
 lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDIDATE reason.txt
@@ -53,7 +54,9 @@ lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDI
 
 Assignment KIND is exactly `describe` or `review`. Source-first presentation delivers
 short active instructions, the exact candidate for review, a community overview,
-then all `member` source bodies with file/range locators before detailed metadata.
+then root-first `member` source sections with file/range locators before detailed metadata.
+Root membership does not prove project ownership; captured ranges may be identifiers,
+not whole definitions. Exact bytes and native range/status qualifications remain unchanged.
 Without `--size` (or with zero), a page contains three author or four review parts,
 so a small singleton source appears on the first page. Explicit `--size` still counts
 parts, not bytes. Larger bodies/communities continue with `--after TOKEN` and the
@@ -75,7 +78,7 @@ they do not implement metadata-only lazy fetching. `AdditionalReading` selects
 original task evidence; `SourceReading` selects paginated acquisition evidence.
 Archived original prompts are metadata, not current exhaustive-reading instructions.
 `Packet.Roots` and reviewed `Sources` remain plural—there is no first-root summary.
-Presentation revision `source-first-invariants-v2` binds packet cursors (old cursors are stale),
+Presentation revision `root-first-packet-only-v4` binds packet cursors (old cursors are stale),
 not persisted format-4 acquisition identity. Existing format-4 runs remain admitted
 without migration or reacquisition. The formatter/review lifecycle is unchanged.
 `respond describe` describes the provisional community, not an accepted atomic
@@ -88,6 +91,45 @@ rejected candidate and feedback. Review packets contain the exact current
 candidate and independent review instructions, never automatic rejection history.
 Refresh task bindings after every transition. Conflicting retries/stale cursors
 fail; an exact previously accepted submission is an idempotent duplicate.
+
+### Filesystem handoff to a harness
+
+`assignment --out NEW_BUNDLE` saves only the current selected native page. It refuses
+an existing destination and stages files in a temporary sibling before publication.
+`packet.json` holds the ordinary Selection and View and is authoritative; `brief.md`,
+`manifest.json`, numbered exact-byte part files, and (when fully delivered on that
+page) `candidate.json` are derived reading views. Fragments are explicitly labeled;
+no continuation or whole-metadata read is performed automatically. Without `--out`,
+the existing display-escaped stdout presentation is unchanged.
+
+Packets and native selections are the sole code-evidence environment for authors
+and reviewers; exported parts are permitted. There is no repository-access prerequisite.
+URIs and source paths are locators, not permission for direct filesystem access: no
+checkout, raw artifact store or prior semantic conclusions may supply fallback evidence.
+Navigate claim-critical context through native selections; if insufficient, narrow the
+claim or report precise missing context instead of inventing a full body from an identifier.
+Export alone does not establish evidence sufficiency or full coverage. Native CLI readers
+may internally read retained source objects; this operating contract is not a security
+sandbox and introduces no new context selector or capture capability.
+
+The harness, not the CLI, invokes authors and independent reviewers. Successful
+`respond` and `submit` JSON acknowledgements include `Receipt.Current`: the submitted record's
+current Task/Evidence/CandidateID/ReviewedRevision/Pending at response time, including
+exact retries after advancement. This is not global `Next` or an immutable original
+transition; grouping receipts omit it. Use it directly for the next review/correction
+assignment. See [the reusable harness procedure](docs/inventory-harness-workflow.md)
+for short worker prompts, native response submission and correction loops. This is
+mechanical handoff support, not a model runner, autonomous orchestrator or batch API.
+Bundle export is optional; native Selection/View packets need no filesystem bundle.
+Global `next`, `respond --next`, and parallel assignment allocation are not implemented.
+Both submission commands emit one JSON schema: `Accepted: true`, `Receipt`, and
+`Directory`, with either the subsequent native `View` or `PostSubmissionError`.
+If submission succeeds but its subsequent view/context check fails, the CLI attempts
+that accepted acknowledgement and exits 1, with a distinct post-submission diagnostic.
+There is no legacy text or compatibility output mode. Failed submission emits no
+acknowledgement. Output-device failure can prevent delivery; no second acknowledgement
+is attempted. See the workflow's error/exit contract before treating a nonzero exit
+as rejection or retrying an answer.
 
 ## Selected evidence and relationships
 

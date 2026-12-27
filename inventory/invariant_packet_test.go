@@ -89,7 +89,7 @@ func TestInvariantPacketRoundTrip(t *testing.T) {
 			t.Errorf("missing active instruction %q", want)
 		}
 	}
-	if p.Presentation != "source-first-invariants-v2" {
+	if p.Presentation != "root-first-packet-only-v4" {
 		t.Fatal(p.Presentation)
 	}
 	// The immediately previous presentation cursor must be stale too.

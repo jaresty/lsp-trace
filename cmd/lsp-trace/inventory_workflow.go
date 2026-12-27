@@ -16,7 +16,7 @@ import (
 	inv "lsp-trace/inventory"
 )
 
-const inventoryUsage = "inventory read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] | respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|- | respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
+const inventoryUsage = "inventory read DIRECTORY [RUN [SELECTION_FILE|-]] | read DIRECTORY SELECTION_JSON | assignment DIRECTORY RUN TASK REV EVIDENCE KIND [--size N] [--after TOKEN] [--member ID] [--section SECTION MEMBER] [--out NEW_DIRECTORY] | respond DIRECTORY RUN TASK REV ACTOR describe CONTENT_FILE|- | respond DIRECTORY RUN TASK REV ACTOR approve|revise CANDIDATE REASON_FILE|- | submit DIRECTORY RUN TASK REV ACTOR [ANSWER_FILE|-] | browse DIRECTORY RUN [list|show EVIDENCE CANDIDATE REV] | export-references DIRECTORY RUN [MEMBER...] | cancel DIRECTORY RUN"
 
 const inventoryStructureHelp = `Structure is bounded partition inspection, not full hydrated evidence. Structure:true returns the first community page.
 Use inline JSON or a selection file, for example:
@@ -27,7 +27,7 @@ Use inline JSON or a selection file, for example:
   lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"evidence","Page":{"Size":4}}}'
 Kinds are communities, roots, members, detail, evidence. Community is optional for roots/members only. Follow Page.Next as Page.After with the identical selector; partition inspection cursors bind the actual partition; evidence cursors bind retained acquisition/content/selector. Explicit evidence remains available for valid failed/canceled runs without a partition; other kinds still require one. Detail/evidence return exact byte parts, not omitted evidence or summaries. Concatenate Content bytes without separators for each section; their digests cover the whole section.
 Packet metadata/dependencies and explicit detail/evidence use lsp-trace.readable-json.v2: homogeneous ordered object arrays use ["t",schema,...rows], with structural value rows and schema columns; singleton tables retain array identity. Packet metadata is row-formatted before splitting; Record headers identify section-local paths, schemas, byte spans and continuation. Selective provisional authoring and independent spot review are permitted; central claims need inspected source and necessary context, with unread scope disclosed. When relying on metadata, inspect relevant dictionary/schema/shared values with their occurrence and role context; fragments alone do not establish a claim. Only byte-identical canonical Sources objects share; executions and observations retain their identities/order. Member bodies remain original source bytes. Request metadata contains section bindings, not duplicate bodies. Integrity/digests are not comprehension; mandatory members are freshly validated at submission/review. No hard byte/context bound or semantic acceptance is implied.
-Optional invariants contain statement, kind (observed|intended), and nonempty evidence locators; include all useful distinct supported invariants without a count cap. Observed is analyzed-version bounded; intended requires a cited documented contract. Keep unverified questions in optional questions, separate from invariants; no mandatory extra exploration. Assignment presentation source-first-invariants-v2: active instructions, exact review candidate, overview, all member bodies with locators, qualified relationship preview, then full root/manifest/dependencies/member-info. Default pages are three author or four review parts; --size overrides the part count. Follow Page.Next with unchanged selections for remaining bodies/full metadata. AdditionalReading retrieves archival original task evidence, SourceReading retrieves paginated acquisition evidence. Original archived prompts are not current exhaustive-reading requirements. COMPLETE does not mean all evidence was read. Presentation revision invalidates old packet cursors without changing format-4 acquisition identity or rewriting snapshots.`
+Optional invariants contain statement, kind (observed|intended), and nonempty evidence locators; include all useful distinct supported invariants without a count cap. Observed is analyzed-version bounded; intended requires a cited documented contract. Keep unverified questions in optional questions, separate from invariants; no mandatory extra exploration. Assignment presentation root-first-packet-only-v4: active instructions, exact review candidate, overview, root-first member bodies with locators (not a project-ownership claim), qualified relationship preview, then full root/manifest/dependencies/member-info. Default pages are three author or four review parts; --size overrides the part count. Follow Page.Next with unchanged selections for remaining bodies/full metadata. AdditionalReading retrieves archival original task evidence, SourceReading retrieves paginated acquisition evidence. Original archived prompts are not current exhaustive-reading requirements. COMPLETE does not mean all evidence was read. Presentation revision invalidates old packet cursors without changing format-4 acquisition identity or rewriting snapshots.`
 
 // Parse input before admission. A single checked lifetime spans reopen, operation,
 // and receipt output; no provider or workspace capability enters continuation.
@@ -44,6 +44,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		}
 		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe covers one complete provisional structural community; submit ReferenceMembers declares additional claim-critical context. Only inventory snapshot format 4 is supported; older formats are unsupported, never migrated. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
 		fmt.Fprintln(out, inventoryStructureHelp)
+		fmt.Fprintln(out, "Handoff: inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --out NEW_DIRECTORY exports exactly one selected native page (packet.json authoritative; brief.md, manifest.json and raw part files derived). Existing destinations are refused. No model is invoked; see docs/inventory-harness-workflow.md. Receipt.Current is the submitted record at response time, including retries, not global Next. respond and submit both emit JSON: Accepted, Receipt, Directory, and either View or PostSubmissionError. A post-submission failure exits 1 without undoing acceptance.")
 		return 0
 	}
 	if len(args) < 2 {
@@ -53,7 +54,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	var task inv.TaskID
 	var revision inv.Revision
 	var answer inv.Answer
-	var receipt *inv.Receipt
+	var assignmentOutput string
 	selection := inv.Selection{Grouping: true}
 	var err error
 	discover, summary := false, false
@@ -99,7 +100,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 			err = input(args[3], &selection)
 		}
 	case "assignment":
-		run, selection, err = parseInventoryAssignment(args)
+		run, selection, assignmentOutput, err = parseInventoryAssignmentOutput(args)
 	case "respond":
 		selection = inv.Selection{}
 		var response inventoryResponse
@@ -189,11 +190,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	}
 	switch args[0] {
 	case "submit", "respond":
-		r, e := owner.Submit(ctx, run, task, revision, answer)
-		if e != nil {
-			return fail(e)
-		}
-		receipt = &r
+		return runInventorySubmission(ctx, owner, layout.Directory, run, task, revision, answer, out, stderr)
 	case "cancel":
 		if err = owner.Cancel(run); err != nil {
 			return fail(err)
@@ -221,9 +218,14 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	}
 	switch args[0] {
 	case "assignment":
-		err = renderInventoryAssignment(out, selection, view)
-	case "respond":
-		err = renderInventoryResponse(out, run, view.Status, receipt)
+		if assignmentOutput != "" {
+			err = exportInventoryAssignment(ctx, layout.Directory, assignmentOutput, selection, view)
+			if err == nil {
+				_, err = fmt.Fprintln(out, "Assignment saved; read brief.md and packet.json in", inventoryBrowseQuote(assignmentOutput))
+			}
+		} else {
+			err = renderInventoryAssignment(out, selection, view)
+		}
 	case "browse":
 		err = renderInventoryBrowse(out, layout.Directory, selection, view)
 	default:
@@ -231,9 +233,8 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		encoder.SetIndent("", "  ")
 		err = encoder.Encode(struct {
 			inv.View
-			Receipt   *inv.Receipt `json:",omitempty"`
 			Directory string
-		}{view, receipt, layout.Directory})
+		}{view, layout.Directory})
 	}
 	if err != nil {
 		return fail(err)

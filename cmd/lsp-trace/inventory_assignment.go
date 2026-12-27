@@ -207,15 +207,3 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 	}
 	return p.err
 }
-
-func renderInventoryResponse(out io.Writer, run inv.RunID, status string, r *inv.Receipt) error {
-	if r == nil {
-		return inv.ErrInvalid
-	}
-	p := inventoryBrowsePrinter{out: out}
-	p.text("Run", string(run))
-	p.text("Status", status)
-	p.text("Receipt.Task", string(r.Task))
-	p.printf("Receipt.Revision: %d\nDuplicate: %t\n", r.Revision, r.Duplicate)
-	return p.err
-}

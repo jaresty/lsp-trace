@@ -257,18 +257,26 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 	// bodies before the detailed reversible metadata. No new source queries.
 	var overview strings.Builder
 	fmt.Fprintf(&overview, "Community %s: %d roots, %d community members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.Community, len(t.Roots), len(t.Members), len(members))
-	fmt.Fprintln(&overview, "Reading guide: start with member bodies below; selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
+	fmt.Fprintln(&overview, "Reading guide: root-first member bodies below (root membership does not establish project ownership); selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
 	names := map[string]string{}
 	for _, n := range context.Endpoints {
 		names[n.ID] = n.Node.Name
 	}
 	for _, m := range members {
-		fmt.Fprintf(&overview, "%s name=%q %s status=%s gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.Gap)
+		fmt.Fprintf(&overview, "%s name=%q %s status=%s rangeSource=%q gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.RangeSource, m.Gap)
 	}
 	ordered := []reading.Section{{Section: "overview", Status: "COMPLETE", ContentPath: "community reading guide", Content: []byte(overview.String())}}
-	for _, section := range sections {
-		if section.Section == "member" {
-			ordered = append(ordered, section)
+	rootIDs := map[string]bool{}
+	for _, id := range t.Roots {
+		rootIDs[id] = true
+	}
+	// Stable partition: duplicates and explicit selection order within each
+	// class remain intact; membership and every selected byte are unchanged.
+	for _, root := range []bool{true, false} {
+		for _, section := range sections {
+			if section.Section == "member" && rootIDs[section.MemberID] == root {
+				ordered = append(ordered, section)
+			}
 		}
 	}
 	var relations strings.Builder

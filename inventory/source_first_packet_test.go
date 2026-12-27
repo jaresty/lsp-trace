@@ -45,7 +45,7 @@ func TestSourceFirstPresentation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.Presentation != "source-first-invariants-v2" {
+		if p.Presentation != "root-first-packet-only-v4" {
 			t.Fatal("presentation revision not exposed")
 		}
 		var joined []byte
@@ -88,10 +88,12 @@ func TestSourceFirstPresentation(t *testing.T) {
 			Members  []string
 			Sections []PacketSelection
 		}{task, nil, nil})
-		oldRevision := digest(append(raw, selection...))
-		_, _, err := packetView(o.state, items, PacketRequest{Task: task, Page: PageRequest{After: "packet/" + oldRevision + "/1"}}, reader)
-		if !errors.Is(err, ErrStale) {
-			t.Errorf("old presentation cursor accepted: %v", err)
+		for _, presentation := range []string{"", "\x00source-first-invariants-v2", "\x00root-first-handoff-v3"} {
+			oldRevision := digest(append(append(raw, selection...), []byte(presentation)...))
+			_, _, err := packetView(o.state, items, PacketRequest{Task: task, Page: PageRequest{After: "packet/" + oldRevision + "/1"}}, reader)
+			if !errors.Is(err, ErrStale) {
+				t.Errorf("old presentation %q cursor accepted: %v", presentation, err)
+			}
 		}
 	})
 	t.Run("missing-source-honesty", func(t *testing.T) {
