@@ -83,8 +83,26 @@ lsp-trace inventory release DIRECTORY RUN ASSIGNMENT_ID WORKER_EXECUTION_ID
 Release requires the exact active ID and worker. Its pending task becomes eligible
 again with a new fence. Old responses cannot advance it. Cancel invalidates all active
 claims. CLI contention may return `snapshot busy`; retry the same request after the
-other command finishes. A crashed command guard requires operator-established quiescence
+other mutating command finishes. A crashed command guard requires operator-established quiescence
 before removal; claim release is a separate explicit operation, not guard deletion.
+
+The writer guard covers only mutations, starting **before reopen** and lasting through
+receipt output: worker/request reads (including waiting/blocked/complete outcomes and
+retries), release, respond, submit and cancel. Ordinary reads, assignment display or
+`--out` export, browse, export-references and offline relationship questions do not
+acquire or remove that guard. Assignment export writes only its requested new export,
+not inventory state.
+
+Each read command fully admits one coherent published snapshot, then uses that same
+in-memory snapshot for all of its selections. A concurrent writer can make that view
+older than the latest publication; reads do not refresh mid-command or write state
+back. Full snapshot/replay/source validation is unchanged. Writers still serialize
+reopen plus mutation, so a later writer starts from its predecessor's committed state.
+Publication stages a complete file and renames it; there is no cross-process CAS,
+power-loss durability or hostile-filesystem guarantee. On Windows an open snapshot
+reader may prevent replacement: the write reports failure without accepting the
+mutation and can be retried after the reader closes. Filesystem/platform errors are
+not hidden by retries or treated as successful publication.
 
 If packet delivery fails after allocation, JSON retains Assignment and Selection with
 `PostAssignmentError` instead of View, and exits 1. Retry the same request to recover
@@ -268,7 +286,15 @@ Approval returns Current.ReviewedRevision and Pending=false for that record. The
 protocol markers, not global completeness or production acceptance. Continue from the
 explicit acquisition loop for other records and grouping. To deliberately correct an
 approved description, use the exact current Task with `--task` as above. Index cursors
-bind snapshot state. Packet cursors exclude claim-only acquisition/release bookkeeping,
-but semantic submissions and task transitions can still stale them. On stale cursors
-reread the same explicit selector from its start, never reacquire a different assignment. Preserve analyzed-version, source-coverage
-and provisional qualifications in any delivered inventory.
+bind global snapshot state; grouping and other global cursor rules are unchanged.
+Packet cursors are task-local: they bind the run, full selected Task, selected candidate
+and author-visible rejection, immutable acquisition/partition and selected source
+bindings, exact member/section selectors, assembled section content/locators/record
+spans, and active presentation. Unrelated claims, releases, descriptions and reviews
+leave an unchanged selected packet's continuation valid, even though run-wide View
+coverage/status can change. A selected-task transition or changed selected dependency,
+selector or presentation makes an old packet cursor stale. Page size may change.
+On stale cursors reread the exact current selected task from its start; do not reacquire
+a different assignment merely to paginate. Existing cursors from the earlier global
+packet fingerprint must be restarted; no compatibility decoder is provided. Preserve
+analyzed-version, source-coverage and provisional qualifications in any delivered inventory.

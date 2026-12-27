@@ -166,9 +166,11 @@ type envelope struct {
 	State  snapshot
 }
 
-// Owner serializes operations for ONE run. The host must not create a second
-// live Owner (or another process) for the same path. Reopen is a handoff after
-// the previous owner has stopped. No filesystem lock or multi-process CAS exists.
+// Owner serializes operations for ONE run. The host must exclusively guard each
+// mutating owner's lifetime starting before reopen; no multi-process CAS exists.
+// Read-only owners may coexist: reopen admits one whole published snapshot and
+// ReadContext never refreshes or saves it. Such an owner must not later mutate;
+// a writer must reopen again under exclusive admission to avoid lost updates.
 type Owner struct {
 	mu         sync.Mutex
 	path       string
@@ -564,6 +566,8 @@ func (o *Owner) save(ctx context.Context, s snapshot) (err error) {
 		return err
 	}
 	// Whole-snapshot replacement. No cross-process CAS or power-loss guarantee.
+	// On Windows an open reader can refuse replacement; propagate that failure
+	// without installing the staged snapshot. The caller may retry after it closes.
 	err = os.Rename(name, o.path)
 	installed = err == nil
 	return err

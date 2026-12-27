@@ -3,6 +3,7 @@ package inventory
 import (
 	json "encoding/json"
 	reading "lsp-trace/internal/inventoryreading"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/readablejson"
 	reflect "reflect"
 )
@@ -97,6 +98,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	if it == nil || !reflect.DeepEqual(it.Task, q.Task) {
 		return nil, nil, ErrStale
 	}
+	requested := q // Bind the caller's selectors before adding candidate context.
 	instructions := packetAuthorInstructions + packetSemanticInstructions
 	var ids []string
 	var sections []reading.Section
@@ -163,33 +165,31 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	type sectionChunks struct {
 		section reading.Section
 		chunks  [][]byte
+		sum     string
 	}
 	indexed := make([]sectionChunks, 0, len(sections))
+	identities := make([]PacketPart, 0, len(sections))
 	total := 0
 	for _, section := range sections {
 		chunks, err := reading.SplitRecords(section.Content, section.Records, 16384, 1000)
 		if err != nil {
 			return nil, nil, ErrInvalid
 		}
-		indexed = append(indexed, sectionChunks{section, chunks})
+		sum := digest(section.Content)
+		indexed = append(indexed, sectionChunks{section, chunks, sum})
+		identities = append(identities, PacketPart{Section: section.Section, MemberID: section.MemberID, ContentPath: section.ContentPath, Status: section.Status, SHA256: sum, Total: len(section.Content), Records: section.Records})
 		total += len(chunks)
 	}
-	// Allocation/release bookkeeping does not change packet evidence. Keep it
-	// in canonical persistence/admission, but not in evidence continuation IDs.
-	packetState := persistedSnapshot(s)
-	packetState.Assignments = nil
-	raw, err := json.Marshal(packetState)
+	// Fingerprint the stable packet and selected dependencies, not run-wide
+	// submissions, assignments, coverage or grouping. Admission remains unchanged.
+	var rejection *Rejection
+	if p.RejectionReading != nil {
+		rejection = it.lastRejection
+	}
+	revision, err := packetRevision(s, requested, p, it.Evidence, rejection, identities)
 	if err != nil {
 		return nil, nil, err
 	}
-	// Include task identity in the revision without putting it in the mode: a
-	// previous task's cursor is stale, not a malformed cross-mode cursor.
-	selection, _ := json.Marshal(struct {
-		Task     Task
-		Members  []string
-		Sections []PacketSelection
-	}{q.Task, q.Members, q.Sections})
-	revision := digest(append(append(raw, selection...), []byte("\x00"+packetPresentationRevision)...))
 	pageRequest := q.Page
 	if pageRequest.Size == 0 {
 		// Default author/review page reaches a small singleton body, not its
@@ -204,12 +204,9 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	for _, entry := range indexed {
 		section := entry.section
 		offset := 0
-		sum := ""
+		sum := entry.sum
 		for _, chunk := range entry.chunks {
 			if ordinal >= start && ordinal < end {
-				if sum == "" {
-					sum = digest(section.Content)
-				}
 				p.Parts = append(p.Parts, PacketPart{Section: section.Section, MemberID: section.MemberID, ContentPath: section.ContentPath, Status: section.Status, SHA256: sum, Offset: offset, Total: len(section.Content), Content: chunk, Records: readablejson.RecordsForPart(section.Records, offset, len(chunk))})
 			}
 			offset += len(chunk)
@@ -217,4 +214,35 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		}
 	}
 	return p, page, nil
+}
+
+// The header has no paged Parts yet. Section identities bind all assembled bytes,
+// order, locators and record spans without serializing another copy of the bodies.
+// The acquisition/partition and selected manifest bindings remain present even
+// when a caller selects only a body section. Page size/offset are navigation only.
+func packetRevision(s snapshot, q PacketRequest, header *Packet, evidence Evidence, rejection *Rejection, sections []PacketPart) (string, error) {
+	var acquisition publication.StoredObject
+	var partition string
+	if s.Batch.Reference != nil {
+		acquisition = s.Batch.Reference.Acquisition
+	}
+	if s.Partition != nil {
+		partition = s.Partition.StructureSHA256
+	}
+	raw, err := json.Marshal(struct {
+		Run              RunID
+		Task             Task
+		Members          []string
+		Selectors        []PacketSelection
+		Acquisition      publication.StoredObject
+		Partition        string
+		EvidenceBindings string
+		Header           *Packet
+		Rejection        *Rejection
+		Sections         []PacketPart
+	}{s.Run, q.Task, q.Members, q.Sections, acquisition, partition, digest(evidence.Trace), header, rejection, sections})
+	if err != nil {
+		return "", err
+	}
+	return digest(raw), nil
 }

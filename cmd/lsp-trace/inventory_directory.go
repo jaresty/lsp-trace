@@ -8,8 +8,8 @@ import (
 
 type inventoryDirectory struct{ Directory, Snapshot string }
 
-// Thin mapping only. The existing writer guard resolves snapshot aliases and
-// owns admission; operational callers own the globally configured object store.
+// Thin mapping only. Continuation resolves snapshot aliases separately from
+// exclusive writer admission; callers own the globally configured object store.
 func resolveInventoryDirectory(path string) (inventoryDirectory, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {

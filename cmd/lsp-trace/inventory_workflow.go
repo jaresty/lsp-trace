@@ -27,10 +27,11 @@ Use inline JSON or a selection file, for example:
   lsp-trace inventory read DIRECTORY '{"StructureRead":{"Kind":"evidence","Page":{"Size":4}}}'
 Kinds are communities, roots, members, detail, evidence. Community is optional for roots/members only. Follow Page.Next as Page.After with the identical selector; partition inspection cursors bind the actual partition; evidence cursors bind retained acquisition/content/selector. Explicit evidence remains available for valid failed/canceled runs without a partition; other kinds still require one. Detail/evidence return exact byte parts, not omitted evidence or summaries. Concatenate Content bytes without separators for each section; their digests cover the whole section.
 Packet metadata/dependencies and explicit detail/evidence use lsp-trace.readable-json.v2: homogeneous ordered object arrays use ["t",schema,...rows], with structural value rows and schema columns; singleton tables retain array identity. Packet metadata is row-formatted before splitting; Record headers identify section-local paths, schemas, byte spans and continuation. Selective provisional authoring and independent spot review are permitted; central claims need inspected source and necessary context, with unread scope disclosed. When relying on metadata, inspect relevant dictionary/schema/shared values with their occurrence and role context; fragments alone do not establish a claim. Only byte-identical canonical Sources objects share; executions and observations retain their identities/order. Member bodies remain original source bytes. Request metadata contains section bindings, not duplicate bodies. Integrity/digests are not comprehension; mandatory members are freshly validated at submission/review. No hard byte/context bound or semantic acceptance is implied.
-Optional invariants contain statement, kind (observed|intended), and nonempty evidence locators; include all useful distinct supported invariants without a count cap. Observed is analyzed-version bounded; intended requires a cited documented contract. Keep unverified questions in optional questions, separate from invariants; no mandatory extra exploration. Assignment presentation root-first-packet-only-v4: active instructions, exact review candidate, overview, root-first member bodies with locators (not a project-ownership claim), qualified relationship preview, then full root/manifest/dependencies/member-info. Default pages are three author or four review parts; --size overrides the part count. Follow Page.Next with unchanged selections for remaining bodies/full metadata. AdditionalReading retrieves archival original task evidence, SourceReading retrieves paginated acquisition evidence. Original archived prompts are not current exhaustive-reading requirements. COMPLETE does not mean all evidence was read. Presentation revision invalidates old packet cursors without changing retained acquisition identity. Snapshot format 5 requires persisted assignments; format 4 conversion is not implemented.`
+Optional invariants contain statement, kind (observed|intended), and nonempty evidence locators; include all useful distinct supported invariants without a count cap. Observed is analyzed-version bounded; intended requires a cited documented contract. Keep unverified questions in optional questions, separate from invariants; no mandatory extra exploration. Assignment presentation root-first-packet-only-v4: active instructions, exact review candidate, overview, root-first member bodies with locators (not a project-ownership claim), qualified relationship preview, then full root/manifest/dependencies/member-info. Default pages are three author or four review parts; --size overrides the part count. Follow Page.Next with unchanged selections for remaining bodies/full metadata. AdditionalReading retrieves archival original task evidence, SourceReading retrieves paginated acquisition evidence. Original archived prompts are not current exhaustive-reading requirements. COMPLETE does not mean all evidence was read. Packet cursors bind selected task/evidence/selectors/presentation, not unrelated claims, descriptions or reviews; global index/grouping cursors retain their existing bindings. Presentation revision invalidates old packet cursors without changing retained acquisition identity. Snapshot format 5 requires persisted assignments; format 4 conversion is not implemented.`
 
-// Parse input before admission. A single checked lifetime spans reopen, operation,
-// and receipt output; no provider or workspace capability enters continuation.
+// Parse input before admission. Mutations hold the writer guard across reopen,
+// operation and output. Readers fully admit one published snapshot without the
+// guard; no provider or workspace capability enters continuation.
 func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, question *relationshipQuestion) (code int) {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	usage := func() int { fmt.Fprintln(stderr, "usage: lsp-trace "+inventoryUsage); return 2 }
@@ -43,7 +44,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 			return fail(err)
 		}
 		fmt.Fprintln(out, "Reference-origin offline continuation only. Exact task/revision bindings; page sizes are navigation, not quotas. Actor labels do not establish independent review. respond describe covers one complete provisional structural community; submit ReferenceMembers declares additional claim-critical context. Only inventory snapshot format 5 is supported; older formats are unsupported, never migrated. Grouping uses submit Grouping or Review and read Grouping. No automatic approval, provider fallback, or retained startup.")
-		fmt.Fprintln(out, "Pull loop: read DIRECTORY --worker WORKER --request REQUEST commits one claim before returning Selection/View. Request IDs are run-wide; exact worker/request retries return the original disposition, never another task. Successful waiting/blocked/complete results are persisted: retry returns the original result; a later poll requires a new request. New requests return assignment, waiting, complete (including grouping), or blocked. Optional --task TASK_JSON deliberately claims an exact current record Task (ID/Kind/Revision/Evidence), including post-approval correction; ordinary acquisition never reopens approved records. Conflicting target or targeting-mode reuse fails. Description transitions supersede obsolete active grouping claims. Claims have no timeout. release DIRECTORY RUN ASSIGNMENT WORKER requires the exact active fence. respond requires trailing --assignment ID; submit requires Answer.Assignment. Actor must match Worker. PostAssignmentError retains a committed claim when packet delivery fails. Ordinary read/assignment selectors never allocate. Busy is retryable after the command guard is released; no automatic stale-guard recovery.")
+		fmt.Fprintln(out, "Pull loop: read DIRECTORY --worker WORKER --request REQUEST commits one claim before returning Selection/View. Request IDs are run-wide; exact worker/request retries return the original disposition, never another task. Successful waiting/blocked/complete results are persisted: retry returns the original result; a later poll requires a new request. New requests return assignment, waiting, complete (including grouping), or blocked. Optional --task TASK_JSON deliberately claims an exact current record Task (ID/Kind/Revision/Evidence), including post-approval correction; ordinary acquisition never reopens approved records. Conflicting target or targeting-mode reuse fails. Description transitions supersede obsolete active grouping claims. Claims have no timeout. release DIRECTORY RUN ASSIGNMENT WORKER requires the exact active fence. respond requires trailing --assignment ID; submit requires Answer.Assignment. Actor must match Worker. PostAssignmentError retains a committed claim when packet delivery fails. Ordinary read/assignment selectors never allocate and fully admit one coherent published snapshot without the writer guard. Only mutations, including worker/request reads and waiting outcomes, hold the guard before reopen through output. Busy is retryable after the writer guard is released; no automatic stale-guard recovery.")
 		fmt.Fprintln(out, inventoryStructureHelp)
 		fmt.Fprintln(out, "Handoff: inventory assignment DIRECTORY RUN TASK REV EVIDENCE KIND --out NEW_DIRECTORY exports exactly one selected native page (packet.json authoritative; brief.md, manifest.json and raw part files derived). Existing destinations are refused. No model is invoked; see docs/inventory-harness-workflow.md. Receipt.Current is the submitted record at response time, including retries, not global Next. respond and submit both emit JSON: Accepted, Receipt, Directory, and either View or PostSubmissionError. A post-submission failure exits 1 without undoing acceptance.")
 		return 0
@@ -196,16 +197,25 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	if err != nil {
 		return fail(err)
 	}
-	path, release, err := inventoryAdmit(layout.Snapshot)
-	if err != nil {
-		return fail(err)
-	}
-	defer func() {
-		if e := release(); e != nil {
-			fmt.Fprintln(stderr, "inventory: guard release; state may already be committed:", e)
-			code = 1
+	var path string
+	if request != "" || args[0] == "release" || args[0] == "respond" || args[0] == "submit" || args[0] == "cancel" {
+		var release func() error
+		path, release, err = inventoryAdmit(layout.Snapshot)
+		if err != nil {
+			return fail(err)
 		}
-	}()
+		defer func() {
+			if e := release(); e != nil {
+				fmt.Fprintln(stderr, "inventory: guard release; state may already be committed:", e)
+				code = 1
+			}
+		}()
+	} else {
+		path, err = inventorySnapshotPath(layout.Snapshot)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	owner, err := inv.ReopenReferenceContext(ctx, path, inv.ReferenceDependencies{Artifacts: root, Objects: objects})
 	if err != nil {
 		return fail(err)

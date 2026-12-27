@@ -81,7 +81,11 @@ original task evidence; `SourceReading` selects paginated acquisition evidence.
 Archived original prompts are metadata, not current exhaustive-reading instructions.
 `Packet.Roots` and reviewed `Sources` remain plural—there is no first-root summary.
 Presentation revision `root-first-packet-only-v4` binds packet cursors (old cursors are stale),
-not retained acquisition identity. Snapshot format 5 adds canonical assignment history.
+not retained acquisition identity. Packet cursors bind the selected task, evidence,
+selectors and presentation, not unrelated claims, submissions or reviews. Selected
+task/dependency changes still stale them; global index/grouping bindings are unchanged.
+Cursors from the earlier global packet fingerprint must be restarted.
+Snapshot format 5 adds canonical assignment history.
 Format-4 inventories are refused and left untouched; conversion is not implemented.
 The Describe/review/correction lifecycle is preserved behind fenced acquisition.
 Ordinary acquisition selects pending work only; deliberate post-approval correction
@@ -148,7 +152,7 @@ Fence IDs bind immutable run/nonce/request/worker/full Task/allocation position/
 original outcome fields using the existing digest helper; mutable disposition is separate.
 This is canonical data consistency, not authentication or hostile-history security.
 Release requires exact active assignment and worker; replacement gets a distinct fence.
-Claims have no timeout. CLI processes may return busy while the command guard is held.
+Claims have no timeout. Mutating CLI commands may return busy while the writer guard is held.
 `Answer.Assignment` and matching Actor/task/revision are required by `submit` too.
 Acquisition packet errors preserve the claim in `PostAssignmentError`; retry the same
 request or release it. No model is invoked. See the harness workflow for recovery.
@@ -324,8 +328,16 @@ The store must already exist. Only normal user TOML selects it; workspace and
 explicit provider-file store settings are rejected. No artifact-store flag exists.
 Continuation needs store configuration, not a provider profile or source workspace.
 Moving the inventory alone does not move its referenced objects. The cooperating
-exclusive writer guard covers reads and writes; busy operations fail, never wait,
-merge or automatically retry. Root-close/guard-release errors affect exit status.
+exclusive writer guard covers mutations before reopen through output, including
+worker/request reads and their waiting/blocked/complete outcomes. Ordinary reads,
+assignment display/export, browse, export-references and relationship questions
+fully validate one coherent published snapshot without acquiring that guard or
+saving inventory state. Concurrent publication may leave a reader on the older
+snapshot for its entire command. Busy mutations fail, never wait, merge or
+automatically retry. On Windows an open reader may refuse snapshot replacement;
+failed publication is reported and may be retried after readers close. No power-loss
+or hostile-filesystem guarantee is added. Root-close/guard-release errors affect
+exit status.
 
 Reserved admission-name comparisons use NFC/lowercase universally. Allowed names,
 IDs, digests, URIs and fingerprints are not rewritten. Exact marker lookups remain

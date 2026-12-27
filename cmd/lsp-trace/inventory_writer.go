@@ -9,14 +9,13 @@ import (
 
 var errInventoryBusy = errors.New("inventory: snapshot busy (writer guard exists; no automatic recovery)")
 
-// inventoryAdmit uses ordinary portable exclusive creation, not a Go mutex,
-// lease or stale-owner heuristic. Resolve normal relative/symlink aliases before
-// choosing the sidecar and before opening state. Hard-link aliases and hostile
-// replacement/removal of paths are outside this cooperating-CLI contract.
-func inventoryAdmit(path string) (string, func() error, error) {
+// inventorySnapshotPath resolves ordinary relative/symlink aliases for readers
+// and writers. Hard-link aliases and hostile path replacement/removal remain
+// outside this cooperating-CLI contract.
+func inventorySnapshotPath(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil {
@@ -24,10 +23,20 @@ func inventoryAdmit(path string) (string, func() error, error) {
 	} else if errors.Is(err, os.ErrNotExist) {
 		parent, e := filepath.EvalSymlinks(filepath.Dir(path))
 		if e != nil {
-			return "", nil, e
+			return "", e
 		}
 		path = filepath.Join(parent, filepath.Base(path))
 	} else {
+		return "", err
+	}
+	return path, nil
+}
+
+// inventoryAdmit uses portable exclusive creation, not a lease or stale-owner
+// heuristic. Mutating callers must hold admission before reopening state.
+func inventoryAdmit(path string) (string, func() error, error) {
+	path, err := inventorySnapshotPath(path)
+	if err != nil {
 		return "", nil, err
 	}
 	guard := path + ".inventory-writer"
