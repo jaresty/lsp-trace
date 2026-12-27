@@ -38,9 +38,67 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
               f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
       - name: Validate qualification guard
-        run: python -m unittest discover -s scripts -p test_native_contracts.py -v
+        shell: python {0}
+        run: |
+          from pathlib import Path
+          import json, subprocess, sys, traceback
+          directory = Path('evidence/native/preflight')
+          directory.mkdir(parents=True, exist_ok=True)
+          log = directory / 'qualification-guard.log'
+          command = [sys.executable, '-m', 'unittest', 'discover',
+                     '-s', 'scripts', '-p', 'test_native_contracts.py', '-v']
+          receipt = {'argv': command, 'status': 'started', 'returncode': None}
+          record = directory / 'qualification-guard.json'
+          log.write_bytes(b'')
+          record.write_text(json.dumps(receipt, indent=2), encoding='utf-8')
+          try:
+              with log.open('wb') as output:
+                  result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT)
+              receipt.update(status='completed', returncode=result.returncode)
+          except BaseException as exc:
+              with log.open('ab') as output:
+                  output.write(traceback.format_exc().encode('utf-8'))
+              receipt.update(status='launch-or-wrapper-error', error=repr(exc))
+              raise
+          finally:
+              record.write_text(json.dumps(receipt, indent=2), encoding='utf-8')
+              raw = log.read_bytes()
+              if hasattr(sys.stdout, 'buffer'):
+                  sys.stdout.buffer.write(raw)
+              else:
+                  sys.stdout.write(raw.decode('utf-8', errors='replace'))
+          raise SystemExit(result.returncode)
       - name: Validate e2e support contracts
-        run: python -m unittest discover -s tests/e2e -p "test_*.py" -v
+        shell: python {0}
+        run: |
+          from pathlib import Path
+          import json, subprocess, sys, traceback
+          directory = Path('evidence/native/preflight')
+          directory.mkdir(parents=True, exist_ok=True)
+          log = directory / 'e2e-support.log'
+          command = [sys.executable, '-m', 'unittest', 'discover',
+                     '-s', 'tests/e2e', '-p', 'test_*.py', '-v']
+          receipt = {'argv': command, 'status': 'started', 'returncode': None}
+          record = directory / 'e2e-support.json'
+          log.write_bytes(b'')
+          record.write_text(json.dumps(receipt, indent=2), encoding='utf-8')
+          try:
+              with log.open('wb') as output:
+                  result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT)
+              receipt.update(status='completed', returncode=result.returncode)
+          except BaseException as exc:
+              with log.open('ab') as output:
+                  output.write(traceback.format_exc().encode('utf-8'))
+              receipt.update(status='launch-or-wrapper-error', error=repr(exc))
+              raise
+          finally:
+              record.write_text(json.dumps(receipt, indent=2), encoding='utf-8')
+              raw = log.read_bytes()
+              if hasattr(sys.stdout, 'buffer'):
+                  sys.stdout.buffer.write(raw)
+              else:
+                  sys.stdout.write(raw.decode('utf-8', errors='replace'))
+          raise SystemExit(result.returncode)
       - name: Run native contracts and required live workflow
         run: python scripts/check_native_contracts.py
       - name: Retain raw native qualification evidence

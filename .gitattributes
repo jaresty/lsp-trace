@@ -1,0 +1,2 @@
+# Recorded provenance fixtures are exact bytes, not normalized text.
+/cmd/lsp-trace/testdata/live-v2-root/** -text

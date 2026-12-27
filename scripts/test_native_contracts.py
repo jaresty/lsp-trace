@@ -190,5 +190,83 @@ class NativeContracts(unittest.TestCase):
             self.assertEqual((Path(tmp) / '001.stdout').read_text(), 'raw failure\n')
 
 
+class PreflightContracts(unittest.TestCase):
+    STEPS = (
+        ('Validate qualification guard', 'qualification-guard',
+         ['-s', 'scripts', '-p', 'test_native_contracts.py', '-v']),
+        ('Validate e2e support contracts', 'e2e-support',
+         ['-s', 'tests/e2e', '-p', 'test_*.py', '-v']),
+    )
+
+    def wrapper(self, name):
+        # Deliberately bounded to these named steps, not a general YAML parser.
+        workflow = Path(__file__).resolve().parents[1] / '.github/workflows/minimal-contracts.yml'
+        lines = workflow.read_text(encoding='utf-8').splitlines()
+        start = lines.index('      - name: ' + name) + 1
+        self.assertEqual(lines[start:start + 2], ['        shell: python {0}', '        run: |'])
+        body = []
+        for line in lines[start + 2:]:
+            if line and not line.startswith('          '):
+                break
+            body.append(line[10:])
+        return compile('\n'.join(body), str(workflow) + ':' + name, 'exec')
+
+    def test_workflow_preflight_evidence_and_propagation(self):
+        payload = b'child stdout\nchild stderr\nnon-UTF8: \xff\n'
+        for name, stem, selection in self.STEPS:
+            code = self.wrapper(name)
+            for outcome in (0, 7, 'startup-error'):
+                for binary_stdout in (False, True):
+                    with self.subTest(step=name, outcome=outcome, binary_stdout=binary_stdout), \
+                            tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        directory = root / 'evidence/native/preflight'
+                        log = directory / (stem + '.log')
+                        record = directory / (stem + '.json')
+                        argv = [check.sys.executable, '-m', 'unittest', 'discover', *selection]
+                        failure = OSError('controlled launch failure')
+                        def launch(command, *, stdout, stderr):
+                            self.assertEqual(command, argv)
+                            self.assertEqual(stderr, check.subprocess.STDOUT)
+                            self.assertTrue(log.is_file())
+                            self.assertEqual(json.loads(record.read_text(encoding='utf-8')),
+                                             {'argv': argv, 'status': 'started', 'returncode': None})
+                            if outcome == 'startup-error':
+                                raise failure
+                            stdout.write(payload)
+                            return check.subprocess.CompletedProcess(command, outcome)
+                        stream = io.TextIOWrapper(io.BytesIO(), encoding='utf-8') if binary_stdout else io.StringIO()
+                        with contextlib.chdir(root), contextlib.redirect_stdout(stream), \
+                                patch.object(check.subprocess, 'run', side_effect=launch) as run:
+                            if outcome == 'startup-error':
+                                with self.assertRaises(OSError) as raised:
+                                    exec(code, {})
+                                self.assertIs(raised.exception, failure)
+                            else:
+                                with self.assertRaises(SystemExit) as raised:
+                                    exec(code, {})
+                                self.assertEqual(raised.exception.code, outcome)
+                        run.assert_called_once()
+                        receipt = json.loads(record.read_text(encoding='utf-8'))
+                        self.assertEqual(receipt['argv'], argv)
+                        retained = log.read_bytes()
+                        if outcome == 'startup-error':
+                            self.assertEqual(receipt['status'], 'launch-or-wrapper-error')
+                            self.assertIsNone(receipt['returncode'])
+                            self.assertEqual(receipt['error'], repr(failure))
+                            self.assertIn(b'Traceback (most recent call last)', retained)
+                            self.assertIn(b'OSError: controlled launch failure', retained)
+                        else:
+                            self.assertEqual(receipt['status'], 'completed')
+                            self.assertEqual(receipt['returncode'], outcome)
+                            self.assertEqual(retained, payload)
+                        stream.flush()
+                        if binary_stdout:
+                            self.assertEqual(stream.buffer.getvalue(), retained)
+                        else:
+                            self.assertEqual(stream.getvalue(), retained.decode('utf-8', errors='replace'))
+                        stream.close()
+
+
 if __name__ == '__main__':
     unittest.main()
