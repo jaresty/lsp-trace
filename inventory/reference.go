@@ -374,6 +374,61 @@ func projectReferenceMetadata(ctx context.Context, scope provider.Scope, discove
 	return b, nil
 }
 
+// reviewedReferenceLocator projects admitted metadata only. It does not replay
+// global evidence or verify source bytes/ranges; ordinary reopen admission owns
+// the acquisition binding. Duplicate bindings are invalid even if identical.
+func reviewedReferenceLocator(ref *SourceReference, evidence EvidenceRef) (ReviewedSourceLocator, error) {
+	invalid := ReviewedSourceLocator{}
+	if ref == nil || strings.TrimSpace(string(evidence)) == "" {
+		return invalid, ErrInvalid
+	}
+	var selected *ReferenceTask
+	for i := range ref.Tasks {
+		if ref.Tasks[i].Ref == evidence {
+			if selected != nil {
+				return invalid, ErrInvalid
+			}
+			selected = &ref.Tasks[i]
+		}
+	}
+	if selected == nil || selected.Root == "" || selected.Target == "" {
+		return invalid, ErrInvalid
+	}
+	var root *ReferenceMember
+	for i := range ref.Members {
+		if ref.Members[i].ID == selected.Root {
+			if root != nil {
+				return invalid, ErrInvalid
+			}
+			root = &ref.Members[i]
+		}
+	}
+	if root == nil || root.URI == "" || root.Source == nil || !validDigest(root.Source.Digest) || root.Source.ByteLength == 0 {
+		return invalid, ErrInvalid
+	}
+	var source *ReferenceSource
+	for i := range ref.Sources {
+		if ref.Sources[i].URI == root.URI {
+			if source != nil {
+				return invalid, ErrInvalid
+			}
+			source = &ref.Sources[i]
+		}
+	}
+	if source == nil || source.Object != *root.Source {
+		return invalid, ErrInvalid
+	}
+	return ReviewedSourceLocator{
+		Version: tp.PrivateSourceVersion, ID: string(evidence), InputID: root.ID,
+		URI: root.URI, SourceDigest: root.Source.Digest, Revision: root.Source.Digest,
+		Workspace: ref.Workspace, SessionID: ref.Context.SessionID, Generation: ref.Context.Generation,
+		PositionEncoding: ref.Context.PositionEncoding, SymbolID: root.ID, DocumentVersion: "NOT_REPORTED",
+		DisplayRange:   qt.Range{Start: qt.Position(root.Range.Start), End: qt.Position(root.Range.End)},
+		SelectionRange: qt.Range{Start: qt.Position(root.SelectionRange.Start), End: qt.Position(root.SelectionRange.End)},
+		ClaimCeiling:   tp.PrivateSourceCeiling,
+	}, nil
+}
+
 func referenceRange(m ReferenceMember, raw []byte, encoding string) (string, error) {
 	rg := sp.Range{Start: sp.Position(m.Range.Start), End: sp.Position(m.Range.End)}
 	result, err := sp.Project([]sp.Candidate{{UnitID: m.ID, CitationID: m.ID, Role: "ENDPOINT", GraphSubjectID: m.ID, LogicalSourceID: m.URI, Range: rg, PositionEncoding: encoding, PrivacyClassification: "HOST_AUTHORIZED_LOCAL"}}, map[string]sp.Source{m.URI: {LogicalSourceID: m.URI, Digest: digest(raw), ByteLength: len(raw), Bytes: raw, Available: true}}, sp.Policy{PolicyID: referenceFormat, BodyRequested: true})

@@ -324,6 +324,12 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 		if err != nil {
 			return View{}, err
 		}
+		if o.state.Batch.Reference != nil {
+			r.Source, err = reviewedReferenceLocator(o.state.Batch.Reference, r.Evidence)
+			if err != nil {
+				return View{}, err
+			}
+		}
 		v.Reviewed = r
 		next(it)
 	} else if selection.Packet != nil {

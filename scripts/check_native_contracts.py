@@ -31,6 +31,8 @@ TEST_NAMES = (
     'TestReservedComparisonOnly', 'TestReservedAncestryAndExactMarkers',
     'TestImmutableCleanupFailureNoReceipt', 'TestStoredMetadataMissingCorrupt',
     'TestSnapshotCleanupAndFormat', 'TestRelationshipAvailabilityDistinctions',
+    'TestReviewedReferenceSource', 'TestReviewedReferenceMalformedBinding',
+    'TestReviewedReferenceSelectionAndCorrection',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

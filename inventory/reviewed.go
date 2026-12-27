@@ -19,6 +19,12 @@ type ReviewedRequest struct {
 // ReviewedSourceLocator is an explicit allowlist of source identity/provenance.
 // It deliberately does not embed SourceUnit: Body and future evidence payloads
 // must not become consumer content through an upstream schema addition.
+// For reference-origin reads, ReadContext fills it from admitted task/root/source
+// metadata after candidate/revision validation. ID is the evidence reference;
+// InputID/SymbolID are the exact root ID. SourceDigest/Revision identify the whole
+// retained file, not the selected fragment or description. Ranges and acquisition
+// encoding are copied without reading bytes; Privacy remains unreported (empty).
+// This does not strengthen the metadata-only validation qualification.
 type ReviewedSourceLocator struct {
 	Version, ID, InputID, URI, SourceDigest, Revision, Privacy, Workspace string
 	SessionID, DocumentVersion, PositionEncoding, SymbolID                string

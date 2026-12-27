@@ -9,19 +9,22 @@ The explicitly requested baseline command docs informed the CLI contract only.
 
 ## Footprint and correspondence
 
-`ADMISSION.tsv` records 138 Go files: **126 production/checker and 12 tests**,
+`ADMISSION.tsv` records 139 Go files: **126 production/checker and 13 tests**,
 compared with 108 (97/11) at the parent; 44 local dependency packages versus 34.
 The historical explicit-file expansion guard also scanned seven ignored Go
 extraction/evidence files: 145 paths. The consolidated default gate instead rejects
 untracked Go, including those ignored files; move generated files outside the
 checkout before final qualification. Counts are enumeration, not proof of global minimality.
 
-The declaration comparison reports **1097 exact formatted baseline declarations**
-and six explicit deltas/additions: four modified functions and two snapshot test
-hooks. Formatting comparison ignores imports, not declaration bodies. Whole-file
-and newly authored boundaries are separately hashed in the ledger. The restored
-`ReadContext`, submission, relationship, selected-source, semantic validators and
-grouping state-machine declarations retain baseline semantics. `grouping.go` owns
+The declaration ledger now records **1096 exact formatted baseline declarations**
+and eight explicit deltas/additions: five modified functions, two snapshot test
+hooks, and the metadata-only `reviewedReferenceLocator` helper. Formatting
+comparison ignores imports and declaration-leading documentation, not declaration
+bodies (SHA256 of gofmt-formatted `package p` plus the exact declaration).
+Whole-file and newly authored boundaries are separately hashed in the ledger.
+`Owner.ReadContext` is deliberately changed from baseline to populate Reviewed
+source attribution; submission, relationship, selected-source, semantic validators
+and grouping state-machine declarations retain baseline semantics. `grouping.go` owns
 current/stale/history behavior; no `grouping_current.go` exists in this baseline.
 
 ## Admitted responsibilities
@@ -69,6 +72,33 @@ GOPROXY/GOSUMDB off, local toolchain, GOWORK off and readonly module mode; no do
    strings alone are not proof. Acceptance uses distinct deterministic processes
    that reread actual CLI evidence and explicitly mark every authored claim as a
    controlled example, not genuine repository semantic acceptance.
+
+## Bounded Reviewed-source attribution repair
+
+On base `8c7b3d729cf5a7473f245baf99f1e565e5f8ca4b`,
+`Owner.ReadContext` now fills reference-origin `Reviewed.Source` after existing
+candidate/revision validation. The pure `reviewedReferenceLocator` resolves the
+exact evidence task, root ID, member URI and source identity, refusing missing,
+duplicate or inconsistent bindings with `ErrInvalid`. It preserves distinct
+ranges, acquisition context and whole-file source digest; it does not invent
+privacy, read bodies/global objects, replay a provider or alter snapshots/IDs.
+`reviewed.go` adds mapping documentation only; exported declarations are unchanged.
+
+`reviewed_reference_test.go` adds three named controlled metadata/replay tests,
+selected by the unchanged central runner model. They cover three UTF encodings,
+same-name exact IDs, malformed bindings, selectors, pending correction, immutable
+state and object-access traps. The external CLI workflow now compares the locator
+to exact exported metadata and verifies fresh Reviewed reopen with source/global
+objects removed, plus approved-content preservation during correction. Focused
+Go tests and one installed tiny-gopls external CLI workflow passed locally; this
+is not a full suite or hosted matrix claim. No Trace/MCP or language-policy change.
+
+Separately, the parent changed `internal/server/pipe_rollback_test.go` to use
+repeated `Close` plus `errors.Is(os.ErrClosed)` instead of `Stat` for closed-state
+assertion portability. Its whole-file ledger row preserves the baseline digest
+and records the new hash as an intentional adaptation. This is a parent-owned
+test-only change, not part of the Reviewed-source implementation or a production
+cleanup modification.
 
 ## Qualification and known limits
 

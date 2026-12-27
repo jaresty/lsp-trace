@@ -238,10 +238,60 @@ try:
         assert read()['Status'] == 'reviewed'
         browse = call(['inventory', 'browse', destination, run, 'list', '--size', 1], text=True)
         assert 'Page.Next:' in browse
+        reviewed_before_correction = {}
+        refs = export['References']
+        def locator_range(r):
+            return {end.title(): {axis.title(): value for axis, value in position.items()}
+                    for end, position in r.items()}
         for row in index():
-            selection = {'Evidence': row['Evidence'], 'Candidate': next(d['Candidate'] for d in groups['History'][0]['Descriptions'] if d['Evidence'] == row['Evidence']), 'Revision': row['ReviewedRevision']}
-            result = read({'Reviewed': selection})['Reviewed']
+            approved = next(d for d in groups['History'][0]['Descriptions'] if d['Evidence'] == row['Evidence'])
+            selection = {'Evidence': row['Evidence'], 'Candidate': approved['Candidate'], 'Revision': row['ReviewedRevision']}
+            reviewed_view = read({'Reviewed': selection})
+            result = reviewed_view['Reviewed']
+            assert result['Description'] == approved['Description']
+            assert result['Bytes'] == len(base64.b64decode(result['Description']))
             assert result['SHA256'] == 'sha256:' + hashlib.sha256(base64.b64decode(result['Description'])).hexdigest()
+            tasks = [t for t in refs['Tasks'] if t['Ref'] == row['Evidence']]
+            assert len(tasks) == 1
+            roots = [m for m in refs['Members'] if m['ID'] == tasks[0]['Root']]
+            assert len(roots) == 1
+            root_metadata = roots[0]
+            sources = [s for s in refs['Sources'] if s['URI'] == root_metadata['URI']]
+            assert len(sources) == 1 and sources[0]['Object'] == root_metadata['Source']
+            whole_digest = root_metadata['Source']['Digest']
+            assert result['Source'] == {
+                'Version': 'lsp-trace.private.source-admission.v1', 'ID': row['Evidence'],
+                'InputID': root_metadata['ID'], 'SymbolID': root_metadata['ID'],
+                'URI': root_metadata['URI'], 'SourceDigest': whole_digest, 'Revision': whole_digest,
+                'Privacy': '', 'Workspace': refs['Workspace'],
+                'SessionID': refs['Context']['session_id'], 'Generation': refs['Context']['generation'],
+                'PositionEncoding': refs['Context']['position_encoding'], 'DocumentVersion': 'NOT_REPORTED',
+                'DisplayRange': locator_range(root_metadata['Range']),
+                'SelectionRange': locator_range(root_metadata['SelectionRange']),
+                'ClaimCeiling': 'SOURCE_UNIT_ONLY;AUTHORITY_0;ACCEPTED_FALSE;IDENTITY_UNRESOLVED;COMPLETENESS_UNKNOWN;ABSENCE_PROHIBITED',
+            }
+            assert result['Source']['SourceDigest'] not in (result['SHA256'], root['SHA256'])
+            assert result['Candidate'] == selection['Candidate'] and result['Revision'] == selection['Revision']
+            assert result['Task'] == row['Task'] and not result['Pending']
+            assert result['AdditionalReading']['Evidence'] == [row['Evidence']]
+            assert 'DEFERRED' in reviewed_view['ReferenceValidation']
+            assert not reviewed_view.get('ReferenceGlobalDependencies') and not reviewed_view.get('ReferenceContentVerified')
+            assert not {'Body', 'Trace', 'Request'} & (result.keys() | result['Source'].keys())
+            # Fresh ordinary reopen still admits acquisition metadata, but neither
+            # selected source nor global evidence objects are needed by Reviewed.
+            unavailable = {store / whole_digest.removeprefix('sha256:')}
+            unavailable.update(store / d['Digest'].removeprefix('sha256:') for d in export['ReferenceGlobalDependencies'])
+            retained = {path: path.read_bytes() for path in unavailable}
+            snapshot_before = (destination / 'inventory.json').read_bytes()
+            try:
+                for path in retained:
+                    path.unlink()
+                assert read({'Reviewed': selection}) == reviewed_view
+                assert (destination / 'inventory.json').read_bytes() == snapshot_before
+            finally:
+                for path, raw in retained.items():
+                    path.write_bytes(raw)
+            reviewed_before_correction[row['Evidence']] = (selection, result)
             call(['inventory', 'browse', destination, run, 'show', row['Evidence'], selection['Candidate'], selection['Revision']], text=True)
         structure = read({'Structure': True})
         assert structure['Structure']['Proposal'] and structure['ReferenceEvidence']
@@ -249,6 +299,12 @@ try:
         # A new description invalidates current grouping without erasing history.
         row = index()[0]
         submit(row['Task'], actor(row['Task'], 'author'))
+        old_selection, old_reviewed = reviewed_before_correction[row['Evidence']]
+        pending_reviewed = read({'Reviewed': old_selection})['Reviewed']
+        assert pending_reviewed['Pending'] and pending_reviewed['Task']['Kind'] == 'review'
+        assert pending_reviewed['Task'] == next(x['Task'] for x in index() if x['Evidence'] == row['Evidence'])
+        for field in ('Description', 'Bytes', 'SHA256', 'Candidate', 'Revision', 'Source', 'AdditionalReading'):
+            assert pending_reviewed[field] == old_reviewed[field]
         stale_groups = read({'Grouping': True})['Grouping']
         assert stale_groups['Stale'] and not stale_groups['Groups'] and len(stale_groups['History']) == 1
         review = next(x['Task'] for x in index() if x['Evidence'] == row['Evidence'])

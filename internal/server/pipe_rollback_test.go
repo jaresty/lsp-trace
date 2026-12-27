@@ -33,8 +33,9 @@ func TestPipeAllocationRollback(t *testing.T) {
 				t.Fatal("allocation ordering")
 			}
 			for _, f := range ends {
-				if _, e := f.Stat(); !errors.Is(e, os.ErrClosed) {
-					_ = f.Close()
+				// Repeated Close checks the File's closed state directly; Stat
+				// can instead return a platform-specific invalid-handle error.
+				if e := f.Close(); !errors.Is(e, os.ErrClosed) {
 					t.Fatalf("endpoint escaped rollback: %v", e)
 				}
 			}
