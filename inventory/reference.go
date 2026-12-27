@@ -442,8 +442,9 @@ func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) 
 	return ErrUnsupported
 }
 
-// referenceReader owns only one Read's temporary resolution, never persisted or
-// reused across calls. Parent validation is separate from object availability.
+// referenceReader owns temporary resolution for one read operation, never
+// persisted. An explicit ReadOperation may hand off reopen admission to its one
+// delivery after freshly checking dependencies. Ordinary reads construct anew.
 type referenceReader struct {
 	ctx       context.Context
 	ref       *SourceReference
@@ -452,6 +453,7 @@ type referenceReader struct {
 	encoding  string
 	deps      ReferenceDependencies
 	objects   map[sourceobject.Identity][]byte
+	resolved  []sourceobject.Identity // First-resolution order, including non-global dependencies.
 	used      uint64
 	global    []sourceobject.Identity
 	verified  map[string]bool
@@ -463,7 +465,12 @@ func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
 	return o.referenceReaderFor(ctx, o.state)
 }
 
+var testHookReferenceReaderFor func()
+
 func (o *Owner) referenceReaderFor(ctx context.Context, state snapshot) (*referenceReader, error) {
+	if testHookReferenceReaderFor != nil {
+		testHookReferenceReaderFor()
+	}
 	artifact, err := o.admitReference(ctx, state)
 	if err != nil {
 		return nil, err
@@ -544,6 +551,7 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 		return sourceobject.Object{}, &sourceobject.Error{Code: sourceobject.CodeCorrupt}
 	}
 	r.objects[id] = got.Bytes
+	r.resolved = append(r.resolved, id)
 	r.used = next
 	return got, nil
 }

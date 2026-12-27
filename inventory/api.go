@@ -586,7 +586,11 @@ func ReopenReferenceContext(ctx context.Context, path string, dependencies Refer
 	return reopen(ctx, path, &dependencies)
 }
 
-func reopen(ctx context.Context, path string, dependencies *ReferenceDependencies) (out *Owner, err error) {
+func reopen(ctx context.Context, path string, dependencies *ReferenceDependencies) (*Owner, error) {
+	return reopenForRead(ctx, path, dependencies, nil)
+}
+
+func reopenForRead(ctx context.Context, path string, dependencies *ReferenceDependencies, operation **ReadOperation) (out *Owner, err error) {
 	if ctx == nil {
 		return nil, ErrInvalid
 	}
@@ -674,8 +678,9 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 	}
 	// Full admission once in this reopen operation: retained correspondence and
 	// deterministic numerical replay, not an integrity-only cached verdict.
+	var reader *referenceReader
 	if s.Partition != nil {
-		if _, err = o.referenceReaderFor(ctx, s); err != nil {
+		if reader, err = o.referenceReaderFor(ctx, s); err != nil {
 			return nil, err
 		}
 	}
@@ -691,6 +696,9 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 		// Reopen reports interruption without rewriting a read-only snapshot.
 		// No provider is resumed; a later explicit mutation may persist it.
 		o.state = s
+	}
+	if operation != nil {
+		*operation = &ReadOperation{owner: o, ctx: ctx, reader: reader, admitted: clone(s)}
 	}
 	return o, nil
 }

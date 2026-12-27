@@ -40,6 +40,16 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("delivery-guidance", func(t *testing.T) {
+		for _, text := range []string{"Consume the claim-returned `View` first", "set its `Packet.Page.After` directly", "Optional export only when a consumer needs filesystem artifacts", "Twelve is an example", "do not bypass its root-first prefix", "with no count cap"} {
+			if !bytes.Contains(source, []byte(text)) {
+				t.Errorf("missing bounded delivery guidance: %s", text)
+			}
+		}
+		if bytes.Contains(source, []byte("--size 1 --out")) || bytes.Contains(source, []byte(`"Size":1,`)) {
+			t.Error("one-part example norm restored")
+		}
+	})
 	args := []string{"skills", "show", name}
 	// Invalid configuration would fail if this route initialized ordinary CLI state.
 	config := fixtureConfig(t, "not valid TOML = [")

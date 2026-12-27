@@ -216,7 +216,19 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 			return fail(err)
 		}
 	}
-	owner, err := inv.ReopenReferenceContext(ctx, path, inv.ReferenceDependencies{Artifacts: root, Objects: objects})
+	var owner *inv.Owner
+	var reader interface {
+		ReadContext(context.Context, inv.RunID, inv.Selection) (inv.View, error)
+	}
+	dependencies := inv.ReferenceDependencies{Artifacts: root, Objects: objects}
+	if question == nil && (args[0] == "read" || args[0] == "assignment" || args[0] == "browse" || args[0] == "export-references") {
+		// One explicit delivery, possibly after committing a claim. The handle
+		// rechecks dependencies and replays current state; it is not Owner cache.
+		owner, reader, err = inv.ReopenReferenceReadContext(ctx, path, dependencies)
+	} else {
+		owner, err = inv.ReopenReferenceContext(ctx, path, dependencies)
+		reader = owner
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -234,7 +246,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		if e != nil {
 			return fail(e)
 		}
-		return renderInventoryWork(ctx, owner, layout.Directory, run, work, out, stderr)
+		return renderInventoryWork(ctx, reader, layout.Directory, run, work, out, stderr)
 	}
 	if args[0] == "release" {
 		work, e := owner.ReleaseWork(ctx, run, releaseID, worker)
@@ -257,7 +269,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		}
 		return 0
 	}
-	view, err := owner.ReadContext(ctx, run, selection)
+	view, err := reader.ReadContext(ctx, run, selection)
 	if err != nil {
 		return fail(err)
 	}

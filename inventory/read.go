@@ -176,7 +176,11 @@ func pageWindow(p PageRequest, kind, revision string, total int) (int, int, *Pag
 	return start, end, page, nil
 }
 
-func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection) (out View, err error) {
+func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection) (View, error) {
+	return o.readContext(ctx, run, selection, nil)
+}
+
+func (o *Owner) readContext(ctx context.Context, run RunID, selection Selection, operation *ReadOperation) (out View, err error) {
 	if ctx == nil {
 		return View{}, ErrInvalid
 	}
@@ -258,7 +262,11 @@ func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection)
 			if err := validateReferenceSelection(o.state, items, selection); err != nil {
 				return View{}, err
 			}
-			reference, err = o.referenceReader(ctx)
+			if operation == nil {
+				reference, err = o.referenceReader(ctx)
+			} else {
+				reference, err = operation.referenceReader(ctx, o.state)
+			}
 			if err != nil {
 				return View{}, err
 			}

@@ -100,8 +100,30 @@ acquire or remove that guard. Assignment export writes only its requested new ex
 not inventory state.
 
 Each read command fully admits one coherent published snapshot, then uses that same
-in-memory snapshot for all of its selections. A concurrent writer can make that view
-older than the latest publication; reads do not refresh mid-command or write state
+in-memory snapshot for all of its selections. Ordinary read, assignment/export, browse,
+and export-references hand off that admission to one selected delivery; worker/request
+read does so only after persisting its claim. Semantic/numerical admission is reused
+only when the entire admitted state is unchanged or differs solely by one appended
+successful active claim. Exact successful claim retries remain eligible because they
+do not change state. Description/review submissions, release, cancel, persisted
+waiting/blocked/complete outcomes, and any other state change fall back to ordinary
+full admission when the selection requires it. Acquisition/partition artifacts
+and all resolved global dependencies are freshly rechecked before evidence delivery;
+metadata-only selections retain their ordinary metadata validation behavior. Selected
+source identity, length, digest and range checks remain fresh. Missing/corrupt dependencies
+between reopen and delivery still fail. This is not an atomic filesystem view: a change
+after an object's check has the same limits as an ordinary read.
+
+The explicit library API is `ReopenReferenceReadContext`, returning an Owner and a
+one-shot `ReadOperation`. Its `ReadContext` consumes the handle on success or error;
+reuse returns `ErrInvalid`. The originating context must remain live. Current task,
+candidate and claim state is replayed from Owner; the retained snapshot is only a
+comparison fence, never an authority source for delivery. Ordinary
+`ReopenReferenceContext` and `Owner.ReadContext` stay fresh across separate calls;
+submission/review and multi-selection relationship questions do not use the handoff.
+
+A concurrent writer can make a read's view older than the latest publication;
+reads do not refresh mid-command or write state
 back. Full snapshot/replay/source validation is unchanged. Writers still serialize
 reopen plus mutation, so a later writer starts from its predecessor's committed state.
 Publication stages a complete file and renames it; there is no cross-process CAS,

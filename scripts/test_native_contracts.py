@@ -141,7 +141,14 @@ class NativeContracts(unittest.TestCase):
             'TestPacketRevisionDependencies', 'TestInventorySavedOperationRecovery',
         }.issubset(check.TEST_NAMES))
         self.assertIn('TestEmbeddedSkillCommand', check.TEST_NAMES)
-        self.assertEqual(len(check.TEST_NAMES), 101)
+        self.assertTrue({
+            'TestReadOperationSingleAdmission', 'TestReadOperationDependencyFreshness',
+            'TestReadOperationArtifactFreshness', 'TestReadOperationCancellation',
+            'TestReadOperationContinuation', 'TestReadOperationAuthority',
+            'TestReadOperationClaimBoundary', 'TestReadOperationImmutableBinding',
+            'TestInventoryReadOperationDelivery',
+        }.issubset(check.TEST_NAMES))
+        self.assertEqual(len(check.TEST_NAMES), 110)
         self.assertEqual(len(check.PACKAGES), 9)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint

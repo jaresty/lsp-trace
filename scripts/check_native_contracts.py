@@ -70,6 +70,11 @@ TEST_NAMES = (
     'TestPacketContinuationTaskLocal', 'TestPacketContinuationFreshSourceValidation',
     'TestPacketRevisionDependencies', 'TestInventorySavedOperationRecovery',
     'TestEmbeddedSkillCommand',
+    'TestReadOperationSingleAdmission', 'TestReadOperationDependencyFreshness',
+    'TestReadOperationArtifactFreshness', 'TestReadOperationCancellation',
+    'TestReadOperationContinuation', 'TestReadOperationAuthority',
+    'TestReadOperationClaimBoundary', 'TestReadOperationImmutableBinding',
+    'TestInventoryReadOperationDelivery',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'
