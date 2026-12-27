@@ -61,6 +61,16 @@ parent. Preflight creates a temporary sibling before acquisition, then publishes
 writing. Known existing destinations are never overwritten or merged. This is not a
 race/crash/disk-space guarantee and does not introduce a durable local journal.
 
+Optionally add `--size 12` to the claim command for up to 12 exact native parts.
+Without `--size`, author/review defaults remain three/four parts. Explicit claim
+sizes must be positive integers in the platform int range, not byte/context quotas;
+duplicate, missing, malformed, nonpositive and overflowing sizes fail before admission.
+Existing `assignment --size 0` still selects its default. Size is presentation only,
+like `--out`: the same worker/request/target may retry with a different valid size
+without obtaining another task. Grouping, no-work and inactive replay ignore valid
+size without inventing packets. Selection and the single returned View drive packet,
+manifest and continuation consistently; request.json does not store size as identity.
+
 `request.json` records schema `lsp-trace.inventory-claim-request.v1`, Directory, Binary
 (the actual executable), Worker, Request and optional Target, without copying environment
 or credentials. `claim.json` is the full native response; `brief.md` is the reading entry.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 )
 
 func TestInventoryClaimBundleDescribe(t *testing.T) {
+	t.Run("size", testInventoryClaimSize)
 	dir, _ := workCLIFixture(t)
 	dest := filepath.Join(t.TempDir(), "claim")
 	args := []string{"read", dir, "--worker", "author", "--request", "bundle", "--out", dest}
@@ -61,14 +63,80 @@ func TestInventoryClaimBundleDescribe(t *testing.T) {
 	}
 }
 
+func testInventoryClaimSize(t *testing.T) {
+	dir, _ := workCLIFixture(t)
+	args := []string{"read", dir, "--worker", "author", "--request", "sized"}
+	code, raw, stderr := invokeWorkCLI(t, args, "")
+	var original inventoryWorkResult
+	if code != 0 || json.Unmarshal(raw, &original) != nil || original.View == nil || original.View.Packet == nil || len(original.View.Packet.Parts) != 3 || original.Selection.Packet.Page.Size != 0 {
+		t.Fatal("default author page", code, stderr, string(raw))
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))
+	dest := filepath.Join(t.TempDir(), "sized")
+	code, raw, stderr = invokeWorkCLI(t, append(args, "--size", "6", "--out", dest), "")
+	var sized inventoryWorkResult
+	if code != 0 || json.Unmarshal(raw, &sized) != nil || sized.View == nil || sized.View.Packet == nil {
+		t.Fatal("explicit size rejected", code, stderr, string(raw))
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))
+	if !bytes.Equal(before, after) || !reflect.DeepEqual(original.Assignment, sized.Assignment) || sized.Disposition != original.Disposition || sized.Selection.Packet.Page.Size != 6 || sized.Selection.Packet.Task != original.Selection.Packet.Task {
+		t.Fatal("size changed claim identity or selection", sized)
+	}
+	if len(sized.View.Packet.Parts) != 6 || !reflect.DeepEqual(original.View.Packet.Parts, sized.View.Packet.Parts[:3]) {
+		t.Fatal("size did not extend exact native parts")
+	}
+	var packet struct {
+		Selection inv.Selection
+		inv.View
+	}
+	saved, err := os.ReadFile(filepath.Join(dest, "packet.json"))
+	if err != nil || json.Unmarshal(saved, &packet) != nil || !reflect.DeepEqual(packet.Selection, *sized.Selection) || !reflect.DeepEqual(packet.View, *sized.View) {
+		t.Fatal("sized packet binding", err)
+	}
+	var manifest struct {
+		Task  inv.Task
+		Page  *inv.PageInfo
+		Parts []inventoryHandoffPart
+	}
+	saved, err = os.ReadFile(filepath.Join(dest, "manifest.json"))
+	if err != nil || json.Unmarshal(saved, &manifest) != nil || manifest.Task != sized.Assignment.Task || !reflect.DeepEqual(manifest.Page, sized.View.Page) || len(manifest.Parts) != 6 {
+		t.Fatal("sized manifest binding", err)
+	}
+	for i, part := range sized.View.Packet.Parts {
+		p := manifest.Parts[i]
+		saved, err = os.ReadFile(filepath.Join(dest, p.Path))
+		if err != nil || !bytes.Equal(saved, part.Content) || p.Offset != part.Offset || p.SHA256 != part.SHA256 || p.Section != part.Section {
+			t.Fatal("sized exact part", i, err)
+		}
+	}
+	saved, err = os.ReadFile(filepath.Join(dest, "brief.md"))
+	if err != nil || sized.View.Page.Next == "" || !bytes.Contains(saved, []byte("'--size' '6'")) || !bytes.Contains(saved, []byte("'--after' '"+sized.View.Page.Next+"'")) {
+		t.Fatal("sized continuation binding", err)
+	}
+	// The existing native range is int-sized, not an invented fixed quota.
+	maxInt := int(^uint(0) >> 1)
+	code, raw, stderr = invokeWorkCLI(t, append(args, "--size", strconv.Itoa(maxInt)), "")
+	var maximum inventoryWorkResult
+	if code != 0 || json.Unmarshal(raw, &maximum) != nil || maximum.View == nil || maximum.Selection.Packet.Page.Size != maxInt || len(maximum.View.Packet.Parts) != maximum.View.Page.Total || maximum.Assignment.ID != original.Assignment.ID {
+		t.Fatal("native maximum part count", code, stderr)
+	}
+	code, raw, stderr = invokeWorkCLI(t, args, "")
+	var retry inventoryWorkResult
+	if code != 0 || json.Unmarshal(raw, &retry) != nil || !reflect.DeepEqual(original, retry) {
+		t.Fatal("size leaked into default replay", code, stderr)
+	}
+}
+
 type claimBundleReader struct {
 	view      inv.View
+	selection inv.Selection
 	reads     int
 	afterRead func()
 	err       error
 }
 
-func (r *claimBundleReader) ReadContext(context.Context, inv.RunID, inv.Selection) (inv.View, error) {
+func (r *claimBundleReader) ReadContext(_ context.Context, _ inv.RunID, selection inv.Selection) (inv.View, error) {
+	r.selection = selection
 	r.reads++
 	if r.afterRead != nil {
 		r.afterRead()
@@ -111,7 +179,23 @@ func TestInventoryClaimBundleDelivery(t *testing.T) {
 			defer bundle.cleanup()
 			reader := &claimBundleReader{view: view}
 			var out, stderr bytes.Buffer
-			code := renderInventoryWorkBundle(context.Background(), reader, "inventory ' dir", "run", work, bundle, "worker", "request", nil, &out, &stderr)
+			originalSelection, _ := json.Marshal(work.Selection)
+			code := renderInventoryWorkBundleSize(context.Background(), reader, "inventory ' dir", "run", work, bundle, "worker", "request", nil, 6, &out, &stderr)
+			afterSelection, _ := json.Marshal(work.Selection)
+			if !bytes.Equal(originalSelection, afterSelection) {
+				t.Fatal("shared selection mutated")
+			}
+			var delivered inventoryWorkResult
+			if json.Unmarshal(out.Bytes(), &delivered) != nil {
+				t.Fatal("invalid delivered work")
+			}
+			if packet {
+				if delivered.Selection.Packet.Page.Size != 6 || reader.selection.Packet.Page.Size != 6 || !reflect.DeepEqual(reader.selection, *delivered.Selection) {
+					t.Fatal("size not used by single read and return")
+				}
+			} else if !reflect.DeepEqual(delivered.Selection, work.Selection) {
+				t.Fatal("nonpacket selection changed")
+			}
 			if code != 0 {
 				t.Fatal(code, stderr.String())
 			}
@@ -154,7 +238,7 @@ func TestInventoryClaimBundleDelivery(t *testing.T) {
 			if kind == "describe" {
 				saved, _ = os.ReadFile(filepath.Join(bundle.output, "brief.md"))
 				quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-				for _, want := range []string{quote(binary), quote("inventory ' dir"), "'--after' 'packet/cursor/2'", "'--size' '2'", "'--member' 'root'", "'--section' 'member' 'root'"} {
+				for _, want := range []string{quote(binary), quote("inventory ' dir"), "'--after' 'packet/cursor/2'", "'--size' '6'", "'--member' 'root'", "'--section' 'member' 'root'"} {
 					if !bytes.Contains(saved, []byte(want)) {
 						t.Fatal("continuation missing", want)
 					}
@@ -210,7 +294,7 @@ func TestInventoryClaimBundleFailures(t *testing.T) {
 				cancel()
 			}
 			var stderr bytes.Buffer
-			code := renderInventoryWorkBundle(ctx, reader, "inventory", "run", work, bundle, "worker", "request", nil, writer, &stderr)
+			code := renderInventoryWorkBundleSize(ctx, reader, "inventory", "run", work, bundle, "worker", "request", nil, 6, writer, &stderr)
 			bundle.cleanup()
 			if code != 1 {
 				t.Fatal("failure returned success", stderr.String())
@@ -351,10 +435,10 @@ func TestInventoryClaimBundlePublicationRetry(t *testing.T) {
 	}
 	release = nil
 	retry := filepath.Join(t.TempDir(), "retry")
-	code, raw, message := invokeWorkCLI(t, []string{"read", dir, "--worker", "author", "--request", "publication-retry", "--out", retry}, "")
+	code, raw, message := invokeWorkCLI(t, []string{"read", dir, "--worker", "author", "--request", "publication-retry", "--size", "6", "--out", retry}, "")
 	var recovered inventoryWorkResult
 	after, _ := os.ReadFile(path)
-	if code != 0 || json.Unmarshal(raw, &recovered) != nil || recovered.Assignment.ID != failed.Assignment.ID || !reflect.DeepEqual(recovered.View, failed.View) || !bytes.Equal(before, after) {
+	if code != 0 || json.Unmarshal(raw, &recovered) != nil || !reflect.DeepEqual(recovered.Assignment, failed.Assignment) || recovered.Disposition != failed.Disposition || recovered.View == nil || recovered.Selection.Packet.Page.Size != 6 || len(recovered.View.Packet.Parts) != 6 || !reflect.DeepEqual(recovered.View.Packet.Parts[:3], failed.View.Packet.Parts) || !bytes.Equal(before, after) {
 		t.Fatal("publication retry changed native work", code, message)
 	}
 }
@@ -383,6 +467,20 @@ func TestInventoryClaimBundleLifecycle(t *testing.T) {
 			}
 			return
 		}
+		defaultParts := 3
+		if task.Kind == "review" {
+			defaultParts = 4
+		}
+		if work.Selection.Packet.Page.Size != 0 || len(work.View.Packet.Parts) != defaultParts {
+			t.Fatal("default page changed", task.Kind)
+		}
+		before, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))
+		code, raw, stderr = invokeWorkCLI(t, []string{"read", dir, "--worker", worker, "--request", worker, "--size", "6"}, "")
+		var sized inventoryWorkResult
+		after, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))
+		if code != 0 || json.Unmarshal(raw, &sized) != nil || !reflect.DeepEqual(work.Assignment, sized.Assignment) || sized.View == nil || sized.Selection.Packet.Page.Size != 6 || len(sized.View.Packet.Parts) != 6 || !reflect.DeepEqual(work.View.Packet.Parts, sized.View.Packet.Parts[:defaultParts]) || !bytes.Equal(before, after) {
+			t.Fatal("sized lifecycle replay", code, stderr)
+		}
 		response := []string{"respond", dir, string(run), string(task.ID), fmt.Sprint(task.Revision), worker}
 		input := "controlled independent fixture review"
 		switch task.Kind {
@@ -401,7 +499,7 @@ func TestInventoryClaimBundleLifecycle(t *testing.T) {
 			t.Fatal("response", code, stderr, string(raw))
 		}
 		args[len(args)-1] = filepath.Join(t.TempDir(), "inactive")
-		code, raw, stderr = invokeWorkCLI(t, args, "")
+		code, raw, stderr = invokeWorkCLI(t, append(args, "--size", "6"), "")
 		var inactive inventoryWorkResult
 		if code != 0 || json.Unmarshal(raw, &inactive) != nil || inactive.Disposition != "completed" || inactive.View != nil {
 			t.Fatal("inactive replay", code, stderr, string(raw))
@@ -414,12 +512,21 @@ func TestInventoryClaimBundleLifecycle(t *testing.T) {
 }
 
 func TestInventoryClaimBundlePreflight(t *testing.T) {
+	// Claim zero is rejected explicitly, without changing assignment's existing
+	// zero-as-default compatibility or native numeric parser.
+	_, selection, err := parseInventoryAssignment([]string{"assignment", "dir", "run", "task", "1", "evidence", "describe", "--size", "0"})
+	if err != nil || selection.Packet.Page.Size != 0 {
+		t.Fatal("assignment zero default changed", err)
+	}
 	dir, _ := workCLIFixture(t)
 	existing := t.TempDir()
 	missing := filepath.Join(t.TempDir(), "missing", "out")
 	before, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))
 	stagingParent := t.TempDir()
 	for _, flags := range [][]string{
+		{"--size"}, {"--size", ""}, {"--size", "0"}, {"--size", "-1"},
+		{"--size", "no"}, {"--size", "1.5"}, {"--size", "999999999999999999999999999999"},
+		{"--size", "2", "--size", "3"}, {"--size", "--out"},
 		{"--out", existing}, {"--out", missing}, {"--out"}, {"--out", ""},
 		{"--out", existing, "--out", missing}, {"--worker", "duplicate"}, {"--request", "duplicate"},
 		{"--task", "{}", "--task", "{}"}, {"--out", "--task"},
@@ -427,6 +534,15 @@ func TestInventoryClaimBundlePreflight(t *testing.T) {
 		{"--task", `{"ID":"a","ID":"b"}`, "--out", filepath.Join(stagingParent, "duplicate-json")},
 		{"--task", `{"Unknown":true}`}, {"--unknown", "value"}, {"--request"},
 	} {
+		if flags[0] == "--size" {
+			// A nonexistent directory must not mask the parse error: no admission
+			// or output preflight is attempted for an invalid size.
+			args := append([]string{"read", filepath.Join(t.TempDir(), "absent"), "--worker", "author", "--request", "bad-size"}, flags...)
+			code, raw, message := invokeWorkCLI(t, args, "")
+			if code != 1 || len(raw) != 0 || strings.TrimSpace(message) != inv.ErrInvalid.Error() {
+				t.Fatalf("size reached admission: %q code=%d error=%q", flags, code, message)
+			}
+		}
 		args := append([]string{"read", dir, "--worker", "author", "--request", "bad-output"}, flags...)
 		code, raw, _ := invokeWorkCLI(t, args, "")
 		after, _ := os.ReadFile(filepath.Join(dir, "inventory.json"))

@@ -385,6 +385,10 @@ func replay(s snapshot) ([]Item, error) {
 }
 
 func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, answer Answer) (Receipt, error) {
+	return o.submit(ctx, run, id, rev, answer, nil)
+}
+
+func (o *Owner) submit(ctx context.Context, run RunID, id TaskID, rev Revision, answer Answer, operation *SubmissionOperation) (Receipt, error) {
 	if ctx == nil {
 		return Receipt{}, ErrInvalid
 	}
@@ -442,7 +446,13 @@ func (o *Owner) Submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 		return receipt, err
 	}
 	if o.state.Batch.Reference != nil {
-		reader, e := o.referenceReader(ctx)
+		var reader *referenceReader
+		var e error
+		if operation == nil {
+			reader, e = o.referenceReader(ctx)
+		} else {
+			reader, e = operation.referenceReader(ctx, o)
+		}
 		if e != nil {
 			return receipt, e
 		}
@@ -587,10 +597,10 @@ func ReopenReferenceContext(ctx context.Context, path string, dependencies Refer
 }
 
 func reopen(ctx context.Context, path string, dependencies *ReferenceDependencies) (*Owner, error) {
-	return reopenForRead(ctx, path, dependencies, nil)
+	return reopenWithOperations(ctx, path, dependencies, nil, nil)
 }
 
-func reopenForRead(ctx context.Context, path string, dependencies *ReferenceDependencies, operation **ReadOperation) (out *Owner, err error) {
+func reopenWithOperations(ctx context.Context, path string, dependencies *ReferenceDependencies, operation **ReadOperation, submissionOperation **SubmissionOperation) (out *Owner, err error) {
 	if ctx == nil {
 		return nil, ErrInvalid
 	}
@@ -699,6 +709,11 @@ func reopenForRead(ctx context.Context, path string, dependencies *ReferenceDepe
 	}
 	if operation != nil {
 		*operation = &ReadOperation{owner: o, ctx: ctx, reader: reader, admitted: clone(s)}
+	}
+	if submissionOperation != nil {
+		op := &SubmissionOperation{owner: o, ctx: ctx, reader: reader, admitted: clone(s)}
+		op.self = op
+		*submissionOperation = op
 	}
 	return o, nil
 }

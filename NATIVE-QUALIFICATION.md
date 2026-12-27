@@ -21,7 +21,7 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 117
+it does not parse another runner's source. The current explicit selection is 118
 non-live test roots in nine packages, with `LIVE_TEST` separate. This includes the
 seven parallel-reading/publication/packet-local roots and saved-operation recovery
 (92 to 100), then `TestEmbeddedSkillCommand` (100 to 101). The latter checks canonical
@@ -34,6 +34,16 @@ actual CLI delivery/export. Embedded-skill checks also pin nonredundant delivery
 Seven claim-bundle roots (110 to 117) cover describe/review delivery, output failures,
 committed-request and publication retries, grouping/no-work lifecycle, and preflight
 nonmutation. Bundles reuse the returned View and preserve exact evidence bytes.
+The same seven roots also cover optional claim `--size`: unchanged author/review
+defaults, positive explicit part counts, strict preclaim parsing, same-request sized
+replay and publication recovery, selection-copy isolation, one-read delivery,
+export/continuation bindings and truthful nonpacket dispositions. No new roots.
+One submission-operation root (117 to 118) covers differential describe/review,
+revision/correction and grouping, full-admission counts, fresh acquisition/partition
+and every resolved object, selected sources/context, strict deep state binding,
+public Submit freshness, one-shot concurrency/failure/duplicates, save rollback and
+pre/postcommit cancellation. Existing CLI receipt and workflow roots exercise
+submit/respond delivery. Counts establish the eliminated second admission, not timing.
 The selector unit test pins membership and the actual changed count.
 `internal/readablejson` and `internal/inventoryreading` are selected packages.
 The optional saved-artifact tests `TestRetainedInput`, `TestOfflineBlockedCommunity`

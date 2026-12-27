@@ -46,14 +46,27 @@ qualify unread scope, and stop rather than force an unsupported answer.
 ## 1. Acquire work explicitly
 
 ```sh
-"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" [--out NEW_DIRECTORY]
+"$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" [--task TASK_JSON] [--size N] [--out NEW_DIRECTORY]
 ```
 
-The bracketed option is optional syntax, not literal shell text. Omitting `--out`
+The bracketed options are optional syntax, not literal shell text. Omitting `--out`
 preserves ordinary native JSON. With `--out`, stdout still contains exactly one
 native work response; files use that same single selected ReadOperation, not a
 second read or admission. The native response remains authoritative, not a filesystem
-ledger. Output paths are presentation only and are not part of native request identity.
+ledger. Output paths and `--size` are presentation only and are not part of native request identity.
+
+Optional `--size N` selects up to N exact native parts for a describe/review claim,
+not a byte/context quota. Omission preserves three author or four review parts.
+Explicit claim sizes must be positive integers in the platform `int` range; duplicate,
+missing, malformed, zero, negative and overflowing values fail before admission or
+claiming. This reuses assignment numeric parsing; existing `assignment --size 0`
+still means default. There is no added fixed maximum quota. Grouping, no-work and
+inactive replay harmlessly ignore a valid size and never fabricate packets.
+Retrying the same worker/request/target with a different size (and an unused `--out`
+when exporting) recovers the same claim/disposition, not another task. The returned
+Selection, single native View, packet, manifest and generated continuation agree;
+`request.json` retains only identity bindings, not delivery preferences.
+For example, append `--size 12` to the claim command to request a larger first page.
 
 The output must not exist and its parent must exist. A temporary sibling is prepared
 before acquisition, so obvious invalid/existing destinations cause no persisted claim
@@ -277,6 +290,27 @@ candidate and author-only correction feedback are objects to assess, not indepen
 code evidence. No new context selector or source capture is introduced here.
 
 ## 4. Submit and use the current-record receipt
+
+CLI `submit`/`respond` hold the writer guard from reopen through acknowledgement and
+use an explicit one-shot `SubmissionOperation`. An unchanged full snapshot may reuse
+reopen's semantic/numerical admission, but the operation re-admits acquisition,
+clears byte/source caches and accounting, rereads every resolved object in original
+resolution order with identity/length/digest checks, and re-resolves the partition.
+Current answer, task, worker, assignment, candidate, selected sources (including
+mandatory/non-root/context members), replay and transition checks remain ordinary.
+When a new submission reaches reference validation, any state change, including a
+newly appended claim, requires full fresh admission; earlier refusals and exact
+duplicate returns keep their ordinary ordering.
+
+The first attempted submission consumes the handle even on invalid input, dependency
+failure, duplicate or save failure. Origin and operation cancellation are checked
+before commit; cancellation after commit cannot erase an accepted receipt. There is
+no implicit read or retry. Public `Owner.Submit` still freshly admits each new
+reference submission; ordinary start/reopen APIs have no cache. Exact accepted
+retries retain their earlier no-write/no-dependency-check behavior on a retained
+Owner, while CLI retry still must pass reopen. This is neither a filesystem
+transaction nor cross-process CAS: external stores can change after their individual
+checks, and cooperating-writer admission remains the host's responsibility.
 
 Use the savant's stable, host-configured Worker, not a new execution label:
 

@@ -30,6 +30,22 @@ func renderInventoryWork(ctx context.Context, owner interface {
 func renderInventoryWorkBundle(ctx context.Context, owner interface {
 	ReadContext(context.Context, inv.RunID, inv.Selection) (inv.View, error)
 }, directory string, run inv.RunID, work inv.Work, bundle *inventoryOutput, worker, request string, target *inv.Task, out, stderr io.Writer) int {
+	return renderInventoryWorkBundleSize(ctx, owner, directory, run, work, bundle, worker, request, target, 0, out, stderr)
+}
+
+// size is a prevalidated delivery preference, never an acquisition binding.
+// Copy both pointer levels before changing the selection; callers retain their
+// original default. Grouping and inactive/no-work dispositions remain untouched.
+func renderInventoryWorkBundleSize(ctx context.Context, owner interface {
+	ReadContext(context.Context, inv.RunID, inv.Selection) (inv.View, error)
+}, directory string, run inv.RunID, work inv.Work, bundle *inventoryOutput, worker, request string, target *inv.Task, size int, out, stderr io.Writer) int {
+	if size > 0 && work.Selection != nil && work.Selection.Packet != nil {
+		selection := *work.Selection
+		packet := *selection.Packet
+		packet.Page.Size = size
+		selection.Packet = &packet
+		work.Selection = &selection
+	}
 	result := inventoryWorkResult{Work: work, Directory: directory, Run: run}
 	var presentationErr error
 	if work.Selection != nil {

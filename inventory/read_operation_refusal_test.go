@@ -35,7 +35,12 @@ func (s *operationObjects) Get(id sourceobject.Identity) (sourceobject.Object, e
 		got.Bytes = bytes.Clone(got.Bytes)
 		switch s.fault {
 		case "digest":
-			got.Bytes[0] ^= 1
+			// An empty object has no same-length alternative byte string.
+			if len(got.Bytes) == 0 {
+				got.Bytes = []byte{1}
+			} else {
+				got.Bytes[0] ^= 1
+			}
 		case "length":
 			got.Bytes = append(got.Bytes, ' ')
 		case "identity":

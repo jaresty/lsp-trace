@@ -49,7 +49,7 @@ func ReopenReferenceReadContext(ctx context.Context, path string, dependencies R
 		return nil, nil, err
 	}
 	var operation *ReadOperation
-	owner, err := reopenForRead(ctx, path, &dependencies, &operation)
+	owner, err := reopenWithOperations(ctx, path, &dependencies, &operation, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +105,13 @@ func (op *ReadOperation) referenceReader(ctx context.Context, state snapshot) (*
 	if r == nil || !reflect.DeepEqual(s, bound) {
 		return op.owner.referenceReaderFor(ctx, state)
 	}
-	if _, err := op.owner.admitReference(ctx, state); err != nil {
+	return op.owner.refreshReferenceReader(ctx, state, r)
+}
+
+// refreshReferenceReader reuses only derived admission results over identical inputs.
+// Callers must fence the snapshot and dependency owner before invoking it.
+func (o *Owner) refreshReferenceReader(ctx context.Context, state snapshot, r *referenceReader) (*referenceReader, error) {
+	if _, err := o.admitReference(ctx, state); err != nil {
 		return nil, err
 	}
 	// Re-resolve all dependencies without carrying bytes across the handoff. Keep
@@ -123,7 +129,7 @@ func (op *ReadOperation) referenceReader(ctx context.Context, state snapshot) (*
 		}
 	}
 	if state.Partition != nil {
-		if _, err := resolvePartition(ctx, state.Partition, *op.owner.references); err != nil {
+		if _, err := resolvePartition(ctx, state.Partition, *o.references); err != nil {
 			return nil, err
 		}
 	}

@@ -13,6 +13,15 @@ import (
 
 func inventoryArgument(s string) bool { return strings.TrimSpace(s) != "" && utf8.ValidString(s) }
 
+// Native part counts use the platform int range; zero retains the default page.
+func parseInventoryPartCount(value string) (int, error) {
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return 0, inv.ErrInvalid
+	}
+	return n, nil
+}
+
 // Parsing is independent of admission and stdin. The caller supplies every task
 // binding; this evidence adapter never acquires work or follows a continuation itself.
 func parseInventoryAssignment(args []string) (inv.RunID, inv.Selection, error) {
@@ -43,8 +52,8 @@ func parseInventoryAssignment(args []string) (inv.RunID, inv.Selection, error) {
 			}
 			seen[flag] = true
 			if flag == "--size" {
-				n, e := strconv.Atoi(rest[1])
-				if e != nil || n < 0 {
+				n, e := parseInventoryPartCount(rest[1])
+				if e != nil {
 					return invalid()
 				}
 				q.Page.Size = n
