@@ -50,6 +50,76 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 			t.Error("one-part example norm restored")
 		}
 	})
+	t.Run("staged-grouping-guidance", func(t *testing.T) {
+		// These are publication guards, not native enforcement of comprehension.
+		text := strings.ReplaceAll(string(source), "\r\n", "\n")
+		required := []string{
+			`  fabricated Packet or an index subset. Follow the staged grouping procedure below
+  and native grouping schema. Native grouping delivery is currently unpaginated;
+  this does not require all input to remain simultaneously resident in context.`,
+			`### Staged grouping reading
+
+For group-propose and group-review, read ALL exact current native descriptions,
+including complete invariants, questions and limitations. Bounded batches and
+context continuations are permitted. Preserve complete original bytes immutably;
+mechanical decoding and chunking are allowed, lossy selection is not. Delivery,
+saving, decoding and digests do not establish semantic reading.
+
+Record per-description coverage bound to the exact current reviewed candidate ID
+and its description revision, plus grouping input revision, task and claim fence.
+Mark not-read, partial or read truthfully, with original locators and unread ranges.
+The working journal is an ordinary local artifact with no prescribed format, not a
+new product ledger or framework; coverage recording is required, not a per-command
+run log. Compact evidence-linked working notes are provisional agent-derived aids,
+neither native nor accepted truth; they never replace initial full reading. Reopen
+originals for consequential membership or boundary decisions and uncertainty.
+Input revision changes invalidate affected coverage. Check native freshness;
+notes and coverage never authorize bypassing a stale native task.
+
+Continue the same exact existing claim with the same worker, request and fence
+across context stops only while the native claim remains valid. Perform fresh
+native checks under the existing recovery procedure; do not acquire another claim
+or rotate identity to escape a context stop. Identity transfer requires an explicitly
+documented native procedure, never an assumption. Retain coverage and precise unread
+scope for continuation.
+
+A fresh independent reviewer, distinct from all contributors, reads the COMPLETE
+proposal and ALL current native grouping input in its own bounded batches, and
+rechecks originals supporting groups. Author working notes cannot substitute for
+that reading. Account for every candidate as assigned or unassigned; do not force
+features or a group count. Native approval is not stakeholder truth.
+
+If evidence, ownership or context limits prevent truthful continuation, retain the
+claim and deliver exact bindings, coverage, unread scope and blocker for host
+reconciliation. Never report partial reading as complete. This is a procedural
+contract, not native enforcement of comprehension.
+
+**Independence ceiling:**`,
+			`Do not rely on another worker's comprehension. Same-worker staged grouping resumes
+under the exact bindings and coverage procedure above, only while the native claim
+remains valid; otherwise reread required evidence independently and reconcile the
+claim under native recovery rules. No automatic acquisition.`,
+		}
+		valid := true
+		for _, paragraph := range required {
+			if !strings.Contains(text, paragraph) {
+				t.Logf("missing coherent staged-grouping procedure: %s", paragraph)
+				valid = false
+			}
+		}
+		for _, obsolete := range []string{
+			"Grouping is currently unpaginated; if it\n  cannot be consumed, stop with that precise limit.",
+			"resume reading only with retained\ncontext, otherwise reread the required evidence independently.",
+		} {
+			if strings.Contains(text, obsolete) {
+				t.Logf("obsolete staged-grouping restriction: %s", obsolete)
+				valid = false
+			}
+		}
+		if !valid {
+			t.Fatal("staged-grouping publication contract incomplete or obsolete")
+		}
+	})
 	t.Run("saved-packet-example", func(t *testing.T) { testSkillSavedPacketExample(t, source) })
 	args := []string{"skills", "show", name}
 	// Invalid configuration would fail if this route initialized ordinary CLI state.

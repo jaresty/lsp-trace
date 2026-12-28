@@ -30,7 +30,9 @@ an unrelated working directory, empty PATH and invalid config using controlled r
 Nine operation-scoped delivery roots (101 to 110) cover single full admission,
 public-read and dependency freshness, artifact refusal, cancellation, continuation
 byte identity, current authority, claim persistence, immutable-input binding and
-actual CLI delivery/export. Embedded-skill checks also pin nonredundant delivery guidance.
+actual CLI delivery/export. Embedded-skill checks also pin nonredundant delivery and
+staged-grouping procedures; these publication guards do not prove semantic reading
+or actual context continuation.
 Seven claim-bundle roots (110 to 117) cover describe/review delivery, output failures,
 committed-request and publication retries, grouping/no-work lifecycle, and preflight
 nonmutation. Bundles reuse the returned View and preserve exact evidence bytes.

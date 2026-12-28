@@ -220,14 +220,51 @@ Stale cursors require fresh reading of the exact current task, not silent answer
   review. A deliberately authorized post-approval correction uses `read ... --task
   CURRENT_TASK_JSON` with all four exact Task fields; default pull never reopens approval.
 - **group-propose / group-review:** use returned `Selection`/`View.Grouping`, not a
-  fabricated Packet or an index subset. Consume complete current grouping input and,
-  for review, the complete exact candidate. Grouping is currently unpaginated; if it
-  cannot be consumed, stop with that precise limit. Follow native grouping schema.
+  fabricated Packet or an index subset. Follow the staged grouping procedure below
+  and native grouping schema. Native grouping delivery is currently unpaginated;
+  this does not require all input to remain simultaneously resident in context.
   Group members are exact reviewed Candidate IDs, not source/community IDs. Unassigned
   candidates are allowed; there is no desired group count. Group review uses Decision.
   Proposal JSON is `{"Groups":[{"id":"working-group","label":"Provisional label","reason":"Source-qualified rationale","members":["EXACT_REVIEWED_CANDIDATE_ID"]}],"RejectionConditions":["Observation defeating this grouping"],"Uncertainty":"Unresolved meaning and scope"}`.
   Keep Uncertainty semantic, not a mutable assertion that review is pending. Preserve
   stale/history distinctions; do not treat historical membership as current.
+
+### Staged grouping reading
+
+For group-propose and group-review, read ALL exact current native descriptions,
+including complete invariants, questions and limitations. Bounded batches and
+context continuations are permitted. Preserve complete original bytes immutably;
+mechanical decoding and chunking are allowed, lossy selection is not. Delivery,
+saving, decoding and digests do not establish semantic reading.
+
+Record per-description coverage bound to the exact current reviewed candidate ID
+and its description revision, plus grouping input revision, task and claim fence.
+Mark not-read, partial or read truthfully, with original locators and unread ranges.
+The working journal is an ordinary local artifact with no prescribed format, not a
+new product ledger or framework; coverage recording is required, not a per-command
+run log. Compact evidence-linked working notes are provisional agent-derived aids,
+neither native nor accepted truth; they never replace initial full reading. Reopen
+originals for consequential membership or boundary decisions and uncertainty.
+Input revision changes invalidate affected coverage. Check native freshness;
+notes and coverage never authorize bypassing a stale native task.
+
+Continue the same exact existing claim with the same worker, request and fence
+across context stops only while the native claim remains valid. Perform fresh
+native checks under the existing recovery procedure; do not acquire another claim
+or rotate identity to escape a context stop. Identity transfer requires an explicitly
+documented native procedure, never an assumption. Retain coverage and precise unread
+scope for continuation.
+
+A fresh independent reviewer, distinct from all contributors, reads the COMPLETE
+proposal and ALL current native grouping input in its own bounded batches, and
+rechecks originals supporting groups. Author working notes cannot substitute for
+that reading. Account for every candidate as assigned or unassigned; do not force
+features or a group count. Native approval is not stakeholder truth.
+
+If evidence, ownership or context limits prevent truthful continuation, retain the
+claim and deliver exact bindings, coverage, unread scope and blocker for host
+reconciliation. Never report partial reading as complete. This is a procedural
+contract, not native enforcement of comprehension.
 
 **Independence ceiling:** native admission excludes only the current candidate author.
 Prior authors/reviewers may be technically eligible for corrected work; identity strings
@@ -281,8 +318,10 @@ acknowledgement. After confirmed acceptance, a new task requires a new saved req
 
 On restart first load your bindings and outstanding request/response. Recover uncertain
 claim by exact request retry; recover uncertain submission by exact saved-answer retry.
-Do not rely on another execution's comprehension; resume reading only with retained
-context, otherwise reread the required evidence independently. No automatic acquisition.
+Do not rely on another worker's comprehension. Same-worker staged grouping resumes
+under the exact bindings and coverage procedure above, only while the native claim
+remains valid; otherwise reread required evidence independently and reconcile the
+claim under native recovery rules. No automatic acquisition.
 
 ## Stop and deliver
 
