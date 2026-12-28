@@ -571,6 +571,17 @@ func (s unavailableGroupObjects) Get(sourceobject.Identity) (sourceobject.Object
 	return sourceobject.Object{}, errors.New("controlled grouping dependency missing")
 }
 
+func validSourceBatchDeadlineDiagnostic(line string) bool {
+	// Initialize's RPC select can take a ready response instead of ctx.Done.
+	// Acquire then checks ctx.Err at entry, so no later phase is valid here.
+	fields := strings.Fields(line)
+	if len(fields) != 3 || (fields[0] != "phase=initialize" && fields[0] != "phase=acquire") || fields[2] != "context_budget=0s" || !strings.HasPrefix(fields[1], "elapsed=") {
+		return false
+	}
+	elapsed, err := time.ParseDuration(strings.TrimPrefix(fields[1], "elapsed="))
+	return err == nil && elapsed >= 0
+}
+
 // Run the real Fatal/Goexit path in this test executable, retaining Go's cleanup
 // behavior without failing the parent. The existing root owns qualification.
 func checkSourceBatchSetupDeadline(t *testing.T) {
@@ -582,6 +593,33 @@ func checkSourceBatchSetupDeadline(t *testing.T) {
 		sourceBatchWithSetupTimeout(t, 0)
 		return // A missing setup deadline must make this child succeed, not fail.
 	}
+	t.Run("diagnostic-format", func(t *testing.T) {
+		for _, tc := range []struct {
+			line string
+			want bool
+		}{
+			{"phase=initialize elapsed=0s context_budget=0s", true},
+			{"phase=acquire elapsed=586.394µs context_budget=0s", true},
+			{"", false},
+			{"phase=initialize context_budget=0s", false},
+			{"phase=initialize elapsed=1ms", false},
+			{"phase=initialize elapsed=1ms context_budget=30s", false},
+			{"phase=initialize elapsed=-1ns context_budget=0s", false},
+			{"phase=initialize elapsed=invalid context_budget=0s", false},
+			{"phase=initialize duration=1ms context_budget=0s", false},
+			{"phase=initialize elapsed=1ms context_budget=0s extra", false},
+		} {
+			if got := validSourceBatchDeadlineDiagnostic(tc.line); got != tc.want {
+				t.Errorf("diagnostic %q: valid=%v, want %v", tc.line, got, tc.want)
+			}
+		}
+		for _, phase := range []string{"workspace", "shutdown", "record", "publication-root", "source-store", "encode-record", "ReferenceBatch", "remove-workspace", "unknown", ""} {
+			line := "phase=" + phase + " elapsed=1ms context_budget=0s"
+			if validSourceBatchDeadlineDiagnostic(line) {
+				t.Errorf("accepted unsupported setup deadline phase: %q", phase)
+			}
+		}
+	})
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -613,13 +651,8 @@ func checkSourceBatchSetupDeadline(t *testing.T) {
 	}
 	_, suffix, _ := strings.Cut(output, diagnostic)
 	line, _, _ := strings.Cut(suffix, "\n")
-	fields := strings.Fields(line)
-	if len(fields) != 3 || fields[0] != "phase=initialize" || fields[2] != "context_budget=0s" || !strings.HasPrefix(fields[1], "elapsed=") {
+	if !validSourceBatchDeadlineDiagnostic(line) {
 		t.Fatalf("unexpected setup diagnostic: %q", line)
-	}
-	elapsed, err := time.ParseDuration(strings.TrimPrefix(fields[1], "elapsed="))
-	if err != nil || elapsed < 0 {
-		t.Fatalf("invalid setup elapsed time: %q (%v)", fields[1], err)
 	}
 }
 
