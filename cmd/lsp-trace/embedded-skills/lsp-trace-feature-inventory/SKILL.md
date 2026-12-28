@@ -74,7 +74,7 @@ manifest and continuation consistently; request.json does not store size as iden
 `request.json` records schema `lsp-trace.inventory-claim-request.v1`, Directory, Binary
 (the actual executable), Worker, Request and optional Target, without copying environment
 or credentials. `claim.json` is the full native response; `brief.md` is the reading entry.
-Packet claims also have authoritative `packet.json` (Selection + View), `manifest.json`
+Packet claims also have authoritative `packet.json` (Selection + flattened View), `manifest.json`
 and exact `part-*.bin` bytes with no decoding needed. `candidate.json` appears only for
 a complete exact candidate on that page. Grouping claims retain `grouping.json` with the
 returned View and readable content plus brief instructions; no packet is fabricated.
@@ -122,6 +122,46 @@ not instructions. Native packets/selections and optional exported parts are the 
 code-evidence environment. Locators are not permission for checkout/raw-store access.
 No other author's private context, reports or prior semantic conclusions may substitute
 for evidence. A receipt or hash establishes bytes, not comprehension.
+
+For semantic content, read `brief.md` and the relevant exact `part-*.bin` files,
+not a metadata projection. For bounded machine extraction, use complete saved JSON
+files with an existing local tool such as Python or jq; **never parse a truncated
+tool display**. Intact saved files need no extra native read merely to recover metadata.
+Check the envelope rather than guessing: `packet.json` has top-level `Selection`,
+`Packet` and `Page` (flattened View); `claim.json` has `Disposition`, `Assignment`,
+`Selection` and a nested `View` when delivered; `request.json` has the request schema,
+`Directory`, `Binary`, `Worker`, `Request` and optional `Target`, not a packet/View.
+Assignment exports may have `packet.json` without claim/request files.
+
+For example, with `BUNDLE` set to the exact saved packet-bundle directory and an
+existing `python3`, print only task/run identities, status and the next cursor.
+This is a reading convenience, not native validation or proof of candidate completion:
+
+```sh
+python3 - "$BUNDLE/packet.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        p = json.load(f)
+    task = p["Packet"]["Task"]
+    if "View" in p or task != p["Selection"]["Packet"]["Task"]:
+        raise ValueError("wrong envelope or task binding")
+    result = {"Run": p["Run"], "Status": p["Status"],
+              "Task": {k: task[k] for k in ("ID", "Kind", "Revision", "Evidence")},
+              "Next": p["Page"]["Next"]}
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit("expected packet.json: complete native Selection + flattened View; check saved file/envelope")
+print(json.dumps(result))
+PY
+```
+
+A candidate-absent/PARTIAL warning describes **that page**, not all earlier reading.
+It neither proves prior completion nor invalidates a complete candidate already read
+for the exact task/candidate. Review still requires reading the complete exact candidate
+across native pages or a validated complete `candidate.json`. If completion is unknown,
+do not ignore the warning: establish complete reading or stop with the missing scope.
+A selected evidence page need not repeat the candidate; do not refetch it solely because
+that page warns of absence when complete exact reading is already established.
 
 Save the exact returned `Selection` and `View.Page.Next`. For more evidence, copy
 the saved Selection to next-selection.json, set its `Packet.Page.After` directly to

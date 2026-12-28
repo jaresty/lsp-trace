@@ -50,6 +50,7 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 			t.Error("one-part example norm restored")
 		}
 	})
+	t.Run("saved-packet-example", func(t *testing.T) { testSkillSavedPacketExample(t, source) })
 	args := []string{"skills", "show", name}
 	// Invalid configuration would fail if this route initialized ordinary CLI state.
 	config := fixtureConfig(t, "not valid TOML = [")
