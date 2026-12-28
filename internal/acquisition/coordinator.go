@@ -1490,6 +1490,7 @@ func PathInput(g graph.Result, contextID string) ([]string, []retainedpath.Edge)
 
 func (c *runner) connect() error {
 	nodes, edges := PathInput(c.result.Graph, c.result.Request.Context.ID)
+	paths := retainedpath.NewOwnedPaths(nodes, edges)
 	budget := &retainedpath.Budget{Context: c.ctx, Left: c.result.Request.Limits.MaxPathWork}
 	if c.boundary != nil {
 		budget = retainedpath.NewObservationBudget(c.ctx)
@@ -1505,7 +1506,7 @@ func (c *runner) connect() error {
 			from, to = to, from
 		}
 		before := budget.Work
-		result, err := retainedpath.Search(nodes, edges, from, to, budget)
+		result, err := paths.Search(from, to, budget)
 		if err != nil {
 			return err
 		}
@@ -1514,7 +1515,7 @@ func (c *runner) connect() error {
 		}
 		t.Connection = Connection{From: from, To: to, Direction: "CALLER_TO_CALLEE", Status: result.Status, Reason: result.Reason, Path: result.Path, Work: budget.Work - before}
 		if result.Status != "INCOMPLETE" {
-			if err := retainedpath.Prove(edges, from, to, result.Status, result.Path); err != nil {
+			if err := paths.Prove(from, to, result.Status, result.Path); err != nil {
 				return err
 			}
 		}

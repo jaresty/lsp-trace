@@ -157,8 +157,15 @@ class NativeContracts(unittest.TestCase):
         self.assertIn('TestSubmissionOperation', check.TEST_NAMES)
         self.assertTrue({'TestPreciseSelection', 'TestPreciseSelectionEvidence',
                          'TestInventoryPreciseSelection'}.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.TEST_NAMES), 121)
-        self.assertEqual(len(check.PACKAGES), 9)
+        self.assertTrue({
+            'TestOwnedBoundaries', 'TestOwnedConstructionOrder', 'TestOwnedIndependentProof',
+            'TestOwnedOccurrenceIsolation', 'TestOwnedNormalAPIsRemainFresh', 'TestOwnedSeparateHandles',
+            'TestOwnedConnectEquivalence', 'TestOwnedSeparateConnect',
+            'TestOwnedAdjacencyOverlay', 'TestOwnedOverlaySeamGuard',
+        }.issubset(check.TEST_NAMES))
+        self.assertTrue({'./internal/retainedpath', './internal/acquisition'}.issubset(check.PACKAGES))
+        self.assertEqual(len(check.TEST_NAMES), 131)
+        self.assertEqual(len(check.PACKAGES), 11)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)

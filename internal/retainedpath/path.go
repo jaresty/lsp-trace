@@ -108,6 +108,10 @@ func emptyPath() Path { return Path{[]string{}, []string{}, [][]string{}} }
 // callee orientation. A zero-hop path consumes one node tick. Exhaustion or
 // cancellation clears the witness rather than publishing a partial path.
 func Search(nodes []string, edges []Edge, start, end string, b *Budget) (Result, error) {
+	return searchUsing(nodes, edges, start, end, b, Indexes)
+}
+
+func searchUsing(nodes []string, edges []Edge, start, end string, b *Budget, indexes func([]Edge) (Adjacency, Adjacency)) (Result, error) {
 	for _, id := range []string{start, end} {
 		found := false
 		for _, n := range nodes {
@@ -121,7 +125,7 @@ func Search(nodes []string, edges []Edge, start, end string, b *Budget) (Result,
 		}
 	}
 	e := Result{Status: "COMPLETE", Path: emptyPath()}
-	out, _ := Indexes(edges)
+	out, _ := indexes(edges)
 	if b.Context.Err() != nil {
 		b.Reason = "CANCELLED"
 	}
@@ -192,7 +196,11 @@ func shortest(e *Result, out Adjacency, start, end string, b *Budget) {
 // resource accounting, and deterministic replay. Nil and empty witness slices
 // remain distinct, matching the historical JSON comparison.
 func Prove(edges []Edge, start, end, status string, path Path) error {
-	out, in := Indexes(edges)
+	return proveUsing(edges, start, end, status, path, Indexes)
+}
+
+func proveUsing(edges []Edge, start, end, status string, path Path, indexes func([]Edge) (Adjacency, Adjacency)) error {
+	out, in := indexes(edges)
 	dist := map[string]int{end: 0}
 	q := []string{end}
 	for h := 0; h < len(q); h++ {

@@ -21,8 +21,8 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 121
-non-live test roots in nine packages, with `LIVE_TEST` separate. This includes the
+it does not parse another runner's source. The current explicit selection is 131
+non-live test roots in eleven packages, with `LIVE_TEST` separate. This includes the
 seven parallel-reading/publication/packet-local roots and saved-operation recovery
 (92 to 100), then `TestEmbeddedSkillCommand` (100 to 101). The latter checks canonical
 embedded bytes, argument/output failures and the executable's production main under
@@ -52,8 +52,38 @@ fragment/status distinctions, fresh dependency refusal, separate candidate orien
 native JSON/flag reads and bundles, terminal renderer honesty, exact executable
 continuations, empty-companion export refusal and consumer guidance pins. Fixtures
 are controlled; no real-inventory or timing claim follows.
+Ten owned-adjacency roots (121 to 131) add `internal/retainedpath` and
+`internal/acquisition`. Direct tests cover frozen byte-for-byte connect equivalence
+(PathWork 23 on six nodes/seven edges/two targets), positive Incoming paths,
+non-nil execution boundaries, cancellation/admission order, independent proof
+before and after Search, forged group/occurrence witnesses, returned-occurrence
+isolation, mutable ordinary APIs, and separate handles/connect invocations.
+The frozen test-only oracle is bound to `a52e0704542c2523718be099d51eec8996ac1611`;
+it does not call candidate search/proof/indexing helpers. Value types, Budget.Tick
+and PathInput are shared unchanged contracts, not independent oracle coverage.
+
+`TestOwnedAdjacencyOverlay` runs from the ordinary test selector. Its small Go
+child driver reads the current maintained sources and fails closed unless each
+instrumentation seam has exactly one match. It writes only to `t.TempDir`, uses
+Go overlays, and selects only a generated child test under an explicit child
+sentinel (the driver refuses recursive execution). One overlay counts actual
+Indexes entries: the frozen baseline constructs four pairs and connect constructs
+one. The other initializes the actual connect-local budget to MaxInt-1 after
+budget selection, then checks the actual overflow error, MaxInt usage, target
+work 1/0, and empty incomplete witnesses. No production counters, hooks, or cached
+proof conclusions are introduced. Child Go commands are offline and bounded;
+Go's executable lookup and filepath APIs avoid platform-specific shell commands.
+The overlay children are normal builds, including when the outer test uses race
+instrumentation; direct package race tests exercise the uninstrumented code.
+
+OwnedPaths requires sequential exclusive ownership of transferred inputs and is
+scoped to one connect. These synthetic guards do not establish concurrent-handle
+safety, arbitrary mutation safety, exhaustive equal-key unstable-sort permutations,
+exact wall-time deadline equivalence, or new performance measurements. Instrumented
+constructor counts are not proof of uninstrumented semantics; direct tests supply
+the separate semantic checks. The cache does not span connects or commands.
 The selector unit test pins membership and the actual changed count.
-`internal/readablejson` and `internal/inventoryreading` are selected packages.
+`internal/readablejson` and `internal/inventoryreading` remain selected packages.
 The optional saved-artifact tests `TestRetainedInput`, `TestOfflineBlockedCommunity`
 and `TestOfflineTableAssignmentWindows` are not default qualification roots.
 `TestConsumerCodecBridge` deliberately needs file arguments and is not a no-skip
