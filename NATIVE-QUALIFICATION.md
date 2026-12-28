@@ -21,7 +21,7 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 131
+it does not parse another runner's source. The current explicit selection is 137
 non-live test roots in eleven packages, with `LIVE_TEST` separate. This includes the
 seven parallel-reading/publication/packet-local roots and saved-operation recovery
 (92 to 100), then `TestEmbeddedSkillCommand` (100 to 101). The latter checks canonical
@@ -82,6 +82,17 @@ safety, arbitrary mutation safety, exhaustive equal-key unstable-sort permutatio
 exact wall-time deadline equivalence, or new performance measurements. Instrumented
 constructor counts are not proof of uninstrumented semantics; direct tests supply
 the separate semantic checks. The cache does not span connects or commands.
+Six targeted-grouping roots (131 to 137) cover exact proposal/review claims,
+current eligibility and author exclusion, rejection nonmutation, immutable retry
+bindings, ordinary-versus-targeted arbitration, release/cancel and historical-prefix
+admission, CLI claim bundles/submissions/reopen, and writer-guard output lifetime.
+The existing correction root now covers ordinary and targeted claims at both grouping
+stages; existing skill/help roots pin the new capability and current binding rules.
+Targeted grouping uses existing snapshot format 5 and unchanged fields; no migration
+is added.
+The native current-author exclusion and stronger procedural all-contributor rule are
+unchanged. These controlled tests do not exercise ACTIVE or establish semantic review.
+
 The selector unit test pins membership and the actual changed count.
 `internal/readablejson` and `internal/inventoryreading` remain selected packages.
 The optional saved-artifact tests `TestRetainedInput`, `TestOfflineBlockedCommunity`

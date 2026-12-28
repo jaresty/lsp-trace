@@ -40,6 +40,41 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("targeted-grouping-guidance", func(t *testing.T) {
+		text := strings.Join(strings.Fields(string(source)), " ")
+		for _, required := range []string{
+			"`describe`, `review`, `group-propose`, or `group-review`",
+			`"$BIN" inventory read "$DIR" '{"Grouping":true}'`,
+			"This read returns a flattened View: use `Grouping.Task` and `Grouping.Candidate.ID`; `grouping.json` uses the same paths.",
+			"Acquisition responses and `claim.json` wrap View: use `View.Grouping.Task` and `View.Grouping.Candidate.ID`.",
+			"Do not acquire a claim merely to obtain pre-claim metadata",
+			"all four Task fields", "does not bypass pending record work",
+			"does not reopen approved grouping", "Changing target or acquisition mode",
+			"current candidate ID", "native admission excludes only the current candidate author",
+			"distinct from all contributors",
+		} {
+			if !strings.Contains(text, required) {
+				t.Errorf("missing targeted grouping guidance: %s", required)
+			}
+		}
+	})
+	t.Run("workflow-grouping-envelope-guidance", func(t *testing.T) {
+		body, err := os.ReadFile(filepath.Join("..", "..", "docs", "inventory-harness-workflow.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(body)), " ")
+		for _, required := range []string{
+			`"$BIN" inventory read "$DIR" '{"Grouping":true}'`,
+			"This read returns a flattened View: use `Grouping.Task` and `Grouping.Candidate.ID`; `grouping.json` uses the same paths.",
+			"Acquisition responses and `claim.json` wrap View: use `View.Grouping.Task` and `View.Grouping.Candidate.ID`.",
+			"all four Task fields", "Do not acquire a claim merely to obtain pre-claim metadata",
+		} {
+			if !strings.Contains(text, required) {
+				t.Errorf("missing workflow grouping envelope guidance: %s", required)
+			}
+		}
+	})
 	t.Run("delivery-guidance", func(t *testing.T) {
 		for _, text := range []string{"Read the claim bundle's `brief.md`", "set its `Packet.Page.After` directly", "Prefer the exact generated command in brief.md", "--request \"$REQUEST\" --out claim-001", "No Python decoder", "BundleError", "same worker/request/target", "saving the request before invocation remains your duty", "Twelve is an example", "deliver only their stable union", "Explicit pages default to two parts", "fresh no-selector", "nil versus empty", "precise-selection-v1", "with no count cap"} {
 			if !bytes.Contains(source, []byte(text)) {

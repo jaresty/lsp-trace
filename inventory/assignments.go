@@ -20,7 +20,7 @@ type Assignment struct {
 	Request     string
 	Worker      string
 	Task        Task
-	Target      *Task  // nil for ordinary pending acquisition; exact record Task otherwise
+	Target      *Task  // nil for ordinary pending acquisition; exact requested Task otherwise
 	Outcome     string // original outcome: assignment, waiting, blocked, complete
 	Reason      string
 	Disposition string // active, completed, released, canceled, superseded; or Outcome for no-work
@@ -111,10 +111,22 @@ func pendingTasks(s snapshot) ([]availableTask, error) {
 	return tasks, nil
 }
 
-// Targeted acquisition is limited to exact current record tasks, including the
-// next describe revision retained after approval. Grouping keeps its existing
-// global pending-stage allocator, not a second targeted lifecycle.
+// Record targets include the next describe revision retained after approval.
+// Grouping targets must be exactly eligible under the ordinary pending-stage
+// rules. Use the supplied snapshot: admission also calls this on historical prefixes.
 func targetedTask(s snapshot, target Task) (availableTask, error) {
+	if target.Kind == "group-propose" || target.Kind == "group-review" {
+		tasks, err := pendingTasks(s)
+		if err != nil {
+			return availableTask{}, err
+		}
+		for _, t := range tasks {
+			if t.task == target {
+				return t, nil
+			}
+		}
+		return availableTask{}, ErrStale
+	}
 	items, _, err := replayWithGroups(s)
 	if err != nil {
 		return availableTask{}, err
@@ -132,7 +144,7 @@ func targetedTask(s snapshot, target Task) (availableTask, error) {
 }
 
 func validTarget(t Task) bool {
-	return validDigest(string(t.ID)) && t.Revision > 0 && identity(string(t.Evidence)) && (t.Kind == "describe" || t.Kind == "review")
+	return validDigest(string(t.ID)) && t.Revision > 0 && identity(string(t.Evidence)) && (t.Kind == "describe" || t.Kind == "review" || t.Kind == "group-propose" || t.Kind == "group-review")
 }
 
 // AcquireWork must be called under the host's exclusive directory guard. The
@@ -141,8 +153,9 @@ func (o *Owner) AcquireWork(ctx context.Context, run RunID, worker, request stri
 	return o.acquireWork(ctx, run, worker, request, nil)
 }
 
-// AcquireTask deliberately selects an exact current record task. Unlike the
-// default allocator it can claim an approved record's next describe revision.
+// AcquireTask deliberately selects an exact record or eligible grouping task.
+// Unlike the default allocator it can claim an approved record's next describe
+// revision; it does not reopen approved grouping or bypass pending record work.
 func (o *Owner) AcquireTask(ctx context.Context, run RunID, worker, request string, target Task) (Work, error) {
 	if !validTarget(target) {
 		return Work{}, ErrInvalid

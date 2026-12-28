@@ -137,12 +137,12 @@ outcomes. No automatic timeout exists.
 ```
 
 `--task` accepts inline JSON with exactly the existing Task fields: `ID`, `Kind`,
-`Revision`, and `Evidence`. It selects an exact current record describe/review task;
-an approved record retains its next describe revision for deliberate correction.
-Wrong/stale bindings fail before recording success. The targeted request acquires an
-ordinary exclusive claim and returns the same native packet. Grouping still uses
-ordinary acquisition, not `--task`. Default acquisition never automatically reopens
-approved records. An active targeted correction counts as unfinished work and gates
+`Revision`, and `Evidence`. Supported kinds are `describe`, `review`, `group-propose`,
+and `group-review`. An approved record retains its next describe revision for deliberate
+correction. Wrong/stale bindings on a ready run fail before recording success. The
+targeted request acquires an ordinary exclusive claim and returns the same native
+packet for record work or Grouping view for grouping work. Default acquisition never
+automatically reopens approved records. An active targeted correction counts as unfinished work and gates
 new grouping allocation; another request for the same active target returns waiting.
 A targeted waiting retry stays waiting after release—use a new request to try again.
 
@@ -150,6 +150,44 @@ The correction is submitted through ordinary fenced respond/submit, independentl
 reviewed, and regrouped through the existing lifecycle. Description transitions
 supersede obsolete in-flight grouping claims; those requests return `superseded`,
 with no executable selection. Accepted submissions/receipts are not erased.
+
+### Exact targeted grouping
+
+First obtain current grouping metadata without allocating a claim:
+
+```sh
+"$BIN" inventory read "$DIR" '{"Grouping":true}'
+```
+
+This read returns a flattened View: use `Grouping.Task` and `Grouping.Candidate.ID`;
+`grouping.json` uses the same paths. Acquisition responses and `claim.json` wrap View:
+use `View.Grouping.Task` and `View.Grouping.Candidate.ID`.
+Copy the complete `Grouping.Task` object from the saved ordinary read into
+`CURRENT_TASK_JSON`, preserving all four Task fields: ID, Kind, Revision and Evidence,
+and use the same `read --worker --request --task` command above.
+Do not acquire a claim merely to obtain pre-claim metadata.
+Ordinary acquisition without `--task` remains supported. Targeted grouping selects
+only that exact task under ordinary eligibility: pending record work and active
+record corrections gate new grouping claims. It does not reopen approved grouping
+merely because a next `group-propose` Task is displayed. Review must bind the current
+candidate ID from the appropriate envelope above; historical and superseded proposals
+are not current work.
+Use native `submit` with Answer.Grouping for a proposal, or Answer.Review (or existing
+`respond approve|revise`) for review, always with the exact claim fence and worker.
+
+Worker/request/full target and ordinary-versus-targeted mode are immutable retry
+bindings. Changing any under the same request fails; exact retries recover the original
+assignment or its current inactive disposition even after later revisions. Competing
+claims return persisted waiting; ineligible current authors receive persisted blocked.
+These are successful recorded no-work outcomes, unlike invalid/stale ready-run errors.
+Non-ready runs retain their existing recorded blocked behavior. Neither mode bypasses
+the current-author native exclusion or the stronger all-contributor procedural
+independence requirement described below. Description transitions supersede active
+grouping claims; completed/released/canceled/superseded history remains admissible
+against the submission prefix at allocation, not the latest grouping task.
+
+Targeted grouping uses existing snapshot format 5 and the existing Task/claim fields;
+no format change or migration is introduced.
 
 Fence IDs bind immutable run/nonce/request/worker/full Task/allocation position/target/
 original outcome data with the existing digest helper. Disposition is separate so

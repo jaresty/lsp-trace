@@ -52,6 +52,34 @@ run-wide unique request ID with the stable worker and exact argv before invoking
 "$BIN" inventory read "$DIR" --worker "$WORKER" --request "$REQUEST" --out claim-001
 ```
 
+To deliberately select an exact task, add `--task "$CURRENT_TASK_JSON"` to the
+command above. Supported kinds are `describe`, `review`, `group-propose`, or `group-review`.
+For grouping, first make a fresh nonallocating read:
+
+```sh
+"$BIN" inventory read "$DIR" '{"Grouping":true}'
+```
+
+This read returns a flattened View: use `Grouping.Task` and `Grouping.Candidate.ID`;
+`grouping.json` uses the same paths. Acquisition responses and `claim.json` wrap View:
+use `View.Grouping.Task` and `View.Grouping.Candidate.ID`.
+Copy the complete `Grouping.Task` object from the saved ordinary read into
+`CURRENT_TASK_JSON`, preserving all four Task fields: ID, Kind, Revision and Evidence.
+Do not acquire a claim merely to obtain pre-claim metadata.
+Ordinary acquisition without `--task` remains supported. Targeting does not bypass
+pending record work (including active record corrections), and does not reopen
+approved grouping. A displayed next Task alone does not establish eligibility.
+Group review must bind the current candidate ID from the appropriate envelope above,
+never a proposal retained only in history.
+
+Save the worker/request/full target and acquisition mode before invocation. Exact
+retries return the original claim or its inactive disposition, not a replacement task.
+Changing target or acquisition mode under the same request is a conflict; never drop
+`--task` or mint a request to escape an ambiguous result. Competing claims return
+persisted waiting outcomes; the current candidate author is blocked from review.
+Those no-work outcomes are persisted, unlike invalid/stale requests on a ready run.
+The stronger all-contributor independence and reconciliation rules below still apply.
+
 The minimal path is **claim with --out → read brief.md and relevant files → continuation
 only if needed → save exact answer → respond → retain receipt**. No Python decoder or
 redundant initial export is needed. Omitting `--out` still returns ordinary native JSON.

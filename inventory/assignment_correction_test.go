@@ -193,19 +193,28 @@ func TestAssignmentTargetedCorrectionLifecycle(t *testing.T) {
 }
 
 func TestAssignmentCorrectionSupersedesGrouping(t *testing.T) {
-	for _, kind := range []string{"group-propose", "group-review"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []struct {
+		kind     string
+		targeted bool
+	}{{"group-propose", false}, {"group-review", false}, {"group-propose", true}, {"group-review", true}} {
+		t.Run(fmt.Sprintf("%s/targeted=%v", tc.kind, tc.targeted), func(t *testing.T) {
 			ctx := context.Background()
 			o, run, deps, target := approvedAssignmentFixture(t)
-			old, e := o.AcquireWork(ctx, run, "grouper", "group")
+			acquire := func(worker, request string) (Work, error) {
+				if tc.targeted {
+					return o.AcquireTask(ctx, run, worker, request, currentGroupingTask(t, o, run))
+				}
+				return o.AcquireWork(ctx, run, worker, request)
+			}
+			old, e := acquire("grouper", "group")
 			if e != nil {
 				t.Fatal(e)
 			}
 			proposal := assignmentGroupProposal(t, o, run)
 			var staleAnswer Answer
-			if kind == "group-review" {
+			if tc.kind == "group-review" {
 				submitAssignmentFixture(t, o, run, old, Answer{Grouping: proposal})
-				old, e = o.AcquireWork(ctx, run, "group-reviewer", "group-review")
+				old, e = acquire("group-reviewer", "group-review")
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -226,7 +235,12 @@ func TestAssignmentCorrectionSupersedesGrouping(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			retry, e := o.AcquireWork(ctx, run, old.Worker, old.Request)
+			var retry Work
+			if tc.targeted {
+				retry, e = o.AcquireTask(ctx, run, old.Worker, old.Request, old.Assignment.Task)
+			} else {
+				retry, e = o.AcquireWork(ctx, run, old.Worker, old.Request)
+			}
 			if e != nil || retry.Disposition != "superseded" {
 				t.Fatal("obsolete grouping claim", retry, e)
 			}
@@ -240,38 +254,50 @@ func TestAssignmentCorrectionSupersedesGrouping(t *testing.T) {
 }
 
 func TestAssignmentTargetedConcurrent(t *testing.T) {
-	o, run, deps, target := approvedAssignmentFixture(t)
-	type result struct {
-		w Work
-		e error
-	}
-	results := make(chan result, 2)
-	for i := 0; i < 2; i++ {
-		go func(i int) {
-			worker := fmt.Sprint(i)
-			w, e := o.AcquireTask(context.Background(), run, worker, worker, target)
-			results <- result{w, e}
-		}(i)
-	}
-	assigned, waiting := 0, 0
-	for i := 0; i < 2; i++ {
-		r := <-results
-		if r.e != nil {
-			t.Fatal(r.e)
-		}
-		switch r.w.Disposition {
-		case "assignment":
-			assigned++
-		case "waiting":
-			waiting++
-		default:
-			t.Fatal(r.w)
-		}
-	}
-	if assigned != 1 || waiting != 1 {
-		t.Fatal("duplicate targeted work", assigned, waiting)
-	}
-	if _, e := ReopenReferenceContext(context.Background(), o.path, deps); e != nil {
-		t.Fatal(e)
+	for _, kind := range []string{"record", "group-propose", "group-review"} {
+		t.Run(kind, func(t *testing.T) {
+			var o *Owner
+			var run RunID
+			var deps ReferenceDependencies
+			var target Task
+			if kind == "record" {
+				o, run, deps, target = approvedAssignmentFixture(t)
+			} else {
+				o, run, deps, target = targetedGroupingFixture(t, kind)
+			}
+			type result struct {
+				w Work
+				e error
+			}
+			results := make(chan result, 2)
+			for i := 0; i < 2; i++ {
+				go func(i int) {
+					worker := fmt.Sprint(i)
+					w, e := o.AcquireTask(context.Background(), run, worker, worker, target)
+					results <- result{w, e}
+				}(i)
+			}
+			assigned, waiting := 0, 0
+			for i := 0; i < 2; i++ {
+				r := <-results
+				if r.e != nil {
+					t.Fatal(r.e)
+				}
+				switch r.w.Disposition {
+				case "assignment":
+					assigned++
+				case "waiting":
+					waiting++
+				default:
+					t.Fatal(r.w)
+				}
+			}
+			if assigned != 1 || waiting != 1 {
+				t.Fatal("duplicate targeted work", assigned, waiting)
+			}
+			if _, e := ReopenReferenceContext(context.Background(), o.path, deps); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }

@@ -164,7 +164,12 @@ class NativeContracts(unittest.TestCase):
             'TestOwnedAdjacencyOverlay', 'TestOwnedOverlaySeamGuard',
         }.issubset(check.TEST_NAMES))
         self.assertTrue({'./internal/retainedpath', './internal/acquisition'}.issubset(check.PACKAGES))
-        self.assertEqual(len(check.TEST_NAMES), 131)
+        self.assertTrue({
+            'TestAssignmentTargetedGroupingLifecycle', 'TestAssignmentTargetedGroupingRejections',
+            'TestAssignmentTargetedGroupingArbitration', 'TestAssignmentTargetedGroupingHistory',
+            'TestInventoryTargetedGroupingCLI', 'TestInventoryTargetedGroupingGuard',
+        }.issubset(check.TEST_NAMES))
+        self.assertEqual(len(check.TEST_NAMES), 137)
         self.assertEqual(len(check.PACKAGES), 11)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
