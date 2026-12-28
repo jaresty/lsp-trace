@@ -18,6 +18,7 @@ import (
 	sg "lsp-trace/internal/structuralgrouping"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -30,6 +31,22 @@ import (
 // downloads, workspace fallback, or actual semantic reviewer is involved.
 func sourceBatch(t *testing.T) (Batch, ReferenceDependencies, provider.Record) {
 	t.Helper()
+	// This is an incidental setup allowance, not a production latency contract.
+	// Include real filesystem publication with CI headroom; keep a finite watchdog.
+	// Intentional cancellation tests create their own contexts after this returns.
+	return sourceBatchWithSetupTimeout(t, 30*time.Second)
+}
+
+func sourceBatchWithSetupTimeout(t *testing.T, setupTimeout time.Duration) (Batch, ReferenceDependencies, provider.Record) {
+	t.Helper()
+	started := time.Now()
+	phase := "workspace"
+	complete := false
+	defer func() {
+		if !complete {
+			t.Logf("sourceBatch setup failed: phase=%s elapsed=%s context_budget=%s", phase, time.Since(started), setupTimeout)
+		}
+	}()
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -130,41 +147,54 @@ func sourceBatch(t *testing.T) (Batch, ReferenceDependencies, provider.Record) {
 		}
 	}()
 	t.Cleanup(func() { left.Close(); right.Close(); <-conn.Done(); <-done })
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
+	phase = "initialize"
 	client := lsp.NewClient(conn)
 	if err = client.Initialize(ctx, fileuri.FromPath(workspace)); err != nil {
 		t.Fatal(err)
 	}
+	phase = "acquire"
 	evidence, err := provider.Acquire(ctx, client, provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}, DownDepth: 1, UpDepth: 1, Context: ac.AcquisitionContext{ID: "controlled", SessionID: "controlled", Generation: 1, PositionEncoding: "utf-16"}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	phase = "shutdown"
 	if err = client.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
+	phase = "record"
 	record, err := evidence.Record()
 	if err != nil {
 		t.Fatal(err)
 	}
+	phase = "publication-root"
 	root, err := publication.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
+	phase = "source-store"
 	objects, err := sourceobject.NewUnbounded(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deps := ReferenceDependencies{Artifacts: root, Objects: objects}
-	encoded, _ := json.Marshal(record)
+	phase = "encode-record"
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase = "ReferenceBatch"
 	batch, err := ReferenceBatch(ctx, encoded, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
+	phase = "remove-workspace"
 	if err = os.RemoveAll(workspace); err != nil {
 		t.Fatal(err)
 	} // continuation must not consult source paths
+	complete = true
 	return batch, deps, record
 }
 func startGroupFixture(t *testing.T, b Batch, d ReferenceDependencies, acquireErr error) (*Owner, RunID, View) {
@@ -541,7 +571,62 @@ func (s unavailableGroupObjects) Get(sourceobject.Identity) (sourceobject.Object
 	return sourceobject.Object{}, errors.New("controlled grouping dependency missing")
 }
 
+// Run the real Fatal/Goexit path in this test executable, retaining Go's cleanup
+// behavior without failing the parent. The existing root owns qualification.
+func checkSourceBatchSetupDeadline(t *testing.T) {
+	const childEnv = "LSP_TRACE_SOURCE_BATCH_DEADLINE_CHILD"
+	const cleanupMarker = "sourceBatch setup child cleanup complete"
+	if os.Getenv(childEnv) == "1" {
+		// Registered first, so this runs after the helper's pipe and temp cleanup.
+		t.Cleanup(func() { t.Log(cleanupMarker) })
+		sourceBatchWithSetupTimeout(t, 0)
+		return // A missing setup deadline must make this child succeed, not fail.
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Independent process watchdogs also bound synchronous work and cleanup.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable,
+		"-test.run=^TestGroupedPreparationFailureAndCancellation$/^setup-deadline$",
+		"-test.v", "-test.count=1", "-test.timeout=10s")
+	cmd.Env = append(os.Environ(), childEnv+"=1")
+	raw, err := cmd.CombinedOutput()
+	output := string(raw)
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("expected fixture failure, not success or watchdog termination: err=%v context=%v\n%s", err, ctx.Err(), output)
+	}
+	if strings.Contains(output, "panic:") || strings.Contains(output, "DATA RACE") {
+		t.Fatalf("unexpected child failure:\n%s", output)
+	}
+	for _, want := range []string{"context deadline exceeded", cleanupMarker} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("missing %q in child output:\n%s", want, output)
+		}
+	}
+	const diagnostic = "sourceBatch setup failed: "
+	if strings.Count(output, diagnostic) != 1 {
+		t.Fatalf("expected one setup diagnostic:\n%s", output)
+	}
+	_, suffix, _ := strings.Cut(output, diagnostic)
+	line, _, _ := strings.Cut(suffix, "\n")
+	fields := strings.Fields(line)
+	if len(fields) != 3 || fields[0] != "phase=initialize" || fields[2] != "context_budget=0s" || !strings.HasPrefix(fields[1], "elapsed=") {
+		t.Fatalf("unexpected setup diagnostic: %q", line)
+	}
+	elapsed, err := time.ParseDuration(strings.TrimPrefix(fields[1], "elapsed="))
+	if err != nil || elapsed < 0 {
+		t.Fatalf("invalid setup elapsed time: %q (%v)", fields[1], err)
+	}
+}
+
 func TestGroupedPreparationFailureAndCancellation(t *testing.T) {
+	if !t.Run("setup-deadline", checkSourceBatchSetupDeadline) {
+		return
+	}
 	b, deps, _ := sourceBatch(t)
 	bad := deps
 	bad.Objects = unavailableGroupObjects{deps.Objects}
