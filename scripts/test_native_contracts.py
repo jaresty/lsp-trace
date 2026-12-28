@@ -155,7 +155,9 @@ class NativeContracts(unittest.TestCase):
             'TestInventoryClaimBundleLifecycle',
         }.issubset(check.TEST_NAMES))
         self.assertIn('TestSubmissionOperation', check.TEST_NAMES)
-        self.assertEqual(len(check.TEST_NAMES), 118)
+        self.assertTrue({'TestPreciseSelection', 'TestPreciseSelectionEvidence',
+                         'TestInventoryPreciseSelection'}.issubset(check.TEST_NAMES))
+        self.assertEqual(len(check.TEST_NAMES), 121)
         self.assertEqual(len(check.PACKAGES), 9)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint

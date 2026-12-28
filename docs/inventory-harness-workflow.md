@@ -223,9 +223,18 @@ export is useful for continuation or selected context, not a new lifecycle.
 "$BIN" inventory assignment "$DIR" "$RUN" "$TASK" "$REV" "$EVIDENCE" describe --after "$NEXT" --out author-next
 ```
 
-`--size N`, `--after TOKEN`, `--member ID` and `--section SECTION MEMBER` retain their
-native meanings. Size counts parts, not bytes. The default page reaches the first
-small root source section; large sections can remain fragments. Root-first is not
+`--size N` counts parts, not bytes; `--after TOKEN` continues the exact selection.
+Omitted/null Members and Sections retain orientation with instructions/schema,
+exact review candidate, overview, root-first bodies and full metadata. Its default
+page reaches the first small root source section; large sections remain fragments.
+Explicit non-null selectors (including JSON empty arrays) deliver only their stable union:
+Members bodies first, then Sections in caller order, deduplicated before body
+resolution. Duplicate Members are invalid; duplicate Sections and overlap deliver
+once. No automatic member-info, instructions, candidate or default body prefix.
+Explicit pages default to two parts. Supported sections: root, manifest, dependencies
+with member sentinel `-`; member and member-info with exact IDs. Request member-info
+for range/availability details. Keep selector order, duplicates and nil versus empty
+exactly across continuation; arrays remain identity-bearing. Root-first is not
 a project-ownership claim. RangeSource and range locators qualify what was captured:
 a seven-byte identifier is not evidence that its enclosing definition was read.
 
@@ -236,8 +245,9 @@ Assignment export prints only a saved message; claim `read --out` still emits na
 
 - `packet.json`: the unchanged native Selection plus View, including Task, candidate
   binding, member identities, selected parts and cursors. **Authoritative.**
-- `brief.md`: role instructions and output schema from the native Packet, bindings,
-  source overview, partial-page warning and exact continuation command.
+- `brief.md`: native bindings, delivered instructions/schema and overview when present,
+  partial-page warning and exact continuation command. Explicit evidence omits the
+  orientation instructions/schema and candidate; bindings do not imply delivery.
 - `part-0001.bin`, etc.: exact original Content bytes in native part order. Despite
   the suffix, source parts are normally readable text. No display escaping or newline
   insertion occurs. Offset/Total describe section fragments, not complete files.
@@ -254,7 +264,10 @@ The short author prompt is:
 > scope, narrow unsupported claims and report precise missing context. Write exact
 > semantic JSON to response.json.
 
-The author reads its own saved bundle. The native instructions carry the schema;
+The author reads its own saved bundle. For instructions/schema and the complete
+candidate, start a fresh no-selector orientation for the same Task with an empty
+cursor and follow that orientation's own Page.Next, separate from selected evidence.
+The native orientation instructions carry the schema;
 do not create a separate prompt-specific semantic envelope. Keep all useful distinct
 evidence-backed invariants and questions within that schema, without a count cap,
 padding or mandatory extra exploration.
@@ -269,7 +282,13 @@ directory when needed; it preserves selections and uses the current Page.Next cu
 Generated continuation quotes every shell argument and uses the actual running executable,
 not a `lsp-trace` PATH assumption. If relocating the executable, use the host's explicit
 absolute `BIN` with the identical arguments. No environment secrets are copied.
-Do not reuse a cursor after a task transition or presentation revision.
+Do not reuse a cursor after a task transition or presentation revision. Orientation
+retains root-first-packet-only-v4; precise-selection-v1 invalidates old explicit
+additive-selection cursors without changing persisted format. Fresh admission is unchanged.
+Assignment flags cannot originate empty arrays. Bundle helpers explicitly refuse
+any non-nil empty selector before publication rather than generate stale continuation
+flags. Use native JSON inventory read for those selections; that path emits JSON,
+not a bundle and does not support --out.
 
 Retrieve code evidence only through the existing native selections and their exported
 parts; a source URI is a locator, not a filesystem-reading instruction. Use

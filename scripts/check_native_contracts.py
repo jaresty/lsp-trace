@@ -80,6 +80,7 @@ TEST_NAMES = (
     'TestInventoryClaimBundleCommittedRetry', 'TestInventoryClaimBundlePublicationRetry',
     'TestInventoryClaimBundleLifecycle',
     'TestSubmissionOperation',
+    'TestPreciseSelection', 'TestPreciseSelectionEvidence', 'TestInventoryPreciseSelection',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

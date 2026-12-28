@@ -95,6 +95,11 @@ func writeInventoryAssignment(ctx context.Context, directory, temporary, output 
 	if selection.Packet == nil || view.Packet == nil || view.Page == nil {
 		return inv.ErrInvalid
 	}
+	// Assignment flags cannot represent non-nil empty arrays. Never publish a
+	// bundle whose generated continuation silently changes cursor identity.
+	if q := selection.Packet; (q.Members != nil && len(q.Members) == 0) || (q.Sections != nil && len(q.Sections) == 0) {
+		return fmt.Errorf("assignment export cannot represent an explicit empty selector; use native inventory read JSON (no bundle output): %w", inv.ErrInvalid)
+	}
 	write := func(name string, raw []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -120,6 +125,7 @@ func writeInventoryAssignment(ctx context.Context, directory, temporary, output 
 	var candidate bytes.Buffer
 	candidateOffset := 0
 	candidateComplete := packet.Candidate != nil
+	candidateDelivered := false
 	var brief strings.Builder
 	fmt.Fprintln(&brief, "# Inventory assignment — PARTIAL selected page\n\npacket.json is authoritative. Other files are derived reading views, not another evidence format. Delivered is not read; no claim of full source/body/inventory coverage. No later page was fetched.")
 	fmt.Fprintf(&brief, "\nRole: %s\nRun: %s\nTask: %s\nRevision: %d\nEvidence: %s\nNative parts: %d of %d; members: %d.\n", packet.Task.Kind, view.Run, packet.Task.ID, packet.Task.Revision, packet.Evidence, len(packet.Parts), view.Page.Total, len(packet.Members))
@@ -146,6 +152,7 @@ func writeInventoryAssignment(ctx context.Context, directory, temporary, output 
 		}
 		fmt.Fprintf(&brief, "- %s: %s member=%q status=%s bytes=[%d,%d)/%d; %s; locator=%q\n", name, part.Section, part.MemberID, part.Status, part.Offset, part.Offset+len(part.Content), part.Total, extent, part.ContentPath)
 		if part.Section == "candidate" {
+			candidateDelivered = true
 			if part.Offset != candidateOffset || packet.Candidate == nil || part.Total != packet.Candidate.Bytes {
 				candidateComplete = false
 			}
@@ -154,13 +161,13 @@ func writeInventoryAssignment(ctx context.Context, directory, temporary, output 
 		}
 	}
 	if packet.Candidate != nil {
-		if candidateComplete && candidateOffset == packet.Candidate.Bytes {
+		if candidateDelivered && candidateComplete && candidateOffset == packet.Candidate.Bytes {
 			if err := write("candidate.json", candidate.Bytes()); err != nil {
 				return err
 			}
 			fmt.Fprintln(&brief, "\nExact complete candidate: candidate.json (unchanged submitted bytes).")
 		} else {
-			fmt.Fprintln(&brief, "\nCandidate is absent or PARTIAL on this page. No candidate.json is published. Candidate part files are fragments; retrieve the missing native parts before deciding. Concatenate their Content bytes in Offset order without separators.")
+			fmt.Fprintln(&brief, "\nCandidate is absent or PARTIAL on this page. No candidate.json is published. For the complete candidate and active instructions, start a fresh no-selector Packet for the same Task with an empty cursor and follow that orientation's own Page.Next before deciding. Candidate part files are fragments; concatenate their Content bytes in Offset order without separators.")
 		}
 	}
 	fmt.Fprintln(&brief, "\n## Remaining reading\n\nPacket.Members preserves full ordered membership. Compare member IDs and offsets above against it; members absent here are NOT_DELIVERED, not unavailable. Follow Page.Next for remaining selected sections. Select claim-critical members/sections without fetching all metadata. Packet.AdditionalReading, SourceReading and (author only) RejectionReading are exact native read selectors; use inventory read with that selector. Inspect metadata dictionary/schema/occurrence context only when needed for a claim. Source ranges may be identifiers rather than full definitions; retain rangeSource/status qualifications.")

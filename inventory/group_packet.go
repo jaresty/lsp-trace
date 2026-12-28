@@ -153,6 +153,41 @@ func (r *referenceReader) groupContext(t ReferenceTask) (*groupPacketContext, er
 }
 
 func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, string, []string, []reading.Section, error) {
+	// Original Evidence/internal callers retain their archival additive behavior.
+	// Only packetView interprets public explicit Packet selectors.
+	return r.sectionsForDelivery(e, q, false)
+}
+
+// assembleSelectedSections plans the stable union before resolving any body.
+// Delivery deduplication never canonicalizes the caller's cursor-bound arrays.
+func assembleSelectedSections(members []string, extra []reading.Selection, resolve reading.Resolve) ([]reading.Section, error) {
+	var plan []reading.Selection
+	seen := map[reading.Selection]bool{}
+	add := func(s reading.Selection) {
+		if !seen[s] {
+			seen[s] = true
+			plan = append(plan, s)
+		}
+	}
+	for _, id := range members {
+		add(reading.Selection{Section: "member", MemberID: id})
+	}
+	for _, s := range extra {
+		add(s)
+	}
+	var out []reading.Section
+	for _, s := range plan {
+		v, err := resolve(s)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Explicitness is captured before orientation expands candidate context.
+func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, explicit bool) (Evidence, string, []string, []reading.Section, error) {
 	t, err := r.groupSelector(e.Ref)
 	if err != nil {
 		return e, "", nil, nil, err
@@ -205,11 +240,27 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 		SharedReading                             Selection
 		SharedReadingScope                        string
 	}{groupReferenceVersion, r.ref.Format, referenceQualification, digest(r.partition.Structure), t, roots, members, Selection{Structure: true}, groupSharedReadingScope}
-	context, err := r.groupContext(t)
-	if err != nil {
-		return e, "", nil, nil, err
+	var context *groupPacketContext
+	needContext := !explicit
+	for _, sel := range q.Sections {
+		needContext = needContext || sel.Section == "dependencies"
 	}
-	sections, err := reading.Assemble(ids, q.Sections, func(sel reading.Selection) (reading.Section, error) {
+	if needContext {
+		context, err = r.groupContext(t)
+		if err != nil {
+			return e, "", nil, nil, err
+		}
+	}
+	assemble := reading.Assemble
+	if explicit {
+		// Plan before any body resolution; preserve native membership separately.
+		// Metadata is explicit too; no automatic unrelated sections.
+		// Repeated Members remain invalid at public validation, as in default mode.
+		assemble = func(_ []string, extra []reading.Selection, resolve reading.Resolve) ([]reading.Section, error) {
+			return assembleSelectedSections(q.Members, extra, resolve)
+		}
+	}
+	sections, err := assemble(ids, q.Sections, func(sel reading.Selection) (reading.Section, error) {
 		section := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE", ContentPath: "retained community/" + sel.Section}
 		switch sel.Section {
 		case "root":
@@ -253,48 +304,50 @@ func (r *referenceReader) sections(e Evidence, q PacketRequest) (Evidence, strin
 	if err != nil {
 		return e, "", nil, nil, err
 	}
-	// Presentation only: retain every assembled section verbatim, but put exact
-	// bodies before the detailed reversible metadata. No new source queries.
-	var overview strings.Builder
-	fmt.Fprintf(&overview, "Community %s: %d roots, %d community members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.Community, len(t.Roots), len(t.Members), len(members))
-	fmt.Fprintln(&overview, "Reading guide: root-first member bodies below (root membership does not establish project ownership); selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
-	names := map[string]string{}
-	for _, n := range context.Endpoints {
-		names[n.ID] = n.Node.Name
-	}
-	for _, m := range members {
-		fmt.Fprintf(&overview, "%s name=%q %s status=%s rangeSource=%q gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.RangeSource, m.Gap)
-	}
-	ordered := []reading.Section{{Section: "overview", Status: "COMPLETE", ContentPath: "community reading guide", Content: []byte(overview.String())}}
-	rootIDs := map[string]bool{}
-	for _, id := range t.Roots {
-		rootIDs[id] = true
-	}
-	// Stable partition: duplicates and explicit selection order within each
-	// class remain intact; membership and every selected byte are unchanged.
-	for _, root := range []bool{true, false} {
+	if !explicit {
+		// Presentation only: retain every assembled section verbatim, but put exact
+		// bodies before the detailed reversible metadata. No new source queries.
+		var overview strings.Builder
+		fmt.Fprintf(&overview, "Community %s: %d roots, %d community members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.Community, len(t.Roots), len(t.Members), len(members))
+		fmt.Fprintln(&overview, "Reading guide: root-first member bodies below (root membership does not establish project ownership); selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
+		names := map[string]string{}
+		for _, n := range context.Endpoints {
+			names[n.ID] = n.Node.Name
+		}
+		for _, m := range members {
+			fmt.Fprintf(&overview, "%s name=%q %s status=%s rangeSource=%q gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.RangeSource, m.Gap)
+		}
+		ordered := []reading.Section{{Section: "overview", Status: "COMPLETE", ContentPath: "community reading guide", Content: []byte(overview.String())}}
+		rootIDs := map[string]bool{}
+		for _, id := range t.Roots {
+			rootIDs[id] = true
+		}
+		// Stable partition: duplicates and explicit selection order within each
+		// class remain intact; membership and every selected byte are unchanged.
+		for _, root := range []bool{true, false} {
+			for _, section := range sections {
+				if section.Section == "member" && rootIDs[section.MemberID] == root {
+					ordered = append(ordered, section)
+				}
+			}
+		}
+		var relations strings.Builder
+		fmt.Fprintf(&relations, "Provider-reported scoped relationships: %d dispositions, %d facets. Observations are not runtime use, semantic identity or proof of absence. Full observations, occurrence multiplicity, facets and exclusions remain in dependencies below.\n", len(context.Dispositions), len(context.Facets))
+		for i, d := range context.Dispositions {
+			if i == 12 {
+				fmt.Fprintln(&relations, "Preview ends after 12 dispositions; follow Page.Next to full dependencies.")
+				break
+			}
+			fmt.Fprintf(&relations, "%s %s -> %s disposition=%s method=%s\n", d.Kind, d.From, d.To, d.Disposition, d.Key.Method)
+		}
+		ordered = append(ordered, reading.Section{Section: "relationships", Status: "COMPLETE", ContentPath: "qualified relationship preview; full dependencies follow", Content: []byte(relations.String())})
 		for _, section := range sections {
-			if section.Section == "member" && rootIDs[section.MemberID] == root {
+			if section.Section != "member" {
 				ordered = append(ordered, section)
 			}
 		}
+		sections = ordered
 	}
-	var relations strings.Builder
-	fmt.Fprintf(&relations, "Provider-reported scoped relationships: %d dispositions, %d facets. Observations are not runtime use, semantic identity or proof of absence. Full observations, occurrence multiplicity, facets and exclusions remain in dependencies below.\n", len(context.Dispositions), len(context.Facets))
-	for i, d := range context.Dispositions {
-		if i == 12 {
-			fmt.Fprintln(&relations, "Preview ends after 12 dispositions; follow Page.Next to full dependencies.")
-			break
-		}
-		fmt.Fprintf(&relations, "%s %s -> %s disposition=%s method=%s\n", d.Kind, d.From, d.To, d.Disposition, d.Key.Method)
-	}
-	ordered = append(ordered, reading.Section{Section: "relationships", Status: "COMPLETE", ContentPath: "qualified relationship preview; full dependencies follow", Content: []byte(relations.String())})
-	for _, section := range sections {
-		if section.Section != "member" {
-			ordered = append(ordered, section)
-		}
-	}
-	sections = ordered
 	// Bind every selected byte without embedding a second base64 copy of delivery.
 	// These descriptors are not reading; selected delivery is not comprehension.
 	type sectionIdentity struct {

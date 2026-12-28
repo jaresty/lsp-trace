@@ -167,14 +167,19 @@ func renderInventoryAssignment(out io.Writer, selection inv.Selection, v inv.Vie
 			p.text("Member", m)
 		}
 	} else {
-		p.printf("Full ordered membership: Packet.Members in the JSON view and the later manifest section; not repeated on content pages. Root context above remains explicit.\n")
+		p.printf("Full ordered membership: Packet.Members in the JSON view; request manifest explicitly for metadata. Membership is not body delivery. Root context above remains explicit.\n")
 	}
 	if c := packet.Candidate; c != nil {
 		p.printf("Candidate: ID=%s Revision=%d Author=%s Bytes=%d SHA256=%s\n", inventoryBrowseQuote(c.ID), c.Revision, inventoryBrowseQuote(c.Author), c.Bytes, inventoryBrowseQuote(c.SHA256))
 	}
 	p.printf("Coverage:\n%s\nDelivery:\n%s\n", inventoryBrowseBody(packet.Coverage), inventoryBrowseBody(packet.Delivery))
-	p.printf("Limits: --size counts native parts, not output bytes. The default reaches the first small member body. Selective reading is permitted; follow claim-critical continuations and disclose unread scope.\n")
-	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Inspect dictionary/schema/occurrence context when relying on metadata; full metadata follows the source sections.\n")
+	if selection.Packet.Members != nil || selection.Packet.Sections != nil {
+		p.printf("Explicit evidence only: default two native parts; no implicit instructions, candidate or metadata. For orientation use the same Task with omitted/null selectors and an empty cursor, then follow its own Page.Next.\n")
+	} else {
+		p.printf("Orientation: the default reaches the first small member body; full metadata remains on this orientation continuation.\n")
+	}
+	p.printf("Limits: --size counts native parts, not output bytes. Selective reading is permitted; follow claim-critical continuations and disclose unread scope.\n")
+	p.printf("Text headers are presentation aids. Full raw span metadata: Packet.Parts[].Records in inventory read DIRECTORY with the Selection JSON below. Inspect dictionary/schema/occurrence context when relying on metadata; select metadata explicitly when absent here.\n")
 	p.printf("If a one-part display exceeds the tool window, save the complete output to a file before display, then read consecutive bounded byte ranges through EOF (including long lines); do not truncate or treat a prefix as complete evidence. Keep the JSON view for exact bytes and spans.\n")
 	p.printf("Host handoff: report NEEDS_EVIDENCE with exact missing locators, or BLOCKED with the blocker, to the parent without respond. Neither is a persisted Answer or an approval/revision.\n")
 	p.printf("Response: the trusted host supplies ACTOR from actual execution identity and the persisted assignment ID (--assignment ID); a distinct reviewer execution is required, not merely a different string. describe takes exact semantic JSON bytes; approve/revise takes exact plain reason bytes.\n")

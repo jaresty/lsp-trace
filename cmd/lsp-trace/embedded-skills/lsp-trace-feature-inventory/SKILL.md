@@ -143,10 +143,21 @@ any --member/--section options too. For example a continuation selection is
 `{"Packet":{"Task":{"ID":"EXACT","Kind":"describe","Revision":1,"Evidence":"EXACT"},"Page":{"Size":12,"After":"SAVED_PAGE_NEXT"}}}`.
 Replace the entire Task with the allocated Task, not just ID. Twelve is an example,
 not a universal size or quota; Size bounds parts, not bytes or semantic scope.
-Community Members/Sections currently add context rather than restrict the base
-community and do not bypass its root-first prefix. Sections may repeat existing
-ranges. Do not promise target-first delivery or infer that a target arrived from
-its presence in a selector.
+Omitted/null Members and Sections retain root-first orientation. Explicit non-null
+selectors, including empty arrays, deliver only their stable union: Members bodies
+first, then Sections in caller order, deduplicated before resolution. Duplicate
+Members are invalid; duplicate Sections/overlap deliver once. No default prefix,
+member-info, instructions or candidate is added. Explicit pages default to two parts.
+Supported Sections: root, manifest, dependencies with member sentinel `-`; member
+and member-info with an exact ID. Request member-info for range/availability details.
+Keep selector order, duplicates and nil versus empty exactly on continuation; arrays
+remain identity-bearing. Assignment flags cannot express empty arrays; bundle helpers
+refuse their export before publication. Use native JSON inventory read (no bundle output).
+For instructions/schema and the complete candidate, start a fresh no-selector
+orientation for the same Task with an empty cursor and follow its own Page.Next.
+This is a separate reading, not a restart of the selected evidence continuation.
+Orientation retains root-first-packet-only-v4; precise-selection-v1 makes old explicit
+additive cursors stale. NOT_DELIVERED is not EMPTY or UNAVAILABLE.
 Retain exact selected bytes and bindings. Bundle part files are already decoded exact
 bytes; concatenate fragments in Offset order without separators when needed. Only a
 native-JSON consumer needs to decode `Packet.Parts[].Content` from base64. Recover truncated display

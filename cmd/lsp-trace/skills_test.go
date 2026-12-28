@@ -41,7 +41,7 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("delivery-guidance", func(t *testing.T) {
-		for _, text := range []string{"Read the claim bundle's `brief.md`", "set its `Packet.Page.After` directly", "Prefer the exact generated command in brief.md", "--request \"$REQUEST\" --out claim-001", "No Python decoder", "BundleError", "same worker/request/target", "saving the request before invocation remains your duty", "Twelve is an example", "do not bypass its root-first prefix", "with no count cap"} {
+		for _, text := range []string{"Read the claim bundle's `brief.md`", "set its `Packet.Page.After` directly", "Prefer the exact generated command in brief.md", "--request \"$REQUEST\" --out claim-001", "No Python decoder", "BundleError", "same worker/request/target", "saving the request before invocation remains your duty", "Twelve is an example", "deliver only their stable union", "Explicit pages default to two parts", "fresh no-selector", "nil versus empty", "precise-selection-v1", "with no count cap"} {
 			if !bytes.Contains(source, []byte(text)) {
 				t.Errorf("missing bounded delivery guidance: %s", text)
 			}

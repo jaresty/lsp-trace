@@ -15,9 +15,9 @@ import (
 type PacketRequest struct {
 	Task Task
 	Page PageRequest
-	// Claim-critical context selection. Provider-record/mixed-folder packets keep
-	// complete delivery when both selectors are nil; an explicit selector limits
-	// context delivery. Reference/retained adapters default to no context members.
+	// Nil selectors retain native orientation. Explicit Members/Sections select
+	// only their stable union of evidence sections; empty arrays add no sections.
+	// Members selects bodies. Request member-info explicitly for range provenance.
 	// Complete original membership stays in Packet.Members, not new tasks.
 	Members  []string
 	Sections []PacketSelection
@@ -51,7 +51,7 @@ type Packet struct {
 	Members                []string         // original native selected member order; not accepted features
 	Candidate              *PacketCandidate `json:",omitempty"`
 	Coverage               string
-	Instructions           string // Active role instructions/schema, also delivered in native instruction parts.
+	Instructions           string // Empty for explicit evidence. Fresh nil-selector Packet for the same Task supplies active role/schema; follow its own cursor.
 	Delivery               string // common API transport; original native instructions remain separate
 	AdditionalReading      Selection
 	SourceReading          *Selection `json:",omitempty"` // Exact result-payload/source record for source-acquired runs.
@@ -98,13 +98,14 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 	if it == nil || !reflect.DeepEqual(it.Task, q.Task) {
 		return nil, nil, ErrStale
 	}
+	explicit := q.Members != nil || q.Sections != nil
 	requested := q // Bind the caller's selectors before adding candidate context.
 	instructions := packetAuthorInstructions + packetSemanticInstructions
 	var ids []string
 	var sections []reading.Section
 	var err error
 	if reference != nil {
-		if it.Candidate != nil {
+		if it.Candidate != nil && !explicit {
 			members := append([]string(nil), q.Members...)
 			seen := map[string]bool{}
 			for _, id := range members {
@@ -118,7 +119,7 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 			}
 			q.Members = members
 		}
-		it.Evidence, _, ids, sections, err = reference.sections(it.Evidence, q)
+		it.Evidence, _, ids, sections, err = reference.sectionsForDelivery(it.Evidence, q, explicit)
 	} else {
 		return nil, nil, ErrUnsupported
 	}
@@ -140,6 +141,10 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		p.Roots = clone(selector.Roots)
 		p.Coverage = packetCoverage + " All community bodies and missing-source metadata remain accessible. Follow Page.Next with unchanged selections for remaining bodies and full metadata. Metadata uses reversible readable JSON; when a claim depends on it, inspect the relevant values with their dictionary/schema/occurrence context. AdditionalReading retrieves original request metadata; SourceReading retrieves paginated acquisition evidence. Shared run coverage and excluded/no-target communities use StructureRead/Coverage. ReferenceMembers declares extra claim-critical context for fresh submission/review validation."
 	}
+	if explicit {
+		p.Presentation = "precise-selection-v1"
+		p.Coverage = packetCoverage + " Explicit evidence: unselected bodies are NOT_DELIVERED, not EMPTY or UNAVAILABLE. Native membership remains in Members/Roots; no exhaustive coverage is claimed. Members selects bodies; Sections explicitly selects root, manifest, dependencies, member or member-info. Request member-info for range provenance and availability details. Candidate ReferenceMembers remain explicit context selectors, not implicit body delivery. Follow Page.Next with unchanged selectors for complete selected sections. Admission and submission dependencies are unchanged."
+	}
 	p.Instructions = instructions
 	var first []reading.Section
 	if it.Task.Kind == "review" {
@@ -158,6 +163,11 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		}
 		p.Delivery = "Use the active presentation instructions and additive semantic JSON schema below. Return exact bytes as Answer.Description without an adapter envelope. The host supplies Actor and the persisted Assignment fence, and submits this Task.ID/Revision. Archived formatter prompts are evidence, not current exhaustive-reading requirements or an execution grant."
 		first = []reading.Section{{Section: "instructions", ContentPath: "active packet presentation " + packetPresentationRevision, Status: "COMPLETE", Content: []byte(instructions)}}
+	}
+	if explicit {
+		first = nil
+		p.Instructions = ""
+		p.Delivery = "Explicit evidence only. Use a fresh Packet with this same Task, nil Members/Sections and an empty cursor for native orientation, active instructions and complete candidate; follow that orientation's own Page.Next. Evidence pages do not establish candidate reading or exhaustive coverage."
 	}
 	sections = append(first, sections...)
 	// Index chunk slices without constructing every public part or rehashing the

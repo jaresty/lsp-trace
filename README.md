@@ -54,12 +54,12 @@ lsp-trace inventory respond DIRECTORY RUN REVIEW_TASK REV REVIEWER approve CANDI
 lsp-trace inventory release DIRECTORY RUN ASSIGNMENT_ID WORKER
 ```
 
-Assignment KIND is exactly `describe` or `review`. Source-first presentation delivers
+Assignment KIND is exactly `describe` or `review`. No-selector orientation delivers
 short active instructions, the exact candidate for review, a community overview,
 then root-first `member` source sections with file/range locators before detailed metadata.
 Root membership does not prove project ownership; captured ranges may be identifiers,
 not whole definitions. Exact bytes and native range/status qualifications remain unchanged.
-Without `--size` (or with zero), a page contains three author or four review parts,
+For no-selector orientation, without `--size` (or with zero), a page contains three author or four review parts,
 so a small singleton source appears on the first page. Explicit `--size` still counts
 parts, not bytes. Larger bodies/communities continue with `--after TOKEN` and the
 same task/member/section arguments; no source or observation is dropped.
@@ -71,17 +71,30 @@ and missing critical evidence. Read the exact review candidate completely.
 The original semantic JSON schema is unchanged; keep specific supported central
 fields rather than replacing them with generic limitation paragraphs.
 
-Every community member, including non-root contributors, remains accessible. After
-bodies comes a qualified relationship preview, then the full `root`, `manifest`,
-`dependencies` and `member-info` sections through the same `Page.Next` continuation.
-The preview is not exhaustive; full observations and missing-source reasons remain
-in detailed metadata. `--member ID` and `--section SECTION MEMBER` add context;
-they do not implement metadata-only lazy fetching. `AdditionalReading` selects
+Every community member, including non-root contributors, remains accessible.
+Omitted or null Members/Sections retain orientation: instructions, exact review
+candidate, overview, root-first bodies, relationships, then full metadata through
+that orientation's `Page.Next`. Explicit non-null selectors (even `[]`) instead
+return only their stable union: Members bodies first, then Sections in caller order,
+deduplicated before resolution. No instructions, candidate, member-info or default
+prefix is added. Duplicate Members are invalid; duplicate Sections and overlap
+are delivered once. Supported sections: `root`, `manifest`, `dependencies` with
+member sentinel `-`; `member`, `member-info` with an exact ID. Explicit pages default
+to two parts. Request member-info for range provenance and missing-source reasons.
+Unselected bodies are NOT_DELIVERED, not EMPTY or UNAVAILABLE; identifier-only
+captures must not be reconstructed. For instructions/schema and the complete
+candidate, start a fresh no-selector orientation for the same Task with an empty
+cursor, then follow its own Next. `AdditionalReading` selects
 original task evidence; `SourceReading` selects paginated acquisition evidence.
 Archived original prompts are metadata, not current exhaustive-reading instructions.
 `Packet.Roots` and reviewed `Sources` remain plural—there is no first-root summary.
-Presentation revision `root-first-packet-only-v4` binds packet cursors (old cursors are stale),
-not retained acquisition identity. Packet cursors bind the selected task, evidence,
+Orientation presentation `root-first-packet-only-v4` remains unchanged; explicit
+presentation `precise-selection-v1` invalidates old additive-selection cursors,
+not retained acquisition identity. Selector arrays remain identity-bearing: keep
+order, duplicates and nil versus empty exactly on continuation; do not normalize.
+Assignment flags cannot express empty arrays; bundle helpers refuse their export
+before publication. Use native JSON `inventory read` for them (no bundle output).
+Packet cursors bind the selected task, evidence,
 selectors and presentation, not unrelated claims, submissions or reviews. Selected
 task/dependency changes still stale them; global index/grouping bindings are unchanged.
 Cursors from the earlier global packet fingerprint must be restarted.
