@@ -10,7 +10,7 @@ import os
 import tempfile
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
-from workflow_partition import full_pages, collect_structure, check_partition, check_packet, packet_sections, preserve_fixture, EXPECTED_BODIES
+from workflow_partition import full_pages, collect_structure, collect_packet, check_partition, check_packet, packet_sections, preserve_fixture, EXPECTED_BODIES
 from workflow_readable import prepare_bridge, native_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,20 +117,8 @@ try:
             value = json.loads(p.stdout)
             log.append('ACTOR EVIDENCE ' + json.dumps(value['Evidence'], sort_keys=True))
             return value['Answer']
-        def packet(task, members=None):
-            all_parts, cursor = [], ''
-            while True:
-                q = {'Packet': {'Task': task, 'Page': {'Size': 1, 'After': cursor}}}
-                if members is not None:
-                    q['Packet']['Members'] = members
-                v = read(q)
-                assert v['Packet']['Task'] == task
-                all_parts.extend(v['Packet']['Parts'])
-                cursor = v['Page']['Next']
-                if not cursor:
-                    break
-            p = v['Packet']; p['Parts'] = all_parts
-            return p
+        def packet(task, members=None, sections=None):
+            return collect_packet(read, task, members, sections)
         first = index()[0]['Task']
         p = packet(first)
         root = next(part for part in p['Parts'] if part['Section'] == 'root')
@@ -142,16 +130,28 @@ try:
         # Additional context may come from another community; it is not a root
         # impersonation and must retain its own source identity/body.
         other = next(m['ID'] for m in export['References']['Members'] if m['ID'] != p['Members'][0])
-        context_packet = packet(first, [other])
+        body_packet = packet(first, [other])
+        body_sections = packet_sections(body_packet['Parts'])
+        assert set(body_sections) == {('member', other)}, 'Members-only request added metadata or other bodies'
+        assert not body_packet.get('Instructions')
+        context_packet = packet(first, [other], [
+            {'Section': 'dependencies', 'MemberID': '-'},
+            {'Section': 'member-info', 'MemberID': other},
+        ])
         member = next(part for part in context_packet['Parts'] if part['Section'] == 'member' and part['MemberID'] == other)
         member_bytes = packet_sections(context_packet['Parts'])['member', other]
         assert member['MemberID'] == other and member['Status'] == 'COMPLETE'
         assert member['SHA256'] == 'sha256:' + hashlib.sha256(member_bytes).hexdigest()
         context_sections = packet_sections(context_packet['Parts'])
+        assert set(context_sections) == {('member', other), ('dependencies', '-'), ('member-info', other)}
+        assert not context_packet.get('Instructions')
+        assert member_bytes == body_sections['member', other]
+        assert context_packet['RequestID'] != body_packet['RequestID']
         endpoints = native_json(context_sections['dependencies', '-'])['Endpoints']
         other_name = next(n['Node']['name'] for n in endpoints if n['ID'] == other)
         assert member_bytes == EXPECTED_BODIES[other_name] and context_packet['RequestID'] != p['RequestID']
         assert native_json(context_sections['member-info', other]) == next(m for m in export['References']['Members'] if m['ID'] == other)
+        log.append('PASS precise body-only selection and explicit dependencies/member-info union; no automatic metadata')
         cursor = read({'Packet': {'Task': first, 'Page': {'Size': 1}}})['Page']['Next']
         assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': [other], 'Page': {'After': cursor}}})], False)
         assert 'invalid' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': ['not-a-member']}})], False)

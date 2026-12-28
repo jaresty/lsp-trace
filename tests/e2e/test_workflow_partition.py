@@ -149,6 +149,32 @@ class PartitionExpectations(unittest.TestCase):
             corrupt['dependencies', '-'] = json.dumps(context).encode()
             with self.assertRaises(AssertionError): check_packet(p, refs, corrupt)
 
+    def test_packet_request_selectors_survive_pagination(self):
+        from workflow_partition import collect_packet
+        task = {'ID': 'task', 'Kind': 'describe', 'Revision': 1, 'Evidence': 'e'}
+        sections = [{'Section': 'dependencies', 'MemberID': '-'},
+                    {'Section': 'member-info', 'MemberID': 'q2'}]
+        # Omission is orientation; explicit empty stays empty; Members alone
+        # requests bodies only. Metadata must be supplied explicitly by callers.
+        for selectors in ({}, {'members': []}, {'sections': []},
+                          {'members': ['q2']}, {'members': ['q2'], 'sections': sections}):
+            with self.subTest(selectors=selectors):
+                calls = []
+                before = copy.deepcopy(selectors)
+                def read(query):
+                    calls.append(copy.deepcopy(query))
+                    n = len(calls)
+                    return {'Packet': {'Task': task, 'Parts': [{'page': n}]},
+                            'Page': {'Next': 'cursor' if n == 1 else ''}}
+                packet = collect_packet(read, task, **selectors)
+                expected = {key.title(): value for key, value in selectors.items()}
+                self.assertEqual(calls, [
+                    {'Packet': {'Task': task, 'Page': {'Size': 1, 'After': ''}, **expected}},
+                    {'Packet': {'Task': task, 'Page': {'Size': 1, 'After': 'cursor'}, **expected}},
+                ])
+                self.assertEqual(packet['Parts'], [{'page': 1}, {'page': 2}])
+                self.assertEqual(selectors, before)
+
     def test_preserved_diagnostics_outlive_fixture(self):
         with tempfile.TemporaryDirectory() as evidence:
             with tempfile.TemporaryDirectory() as temp:

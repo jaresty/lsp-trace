@@ -50,6 +50,25 @@ def full_pages(read, mode):
     assert len(rows) == total, 'incomplete ' + mode
     return rows
 
+def collect_packet(read, task, members=None, sections=None):
+    """Read exact packet pages without adding unrequested bodies or metadata."""
+    all_parts, cursor = [], ''
+    while True:
+        q = {'Packet': {'Task': task, 'Page': {'Size': 1, 'After': cursor}}}
+        if members is not None:
+            q['Packet']['Members'] = members
+        if sections is not None:
+            q['Packet']['Sections'] = sections
+        v = read(q)
+        assert v['Packet']['Task'] == task
+        all_parts.extend(v['Packet']['Parts'])
+        cursor = v['Page']['Next']
+        if not cursor:
+            break
+    p = v['Packet']; p['Parts'] = all_parts
+    return p
+
+
 def collect_structure(read, restore=None):
     """Explicit current-format collection; materialization is local to the consumer."""
     base, identity, streams = None, None, {}
