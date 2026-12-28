@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,7 +82,7 @@ func TestOwnedAdjacencyOverlay(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", "go"),
 				"test", "-overlay", overlay, "-p", "1", "-count=1", "-timeout=45s",
-				"-run", "^TestOwnedOverlayChildFixture$", "-v", "./internal/acquisition")
+				"-run", "^TestOwnedOverlayChildFixture$", "-json", "./internal/acquisition")
 			cmd.Dir = root
 			// Preserve OS/temp/cache configuration; prohibit downloads and inherited
 			// Go build flags/overlays. Environment matching is Windows-safe.
@@ -101,7 +102,7 @@ func TestOwnedAdjacencyOverlay(t *testing.T) {
 				cmd.Env = append(cmd.Env, k+"="+v)
 			}
 			out, err := cmd.CombinedOutput()
-			if err != nil {
+			if err := ownedChildPassed(out, err); err != nil {
 				t.Fatalf("%s overlay child: %v (context: %v)\n%s", mode, err, ctx.Err(), out)
 			}
 			t.Logf("%s", out)
@@ -110,10 +111,57 @@ func TestOwnedAdjacencyOverlay(t *testing.T) {
 }
 
 func ownedReplaceOnce(source, old, replacement string) (string, error) {
+	// Normalize only the in-memory test overlay, not checkout source. Count after
+	// normalization so mixed-newline duplicates still fail closed.
+	source = strings.ReplaceAll(source, "\r\n", "\n")
+	old = strings.ReplaceAll(old, "\r\n", "\n")
+	replacement = strings.ReplaceAll(replacement, "\r\n", "\n")
 	if n := strings.Count(source, old); n != 1 {
 		return "", fmt.Errorf("instrumentation seam matches %d times; want exactly 1", n)
 	}
 	return strings.Replace(source, old, replacement, 1), nil
+}
+
+// Exit zero alone also describes "no tests to run" and skipped fixtures. Require
+// the generated fixture's run/pass events and its package pass, not log text.
+func ownedChildPassed(out []byte, runErr error) error {
+	if runErr != nil {
+		return runErr
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(out)))
+	runs, passes, packages := 0, 0, 0
+	for {
+		var event struct{ Action, Package, Test string }
+		err := decoder.Decode(&event)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("invalid child test events: %w", err)
+		}
+		if event.Action == "" || event.Action == "skip" || event.Action == "fail" || event.Action == "build-fail" {
+			return fmt.Errorf("invalid/unsuccessful child event: %+v", event)
+		}
+		if event.Package == "lsp-trace/internal/acquisition" {
+			if event.Test == "TestOwnedOverlayChildFixture" {
+				switch event.Action {
+				case "run":
+					runs++
+				case "pass":
+					if runs != 1 {
+						return fmt.Errorf("child fixture passed without one run")
+					}
+					passes++
+				}
+			} else if event.Test == "" && event.Action == "pass" {
+				packages++
+			}
+		}
+	}
+	if runs != 1 || passes != 1 || packages != 1 {
+		return fmt.Errorf("child fixture execution missing/duplicate: runs=%d passes=%d packages=%d", runs, passes, packages)
+	}
+	return nil
 }
 
 func TestOwnedOverlaySeamGuard(t *testing.T) {
@@ -124,6 +172,65 @@ func TestOwnedOverlaySeamGuard(t *testing.T) {
 	}
 	if got, err := ownedReplaceOnce("before seam after", "seam", "injected"); err != nil || got != "before injected after" {
 		t.Fatalf("unique replacement: %q %v", got, err)
+	}
+	t.Run("child-results", func(t *testing.T) {
+		event := func(action, test string) string {
+			return fmt.Sprintf("{\"Action\":%q,\"Package\":\"lsp-trace/internal/acquisition\",\"Test\":%q}\n", action, test)
+		}
+		const fixture = "TestOwnedOverlayChildFixture"
+		run, pass, pkg := event("run", fixture), event("pass", fixture), event("pass", "")
+		good := run + pass + pkg
+		for _, tc := range []struct {
+			name, output string
+			err          error
+			wantOK       bool
+		}{
+			{"pass", good, nil, true},
+			{"CRLF-events", strings.ReplaceAll(good, "\n", "\r\n"), nil, true},
+			{"empty", "", nil, false},
+			{"no-tests", pkg, nil, false},
+			{"skip", run + event("skip", fixture) + pkg, nil, false},
+			{"fail", run + event("fail", fixture) + pkg, nil, false},
+			{"nonzero", good, fmt.Errorf("child exit 1"), false},
+			{"missing-pass", run + pkg, nil, false},
+			{"missing-run", pass + pkg, nil, false},
+			{"missing-package", run + pass, nil, false},
+			{"other-test", event("run", "Other") + event("pass", "Other") + pkg, nil, false},
+			{"other-package", strings.ReplaceAll(good, "lsp-trace/internal/acquisition", "other"), nil, false},
+			{"duplicate", good + pass, nil, false},
+			{"malformed", good + "{", nil, false},
+			{"output-only", event("output", fixture) + pkg, nil, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if err := ownedChildPassed([]byte(tc.output), tc.err); (err == nil) != tc.wantOK {
+					t.Fatalf("child result acceptance=%v want=%v: %v", err == nil, tc.wantOK, err)
+				}
+			})
+		}
+	})
+	const seam = "\t\tbudget = retainedpath.NewObservationBudget(c.ctx)\n\t}\n\troot := c.result.Targets[0]"
+	const replacement = "\t\tbudget = retainedpath.NewObservationBudget(c.ctx)\n\t}\n\tbudget.Work = 1\n\troot := c.result.Targets[0]"
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for _, tc := range []struct{ name, source, old, replacement string }{
+		{"LF", seam, seam, replacement},
+		{"CRLF-source", crlf(seam), seam, replacement},
+		{"CRLF-pattern", seam, crlf(seam), replacement},
+		{"CRLF-replacement", seam, seam, crlf(replacement)},
+		{"CRLF-all", crlf(seam), crlf(seam), crlf(replacement)},
+		{"mixed", strings.Replace(seam, "\n", "\r\n", 1), crlf(seam), replacement},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ownedReplaceOnce("before\n"+tc.source+"\nafter\n", tc.old, tc.replacement)
+			want := "before\n" + replacement + "\nafter\n"
+			if err != nil || got != want {
+				t.Fatalf("normalized replacement: got %q, err %v; want %q", got, err, want)
+			}
+			for _, source := range []string{"absent\r\n", tc.source + "\n" + tc.source, seam + "\n" + crlf(seam)} {
+				if _, err := ownedReplaceOnce(source, tc.old, tc.replacement); err == nil {
+					t.Fatalf("accepted absent/duplicate normalized seam: %q", source)
+				}
+			}
+		})
 	}
 }
 
