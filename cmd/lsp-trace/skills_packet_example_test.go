@@ -12,18 +12,74 @@ import (
 	"testing"
 )
 
+func savedPacketExampleScript(skill []byte) (string, error) {
+	// Git may check out the embedded Markdown with CRLF. Normalize only this
+	// test's extraction copy, never the embedded asset or native packet bytes.
+	text := strings.ReplaceAll(string(skill), "\r\n", "\n")
+	const start = "python3 - \"$BUNDLE/packet.json\" <<'PY'\n"
+	_, rest, ok := strings.Cut(text, start)
+	if !ok {
+		return "", fmt.Errorf("missing saved packet example")
+	}
+	script, _, ok := strings.Cut(rest, "\nPY\n")
+	if !ok {
+		return "", fmt.Errorf("unterminated saved packet example")
+	}
+	return script, nil
+}
+
+func testSkillSavedPacketExtraction(t *testing.T, skill []byte) {
+	t.Helper()
+	// Derive both checkout forms from the actual skill, not a duplicate script.
+	lf := strings.ReplaceAll(string(skill), "\r\n", "\n")
+	const start = "python3 - \"$BUNDLE/packet.json\" <<'PY'\n"
+	_, rest, ok := strings.Cut(lf, start)
+	if !ok {
+		t.Fatal("actual skill is missing saved packet example")
+	}
+	want, _, ok := strings.Cut(rest, "\nPY\n")
+	if !ok || want == "" {
+		t.Fatal("actual skill has no complete saved packet script")
+	}
+	for _, ending := range []struct{ name, newline string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		t.Run(ending.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, document, wantError string
+			}{
+				{"complete", lf, ""},
+				{"missing-start", strings.Replace(lf, start, "", 1), "missing saved packet example"},
+				{"malformed-start", strings.Replace(lf, start, strings.Replace(start, "'PY'", "'PYX'", 1), 1), "missing saved packet example"},
+				{"missing-end", strings.Replace(lf, "\nPY\n", "\n", 1), "unterminated saved packet example"},
+				{"malformed-end", strings.Replace(lf, "\nPY\n", "\nPYX\n", 1), "unterminated saved packet example"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					input := []byte(strings.ReplaceAll(tc.document, "\n", ending.newline))
+					before := bytes.Clone(input)
+					got, err := savedPacketExampleScript(input)
+					if !bytes.Equal(input, before) {
+						t.Fatal("extraction changed input bytes")
+					}
+					if tc.wantError != "" {
+						if err == nil || err.Error() != tc.wantError || got != "" {
+							t.Fatalf("got script=%q error=%v; want %q and no script", got, err, tc.wantError)
+						}
+					} else if err != nil || got != want {
+						t.Fatalf("extracted script differs from actual LF example: %v", err)
+					}
+				})
+			}
+		})
+	}
+}
+
 // Exercise the documented snippet itself, using native exports rather than a
 // hand-written packet envelope. Python is an optional local reading tool, not a
 // product dependency; this subtest explicitly skips where it is unavailable.
 func testSkillSavedPacketExample(t *testing.T, skill []byte) {
-	const start = "python3 - \"$BUNDLE/packet.json\" <<'PY'\n"
-	_, rest, ok := strings.Cut(string(skill), start)
-	if !ok {
-		t.Fatal("missing saved packet example")
-	}
-	script, _, ok := strings.Cut(rest, "\nPY\n")
-	if !ok {
-		t.Fatal("unterminated saved packet example")
+	t.Run("extraction", func(t *testing.T) { testSkillSavedPacketExtraction(t, skill) })
+	script, err := savedPacketExampleScript(skill)
+	if err != nil {
+		t.Fatal(err)
 	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
