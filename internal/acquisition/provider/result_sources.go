@@ -312,6 +312,14 @@ func (e Evidence) validateReturnedSources(sourceCheck sourceValidation) error {
 	if e.BindingVersion != "" && e.BindingVersion != ResultSourceVersion {
 		return errors.New("result-source version")
 	}
+	if e.Files != nil || len(e.Sources) > 0 || len(e.Observations) > 0 {
+		if len(e.Scope.ExplorationRoots) > 0 && e.BindingVersion != ResultSourceVersion {
+			return errors.New("exploration requires result-source binding")
+		}
+		if err := ValidateExplorationPolicy(e.Scope); err != nil {
+			return err
+		}
+	}
 	allowed := map[string]censusacquisition.SourceFile{}
 	if e.BindingVersion != "" && (len(e.Sources) > 0 || len(e.Observations) > 0) {
 		selected, err := censusacquisition.SelectedSourceFiles(e.Scope.Workspace, e.Files, e.Scope.Filters)
@@ -368,8 +376,13 @@ func (e Evidence) validateReturnedSources(sourceCheck sourceValidation) error {
 			if address.Item != nil {
 				uri = address.Item.URI
 			}
-			if _, ok := allowed[uri]; !ok {
-				return errors.New("successful query outside selected source scope")
+			if _, err := queryAdmission(e.Scope, allowed, ob.Phase, uri); err != nil {
+				return errors.New("successful query outside source policy: " + err.Error())
+			}
+			if ob.Method == "source/prepareDocument" {
+				if s, ok := sources[uri]; ok && s.Kind == returnedSourceKind && !referenced[uri] {
+					return errors.New("explored supply lacks prior returned source receipt")
+				}
 			}
 		}
 		var identities []ReturnedIdentity

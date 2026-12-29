@@ -16,7 +16,35 @@ import (
 )
 
 func TestIndependentOwnersCLIWithoutProvider(t *testing.T) {
-	_, d, record := assignmentCLIBatch(t)
+	testIndependentOwnersCLIWithoutProvider(t, false)
+}
+
+func TestExplorationConsumerHandoffs(t *testing.T) {
+	testIndependentOwnersCLIWithoutProvider(t, true)
+}
+
+func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
+	_, d, record := assignmentCLIBatch(t, func(s *provider.Scope) {
+		if explore {
+			s.ExplorationRoots = []string{"."}
+			s.DownDepth = 2
+			s.UpDepth = 2
+		}
+	})
+	if explore {
+		if len(record.Files) != 1 || len(record.Discovery.Targets) != 8 {
+			t.Fatal("exploration widened inventory discovery targets")
+		}
+		found := false
+		for _, ob := range record.Observations {
+			if ob.Phase == "execution" && ob.Method == "callHierarchy/outgoingCalls" && ob.Error == "" && bytes.Contains(ob.Params, []byte("context.go")) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("shared census did not query explored dependency")
+		}
+	}
 	fixtureConfig(t, "artifact_store = "+strconv.Quote(d.Artifacts.Path())+"\n")
 	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	cdir := t.TempDir()

@@ -27,6 +27,7 @@ type Scope struct {
 	LanguagePolicy     *scopejob.LanguagePolicy `json:",omitempty"`
 	Workspace          string
 	Roots              []string
+	ExplorationRoots   []string `json:",omitempty"` // Explicit execution envelope; never discovery seeds.
 	PrunedDirectories  []string `json:",omitempty"`
 	Filters            censusacquisition.Filters
 	Context            acquisition.AcquisitionContext
@@ -105,6 +106,9 @@ func Acquire(ctx context.Context, client *lsp.Client, scope Scope) (out Evidence
 		return out, err
 	}
 	out.invocation.scope = string(input)
+	if err := ValidateExplorationPolicy(scope); err != nil {
+		return out, err
+	}
 	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters, scope.PrunedDirectories...)
 	if err != nil {
 		return out, err
@@ -196,9 +200,17 @@ func (o *owner) Supply(ctx context.Context, f censusacquisition.SourceFile) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	selected, ok := o.files[f.URI]
-	if !ok || !reflect.DeepEqual(selected, f) {
+	admitted, err := queryAdmission(o.out.Scope, o.files, "execution", f.URI)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(admitted, f) {
 		return errors.New("OUTSIDE_SOURCE_SCOPE")
+	}
+	_, selected := o.files[f.URI]
+	prior, captured := o.sources[f.URI]
+	if !selected && (!captured || prior.Kind != returnedSourceKind) {
+		return errors.New("RETURNED_SOURCE_REQUIRED")
 	}
 	if o.opened[f.URI] {
 		return nil
@@ -231,7 +243,11 @@ func (o *owner) Supply(ctx context.Context, f censusacquisition.SourceFile) erro
 		return err
 	}
 	s := Source{Path: f.Path, URI: f.URI, LanguageID: f.LanguageID, Digest: digest(content), Content: content}
-	_, captured := o.sources[f.URI]
+	if !selected {
+		// Preserve the absolute returned descriptor and its causal receipt. A
+		// BEFORE_QUERY supply does not promote context into discovery selection.
+		s = prior
+	}
 	if o.sources == nil {
 		o.sources = map[string]Source{}
 	}
@@ -359,19 +375,30 @@ func (o *owner) execute(ctx context.Context, op acquisition.ScheduledOperation, 
 		uri = address.Item.URI
 	}
 	ob := Observation{ID: id, Phase: "execution", Method: op.Method, Params: append(json.RawMessage(nil), op.Params...)}
+	var file censusacquisition.SourceFile
 	if err == nil {
-		if _, ok := o.files[uri]; !ok {
-			err = errors.New("OUTSIDE_SOURCE_SCOPE")
-		}
+		file, err = queryAdmission(o.out.Scope, o.files, "execution", uri)
 	}
 	if err == nil {
 		err = ctx.Err()
 	}
+	if err == nil {
+		if _, selected := o.files[uri]; !selected {
+			// Even call-hierarchy queries must not follow filesystem aliases.
+			local := filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(file.Path))
+			resolved, resolveErr := filepath.EvalSymlinks(local)
+			if resolveErr != nil {
+				err = resolveErr
+			} else if resolved != local {
+				err = errors.New("SOURCE_ALIAS")
+			}
+		}
+	}
 	if err == nil && op.Method == "source/prepareDocument" {
-		err = o.Supply(ctx, o.files[uri])
+		err = o.Supply(ctx, file)
 		if err == nil {
 			s := o.sources[uri]
-			current, e := os.ReadFile(filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(s.Path)))
+			current, e := os.ReadFile(filepath.Join(o.out.Scope.Workspace, filepath.FromSlash(file.Path)))
 			if e != nil {
 				err = e
 			} else if digest(current) != s.Digest {

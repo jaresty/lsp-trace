@@ -26,7 +26,7 @@ import (
 
 // Controlled in-process protocol fixture. No executable, installed provider,
 // downloads, workspace fallback, or actual semantic reviewer is involved.
-func assignmentCLIBatch(t *testing.T) (inv.Batch, inv.ReferenceDependencies, provider.Record) {
+func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batch, inv.ReferenceDependencies, provider.Record) {
 	t.Helper()
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -134,7 +134,11 @@ func assignmentCLIBatch(t *testing.T) (inv.Batch, inv.ReferenceDependencies, pro
 	if err = client.Initialize(ctx, fileuri.FromPath(workspace)); err != nil {
 		t.Fatal(err)
 	}
-	evidence, err := provider.Acquire(ctx, client, provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}, DownDepth: 1, UpDepth: 1, Context: ac.AcquisitionContext{ID: "controlled", SessionID: "controlled", Generation: 1, PositionEncoding: "utf-16"}})
+	scope := provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}, DownDepth: 1, UpDepth: 1, Context: ac.AcquisitionContext{ID: "controlled", SessionID: "controlled", Generation: 1, PositionEncoding: "utf-16"}}
+	for _, change := range adjust {
+		change(&scope)
+	}
+	evidence, err := provider.Acquire(ctx, client, scope)
 	if err != nil {
 		t.Fatal(err)
 	}

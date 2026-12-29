@@ -18,9 +18,24 @@ lsp-trace refactor CENSUS_DIRECTORY --direction outgoing
 lsp-trace refactor CENSUS_DIRECTORY --direction incoming --structure STRUCTURE_DIRECTORY
 ```
 
-`SCOPE` is the workspace. Each destination must be new and its parent must exist.
-Census uses the existing provider owner, roots `["."]`, outgoing depth=1 and
-incoming depth=0 (override with `--down-depth`/`--up-depth`). It writes **census.json**,
+Without exploration, `SCOPE` is the workspace and roots are `["."]`; queries remain
+selected-only. For one shared capture with depth-bounded dependency exploration:
+
+```sh
+lsp-trace census --explore-root REPOSITORY --down-depth 1 --up-depth 1 REPOSITORY/cmd/lsp-trace CENSUS_DIRECTORY
+```
+
+The canonical repository becomes the LSP workspace; `SCOPE` must be contained within
+it. Only the initial relative scope is enumerated for discovery and inventory targets.
+Reached repository dependencies may receive execution queries at the requested depths,
+but remain context rather than new inventory targets. Exclusions, prunes, language
+policy and source-alias checks still apply. Returned source bytes alone never grant
+query permission. Both inventory and refactoring use this **same retained census**;
+neither consumer recaptures or silently broadens it.
+
+Each destination must be new and its parent must exist. Census uses the existing
+provider owner, outgoing depth=1 and incoming depth=0 (override with
+`--down-depth`/`--up-depth`). It writes **census.json**,
 never inventory tasks or a partition. The immutable retained census reference binds
 both native evidence and the terminal cleanup/cancellation outcome. A rewritten
 manifest cannot promote failed evidence to ready. Valid partial diagnostics remain

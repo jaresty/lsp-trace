@@ -4,7 +4,7 @@
 
 | Command | Owner and effect |
 | --- | --- |
-| `census SCOPE CENSUS_DIRECTORY` | Acquire through the existing provider; publish `census.json` and native retained evidence only. |
+| `census [--explore-root REPOSITORY] SCOPE CENSUS_DIRECTORY` | Acquire through the existing provider; publish `census.json` and native retained evidence only. |
 | `census read CENSUS_DIRECTORY` | Strictly read the manifest and freshly validate retained diagnostic evidence. |
 | `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` | Require a ready bound census; retain provisional numerical structure and `structure.json`. |
 | `structure read STRUCTURE_DIRECTORY` | Verify exact census correspondence, policies, roots, source/member bindings, and deterministic numerical detail. |
@@ -29,6 +29,30 @@ by exact digest and byte length. Global native state/protocol dependencies are
 verified afresh; source bodies remain selected-only dependencies. There is no mutable
 validation verdict cache. Numerical/readable detail uses the existing artifact store,
 not another storage framework.
+
+## Shared acquisition envelope
+
+Default capture uses `SCOPE` as workspace with roots `["."]` and selected-only queries.
+Explicit `--explore-root REPOSITORY` instead uses the canonical repository workspace
+and requires a contained scope. Its relative scope remains the entire initial discovery
+selection and inventory target boundary; the repository is not enumerated as seeds.
+Execution may explore reached dependencies inside the explicit envelope at the existing
+requested depths (defaults down=1/up=0). Source exclusions, prunes, language denials,
+canonical URI containment and live symlink checks remain enforced. Incoming evidence
+requires actual incoming observations, not reversed outgoing edges.
+
+The retained scope records `ExplorationRoots` separately from `Roots`. One deterministic
+admission policy governs live execution and complete/partial semantic replay. Replay
+uses recorded policy, metadata and causal receipts, not the current workspace. Explored
+sources retain absolute returned-source descriptors and AFTER_RESULT receipts; successful
+preparation is separately recorded BEFORE_QUERY and never creates discovery source rows.
+A dependency without a prior captured returned source cannot be supplied under this
+representation. Capturing returned bytes alone does not permit execution queries.
+
+Inventory and refactoring consume the same census, with no consumer-specific acquisition
+policy or independent recapture. Exploration does not strengthen qualifications:
+`ANALYZED_VERSION_UNVERIFIED`, authority=0, accepted=false, completeness=UNKNOWN,
+absence=PROHIBITED.
 
 ## Census terminal qualification
 

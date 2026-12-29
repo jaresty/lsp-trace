@@ -16,6 +16,12 @@ The host prepares it separately: `census SCOPE CENSUS_DIRECTORY` captures eviden
 `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` retains provisional structure;
 `inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]`
 creates semantic work. Omitted structure uses the same independent structure API.
+The host may explicitly capture with `census --explore-root REPOSITORY SCOPE CENSUS_DIRECTORY`:
+REPOSITORY becomes the canonical LSP workspace; the contained SCOPE alone seeds discovery
+and inventory targets. Reached dependencies remain context, with execution bounded by
+requested depths and source policy. Without exploration, workspace=SCOPE and queries
+remain selected-only. Inventory and refactor consume the same retained census, never
+separate consumer-specific captures. This flag adds no savant acquisition authority.
 Census failure/cancellation cannot be promoted by a manifest edit. The three owners
 share only the configured artifact store and exact retained references. A read-only
 `refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]`

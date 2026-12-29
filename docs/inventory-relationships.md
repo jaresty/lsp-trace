@@ -27,6 +27,15 @@ Use `Kind: "observations"` to read provider observations separately. Preserve th
 
 These operations validate retained global reference evidence. They do not start a provider or hydrate unavailable source bodies. Source packet reading is a separate, digest-validated operation. Evidence remains provider-reported rather than a proof of runtime behavior or repository completeness.
 
+An authorized `census --explore-root REPOSITORY SCOPE CENSUS_DIRECTORY` may retain
+depth-bounded execution observations for reached repository dependencies. Only the
+contained initial scope seeds discovery and inventory targets; dependencies remain
+context. Default capture remains selected-only. Inventory and refactor use the same
+retained census and never independently recapture, broaden its policy or turn absent
+incoming observations into reversed outgoing evidence. Qualifications remain
+ANALYZED_VERSION_UNVERIFIED, authority=0, accepted=false, completeness=UNKNOWN and
+absence=PROHIBITED.
+
 ## Read-only overlap before inventory
 
 `refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]`

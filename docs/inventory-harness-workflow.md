@@ -32,6 +32,14 @@ Before starting savants, the authorized host captures and initializes separately
 "$BIN" inventory start "$CENSUS" "$DIR" --structure "$STRUCTURE"
 ```
 
+For explicitly authorized dependency exploration, capture with
+`"$BIN" census --explore-root "$REPOSITORY" "$SCOPE" "$CENSUS"`.
+The canonical repository is the LSP workspace; the contained scope alone seeds
+discovery and inventory targets. Reached repository dependencies remain context,
+with execution bounded by `--down-depth`/`--up-depth` (defaults 1/0) and the same
+source policies. Without this flag, workspace=SCOPE and queries remain selected-only.
+Both inventory and refactor consume this same retained census without recapture.
+
 Omit `--structure` to derive through the independent structure owner. Capture writes
 only `census.json`; structure writes `structure.json`; inventory writes `inventory.json`.
 Start/derive/read are offline and need only configured `artifact_store`. Failure or

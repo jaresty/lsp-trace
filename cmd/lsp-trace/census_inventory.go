@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"lsp-trace/census"
 	"lsp-trace/internal/acquisition/provider"
@@ -32,6 +33,34 @@ func resolveCensusDirectoryOptions(o censusCLIOptions) (censusCLIOptions, error)
 	if !info.IsDir() {
 		return o, errors.New("census scope must be a directory")
 	}
+	if o.ExploreRoot != "" {
+		repository, err := filepath.Abs(o.ExploreRoot)
+		if err != nil {
+			return o, err
+		}
+		repository, err = filepath.EvalSymlinks(repository)
+		if err != nil {
+			return o, err
+		}
+		info, err := os.Stat(repository)
+		if err != nil {
+			return o, err
+		}
+		if !info.IsDir() {
+			return o, errors.New("explore-root must be a directory")
+		}
+		rel, err := filepath.Rel(repository, workspace)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return o, errors.New("census scope must be within explore-root")
+		}
+		o.Sources = []string{filepath.ToSlash(rel)}
+		o.ExplorationRoots = []string{"."}
+		o.ExploreRoot = repository
+		workspace = repository
+	}
+	if err := provider.ValidateExplorationPolicy(provider.Scope{Workspace: workspace, Roots: o.Sources, ExplorationRoots: o.ExplorationRoots}); err != nil {
+		return o, err
+	}
 	if err := rejectWorkspaceArtifactStore(workspace); err != nil {
 		return o, err
 	}
@@ -55,7 +84,7 @@ func censusSourceConfig(o censusCLIOptions) (inventorySourceConfig, error) {
 	if len(o.ServerArgs) != 0 {
 		args = append([]string(nil), o.ServerArgs...)
 	}
-	c := inventorySourceConfig{Workspace: o.Workspace, Roots: append([]string(nil), o.Sources...),
+	c := inventorySourceConfig{Workspace: o.Workspace, Roots: append([]string(nil), o.Sources...), ExplorationRoots: append([]string(nil), o.ExplorationRoots...),
 		Filters:           censusacquisition.Filters{Includes: append([]string(nil), o.Includes...), Excludes: append([]string(nil), o.Excludes...)},
 		PrunedDirectories: append([]string(nil), o.PrunedDirectories...), DownDepth: o.DownDepth, UpDepth: o.UpDepth,
 		Command: p.Command, Args: args, Env: append(os.Environ(), p.Environment...), LanguagePolicy: p.LanguagePolicy.Clone()}

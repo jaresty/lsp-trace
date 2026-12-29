@@ -20,6 +20,7 @@ type inventorySourceConfig struct {
 	LanguagePolicy     *scopejob.LanguagePolicy `json:",omitempty"`
 	Workspace          string
 	Roots              []string
+	ExplorationRoots   []string `json:",omitempty"`
 	PrunedDirectories  []string `json:",omitempty"`
 	Filters            censusacquisition.Filters
 	DownDepth, UpDepth int
@@ -54,19 +55,22 @@ func (c *inventorySourceConfig) validate() error {
 		return err
 	}
 	c.Workspace = workspace
-	return nil
+	return provider.ValidateExplorationPolicy(provider.Scope{Workspace: c.Workspace, Roots: c.Roots, ExplorationRoots: c.ExplorationRoots})
 }
 
 // Census callback: always attempt Record after Acquire, including acquire errors.
 // Conditional provider shutdown and owned transport cleanup finish before return;
 // census then retains valid diagnostics with WithoutCancel and binds the outcome.
 func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (record provider.Record, err error) {
+	if err := c.validate(); err != nil {
+		return record, err
+	}
 	err = withServerTransport(ctx, c.Command, c.Args, c.Env, func(active context.Context, conn *jsonrpc.Conn) error {
 		client := lsp.NewClient(conn)
 		if err := client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
 			return err
 		}
-		scope := provider.Scope{LanguagePolicy: c.LanguagePolicy.Clone(), Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
+		scope := provider.Scope{LanguagePolicy: c.LanguagePolicy.Clone(), Workspace: c.Workspace, Roots: c.Roots, ExplorationRoots: c.ExplorationRoots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
 			Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
 		evidence, acquireErr := provider.Acquire(active, client, scope)
 		var recordErr error
