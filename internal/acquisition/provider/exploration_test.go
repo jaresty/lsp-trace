@@ -62,6 +62,10 @@ func TestExplorationQueriesInternalOnly(t *testing.T) {
 			t.Fatal("explored source promoted to selected")
 		}
 	}
+	expectedPath, err := fileuri.RetainedURIPath(internal)
+	if err != nil {
+		t.Fatal(err)
+	}
 	supplied := false
 	for _, ob := range r.Observations {
 		if ob.Method == "source/prepareDocument" && ob.Error == "" {
@@ -70,7 +74,7 @@ func TestExplorationQueriesInternalOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			if s.URI == internal {
-				supplied = s.Kind == returnedSourceKind && filepath.IsAbs(s.Path)
+				supplied = s.Kind == returnedSourceKind && s.Path == expectedPath
 			}
 		}
 	}
