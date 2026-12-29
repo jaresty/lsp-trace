@@ -135,7 +135,6 @@ type retainedSupply struct {
 }
 
 type runner struct {
-	semantic              *semanticReplay
 	recording             *interruptionRecording
 	accountingOnly        bool
 	sourceBoundaries      []SourceBoundaryEvent
@@ -158,7 +157,6 @@ type runner struct {
 	queries               map[string]queryResult
 	members               []map[string]bool
 	relations             []map[string]bool
-	replay                *recordReplay // offline validation only; never invokes a client
 }
 
 type neighbor struct {
@@ -206,12 +204,7 @@ func (r Result) globalPrepareLimitReached() bool {
 	return !r.scopedFolderProbes() && r.Usage.PrepareProbes >= MaxPrepareProbes
 }
 
-// Semantic replay has restrict-only scheduling policy, not live folder-owner
-// authority. Use the same policy for operation admission and final resolution.
 func (c *runner) globalPrepareLimitReached() bool {
-	if c.semantic != nil {
-		return !c.semantic.ledger.Intent.ScopedPrepare && c.result.Usage.PrepareProbes >= MaxPrepareProbes
-	}
 	return c.result.globalPrepareLimitReached()
 }
 
@@ -368,9 +361,6 @@ func boundedJSON(v any, limit int) (json.RawMessage, int, error) {
 // invoke is the unchanged legacy accounting/exchange backend. Scheduler callers
 // use invokeOperation; only that adapter and legacy-specific tests call invoke.
 func (c *runner) invoke(target, method, id string, params any, call func(context.Context) (any, error)) (any, *RequestRecord) {
-	if c.replay != nil {
-		return c.replay.invoke(c, target, method, id, params)
-	}
 	rec := RequestRecord{ID: fmt.Sprintf("request-%06d", len(c.result.Requests)+1), TargetID: target, Method: method, NodeID: id, Context: c.result.Request.Context, Before: c.result.Usage, Outcome: "BUDGET_BLOCKED"}
 	l := c.result.Request.Limits
 	blocked := ""
@@ -1061,12 +1051,6 @@ func requestStatus(rec *OperationResult) ExpansionStatus {
 }
 
 func (c *runner) query(target, id string, d Direction) (queryResult, bool) {
-	if c.semantic != nil {
-		c.semantic.beforeQuery(c, target, id, d)
-	}
-	if c.replay != nil {
-		c.replay.beforeQuery(c, target, id, d)
-	}
 	visit := 0
 	if c.recording != nil {
 		visit = c.recording.query(target, d)
