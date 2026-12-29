@@ -27,32 +27,61 @@ Qualification levels must remain distinct: named tests, affected-package accepta
 | Slice | User-visible outcome | Required acceptance boundary | Status | Commit / receipt |
 |---|---|---|---|---|
 | 01 | Capture available evidence and explain outcomes | Independent retention across capability combinations and query outcomes; no false graph/symbol readiness | Accepted — offline qualified | `a9c43c5d28d0192fc002835a5bf9d17e8897b8c5`, pushed; receipt `20261229193955-5078`; [frozen plan](capability-slice-01-plan.md) |
-| 02 | Read an exact retained source range from Git-backed capture | Language-agnostic tracked-clean commit-bound capture; no configuration subsystem; verified blob bytes and explicit extent without symbols, grouping or inventory | Accepted — offline qualified | Commit subject `feat: add Git-backed capture and exact source reading`; receipt `20261229215157-1466`; [slice-02 plan](capability-slice-02-plan.md) |
-| 03 | Stop reading and continue later | Exact replay/resume, changed-selection rejection and fresh source validation | Planned | — |
+| 02 | Read an exact retained source range from Git-backed capture | Language-agnostic tracked-clean commit-bound capture; no configuration subsystem; verified blob bytes and explicit extent without symbols, grouping or inventory | Accepted — offline qualified | `2f181a40a393c11c6da932bf270c99522c1f4f85`, pushed; receipt `20261229215157-1466`; [slice-02 plan](capability-slice-02-plan.md) |
+| 03 | Stop reading and continue later | Exact selected source/projected-evidence replay, self-contained continuation, changed-selection rejection and fresh source validation; composes with later shared work | Accepted — offline qualified | Commit subject `feat: add restartable selected capture reading`; receipt `20261229233444-0154`; [slice-03 plan](capability-slice-03-plan.md) |
 | 04 | Find a symbol and inspect its supported extent | Source-bound correspondence; explicit unresolved, limited and conflicting evidence | Planned | — |
 | 05 | Inspect relationships with their actual meaning | Distinct definition/reference/incoming/outgoing evidence and availability | Planned | — |
 | 05a | Acquire a bounded relationship graph recursively from explicit seeds | Explicit channel/depth/exploration policy; source-bound endpoint admission; cycle/repeated-expansion handling; selected subjects remain separate from supporting nodes; retained stopping reasons and partial-coverage limits | Planned — prerequisite for slice 10's seed-based Leiden workflow | — |
 | 10 | Request structural grouping suggestions, including Leiden | Depends on qualified slice 05a for the seed-based workflow; named graph/weight/direction policy; provisional results or precise insufficiency; missing/truncated observations never become zero edges or completeness | Planned — immediately after 05a | — |
-| 06 | Submit a grounded inventory description | Exact evidence binding, durable submission and idempotent receipt; not approval | Planned | — |
-| 07 | Independently review a description | Exact candidate, independent reviewer, stale/retry protection | Planned | — |
-| 08 | Resume inventory work | Accurate pending/blocked/eligible state after interruption and lost acknowledgement | Planned | — |
+| 08 | Resume shared CLI-coordinated work | Durable worker claims, assignment-fenced submission, exact retry/recovery and domain-specific progress; exercised by inventory and a bounded refactoring consumer | Planned — shared coordination before rebuilt inventory workflows | — |
+| 06 | Submit a grounded inventory description | Exact evidence binding and inventory-specific validation/transition on shared coordination; durable submission is not approval | Planned | — |
+| 07 | Independently review a description | Exact candidate, independent reviewer, stale/retry protection on shared coordination | Planned | — |
 | 09 | Correct a contribution without erasing history | Explicit revision/supersession, new review and dependency invalidation | Planned | — |
 | 11 | Build and review a semantic inventory | Groups over exact reviewed contributions, independent review and preserved history | Planned | — |
 | 12 | Inspect a refactoring candidate with evidence | Shared symbols/source reading; no inventory task or custom source joins | Planned | — |
-| 13 | Record and resume refactoring review | Domain-specific dispositions, durable replay/correction; no code-change approval | Planned | — |
+| 13 | Record and resume refactoring review | Extend the shared coordination already exercised in 08 with refactoring-specific review/correction; no separate assignment store or code-change approval | Planned | — |
 | 14 | Safely resume interrupted acquisition | Authorized restart admission, explicit uncertain attempts, immutable publication and cleanup | Planned | — |
 
 ## Recursive-acquisition ordering correction
 
 The original ledger omitted an explicit recursive-acquisition checkpoint. The owner's follow-up about recursion and Leiden exposed that omission. The owner subsequently approved moving structural grouping immediately after recursive acquisition, ahead of description/review work. The table above is in delivery order, not numeric ID order; existing slice IDs remain stable.
 
-Approved delivery order: **01 → 02 → 03 → 04 → 05 → 05a → 10 → 06 → 07 → 08 → 09 → 11 → 12 → 13 → 14**.
+Delivery order, reconciled with the owner's clarified shared-coordination goal: **01 → 02 → 03 → 04 → 05 → 05a → 10 → 08 → 06 → 07 → 09 → 11 → 12 → 13 → 14**. Slice 08 is moved before rebuilt inventory submission/review; IDs remain stable. This changes delivery sequencing, not runtime prerequisites.
 
 Delivering Leiden before descriptions is a sequencing choice, not a runtime prerequisite: descriptions of explicit subjects must remain possible without structural grouping.
 
 Leiden consumes a graph, not a recursion mechanism. This delivery prerequisite establishes the planned seed-based workflow's bounded graph acquisition; it does not claim that every possible Leiden input must be acquired recursively. Slice 05a must expose its acquisition boundaries and stopping reasons without claiming graph completeness. Each relationship channel remains independent and optional.
 
-Slice 01 remains nonrecursive. Slice 05a initially supports finite bounded acquisition with truthful interruption reporting, but no acquisition restart. Slice 14 remains later and adds safe resumption of interrupted authorized acquisition; it does not substitute for implementing or qualifying recursive expansion. Reading continuation (03) and inventory-work continuation (08) remain separate. No recursive implementation or qualification is claimed by this ledger update.
+Slice 01 remains nonrecursive. Slice 05a initially supports finite bounded acquisition with truthful interruption reporting, but no acquisition restart. Slice 14 remains later and adds safe resumption of interrupted authorized acquisition; it does not substitute for implementing or qualifying recursive expansion. Reading continuation (03) and shared work/review continuation (08) remain distinct, composable contracts. No recursive implementation or qualification is claimed by this ledger update.
+
+## Original intent and retained conversation references
+
+**Owner clarification:** generalize the existing CLI-owned coordination model so inventory, refactoring and other concrete workflows can share useful work mechanics. Preserve distinct reading, work/review and acquisition continuations; do not force them into one cursor or universal state machine. “No generic workflow engine” excludes unnecessary orchestration infrastructure, not shared identity, claim, assignment-bound submission, retry and recovery mechanics. The revised table and coordination checkpoint below reconcile the remaining slice boundaries/order with this intent; slices 01–02 remain accepted foundations.
+
+Canonical conversation: `01a1070d-1392-7797-8214-2c7836f6d572`, agent `ROOT`. [Open retained conversation file](/Users/schwa/.pi/agent/sessions/--Users-schwa-dev-lsp-trace--/2026-10-04T13-14-19-922Z_01a1070d-1392-7797-8214-2c7836f6d572.jsonl). Prefer native `nn transcript` retrieval to reading the entire file. Resolve its current location with `nn transcript resolve 01a1070d-1392-7797-8214-2c7836f6d572 --json`.
+
+| Original discussion | Exact evidence reference | Why it matters |
+|---|---|---|
+| Owner: “inventory and thus both might be instances of this workflow pattern. i wonder if we should generalize” | ROOT event `6a6955b64c3736411c41a8cc532c69e62c397a0e6e883e260ee22e29e2f37a5f`; following proposal `2f1f1a4a868d3fc06efbc1181c2c41e25da242e25fd6082ef45ed15689d5f31a` | Establishes the shared evidence-backed review/work goal; domain-specific judgments and completion meanings remain distinct. |
+| Owner: “where's the continuation?” | ROOT event `49b8c5cc8af3dd8cdcbaec2e2533f598b5e294e1e409227d1a74a6ad7c593d0a`; following proposal `b270e668b567edf37da623e6a915275ea3c8c153ce833d5557161fa1f6281c53` | Explicitly distinguishes reading, work/review and acquisition; proposes shared restartable work before full inventory/refactoring rebuilds. Continuation is not merely pagination. |
+| Owner explores a census job and agent coordination | ROOT event `aa81d30e4c16c229db1971fb9f41c26ee4ce496a7b1bcf1b691e6b23151c8ff4`; following proposal `0b20e69791c8a579e0df777325b735b1ec918f8ba9bff65f566ad9023091f94c` | A shared work-item model must not silently authorize acquisition, make retries recapture evidence, or confuse completed work with semantic approval. |
+| Owner requires explicit worker identity | ROOT event `4c87336cf8f8f6ecdbad8c9289d68e8a7df61263670e4777ee1fe2b990b1e6c0`; following proposal `50720301c9b43635b658e14098e784f24772816b8237c8525488148dd144951b` | Distinguishes worker identity, retry request identity, assignment fence and saved bindings; concurrent reading need not imply mutation ownership. |
+
+Example bounded retrieval, including the following response:
+
+```sh
+nn transcript events 01a1070d-1392-7797-8214-2c7836f6d572 ROOT \
+  --event 6a6955b64c3736411c41a8cc532c69e62c397a0e6e883e260ee22e29e2f37a5f \
+  -A 1 --format text --max-text-chars 10000
+
+nn transcript events 01a1070d-1392-7797-8214-2c7836f6d572 ROOT \
+  --event b270e668b567edf37da623e6a915275ea3c8c153ce833d5557161fa1f6281c53 \
+  --payload --json
+```
+
+The December 27 savant pull-loop discussion is also in this conversation. Locate it using `nn transcript search 'savant' <resolved-conversation-path> --before 2026-12-28T00:00:00Z --limit 10 --json`. It includes the owner's instruction that savants pick up work without a parent/execution API, and the proposed passive-CLI claim → read → submit → claim loop. Historical trial summaries are reports, not fresh execution qualification.
+
+These references preserve provenance, not blanket authority: distinguish owner requirements from assistant proposals, historical observations and later superseding decisions. Retrieve complete relevant events when an excerpt is clipped. Current source and tests must establish what actually exists. The later cumulative slice proposal is ROOT event `cc11cb20fc8f12c2ad336fa881614c771fa6c04e1216f266bef70a25aaf6df97`; compare it with these earlier distinctions rather than treating the shortened ledger as the entire design.
 
 ## Code reuse and adaptation references
 
@@ -69,20 +98,30 @@ These references are implementation starting points, not permission to copy curr
 | 10 | `structure/structure.go:88–108` — `Compute`; `:294–319` — `Open` and rederivation/correspondence | Reuse the numerical grouping owner as a named-policy consumer, not the owner of symbol identity/extents. Bind graph construction/weights/direction and acquisition limits explicitly; unavailable evidence is not an empty graph. The [detailed recursion and Leiden seam map](capability-recursion-leiden-seams.md) traces the actual directed Gonum Leiden backend, occurrence weights, graph construction and correspondence checks; freeze the new carrier admission policy before the slice assignment. |
 | 06 | `inventory/api.go:243–254` — `apply`; `:269–304` — `Owner.submit` retry checks | Replace numerical-community-dependent subjects with explicit evidence-bound subjects; preserve exact author/candidate/payload bindings and conflicting-retry rejection. |
 | 07 | `inventory/api.go:230–242` — candidate/self-review guards; `:312–320` — active actor/task/revision assignment checks | Preserve independent review and exact contribution binding under the redesigned subject model. Approval must not transfer to a different revision. |
-| 08 | `inventory/assignments.go:87–111` — `pendingTasks`; `:166–220` — `acquireWork`; `:223–240` — `recordWork` | Reuse durable work-state and save-before-return semantics. Keep domain-specific blocked/waiting/complete states; the mutex does not replace the host's exclusive directory guard (`:150–152`). |
+| 08 | `inventory/assignments.go:87–111` — `pendingTasks`; `:166–220` — `acquireWork`; `:223–240` — `recordWork`; `inventory/api.go` — `submit`; CLI `inventory_writer.go`, `inventory_work.go`, `inventory_submission.go`; `refactoring/model.go` — `Report`, `Pair` | Extract only concrete shared claim/fence/retry/publication mechanics, exercised through inventory and an exact report-bound refactoring pair consumer in this checkpoint. Keep eligibility, judgments and completion domain-owned. Preserve save-before-return and host exclusive mutation admission; do not split coordination and domain commitment into separate transactions. |
 | 09 | `inventory/assignments.go:93–96,114–164` — `AcquireTask`/targeted correction; `inventory/grouping.go:157–180`; `inventory/assignment_correction_test.go:65` | Preserve explicit reopening, revision history and supersession/invalidation. Adapt bindings to new subjects; do not inherit prior approval. |
 | 11 | `inventory/grouping.go:95–110` — `parseGroups`; `:114–153` — `applyGroup` | Preserve reviewed-member eligibility, exact candidate, independent reviewer and correction history. Semantic acceptance remains separate from numerical suggestions. |
 | 12 | `refactoring/comparisons.go:10–100` — `compare`; `refactoring/analyze.go:25–114` — `Analyze` | Reuse comparison policy: Jaccard >= 0.5 AND at least two shared neighbors; families are connected components, not accepted abstractions. Replace separate symbol/range construction with shared correspondence/reading; optional structure supplies communities, not authoritative ranges. |
-| 13 | `inventory/api.go:269–320` — exact retry/review checks; `inventory/assignments.go:166–240` — durable acquisition/recording mechanics | Reference proven commit/retry mechanics but implement separate refactoring dispositions. Extract common persistence only after demonstrated second-domain reuse; no universal acceptance state or code-change approval. |
+| 13 | `inventory/api.go:269–320` — exact retry/review checks; `inventory/assignments.go:166–240` — durable acquisition/recording mechanics | Reference proven commit/retry mechanics but implement separate refactoring dispositions. Use the shared coordination exercised with a bounded refactoring consumer in slice 08; extend domain-specific dispositions and correction here rather than building a second assignment store. No universal acceptance state or code-change approval. |
 | 14 | `census/census.go:241–303` — `Capture`, exclusive creation and terminal publication after callback cleanup | Reference lifecycle/ownership safeguards. The existing contract explicitly says “No retry exists.” Checkpointing, uncertain dispatch, new-attempt retry and safe resumption are NEW work, not existing functionality. Adapt to the then-qualified recursive capture owner. |
 
 Additional inspected source map: [Recursive acquisition and Leiden — inspected reuse seams](capability-recursion-leiden-seams.md), pinned to setup HEAD `d05b477c1bba7fa7e3d1f15282dde75d0c4e1ceb` with unchanged cited baseline source. It distinguishes existing mechanics, adaptations, new contracts and unverified cycle-test coverage. No tests or providers were run for that investigation.
 
 The map records known reuse candidates for every slice. It does not replace the mandatory per-slice source inspection, exact seam selection, dependency-impact review, or executed acceptance tests. In particular, recursive expansion and acquisition restart need new contracts; existing traversal code is evidence to inspect, not automatic authority to broaden queries.
 
+## Shared coordination checkpoint and reading composition
+
+The owner clarified that generalizing the existing CLI coordination model is a delivery goal, not merely a possible later refactor. Read-only investigation `42d80a53-276b-427` identified existing claim/replay/release, assignment-fenced submission and mutation-admission mechanics; parent inspected attributable source reads and current `inventory/assignments.go`, `inventory/api.go` and `refactoring/model.go`. This is source-backed planning, not execution qualification of an extraction.
+
+- **03 — reading foundation:** exact selected evidence, ordered sections/records, source ranges/encoding and presentation binding; stable replay and fresh source validation. Readers compose with work packets but do not acquire claims, submit judgments or award review credit. Existing inventory task/candidate fences must not be removed. Unrelated work changes must not invalidate immutable selected readings.
+- **08 — shared work coordination:** passive CLI pull loop with explicit worker and request identities, durable claims, assignment fences, exact submission retry, explicit release, and recoverable dispositions. Exercise the common mechanics through existing inventory and one bounded exact-report/pair refactoring use case, not a generic mock alone. Specify that minimal refactoring judgment contract before implementation; this does not pre-deliver all of slices 12–13.
+- **Domain boundaries:** subject selection, evidence sufficiency, eligibility, independent-review requirements, judgment meaning, correction/invalidation and completion remain domain-specific. Claim/transition persistence must remain atomic together. Receipt recovery after an accepted submission is acknowledgement of that prior result, not fresh approval of changed evidence.
+- **Composition:** a savant can claim work, read/resume its evidence, submit, recover an ambiguous acknowledgement and claim more work without parent dispatch. Reading exhaustion does not complete work. A work claim never authorizes provider restart. Acquisition continuation remains slice 14.
+- **Simplicity:** choose the smallest shared implementation supported by these concrete consumers. No daemon, automatic claim expiry, configurable universal lifecycle, new scheduling service or extra persistence framework is implied. Structural grouping is not a runtime prerequisite for shared coordination or explicit-subject descriptions.
+
 ## Accepted source storage design — clean commit, reference-first
 
-Owner accepted the proposed lightweight model after explicitly allowing refusal of dirty repositories to reduce storage and complexity. For this workflow, the intended default is clean, commit-bound, reference-backed capture; dirty-worktree capture is initially unsupported. The current slice-01 contract still retains source objects: this accepted design is not a claim that Git-backed retention is implemented.
+Owner accepted the proposed lightweight model after explicitly allowing refusal of dirty repositories to reduce storage and complexity. For this workflow, the intended default is clean, commit-bound, reference-backed capture; dirty-worktree capture is initially unsupported. At the time of this design decision, slice 01 retained source objects. Slice 02 subsequently implemented and qualified the Git-backed design as recorded in its final acceptance below.
 
 ### Retained capture contents
 
@@ -99,7 +138,7 @@ Reuse locally retained Git blobs rather than copying committed source, the workt
 
 Read-only source lookup found an existing clean-HEAD policy in the protected checkout's separate ADR0011 acquisition path: `internal/adr0011acquisition/host_git_probe.go:84–109` and `selected_git_observation.go:151–177` observe repository root, exact HEAD and `git status --porcelain=v1 --untracked-files=all`, rejecting nonempty status. `owner.go:247–274` observes before and after the method; `internal/adr0011methodresult/host_git_evidence.go:51–61` checks retained before/after correspondence. The inspected probes use the existing checkout; worktree listing is observation, not checkout creation. That existing policy rejects all status-reported untracked files, not just source files. The owner-approved reset below deliberately does not reuse that rejection rule: cleanliness applies to tracked files, not directory tidiness.
 
-This is source evidence from `/Users/schwa/dev/lsp-trace`, not executed qualification or proof that the new census capture integrates those guards. The engineering candidate's `PrepareCapture` instead enumerates selected filesystem paths, calls `readStableSource` and publishes the bytes; `readStableSource` checks file stability, not Git cleanliness. Git-backed source storage also remains a separate implementation obligation.
+This is source evidence from `/Users/schwa/dev/lsp-trace`, not executed qualification or proof that the new census capture integrates those guards. At that inspection's baseline, the engineering candidate's `PrepareCapture` instead enumerated selected filesystem paths, called `readStableSource` and published the bytes; `readStableSource` checked file stability, not Git cleanliness. This is historical implementation context, superseded for the experimental capture path by accepted slice 02.
 
 ### Admission, availability and reading
 
@@ -139,8 +178,28 @@ No live provider, managed MCP, new acquisition, installation/download, hosted ru
 - Setup ledger commit: `d05b477c1bba7fa7e3d1f15282dde75d0c4e1ceb` (`docs: track capability-independent delivery slices`).
 - Slice 01 frozen plan: [capability-slice-01-plan.md](capability-slice-01-plan.md).
 - Read-only planner `6c9f039d-db38-4b4` partially adopted after attributable transcript and direct source inspection; integration receipt `20261229142015-3892` preserves process/evidence limitations.
-- Current phase: slice 01 accepted after bounded closure and independent verification; writer `039ce30a-0bb2-41f` (`luna-capability-s1`) has relinquished implementation custody. Parent retains plan/ledger and all Git commit custody.
-- Slice 01 is accepted and pushed for the frozen scope; see the final disposition below. Slice 02 has a frozen combined Git-storage/admission and exact-reader contract, assigned to sole writer `039ce30a-0bb2-41f`; no implementation acceptance yet. Later slices, including added checkpoint 05a, have not begun.
+- Current position: slices 01 and 02 are accepted and pushed; writer `039ce30a-0bb2-41f` has relinquished implementation custody. Parent retains plan/ledger and all Git commit custody.
+- Slice 03 is accepted under its [selected evidence-reading contract](capability-slice-03-plan.md), based on existing source reading, splitting, projected records and cursor bindings; the writer has relinquished custody. Shared coordination is explicitly scheduled in 08 before rebuilt inventory submission/review. Read-only planning integration receipt: `20261229220845-7123`. The owner renewed autonomous continuation and commit/push after each accepted slice, asking that existing implementations clarify intended behavior. Choose the simplest adequate change and proportionate verification; reuse is a means, not an independent goal. Later slices, including checkpoint 05a, have not begun.
+- Slice-02 hosted CI run `52621692938` completed successfully on Linux, macOS and Windows for commit `2f181a40a393c11c6da932bf270c99522c1f4f85`. This does not qualify slice-03 changes.
+
+## Slice 03 — parent acceptance
+
+Accepted candidate: 12 writer-owned files, verified against `/private/tmp/lsp-capability-slice03.5x0EnY/final-source-hashes.json`; all 144 report fingerprints also matched. Parent directly inspected the reading/source/CLI implementation, focused tests, native selectors and documentation, plus attributable producer transcript evidence. Integration receipt: `20261229233444-0154`.
+
+Writer handoff: `/private/tmp/lsp-capability-slice03.5x0EnY/HANDOFF.md`; exact ten gate commands/results in `DELIVERY-SUMMARY.json` and individual `final-*.json` receipts. All exited zero. Six representative behavioral counterexamples are retained; coverage is representative, not exhaustive or a per-field proof.
+
+Parent independently executed, with the offline environment above:
+
+- `go test ./census ./cmd/lsp-trace ./internal/readablejson ./internal/inventoryreading ./inventory -run '^(TestCaptureReading.*|TestCaptureSource.*|TestPacketContinuationTaskLocal|TestPacketContinuationFreshSourceValidation|TestPacketRevisionDependencies)$' -count=1 -timeout=5m` — PASS. The formatter/splitter packages had no tests matching this expression and are qualified separately below.
+- `go test ./internal/readablejson ./internal/inventoryreading -count=1 -timeout=5m` — PASS.
+- `go test -race ./census ./cmd/lsp-trace -run '^(TestCaptureReading.*|TestCaptureSource.*)$' -count=1 -timeout=5m` — PASS.
+- `git diff --check` — PASS. Final candidate hashes still matched after these checks.
+
+Native writer result: `evidence/native/run-kb_o6mch`, binary SHA256 `8afe7bbe663d62b4a0005423b584ea0c62a5d9c2a78043a15ab840a0bd2376cf`, **offline-only-passed-NOT-FULL-QUALIFICATION**. No slice-03 hosted/live qualification yet. Close-error handling was inspected, not fault-injected. Output/cancellation failures were tested. Part-content bounds do not bound total projection memory, headers or runtime.
+
+Delivered: separate `census reading` command for exact source/projected evidence with self-contained replay/continuation and fresh validation. No claims, task distribution, submission, reading credit or acquisition restart is delivered here. Existing inventory claim-and-deliver calls (`AcquireTask`/`AcquireWork` followed by `renderInventoryWorkBundleSize`) remain unchanged. In this engineering checkout, `census read` reads `census.json` and emits retained evidence; it is distinct from task delivery. The protected checkout's current help directs post-census work through `inventory read`. These source observations are not a claim to have reconstructed every older census workflow.
+
+Shared-coordination acceptance in slice 08 must preserve the complete interaction, not merely an assignment store: request eligible work → receive task plus evidence-reading handoff → read/resume → submit domain response → recover a lost acknowledgement by exact retry → request more work. This remains planned through both inventory and refactoring.
 
 ## Baseline qualification — before slice 01
 

@@ -41,6 +41,13 @@ func ReadCaptureSource(ctx context.Context, manifest string, d Dependencies, req
 	if err != nil {
 		return out, err
 	}
+	return readCaptureSourceView(ctx, view, request)
+}
+
+// readCaptureSourceView consumes the caller's freshly verified inspection. It is
+// internal so reading can bind source and capture identity without inspecting twice.
+func readCaptureSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest) (CaptureSourceRange, error) {
+	out := CaptureSourceRange{Path: request.Path, Encoding: request.Encoding, Range: request.Range, Qualification: CaptureQualification, ConsumerReadiness: "NOT_EVALUATED / NOT_ADMITTED"}
 	if view.Invocation == nil || view.State == nil || view.Invocation.GitBefore.Status != "clean" || view.State.GitAfter.Status != "clean" || view.Invocation.GitBefore.Repository == nil {
 		return out, errors.New("capture source: Git admission/postcheck unavailable or failed")
 	}

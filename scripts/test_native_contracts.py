@@ -333,7 +333,7 @@ class PreflightContracts(unittest.TestCase):
 
 class CaptureSelectorContracts(unittest.TestCase):
     def test_capture_selector_count(self):
-        self.assertEqual(len(check.TEST_NAMES), 180, 'P6 exact selector cardinality')
+        self.assertEqual(len(check.TEST_NAMES), 187, 'P6 exact selector cardinality')
 
     def test_capture_git_package(self):
         self.assertIn('./internal/capturegit', check.PACKAGES, 'P7 Git capture package')
@@ -359,6 +359,9 @@ for _capture_root in (
     'TestCaptureNoConfiguration', 'TestCaptureLanguageNeutral',
     'TestCaptureSourceCLI', 'TestCaptureSourceArguments',
     'TestCaptureNoConfigSubsystem', 'TestCaptureNoAnalysisInput',
+    'TestCaptureReadingSource', 'TestCaptureReadingEvidence', 'TestCaptureReadingCursor',
+    'TestCaptureReadingFresh', 'TestCaptureReadingUnavailable',
+    'TestCaptureReadingArguments', 'TestCaptureReadingCLI',
 ):
     setattr(CaptureSelectorContracts, 'test_capture_selector_' + _capture_root,
             _capture_selector_test(_capture_root))

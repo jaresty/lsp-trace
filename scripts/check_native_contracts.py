@@ -109,6 +109,9 @@ TEST_NAMES = (
     'TestCaptureNoConfiguration', 'TestCaptureLanguageNeutral',
     'TestCaptureSourceCLI', 'TestCaptureSourceArguments',
     'TestCaptureNoConfigSubsystem', 'TestCaptureNoAnalysisInput',
+    'TestCaptureReadingSource', 'TestCaptureReadingEvidence', 'TestCaptureReadingCursor',
+    'TestCaptureReadingFresh', 'TestCaptureReadingUnavailable',
+    'TestCaptureReadingArguments', 'TestCaptureReadingCLI',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'

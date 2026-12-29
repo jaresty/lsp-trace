@@ -21,7 +21,7 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 180
+it does not parse another runner's source. The current explicit selection is 187
 non-live test names in sixteen packages, with `LIVE_TEST` separate. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
 The independent capture additions are `TestCaptureCapabilityMatrix`,
@@ -44,6 +44,11 @@ ranges. Python source and arbitrary ignored/untracked configuration fixtures use
 same Git/range path with no Go executable on PATH. No configuration resolver,
 environment recorder, analysis-input option or extra configuration storage is added.
 The lexical no-config source guard is bounded, not proof of arbitrary program behavior.
+Slice03 adds seven capture-reading roots for exact source/evidence parts, complete
+stateless cursors, fresh dependencies, unavailable evidence, strict arguments and
+fresh-process CLI replay. Existing formatter/splitter and inventory task-local
+continuation tests remain regression controls; no task/candidate fence is removed.
+The reading helper entrypoint is re-exec infrastructure, not a selected test root.
 These tests do not create worktrees or exercise live linked-worktree layouts.
 They use controlled framed fixtures/re-exec, never a real language server. A local
 `--offline-only --include-untracked-go` result is development/offline evidence,

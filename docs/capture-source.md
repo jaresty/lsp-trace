@@ -51,6 +51,65 @@ not completed capture. Valid collected LSP evidence is retained when publication
 possible. The two checks do not prove continuous isolation or the version analyzed
 by a provider, which may independently read files, caches or dependencies.
 
+## Restartable selected reading (slice 03)
+
+```sh
+lsp-trace census reading /new/capture --source src/main.py --start 0:0 --end 2:0 --encoding utf-16
+lsp-trace census reading /new/capture --evidence
+lsp-trace census reading /new/capture --after "$TOKEN" --size 2
+```
+
+Use `reading`, not the unchanged legacy `census read`. Initial requests require
+one complete source selection or `--evidence`. A continuation needs only directory
+and token; optional explicit selectors must be complete and match exactly.
+Unknown, duplicate, partial, conflicting, missing and empty options fail. Explicit
+`--size` is positive (default one) and counts parts, not lines or work completed.
+
+The JSON page contains `Selection`, `Capture`, `Presentation`, `Revision`,
+`Position`, `Total`, `Replay`, optional `Next`, `End`, and `Parts`. Save `Replay`
+even on the initial page to reopen that same position. `Next` advances; changing
+size starts at the saved offset without gaps. `End` is navigation exhaustion, not
+proof of reading or review completion. Reusing the same token and size reproduces
+the same page while dependencies validate. The token is canonical JSON encoded as
+unpadded URL-safe base64: retain it unchanged. Strict schema/version/shape checks
+reject altered encodings, duplicate/unknown/missing fields and invalid offsets.
+It is unsigned navigation data, not an authenticated capability.
+
+Each part has a section name, exact `Text`, section-relative UTF-8 byte `Offset`,
+and the complete section's `SHA256` (prefixed `sha256:`) and `ByteLength`. Fixed
+16,384-byte/1,000-LF splitting preserves UTF-8 boundaries and exact concatenation;
+no separators are inserted. Empty available source has one empty part. These are
+part-content bounds, not a bound on JSON escaping, headers, or total runtime/memory.
+Source path/range/encoding live in `Selection.Source`; `Source` supplies repository,
+commit/blob/mode/content identity and range byte metadata without repeating the
+whole unpaged text. Source mode uses the same authority as `census source` and
+reports `VERIFIED_SELECTED_SOURCE_ONLY`; the inherited capture qualification still
+describes inspect's deferred verification and unchanged consumer ceilings.
+
+Evidence mode is a reversible readable projection of `CaptureInspection`, not
+original wire bytes or semantic interpretation. It uses the existing
+`readablejson.Build/Reading` pipeline and producer record spans. Intersecting
+`Records` are presentation-local byte spans with schema indexes, not durable
+citations. Read dictionary/schema context across the complete projection; an
+oversized record can span parts and a fragment need not parse as JSON. This mode
+needs no Git/provider/source access and retains `SourceVerification=DEFERRED`.
+Unavailable retained evidence is an error, never fabricated as an empty section.
+
+Every call freshly verifies global originals; source mode also resolves the
+selected blob. The revision binds capture identity including digest and length,
+full selection, ordered section content/metadata, source identity and presentation
+versions. Page size and position are not revision inputs. Missing/corrupt originals
+or selected source fail before a page is emitted; restoration permits retry.
+Workspace edits/deletion do not substitute source, and unrelated blobs are not
+reading dependencies. There is no mutable reader session, reading-state write,
+provider launch, network acquisition, export store or automatic restart.
+
+This is the reading foundation for later shared inventory/refactoring coordination,
+not claims, submissions, reviews or read credit. Reading, work/review and acquisition
+continuations remain distinct. `ANALYZED_VERSION_UNVERIFIED`, `authority=0`,
+`accepted=false`, `completeness=UNKNOWN`, `absence=PROHIBITED` and consumer-readiness
+ceilings remain unchanged. Existing inventory task/candidate fences are untouched.
+
 ## No added configuration handling
 
 There is no `--analysis-input`, language configuration resolver, environment recorder,

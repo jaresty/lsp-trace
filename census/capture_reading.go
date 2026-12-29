@@ -1,0 +1,217 @@
+package census
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+
+	"lsp-trace/internal/capturegit"
+	"lsp-trace/internal/fileuri"
+	"lsp-trace/internal/inventoryreading"
+	"lsp-trace/internal/readablejson"
+	"lsp-trace/internal/sourceposition"
+)
+
+const CaptureReadingVersion = "lsp-trace.capture-reading.v1"
+const captureReadingCursorVersion = "lsp-trace.capture-reading-cursor.v1"
+const captureReadingMaxBytes = 16384
+const captureReadingMaxLF = 1000
+
+// Selection is complete and mutually exclusive. A cursor carries this selection;
+// it is navigation data, not authenticated read/work/acquisition authority.
+type CaptureReadingSelection struct {
+	Mode   string
+	Source *CaptureSourceRequest
+}
+type CaptureReadingRequest struct {
+	Selection *CaptureReadingSelection
+	After     string
+	Size      int // zero defaults to one; explicit CLI sizes must be positive
+}
+type CaptureReadingPresentation struct {
+	Version, Format, Grammar, Reading string
+	MaxBytes, MaxLF                   int
+}
+
+// Source metadata complements Selection.Source and Capture; exact text is only
+// in Parts, never repeated as an unbounded source body in the page header.
+type CaptureReadingSource struct {
+	Repository         capturegit.Repository
+	Source             capturegit.Source
+	StartByte, EndByte int
+	ByteLength         uint64
+}
+type CaptureReadingPart struct {
+	Section    string
+	SHA256     string // complete section digest, not the fragment digest
+	ByteLength uint64 // complete section length
+	Offset     int    // section-relative UTF-8 byte offset
+	Text       string
+	Records    []readablejson.Record `json:",omitempty"` // intersecting producer spans, not semantic citations
+}
+type CaptureReadingPage struct {
+	Selection                                            CaptureReadingSelection
+	Capture                                              CaptureManifest
+	Presentation                                         CaptureReadingPresentation
+	Qualification, SourceVerification, ConsumerReadiness string
+	Source                                               *CaptureReadingSource `json:",omitempty"`
+	Revision                                             string
+	Position, Total                                      int // part ordinals; Size is deliberately not revision material
+	Replay                                               string
+	Next                                                 string `json:",omitempty"`
+	End                                                  bool   // navigation exhaustion only, never reading/review completion
+	Parts                                                []CaptureReadingPart
+}
+type captureReadingCursor struct {
+	Version   string
+	Selection CaptureReadingSelection
+	Revision  string
+	Offset    int
+}
+
+func validCaptureReadingSelection(s CaptureReadingSelection) bool {
+	if s.Mode == "evidence" {
+		return s.Source == nil
+	}
+	return s.Mode == "source" && s.Source != nil && fileuri.RetainedRelativePath(s.Source.Path) && sourceposition.Supported(s.Source.Encoding)
+}
+func encodeCaptureReadingCursor(c captureReadingCursor) string {
+	raw, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+func decodeCaptureReadingCursor(token string) (captureReadingCursor, error) {
+	var c captureReadingCursor
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || json.Unmarshal(raw, &c) != nil {
+		return c, errors.New("capture reading: malformed cursor")
+	}
+	// Require the exact emitted schema/shape, including all zero-valued fields.
+	// Round-trip equality rejects duplicate/unknown/case-folded/missing keys, null
+	// for required values, alternate numeric spellings and trailing documents.
+	if encodeCaptureReadingCursor(c) != token || c.Version != captureReadingCursorVersion || !validCaptureReadingSelection(c.Selection) || c.Offset < 0 || len(c.Revision) != 64 {
+		return c, errors.New("capture reading: invalid cursor shape or version")
+	}
+	for _, ch := range c.Revision {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return c, errors.New("capture reading: invalid revision")
+		}
+	}
+	return c, nil
+}
+
+// ReadCaptureReading reconstructs a selected presentation on every call. There is
+// no reading store or cursor advancement. Errors never return a partial page.
+func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, request CaptureReadingRequest) (CaptureReadingPage, error) {
+	fail := func(err error) (CaptureReadingPage, error) { return CaptureReadingPage{}, err }
+	if ctx == nil || request.Size < 0 {
+		return fail(ErrInvalid)
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	var cursor captureReadingCursor
+	selection := request.Selection
+	if request.After != "" {
+		var err error
+		cursor, err = decodeCaptureReadingCursor(request.After)
+		if err != nil {
+			return fail(err)
+		}
+		if selection != nil {
+			a, _ := json.Marshal(selection)
+			b, _ := json.Marshal(cursor.Selection)
+			if !bytes.Equal(a, b) {
+				return fail(errors.New("capture reading: conflicting selection"))
+			}
+		}
+		selection = &cursor.Selection
+	}
+	if selection == nil || !validCaptureReadingSelection(*selection) {
+		return fail(errors.New("capture reading: complete source or evidence selection required"))
+	}
+	view, err := InspectCapture(ctx, manifest, d)
+	if err != nil {
+		return fail(err)
+	}
+	if view.Manifest.Evidence == nil {
+		return fail(errors.New("capture reading: retained evidence unavailable"))
+	}
+	page := CaptureReadingPage{Selection: *selection, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: view.SourceVerification, ConsumerReadiness: view.ConsumerReadiness, Presentation: CaptureReadingPresentation{CaptureReadingVersion, readablejson.Format, readablejson.Grammar, readablejson.ReadingFormat, captureReadingMaxBytes, captureReadingMaxLF}}
+	var raw []byte
+	var records []readablejson.Record
+	if selection.Mode == "source" {
+		src, e := readCaptureSourceView(ctx, view, *selection.Source)
+		if e != nil {
+			return fail(e)
+		}
+		raw = []byte(src.Text)
+		page.Source = &CaptureReadingSource{src.Repository, src.Source, src.StartByte, src.EndByte, src.ByteLength}
+		page.SourceVerification = "VERIFIED_SELECTED_SOURCE_ONLY"
+	} else {
+		original, e := json.Marshal(view)
+		if e != nil {
+			return fail(e)
+		}
+		projected, e := readablejson.Build(ctx, original)
+		if e != nil {
+			return fail(e)
+		}
+		raw, records, e = readablejson.Reading(ctx, projected)
+		if e != nil {
+			return fail(e)
+		}
+	}
+	chunks, err := inventoryreading.SplitRecords(raw, records, captureReadingMaxBytes, captureReadingMaxLF)
+	if err != nil {
+		return fail(err)
+	}
+	section := CaptureReadingPart{Section: selection.Mode, SHA256: capturegit.Digest(raw), ByteLength: uint64(len(raw)), Records: records}
+	// The header has no cursors, revision or navigation position yet. Hash complete
+	// ordered section identities/metadata, not page size or offset. The retained
+	// capture reference binds ID, digest AND byte length, not just its pathname.
+	revisionBytes, err := json.Marshal(struct {
+		Header   CaptureReadingPage
+		Sections []CaptureReadingPart
+	}{page, []CaptureReadingPart{section}})
+	if err != nil {
+		return fail(err)
+	}
+	page.Revision = identity(revisionBytes).ID
+	if request.After != "" && cursor.Revision != page.Revision {
+		return fail(errors.New("capture reading: stale revision"))
+	}
+	page.Total = len(chunks)
+	start := cursor.Offset
+	if start > page.Total {
+		return fail(errors.New("capture reading: offset beyond selection"))
+	}
+	size := request.Size
+	if size == 0 {
+		size = 1
+	}
+	end := start + min(size, page.Total-start) // subtraction before addition avoids overflow
+	page.Position = start
+	page.End = end == page.Total
+	page.Replay = encodeCaptureReadingCursor(captureReadingCursor{captureReadingCursorVersion, *selection, page.Revision, start})
+	if !page.End {
+		page.Next = encodeCaptureReadingCursor(captureReadingCursor{captureReadingCursorVersion, *selection, page.Revision, end})
+	}
+	page.Parts = make([]CaptureReadingPart, 0, end-start)
+	offset := 0
+	for i, chunk := range chunks {
+		if i >= start && i < end {
+			part := section
+			part.Offset = offset
+			part.Text = string(chunk)
+			part.Records = readablejson.RecordsForPart(records, offset, len(chunk))
+			page.Parts = append(page.Parts, part)
+		}
+		offset += len(chunk)
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	return page, nil
+}

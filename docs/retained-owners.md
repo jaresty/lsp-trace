@@ -128,6 +128,24 @@ All outputs retain `ANALYZED_VERSION_UNVERIFIED`, authority=0, accepted=false,
 completeness=UNKNOWN and absence=PROHIBITED. Consumer readiness is NOT_EVALUATED;
 symbols, graphs, numerical grouping, inventory and refactoring are NOT_ADMITTED.
 
+## Capture-owned reading foundation (slice 03)
+
+`census reading DIRECTORY --source PATH --start L:C --end L:C --encoding utf-16`
+or `--evidence` opens a bounded selection. `--after TOKEN [--size N]` resumes or
+replays using only the directory and saved cursor. The initial page supplies its
+own `Replay` cursor. `census read` remains the separate legacy command.
+
+The census reading owner reuses source authority, `readablejson.Build/Reading`,
+and `inventoryreading.SplitRecords`, not task-oriented assembly. It validates one
+consistent inspection per request; source mode additionally verifies the selected
+Git blob. Evidence mode projects that inspection without Git/source access and
+keeps verification DEFERRED. Exact parts, producer spans, digest/length and fixed
+presentation versions bind the revision. See [capture-source.md](capture-source.md).
+
+This is only the reading component of later shared inventory/refactoring CLI
+coordination. Cursors allocate no claims, grant no read credit or work authority,
+and do not restart acquisition. Existing inventory task/candidate fences remain.
+
 ## Commands and authority
 
 | Command | Owner and effect |
