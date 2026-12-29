@@ -72,6 +72,7 @@ func captureCLISetup(t *testing.T) (scope, dest, config string) {
 	if err := os.WriteFile(filepath.Join(scope, "x.go"), []byte("package p\nfunc F() {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	captureCommitFixture(t, scope)
 	t.Setenv("CAPTURE_SLICE01_HELPER", "1")
 	// Keep the controlled peer independent of the parent's race-runtime exit
 	// behavior; the production CLI and owned transport remain race-instrumented.

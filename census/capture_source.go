@@ -1,0 +1,74 @@
+package census
+
+import (
+	"context"
+	"errors"
+	"unicode/utf8"
+
+	"lsp-trace/internal/capturegit"
+	"lsp-trace/internal/fileuri"
+	"lsp-trace/internal/sourceposition"
+)
+
+type CaptureSourceRequest struct {
+	Path     string
+	Encoding string
+	Range    sourceposition.Range
+}
+type CaptureSourceRange struct {
+	Path              string
+	Encoding          string
+	Range             sourceposition.Range
+	StartByte         int
+	EndByte           int
+	ByteLength        uint64
+	Text              string
+	Repository        capturegit.Repository
+	Source            capturegit.Source
+	CaptureStatus     string
+	Qualification     string
+	ConsumerReadiness string
+}
+
+// ReadCaptureSource checks all global originals, then resolves exactly the selected
+// committed blob. Inspection never inherits this function's source-read authority.
+func ReadCaptureSource(ctx context.Context, manifest string, d Dependencies, request CaptureSourceRequest) (CaptureSourceRange, error) {
+	out := CaptureSourceRange{Path: request.Path, Encoding: request.Encoding, Range: request.Range, Qualification: CaptureQualification, ConsumerReadiness: "NOT_EVALUATED / NOT_ADMITTED"}
+	if !fileuri.RetainedRelativePath(request.Path) || !sourceposition.Supported(request.Encoding) {
+		return out, errors.New("capture source: explicit canonical path and supported encoding required")
+	}
+	view, err := InspectCapture(ctx, manifest, d)
+	if err != nil {
+		return out, err
+	}
+	if view.Invocation == nil || view.State == nil || view.Invocation.GitBefore.Status != "clean" || view.State.GitAfter.Status != "clean" || view.Invocation.GitBefore.Repository == nil {
+		return out, errors.New("capture source: Git admission/postcheck unavailable or failed")
+	}
+	out.CaptureStatus = view.Manifest.Status
+	out.Repository = *view.Invocation.GitBefore.Repository
+	for _, src := range view.Invocation.Sources {
+		if src.File.Path != request.Path {
+			continue
+		}
+		if src.Git == nil {
+			return out, errors.New("capture source: source identity unavailable")
+		}
+		out.Source = *src.Git
+		raw, e := capturegit.Resolve(ctx, out.Repository, out.Source)
+		if e != nil {
+			return out, e
+		}
+		if !utf8.Valid(raw) {
+			return out, sourceposition.ErrInvalidUTF8
+		}
+		start, end, e := sourceposition.Offsets(raw, request.Encoding, request.Range)
+		if e != nil {
+			return out, e
+		}
+		out.StartByte, out.EndByte = start, end
+		out.ByteLength = uint64(end - start)
+		out.Text = string(raw[start:end])
+		return out, ctx.Err()
+	}
+	return out, errors.New("capture source: path is not selected")
+}

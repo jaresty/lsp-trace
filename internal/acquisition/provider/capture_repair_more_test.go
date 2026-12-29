@@ -62,6 +62,7 @@ func captureRepairMore(t *testing.T) {
 		if err := os.Remove(filepath.Join(scope.Workspace, "x.go")); err != nil {
 			t.Fatal(err)
 		}
+		captureCommitFixture(t, scope.Workspace)
 		s, err := PrepareCapture(context.Background(), scope, nil, repairPublisher)
 		if err != nil {
 			t.Fatal(err)
@@ -169,6 +170,7 @@ func captureRepairMore(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(scope.Workspace, "sub", "x.go"), raw, 0600); err != nil {
 					t.Fatal(err)
 				}
+				captureCommitFixture(t, scope.Workspace)
 				switch mode {
 				case "directory":
 					scope.Roots = []string{"sub"}

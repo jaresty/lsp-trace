@@ -42,6 +42,7 @@ func TestCaptureRepair(t *testing.T) {
 					if err := os.Rename(filepath.Join(scope.Workspace, "x.go"), filepath.Join(scope.Workspace, "sub", "x.go")); err != nil {
 						t.Fatal(err)
 					}
+					captureCommitFixture(t, scope.Workspace)
 				}
 				inv, st := runCaptureFixture(t, scope, nil, &captureFake{caps: `{}`})
 				switch name {
@@ -126,7 +127,7 @@ func TestCaptureRepair(t *testing.T) {
 			}
 		}
 	})
-	t.Run("publication-without-plan", func(t *testing.T) {
+	t.Run("git-without-source-publication", func(t *testing.T) {
 		for _, mode := range []string{"error", "wrong-identity"} {
 			for _, assertion := range []string{"propagated", "prior-source", "failed-result"} {
 				t.Run(mode+"/"+assertion, func(t *testing.T) {
@@ -134,6 +135,7 @@ func TestCaptureRepair(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(scope.Workspace, "y.go"), raw, 0600); err != nil {
 						t.Fatal(err)
 					}
+					captureCommitFixture(t, scope.Workspace)
 					n := 0
 					s, err := PrepareCapture(context.Background(), scope, nil, func(raw []byte) (sourceobject.Identity, error) {
 						n++
@@ -147,20 +149,20 @@ func TestCaptureRepair(t *testing.T) {
 					})
 					switch assertion {
 					case "propagated":
-						if err == nil {
-							t.Fatal("R5: source publication failure ignored without plan")
+						if err != nil || n != 0 {
+							t.Fatal("P2: committed source must not invoke publisher", err, n)
 						}
 					case "prior-source":
 						captureCheck(t, "P1-prior-source-count", func() bool { return len(s.invocation.Sources) >= 2 })
 						captureCheck(t, "P1-prior-source-object", func() bool { return s.invocation.Sources[0].Object != nil })
 						captureCheck(t, "P1-prior-source-digest", func() bool { return s.invocation.Sources[0].Object.Digest == digest(raw) })
 						captureCheck(t, "P1-prior-source-length", func() bool { return s.invocation.Sources[0].Object.ByteLength == uint64(len(raw)) })
-						captureCheck(t, "P4-retention-diagnostic", func() bool { return s.invocation.Sources[1].RetentionError != "" })
+						captureCheck(t, "P2-source-not-store-dependent", func() bool { return s.invocation.Sources[1].RetentionError == "" })
 					case "failed-result":
-						a, b := s.Finish(err).Bytes()
+						a, b := s.Finish(errors.New("controlled pre-start stop")).Bytes()
 						_, st, e := ReplayCapture(a, b)
-						captureCheck(t, "P2-publication-failure-replay", func() bool { return e == nil })
-						captureCheck(t, "P4-publication-failed-state", func() bool { return st.Failure != "" })
+						captureCheck(t, "P2-pre-start-failure-replay", func() bool { return e == nil })
+						captureCheck(t, "P4-pre-start-failed-state", func() bool { return st.Failure != "" })
 					}
 				})
 			}

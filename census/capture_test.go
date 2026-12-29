@@ -40,6 +40,7 @@ func capturePartial(t *testing.T, d Dependencies) provider.CaptureResult {
 	if err := os.WriteFile(filepath.Join(scope, "x.go"), []byte("package p\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	captureCommitFixture(t, scope)
 	session, err := provider.PrepareCapture(context.Background(), provider.Scope{Workspace: scope, Roots: []string{"."}}, nil, d.Objects.Publish)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestCaptureLifecycle(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(scope, "x.go"), []byte("package p\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
+		captureCommitFixture(t, scope)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		path := filepath.Join(t.TempDir(), "capture.json")

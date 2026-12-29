@@ -21,7 +21,7 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
-const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY"
+const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage
 
 func parseCaptureArgs(args []string) (scope, destination, queries string, err error) {
 	var positional []string
@@ -109,6 +109,9 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 			return fail(err)
 		}
 		return 0
+	}
+	if len(args) > 0 && args[0] == "source" {
+		return runCaptureSource(ctx, args[1:], out, stderr)
 	}
 	if len(args) > 0 && args[0] == "inspect" {
 		if len(args) != 2 || strings.HasPrefix(args[1], "-") {

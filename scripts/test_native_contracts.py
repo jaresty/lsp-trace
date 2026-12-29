@@ -169,7 +169,7 @@ class NativeContracts(unittest.TestCase):
             'TestAssignmentTargetedGroupingArbitration', 'TestAssignmentTargetedGroupingHistory',
             'TestInventoryTargetedGroupingCLI', 'TestInventoryTargetedGroupingGuard',
         }.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.PACKAGES), 15)
+        self.assertEqual(len(check.PACKAGES), 16)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)
@@ -333,7 +333,10 @@ class PreflightContracts(unittest.TestCase):
 
 class CaptureSelectorContracts(unittest.TestCase):
     def test_capture_selector_count(self):
-        self.assertEqual(len(check.TEST_NAMES), 168, 'P6 exact selector cardinality')
+        self.assertEqual(len(check.TEST_NAMES), 180, 'P6 exact selector cardinality')
+
+    def test_capture_git_package(self):
+        self.assertIn('./internal/capturegit', check.PACKAGES, 'P7 Git capture package')
 
     def test_capture_lsp_package(self):
         self.assertIn('./internal/lsp', check.PACKAGES, 'P6 observed initialization package')
@@ -351,6 +354,11 @@ for _capture_root in (
     'TestCaptureLifecycle', 'TestCaptureCLI',
     'TestCaptureObservedInitialization', 'TestCaptureRepair',
     'TestCaptureExact', 'TestCaptureQualification',
+    'TestCaptureGitAdmission', 'TestCaptureGitResolve', 'TestCaptureGitObjectFormat',
+    'TestCaptureGitSelection', 'TestCaptureSource', 'TestCaptureSourceIdentity',
+    'TestCaptureNoConfiguration', 'TestCaptureLanguageNeutral',
+    'TestCaptureSourceCLI', 'TestCaptureSourceArguments',
+    'TestCaptureNoConfigSubsystem', 'TestCaptureNoAnalysisInput',
 ):
     setattr(CaptureSelectorContracts, 'test_capture_selector_' + _capture_root,
             _capture_selector_test(_capture_root))

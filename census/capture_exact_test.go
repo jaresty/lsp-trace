@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
@@ -61,6 +62,7 @@ func TestCaptureExact(t *testing.T) {
 					if e := os.WriteFile(filepath.Join(scope, "x.go"), body, 0600); e != nil {
 						t.Fatal(e)
 					}
+					captureCommitFixture(t, scope)
 					sum := sha256.Sum256(body)
 					digest := fmt.Sprintf("sha256:%x", sum)
 					plan := &provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: digest, ByteLength: uint64(len(body)), Encoding: "utf-16", Definition: true}}}
@@ -138,11 +140,14 @@ func TestCaptureExact(t *testing.T) {
 						if cleanup {
 							expected += "\ncleanup: " + other.Error()
 						}
+						if terminal == "canceled" {
+							expected += "\ncontext canceled"
+						}
 						return view.State.Failure == expected
 					})
 					captureCheck(t, "P4-final-causes", func() bool {
 						v := view.State.FinalContextStops
-						if cleanup {
+						if cleanup || terminal == "canceled" && cause == "deadline" {
 							return reflect.DeepEqual(v, []provider.CaptureContextStop{provider.CaptureCanceled, provider.CaptureDeadline})
 						}
 						return reflect.DeepEqual(v, []provider.CaptureContextStop{want})
@@ -151,13 +156,13 @@ func TestCaptureExact(t *testing.T) {
 					captureCheck(t, "P4-prior-attempt", func() bool { return view.State.Attempts[0].Method == "textDocument/documentSymbol" })
 					captureCheck(t, "P4-prior-attempt-completed", func() bool { return view.State.Attempts[0].Outcome == "empty" })
 					captureCheck(t, "P4-prior-attempt-entered", func() bool { return view.State.Attempts[0].Attempted })
-					captureCheck(t, "P2-source-readable", func() bool {
-						_, err := d.Objects.Get(*view.Invocation.Sources[0].Object)
+					captureCheck(t, "P2-git-object-available", func() bool {
+						_, err := capturegit.Resolve(context.Background(), *view.Invocation.GitBefore.Repository, *view.Invocation.Sources[0].Git)
 						return err == nil
 					})
-					captureCheck(t, "P2-source-bytes", func() bool {
-						v, _ := d.Objects.Get(*view.Invocation.Sources[0].Object)
-						return bytes.Equal(v.Bytes, body)
+					captureCheck(t, "P2-git-object-bytes", func() bool {
+						v, _ := capturegit.Resolve(context.Background(), *view.Invocation.GitBefore.Repository, *view.Invocation.Sources[0].Git)
+						return bytes.Equal(v, body)
 					})
 					captureCheck(t, "P5-not-admitted", func() bool { return strings.Contains(view.ConsumerReadiness, "NOT_ADMITTED") })
 				})

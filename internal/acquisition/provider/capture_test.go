@@ -31,6 +31,7 @@ func captureFixture(t *testing.T) (Scope, *CapturePlan, []byte) {
 	if err := os.WriteFile(filepath.Join(root, "x.go"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	captureCommitFixture(t, root)
 	yes := true
 	return Scope{Workspace: root, Roots: []string{"."}}, &CapturePlan{Version: CapturePlanVersion, Queries: []CaptureQuery{{Path: "x.go", Digest: digest(raw), ByteLength: uint64(len(raw)), Encoding: "utf-16", Position: lsp.Position{Line: 1, Character: 5}, Definition: true, References: true, IncludeDeclaration: &yes, Prepare: true, Incoming: true, Outgoing: true}}}, raw
 }
@@ -166,11 +167,7 @@ func captureItem(uri string) string {
 }
 func runCaptureFixture(t *testing.T, scope Scope, plan *CapturePlan, f *captureFake) (CaptureInvocation, CaptureState) {
 	t.Helper()
-	retained := false
-	s, err := PrepareCapture(context.Background(), scope, plan, func(b []byte) (sourceobject.Identity, error) {
-		retained = true
-		return sourceobject.Identity{Digest: digest(b), ByteLength: uint64(len(b))}, nil
-	})
+	s, err := PrepareCapture(context.Background(), scope, plan, repairPublisher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +176,7 @@ func runCaptureFixture(t *testing.T, scope Scope, plan *CapturePlan, f *captureF
 	f.beforeWrite = func(method string) {
 		if method == "textDocument/didOpen" {
 			sawSupply = true
-			beforeSupply = retained
+			beforeSupply = s.invocation.GitBefore.Status == "clean" && len(s.bodies) == len(s.invocation.Sources) && len(s.bodies) != 0
 		}
 		if priorWrite != nil {
 			priorWrite(method)
@@ -451,6 +448,7 @@ func TestCaptureLifecycle(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(scope.Workspace, "x.go"), []byte{0xff}, 0600); err != nil {
 			t.Fatal(err)
 		}
+		captureCommitFixture(t, scope.Workspace)
 		inv, st := runCaptureFixture(t, scope, nil, &captureFake{caps: `{}`, supplyProhibited: true})
 		captureCheck(t, "P1-invalid-utf8-retained", func() bool { return inv.Sources[0].Object != nil })
 		captureCheck(t, "P4-invalid-utf8-failed", func() bool { return st.Failure != "" })
@@ -479,13 +477,18 @@ func TestCaptureLifecycle(t *testing.T) {
 		captureCheck(t, "P4-init-failure", func() bool { return st.Failure != "" })
 		captureCheck(t, "P4-init-no-queries", func() bool { return len(st.Attempts) == 0 })
 	})
-	t.Run("publisher-failure", func(t *testing.T) {
+	t.Run("git-source-not-published", func(t *testing.T) {
 		scope, plan, _ := captureFixture(t)
+		calls := 0
 		s, err := PrepareCapture(context.Background(), scope, plan, func([]byte) (sourceobject.Identity, error) {
+			calls++
 			return sourceobject.Identity{}, errors.New("controlled publication failure")
 		})
-		captureCheck(t, "P4-publish-error", func() bool { return err != nil })
-		captureCheck(t, "P4-publish-diagnostic", func() bool { return s.invocation.Sources[0].RetentionError != "" })
+		if err != nil {
+			t.Fatal("fixture preparation", err)
+		}
+		captureCheck(t, "P2-no-source-publication", func() bool { return calls == 0 })
+		captureCheck(t, "P2-git-source-identity", func() bool { return s.invocation.Sources[0].Git != nil })
 	})
 	t.Run("cancellation", func(t *testing.T) {
 		scope, plan, _ := captureFixture(t)

@@ -21,8 +21,8 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 168
-non-live test names in fifteen packages, with `LIVE_TEST` separate. Names shared
+it does not parse another runner's source. The current explicit selection is 180
+non-live test names in sixteen packages, with `LIVE_TEST` separate. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
 The independent capture additions are `TestCaptureCapabilityMatrix`,
 `TestCaptureMethodOutcomes`, `TestCaptureExplicitPositions`, `TestCaptureStrictReplay`,
@@ -31,8 +31,20 @@ The independent capture additions are `TestCaptureCapabilityMatrix`,
 protocol authority, case-distinct opaque extensions, wrapped/joined stop custody,
 and independently selectable governing assertions supplement the original families.
 The repair root exercises source-root/pruning correspondence,
-error/result exclusion, unstarted initialization, typed local stops, source-store
-failure, protocol types/extensions and empty query-plan preflight.
+error/result exclusion, unstarted initialization, typed local stops, committed-source
+independence from source publication, protocol types/extensions and empty query-plan preflight.
+Slice02 adds twelve roots: `TestCaptureGitAdmission`, `TestCaptureGitResolve`,
+`TestCaptureGitObjectFormat`, `TestCaptureGitSelection`, `TestCaptureSource`,
+`TestCaptureSourceIdentity`, `TestCaptureNoConfiguration`, `TestCaptureLanguageNeutral`,
+`TestCaptureSourceCLI`, `TestCaptureSourceArguments`, `TestCaptureNoConfigSubsystem`,
+and `TestCaptureNoAnalysisInput`; `internal/capturegit` is the sixteenth package.
+Isolated Git fixtures cover tracked-clean gates, masking flags, committed selection,
+SHA-1/SHA-256 Git identities, missing/corrupt objects, read-only boundaries and exact
+ranges. Python source and arbitrary ignored/untracked configuration fixtures use the
+same Git/range path with no Go executable on PATH. No configuration resolver,
+environment recorder, analysis-input option or extra configuration storage is added.
+The lexical no-config source guard is bounded, not proof of arbitrary program behavior.
+These tests do not create worktrees or exercise live linked-worktree layouts.
 They use controlled framed fixtures/re-exec, never a real language server. A local
 `--offline-only --include-untracked-go` result is development/offline evidence,
 not full, live, tracked-only or hosted qualification. This includes the

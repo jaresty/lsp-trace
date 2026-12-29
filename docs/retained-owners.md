@@ -1,11 +1,12 @@
 # Independent retained owners
 
-## Independent capability capture (slice 01)
+## Independent capability capture (slice 02, experimental v2)
 
 ```
 lsp-trace census capture /absolute/scope /absolute/new-capture
 lsp-trace census capture /absolute/scope /absolute/new-capture --queries queries.json
 lsp-trace census inspect /absolute/new-capture
+lsp-trace census source /absolute/new-capture --path src/main.py --start 0:0 --end 1:0 --encoding utf-16
 ```
 
 Flags may precede or follow the two capture positionals. Only `--queries` is
@@ -15,18 +16,27 @@ not consult the retained workspace or resolve/start a provider. No returned endp
 causes a source read or recursive query.
 
 Capture writes **capture.json**, not the legacy **census.json**. Its immutable schema
-is `lsp-trace.census-capture.v1`; the detached provider invocation/state use
-`lsp-trace.provider-capture.v1`. This carrier does not construct
+is `lsp-trace.census-capture.v2`; the detached provider invocation/state use
+`lsp-trace.provider-capture.v2`. Experimental v1 is explicitly refused, not migrated. This carrier does not construct
 `MixedExecutionResult`, and is not admitted by old census/structure/inventory or
 refactoring consumers. The older commands below remain unchanged during migration.
 
-Selected source is published before initialization and DidOpen. A source-store
-failure or incorrect returned identity fails capture even without a query plan;
-preceding valid source and failure diagnostics remain retained. Capture-specific
+Capture requires one existing Git repository with tracked files clean against exact
+HEAD before provider startup and after owned cleanup. All untracked and ignored
+files may exist, but do not thereby become source. Selected committed regular-file
+blobs are read and bound before initialization/DidOpen; source bodies are not copied
+into the object store. Missing blobs or invalid bindings fail preparation even without
+a query plan. Git postcheck failure retains a failed diagnostic carrier and original
+LSP evidence where publication succeeds. Capture-specific
 replay checks canonical relative roots (or `.`), lexical enumeration membership,
 and the enumerator's exact slash-delimited pruning policy without reading a
 workspace. Source digest identities require lowercase SHA-256 hexadecimal syntax.
-With no query plan,
+No configuration resolver, environment recorder, configuration-file store, or
+`--analysis-input` option is added. Language IDs and existing selection policy remain
+metadata. Untracked `go.work`, arbitrary configuration, environment, dependencies and
+provider defaults may influence analysis without being interpreted or captured as
+configuration evidence; analyzed version remains unverified. Committed selected
+configuration filenames follow ordinary source policy. With no query plan,
 only advertised document symbols are requested; the other methods carry explicit
 `no-query-plan` reasons. Zero advertised capabilities is valid source capture, not
 semantic readiness. D/R positions never come from symbols or preparation.
@@ -96,6 +106,16 @@ traffic, dependencies and method outcomes, and checks the terminal manifest bind
 Source-body reads and source-content/coordinate-receipt verification are explicitly
 **DEFERRED**, not silently treated as verified content. It performs no mutation,
 recapture, workspace fallback, or consumer-readiness evaluation.
+
+The independent `census source` command freshly validates global capture/original
+references, requires clean retained Git admission and postcheck, and resolves only
+the requested selected committed blob. It verifies commit/path/blob/mode correspondence,
+SHA-256 digest and byte length, validates whole-body UTF-8, then returns an exact
+half-open UTF-8/16/32 range with byte offsets and identities. Provider failure alone
+need not prevent reading. Later dirty/deleted workspace source is not a fallback or
+a dependency. Local Git objects must remain available: capture does not pin them,
+fetch them, guess relocated repositories, or provide self-contained export. See
+[capture-source.md](capture-source.md) for syntax, layouts and limits.
 
 Lifecycle is `acquiring` then `completed`, `failed`, or `canceled`, with terminal
 publication after owned provider cleanup. Ordinary method RPC errors and invalid

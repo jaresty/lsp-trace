@@ -2,7 +2,7 @@
 
 ## Authorization and boundaries
 
-Owner-approved work: implement the original fourteen user-facing slices plus the recursive-acquisition checkpoint 05a added below; qualify and commit after each slice; keep this ledger. Backward compatibility of the current inventory/structure formats is not required. No push is requested.
+Owner-approved work: implement the original fourteen user-facing slices plus the recursive-acquisition checkpoint 05a added below; qualify and commit after each slice; keep this ledger. Backward compatibility of the current inventory/structure formats is not required. The owner subsequently authorized independent continuation and pushing each accepted commit to `origin/experiment/minimal-inventory`; no force push, other branch mutation or live acquisition is authorized.
 
 Engineering checkout: `/private/tmp/lsp-minimal-inventory`.
 Branch: `experiment/minimal-inventory`.
@@ -17,7 +17,7 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 2. Use one implementation writer at a time; parent owns integration and acceptance.
 3. Retain assertion-specific RED/GREEN evidence, then run affected-package/CLI tests, relevant contract checks, formatting and diff checks; use focused race/vet checks where applicable.
 4. Record exact commands, outcomes, limitations and evidence paths here or in a linked slice receipt.
-5. Commit only the accepted slice and its ledger/receipt. Commit identity is recorded in the next ledger update; the slice's own commit is discoverable from the uniquely named commit subject, avoiding a self-referential hash.
+5. Commit only the accepted slice and its ledger/receipt, then push that commit to `origin/experiment/minimal-inventory` under the owner's standing authorization. Verify the remote/branch and report push failure separately from local commit success. Commit identity is recorded in the next ledger update; the slice's own commit is discoverable from the uniquely named commit subject, avoiding a self-referential hash.
 6. Do not begin the next slice after a failed gate. Changes in scope or acceptance criteria must be made explicit.
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
@@ -26,8 +26,8 @@ Qualification levels must remain distinct: named tests, affected-package accepta
 
 | Slice | User-visible outcome | Required acceptance boundary | Status | Commit / receipt |
 |---|---|---|---|---|
-| 01 | Capture available evidence and explain outcomes | Independent retention across capability combinations and query outcomes; no false graph/symbol readiness | Accepted — offline qualified | Receipt `20261229193955-5078`; commit subject `feat: capture capability-independent LSP evidence`; [frozen plan](capability-slice-01-plan.md) |
-| 02 | Read an exact retained source range | Verified bytes and explicit extent without symbols, grouping or inventory | Planned | — |
+| 01 | Capture available evidence and explain outcomes | Independent retention across capability combinations and query outcomes; no false graph/symbol readiness | Accepted — offline qualified | `a9c43c5d28d0192fc002835a5bf9d17e8897b8c5`, pushed; receipt `20261229193955-5078`; [frozen plan](capability-slice-01-plan.md) |
+| 02 | Read an exact retained source range from Git-backed capture | Language-agnostic tracked-clean commit-bound capture; no configuration subsystem; verified blob bytes and explicit extent without symbols, grouping or inventory | Accepted — offline qualified | Commit subject `feat: add Git-backed capture and exact source reading`; receipt `20261229215157-1466`; [slice-02 plan](capability-slice-02-plan.md) |
 | 03 | Stop reading and continue later | Exact replay/resume, changed-selection rejection and fresh source validation | Planned | — |
 | 04 | Find a symbol and inspect its supported extent | Source-bound correspondence; explicit unresolved, limited and conflicting evidence | Planned | — |
 | 05 | Inspect relationships with their actual meaning | Distinct definition/reference/incoming/outgoing evidence and availability | Planned | — |
@@ -105,7 +105,7 @@ This is source evidence from `/Users/schwa/dev/lsp-trace`, not executed qualific
 
 - Use the existing checkout and bind to its exact HEAD commit. Do not create a checkout/worktree, switch revisions, stash, reset or clean on the user's behalf. Branch names and mutable paths are not source identities.
 - Owner-approved reset: require tracked files to match the pinned HEAD. Reject staged or unstaged changes to tracked files; do not require a pristine directory. Capture source only from that commit's Git blobs, with committed path/blob identity and content digest AND byte length. Untracked and ignored files never become retained source implicitly.
-- Allow untracked and ignored files to exist, including `go.work`, caches and build outputs. No untracked-file exception list is required. Record effective workspace/module configuration as explicit analysis-input provenance separately from source admission; an untracked configuration file need not be committed merely to pass cleanliness. Freeze the exact configuration-recording contract and test workspace/multi-module cases before implementation.
+- Allow untracked and ignored files to exist, including `go.work`, caches and build outputs. No untracked-file exception list is required. The owner-approved reset removes configuration handling from slice 02 entirely: no resolver, analysis-input flag, extra configuration storage or reproducibility subsystem. Keep existing provider identity/initialization evidence. Capture remains language-agnostic; untracked configuration need not be committed, interpreted or recorded merely to pass cleanliness.
 - Pin HEAD and check tracked-file cleanliness at admission, then check both again before publication. Refuse publication if HEAD changed or tracked files became dirty. These observations do not prove that no temporary change occurred between checks.
 - Every participating repository whose source is captured needs its own commit binding and tracked-clean checks. Do not silently broaden source scope to workspace dependencies.
 - Untracked files, generated output, dependencies, workspace configuration and provider state may influence the language server. Retained source correspondence to a commit is not a claim that the server analyzed only that source.
@@ -140,7 +140,7 @@ No live provider, managed MCP, new acquisition, installation/download, hosted ru
 - Slice 01 frozen plan: [capability-slice-01-plan.md](capability-slice-01-plan.md).
 - Read-only planner `6c9f039d-db38-4b4` partially adopted after attributable transcript and direct source inspection; integration receipt `20261229142015-3892` preserves process/evidence limitations.
 - Current phase: slice 01 accepted after bounded closure and independent verification; writer `039ce30a-0bb2-41f` (`luna-capability-s1`) has relinquished implementation custody. Parent retains plan/ledger and all Git commit custody.
-- Slice 01 is accepted for the frozen scope; see the final disposition below. Slices 02–14, including added checkpoint 05a, have not begun. The approved Git-storage/admission revision must be explicitly scoped before slice 02.
+- Slice 01 is accepted and pushed for the frozen scope; see the final disposition below. Slice 02 has a frozen combined Git-storage/admission and exact-reader contract, assigned to sole writer `039ce30a-0bb2-41f`; no implementation acceptance yet. Later slices, including added checkpoint 05a, have not begun.
 
 ## Baseline qualification — before slice 01
 
@@ -250,4 +250,33 @@ Parent integrity receipt: `/private/tmp/lsp-capability-acceptance.ns4egmpu/integ
 
 Slice 01 retains source objects and original protocol params/results; it does not implement Git-backed source retention, tracked-clean admission, exact source-range reading, recursion, grouping, inventory readiness or acquisition restart. Inspection explicitly defers selected-source body verification. Preserve `ANALYZED_VERSION_UNVERIFIED`, `authority=0`, `accepted=false`, `completeness=UNKNOWN`, `absence=PROHIBITED`; product-slice acceptance does not confer semantic acceptance on captured evidence.
 
-Next: scope the owner-approved tracked-clean / commit-backed capture revision and offline source resolver together before freezing slice 02, including workspace/module provenance, local object availability/retention, experimental-carrier rejection and explicit future export scheduling. No automatic checkout, network fallback or persistent LSP daemon is introduced by this acceptance.
+Next boundary was explicitly scoped in [slice-02 plan](capability-slice-02-plan.md): the owner-approved tracked-clean / commit-backed capture revision and offline source resolver together, including local object availability/retention, experimental-carrier rejection and explicit future export scheduling. No automatic checkout, network fallback or persistent LSP daemon is introduced by slice-01 acceptance.
+
+## Slice 02 — frozen successor contract
+
+Read-only planner `c9284f87-79ef-490` supplied a source-backed proposal. Parent inspected attributable child-local investigation/specification builds and supporting source, including capture publication/inspection, `sourceposition.Offsets` and inherited launch environment. The plan was partially adopted: keep a failed diagnostic carrier when postchecks fail rather than discarding collected LSP evidence. The initially adopted configuration-provenance work was subsequently removed by the owner-approved reset below.
+
+The frozen [slice-02 plan](capability-slice-02-plan.md) makes the capture/storage revision explicit: v2 experimental provider/census carriers, one existing repository per invocation, committed tree/blob selection, tracked-clean pre/post checks, all untracked/ignored files allowed, no configuration subsystem, local-only blob resolution, and independent exact source-range reading. This is the reusable source-reading foundation for later symbol-range correspondence, not a per-symbol snippet store. Old experimental v1 captures are explicitly rejected, not silently migrated. Legacy noncapture validators remain unchanged. Source admission and provider success remain separate.
+
+Owner-approved reset: slice-02 plan revision 3 removes configuration handling entirely, superseding both the original Go-specific resolver and revision 2's explicit analysis-input replacement. Those additions were parent planning overreach. No resolver, analysis-input flag, extra configuration-file storage or environment/reproducibility subsystem is required. Keep existing provider identity and initialization evidence; retain `ANALYZED_VERSION_UNVERIFIED`. Go remains the implementation/test language, not a captured-project requirement; non-Go capture/read fixtures remain required. The writer was redirected to remove only slice02-added configuration work, preserve independent Git/range work and historical reports, and qualify the revised boundary with targeted witnesses and fresh final-byte GREEN. Earlier new-contract GREEN does not qualify revision 3.
+
+### Slice 02 initial revision-3 handoff — acceptance blocked
+
+Writer handoff: `/private/tmp/lsp-capability-slice02.4GcgBU/HANDOFF.md`. Parent independently passed nine gates on the matching 31-file candidate (`/private/tmp/lsp-slice02-parent.bsujiswe/commands.json`); native run `run-x11rfglr` remains `offline-only-passed-NOT-FULL-QUALIFICATION`, binary SHA-256 `51176363910fc995a1c39d4e1eed5b2e71fffb6134b0e25bf24910fab41e9ca6`. These passing suites do not establish acceptance.
+
+Independent read-only review (`/private/tmp/lsp-slice02-independent.1W1Jkz/REVIEW.md`) found two blockers in Git status admission: recursive submodule status invokes an unchecked nested clean filter, and nested untracked-only files incorrectly cause tracked-clean refusal. Parent reproduced both behavioral failures against unchanged candidate bytes in `/private/tmp/lsp-slice02-parent.bsujiswe/nested-status-red.log`; the clean control passed. Case-sensitive removal of inherited Git environment keys also requires a portability correction for Windows, without claiming Windows execution of this candidate.
+
+The sole writer is assigned a narrow closure: prevent nested worktree scanning while retaining outer tracked/gitlink identity checks; remove mixed-case inherited Git routing overrides; add targeted guards and fresh final-byte verification. Nested repository contents are outside one-repository capture, while the outer gitlink identity remains tracked. No recursive configuration subsystem or blanket refusal of unselected gitlinks is authorized. Preserve the initial handoff and all historical evidence unchanged. Acceptance, staging, commit and push remain pending closure.
+
+Slice-01 CI run `52599097691` has now completed successfully on Linux, macOS and Windows. This hosted result qualifies the prior pushed commit, not the slice-02 candidate.
+
+### Slice 02 closure — accepted for offline delivery
+
+Accepted receipt: `20261229215157-1466`. Closure handoff: `/private/tmp/lsp-slice02-git-closure.LZXFM1/HANDOFF.md`. The four-file closure changes two production expressions: status uses `--ignore-submodules=dirty` to avoid nested-content scanning while retaining gitlink identity changes, and inherited Git environment names are sanitized case-insensitively. Persistent pre/post regression tests and documentation accompany those changes; no new subsystem was introduced.
+
+Parent independently passed the previously failing unchanged probe plus admission tests (`/private/tmp/lsp-slice02-parent.bsujiswe/closure-green.log`) and capture race suites across Git/provider/census/CLI (`closure-race.log`). Parent verified all 32 candidate file hashes against all nine final writer gate receipts and verified the original and closure report inventories (`closure-integrity.json`). The earlier nine parent gates remain evidence for the pre-closure candidate, not mislabeled as final-byte runs. The final writer gates cover named/affected/race/vet/Python/format/diff/native checks. The closure adds 39 named cases and ten additional cardinality witnesses without rerunning or remapping the prior 1,129-row campaign.
+
+Final native run: `run-q0d95_lk`; binary SHA-256 `31f706d090bd68f41a7619bec706e7de9506fabbe88e0b77f292e2e9b677f2d3`.
+Qualification remains **offline-only-passed-NOT-FULL-QUALIFICATION**. No new live-provider, hosted-platform, linked-worktree execution, continuous-isolation, analyzed-version, configuration-completeness or semantic-readiness claim is made. Object retention remains the repository owner's responsibility. Commit subject: `feat: add Git-backed capture and exact source reading`; push targets only `origin/experiment/minimal-inventory` under standing authorization.
+
+Parent retains the ledger and plan; the same sole implementation writer owns only the plan's stated code/test/user-documentation paths. The writer must derive its implementation locally, qualify changed predicates with targeted witnesses, preserve prior reports and provide final-byte evidence. Parent acceptance, commit and push follow independent verification. No delivery or hosted qualification is claimed by freezing this contract.

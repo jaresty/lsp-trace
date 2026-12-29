@@ -45,7 +45,7 @@ func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "skills" {
 		return runSkills(args[1:], out, stderr)
 	}
-	if len(args) > 1 && args[0] == "census" && (args[1] == "capture" || args[1] == "inspect") {
+	if len(args) > 1 && args[0] == "census" && (args[1] == "capture" || args[1] == "inspect" || args[1] == "source") {
 		return runCapture(ctx, args[1:], out, stderr)
 	}
 	if len(args) > 1 && (args[0] == "structure" || args[0] == "census" && args[1] == "read" || args[0] == "inventory" && args[1] == "start") {

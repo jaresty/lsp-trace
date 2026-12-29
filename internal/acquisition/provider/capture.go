@@ -6,37 +6,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"unicode/utf8"
 
+	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
-	"lsp-trace/internal/source"
 	"lsp-trace/internal/sourceobject"
 )
 
-const CaptureVersion = "lsp-trace.provider-capture.v1"
+const CaptureVersion = "lsp-trace.provider-capture.v2"
 
 // CaptureSource records retention independently of successful document supply.
 // PositionChecks are acquisition receipts bound by the detached invocation;
 // source-content verification (including those checks) remains deferred offline.
 type CaptureSource struct {
 	File           censusacquisition.SourceFile
-	Object         *sourceobject.Identity
+	Object         *sourceobject.Identity // content identity only; not a sourceobject-store reference
+	Git            *capturegit.Source
 	RetentionError string
 	PositionChecks []bool
 }
 type CaptureInvocation struct {
-	Version string
-	Scope   Scope
-	Files   []censusacquisition.SourceFile
-	Plan    *CapturePlan
-	Sources []CaptureSource
-	Refusal string
+	Version   string
+	Scope     Scope
+	Files     []censusacquisition.SourceFile
+	Plan      *CapturePlan
+	Sources   []CaptureSource
+	Refusal   string
+	GitBefore capturegit.Observation
 }
 type CaptureAttempt struct {
 	Attempted   bool // RequestResult was entered; false for skipped or pre-dispatch stop
@@ -56,6 +57,7 @@ type CaptureAttempt struct {
 	Reason      string
 }
 type CaptureState struct {
+	GitAfter          capturegit.Observation
 	FinalContextStops []CaptureContextStop // final error causes; never replaces the execution stop
 	ContextBoundary   *CaptureStopBoundary
 	ContextStop       CaptureContextStop
@@ -84,12 +86,13 @@ type CaptureSession struct {
 	state      CaptureState
 	bodies     map[string][]byte
 	stopError  error // typed error underlying ContextStop; never reconstructed from diagnostics
+	context    context.Context
 }
 
-// PrepareCapture enumerates and publishes source before any DidOpen or method
-// request. The supplied publisher must be the capture's immutable object store.
+// PrepareCapture selects pinned committed blobs before any DidOpen or method.
+// The publisher remains an invocation dependency, but committed source is not published.
 func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish func([]byte) (sourceobject.Identity, error)) (*CaptureSession, error) {
-	s := &CaptureSession{invocation: CaptureInvocation{Version: CaptureVersion, Scope: cloneScope(scope)}, bodies: map[string][]byte{}}
+	s := &CaptureSession{invocation: CaptureInvocation{Version: CaptureVersion, Scope: cloneScope(scope), GitBefore: capturegit.Observation{Status: "not-run", Diagnostic: "preparation not admitted"}}, bodies: map[string][]byte{}, context: ctx}
 	fail := func(err error) (*CaptureSession, error) { s.invocation.Refusal = err.Error(); return s, err }
 	if ctx == nil || publish == nil {
 		return fail(errors.New("capture: context and publisher required"))
@@ -111,7 +114,12 @@ func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish
 		}
 		s.invocation.Plan = p
 	}
-	files, err := censusacquisition.EnumerateWorkspaceUnbounded(ctx, scope.Workspace, scope.Roots, source.LanguageID, scope.Filters, scope.PrunedDirectories...)
+	before, err := capturegit.Observe(ctx, scope.Workspace)
+	s.invocation.GitBefore = before
+	if err != nil {
+		return fail(err)
+	}
+	files, entries, err := captureTree(ctx, s.invocation)
 	if err != nil {
 		return fail(err)
 	}
@@ -126,24 +134,19 @@ func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish
 	if err != nil {
 		return fail(err)
 	}
-	if err = rejectSourceAliases(ctx, scope.Workspace, selected); err != nil {
-		return fail(err)
-	}
 	var retentionErr error
 	for _, f := range selected {
 		rec := CaptureSource{File: f}
-		raw, _, e := readStableSource(ctx, filepath.Join(scope.Workspace, filepath.FromSlash(f.Path)), nil)
+		entry := entries[f.Path]
+		if e := capturegit.SelectedPath(*before.Repository, entry.Path); e != nil {
+			return fail(e)
+		}
+		raw, e := capturegit.Blob(ctx, *before.Repository, entry)
 		if e == nil {
-			var id sourceobject.Identity
-			id, e = publish(raw)
-			expected := sourceobject.Identity{Digest: digest(raw), ByteLength: uint64(len(raw))}
-			if e == nil && id != expected {
-				e = errors.New("capture: publisher identity mismatch")
-			}
-			if e == nil {
-				rec.Object = &id
-				s.bodies[f.Path] = raw
-			}
+			id := sourceobject.Identity{Digest: digest(raw), ByteLength: uint64(len(raw))}
+			rec.Object = &id
+			rec.Git = &capturegit.Source{Path: entry.Path, Mode: entry.Mode, Blob: entry.OID, Digest: id.Digest, ByteLength: id.ByteLength}
+			s.bodies[f.Path] = raw
 		}
 		if e != nil {
 			rec.RetentionError = e.Error()
@@ -281,6 +284,7 @@ func (s *CaptureSession) Finish(err error) CaptureResult {
 	if s == nil {
 		return CaptureResult{}
 	}
+	err = s.finishGit(err)
 	s.state.FinalContextStops = captureStops(errors.Join(s.stopError, err))
 	if err == nil {
 		err = s.stopError
@@ -479,6 +483,9 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	if err := captureDecode(invRaw, &inv); err != nil {
 		return fail(err)
 	}
+	if inv.Version != CaptureVersion {
+		return fail(errors.New("capture: unsupported capture version (v2 required; v1 is not migrated)"))
+	}
 	if err := captureDecode(stateRaw, &state); err != nil {
 		return fail(err)
 	}
@@ -487,7 +494,10 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	if !bytes.Equal(invRaw, canonicalInv) || !bytes.Equal(stateRaw, canonicalState) {
 		return fail(errors.New("capture: noncanonical internal admission record"))
 	}
-	if inv.Version != CaptureVersion || inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
+	if err := captureGitCorrespondence(inv, state); err != nil {
+		return fail(err)
+	}
+	if inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
 		return fail(errors.New("capture: invocation version/scope"))
 	}
 	if err := captureScope(inv); err != nil {
