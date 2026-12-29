@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"lsp-trace/internal/acquisition"
 	"lsp-trace/internal/acquisition/provider"
@@ -58,10 +57,10 @@ func (c *inventorySourceConfig) validate() error {
 	return nil
 }
 
-// Reference-only extraction of the original provider callback. The same Acquire,
-// Record, ReferenceBatch, and shutdown paths remain; embedded SourceBatch startup
-// is not exposed. Cleanup completes (and its error is joined) before return to Owner.
-func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, references inv.ReferenceDependencies) (b inv.Batch, err error) {
+// Census callback: always attempt Record after Acquire, including acquire errors.
+// Conditional provider shutdown and owned transport cleanup finish before return;
+// census then retains valid diagnostics with WithoutCancel and binds the outcome.
+func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig) (record provider.Record, err error) {
 	err = withServerTransport(ctx, c.Command, c.Args, c.Env, func(active context.Context, conn *jsonrpc.Conn) error {
 		client := lsp.NewClient(conn)
 		if err := client.Initialize(active, fileuri.FromPath(c.Workspace)); err != nil {
@@ -70,19 +69,13 @@ func inventorySourceAcquire(ctx context.Context, c inventorySourceConfig, refere
 		scope := provider.Scope{LanguagePolicy: c.LanguagePolicy.Clone(), Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, DownDepth: c.DownDepth, UpDepth: c.UpDepth,
 			Context: acquisition.AcquisitionContext{ID: "inventory-source", SessionID: "ordinary-provider", Generation: 1, PositionEncoding: "utf-16"}}
 		evidence, acquireErr := provider.Acquire(active, client, scope)
-		record, recordErr := evidence.Record()
-		var retainErr error
-		if recordErr == nil {
-			var raw []byte
-			raw, retainErr = json.Marshal(record)
-			if retainErr == nil {
-				b, retainErr = inv.ReferenceBatch(context.WithoutCancel(active), raw, references)
-			}
-		}
+		var recordErr error
+		record, recordErr = evidence.Record()
+		var shutdownErr error
 		if active.Err() == nil {
-			retainErr = errors.Join(retainErr, client.Shutdown(active))
+			shutdownErr = client.Shutdown(active)
 		}
-		return errors.Join(acquireErr, recordErr, retainErr)
+		return errors.Join(acquireErr, recordErr, shutdownErr)
 	})
-	return b, err
+	return record, err
 }

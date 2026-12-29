@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"lsp-trace/internal/readablejson"
+	"lsp-trace/internal/strictjson"
+	st "lsp-trace/structure"
 )
 
 // RestoreDetail keeps nested numeric lexemes and Go escaping intact; foreign
@@ -18,7 +20,7 @@ func RestoreDetail(ctx context.Context, raw []byte) ([]byte, error) {
 		Version   string
 		Structure json.RawMessage
 	}
-	if json.Unmarshal(raw, &detail) != nil || detail.Version != "lsp-trace.inventory-partition-detail.v1" {
+	if strictjson.RejectDuplicates(raw) != nil || json.Unmarshal(raw, &detail) != nil || detail.Version != st.Version {
 		return nil, fmt.Errorf("consumer: invalid typed detail")
 	}
 	canonical, err := json.Marshal(detail)

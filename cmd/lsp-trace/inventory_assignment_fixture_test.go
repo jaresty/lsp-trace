@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"lsp-trace/census"
 	ac "lsp-trace/internal/acquisition"
 	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/fileuri"
@@ -154,8 +155,11 @@ func assignmentCLIBatch(t *testing.T) (inv.Batch, inv.ReferenceDependencies, pro
 		t.Fatal(err)
 	}
 	deps := inv.ReferenceDependencies{Artifacts: root, Objects: objects}
-	encoded, _ := json.Marshal(record)
-	batch, err := inv.ReferenceBatch(ctx, encoded, deps)
+	captured, err := census.Capture(ctx, filepath.Join(t.TempDir(), "census.json"), census.Dependencies{Artifacts: root, Objects: objects}, func(context.Context) (provider.Record, error) { return record, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := inv.BatchFromCensus(ctx, *captured.Evidence, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package inventory
 import (
 	bytes "bytes"
 	context "context"
-	rand "crypto/rand"
 	sha256 "crypto/sha256"
 	hex "encoding/hex"
 	json "encoding/json"
@@ -71,8 +70,6 @@ type Batch struct {
 	Evidence  []Evidence
 	Coverage  SourceCoverage
 }
-
-type Acquire func(context.Context, Scope) (Batch, error)
 
 type Task struct {
 	ID       TaskID
@@ -174,40 +171,8 @@ type envelope struct {
 type Owner struct {
 	mu         sync.Mutex
 	path       string
-	acquire    Acquire
 	state      snapshot
-	cancel     context.CancelFunc
 	references *ReferenceDependencies
-}
-
-// NewReference opts into provider-record reference persistence. The acquire
-// callback must return ReferenceBatch; the host retains dependency ownership.
-func NewReference(path string, acquire Acquire, dependencies ReferenceDependencies) (*Owner, error) {
-	if err := dependencies.validate(); err != nil {
-		return nil, err
-	}
-	o, err := newOwner(path, acquire, referenceOrigin)
-	if err != nil {
-		return nil, err
-	}
-	o.references = &dependencies
-	return o, nil
-}
-
-func newOwner(path string, acquire Acquire, origin runOrigin) (*Owner, error) {
-	if path == "" || acquire == nil {
-		return nil, ErrInvalid
-	}
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = os.Lstat(path); err == nil {
-		return nil, ErrExists
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return &Owner{path: path, acquire: acquire, state: snapshot{Origin: origin}}, nil
 }
 
 func digest(b []byte) string { s := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(s[:]) }
@@ -224,93 +189,6 @@ func validScope(s Scope) bool {
 		}
 	}
 	return true
-}
-
-func (o *Owner) Start(ctx context.Context, scope Scope) (RunID, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.state.Run != "" {
-		return "", ErrExists
-	}
-	if !validScope(scope) || o.acquire == nil {
-		return "", ErrInvalid
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", err
-	}
-	s := snapshot{Version: 5, Origin: o.state.Origin, Run: RunID(hex.EncodeToString(id[:])), Scope: clone(scope), Status: "acquiring"}
-	if err := o.save(ctx, s); err != nil {
-		return "", err
-	}
-	o.state = s
-	active, cancel := context.WithCancel(ctx)
-	o.cancel = cancel
-	go o.acquisition(active, clone(scope))
-	return s.Run, nil
-}
-
-func (o *Owner) acquisition(ctx context.Context, scope Scope) {
-	b, err := o.acquire(ctx, scope)
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	defer o.cancel()
-	if o.state.Status != "acquiring" {
-		return
-	}
-	s := clone(o.state)
-	// Retain validated partial observations even when the work context ended.
-	// This metadata-only terminal recording is cleanup, never a successful read
-	// or submission. Preserve caller values without reusing canceled work admission.
-	validationCtx := ctx
-	if ctx.Err() != nil && (b.Reference != nil || b.Source != nil) {
-		validationCtx = context.WithoutCancel(ctx)
-	}
-	if e := o.validateSnapshotBatch(validationCtx, s, b); e != nil {
-		err = errors.Join(err, e)
-	} else {
-		s.Batch = clone(b)
-	}
-	if b.Source != nil && b.Source.Failure != "" {
-		err = errors.Join(err, errors.New(b.Source.Failure))
-	}
-	if b.Reference != nil && b.Reference.Failure != "" {
-		err = errors.Join(err, errors.New(b.Reference.Failure))
-	}
-	if err == nil && ctx.Err() == nil {
-		reader, e := o.referenceReaderFor(ctx, s)
-		if e == nil {
-			var partition preparationDocument
-			partition, e = prepareReference(ctx, reader)
-			if e == nil || errors.Is(e, errNoEligible) {
-				s.Partition = &partition
-			}
-		}
-		err = errors.Join(err, e)
-	}
-	if ctx.Err() != nil {
-		s.Status = "canceled"
-		s.Failure = errors.Join(ctx.Err(), err).Error()
-	} else {
-		if err != nil {
-			s.Status = "failed"
-			s.Failure = err.Error()
-		} else {
-			s.Status = "ready"
-		}
-	}
-	if s.Origin == referenceOrigin && s.Failure != "" {
-		s.Failure = referenceFailure(err, ctx.Err())
-	}
-	// Terminal cancellation is recorded independently of the canceled work context.
-	if e := o.save(context.Background(), s); e != nil {
-		s.Status = "failed"
-		s.Failure = "snapshot write failed: " + e.Error()
-	}
-	o.state = s
 }
 
 func validDigest(s string) bool {
@@ -506,9 +384,6 @@ func (o *Owner) Cancel(run RunID) error {
 	if run == "" || run != o.state.Run {
 		return ErrInvalid
 	}
-	if o.cancel != nil {
-		o.cancel()
-	}
 	s := clone(o.state)
 	s.Status = "canceled"
 	for i := range s.Assignments {
@@ -666,10 +541,6 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 	}
 	o := &Owner{path: path, state: s, references: dependencies}
 	switch s.Status {
-	case "acquiring":
-		if len(s.Batch.Evidence) != 0 || len(s.Submissions) != 0 || !reflect.DeepEqual(s.Batch, Batch{}) {
-			return nil, ErrInvalid
-		}
 	case "ready":
 		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" {
 			return nil, ErrInvalid
@@ -677,7 +548,7 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 		if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
 			return nil, err
 		}
-	case "failed", "canceled", "interrupted":
+	case "failed", "canceled":
 		if !reflect.DeepEqual(s.Batch, Batch{}) {
 			if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
 				return nil, err
@@ -699,13 +570,6 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 	}
 	if err = validateAssignments(s); err != nil {
 		return nil, err
-	}
-	if s.Status == "acquiring" {
-		s.Status = "interrupted"
-		s.Failure = "acquisition outcome unknown; not replayed"
-		// Reopen reports interruption without rewriting a read-only snapshot.
-		// No provider is resumed; a later explicit mutation may persist it.
-		o.state = s
 	}
 	if operation != nil {
 		*operation = &ReadOperation{owner: o, ctx: ctx, reader: reader, admitted: clone(s)}

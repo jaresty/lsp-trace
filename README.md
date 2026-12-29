@@ -1,35 +1,58 @@
-# Experimental census → offline inventory workflow
+# Experimental census, structure, inventory, and refactoring
 
-This experiment supports one current reference-origin inventory workflow: fresh census → provisional Leiden communities → Describe/review/correction.
-It is **provisional, not a replacement product or an accepted semantic inventory**.
-No MCP, native Trace, legacy durable startup, hidden baseline dependency, or
-provider fallback is exposed.
+This experiment separates acquisition evidence, provisional numerical structure,
+and semantic work. Everything remains **provisional, not an accepted semantic
+inventory**. No MCP, native Trace, legacy combined startup, hidden baseline dependency,
+provider fallback, automatic refactor, or automatic semantic approval is exposed.
 
-## Prepare once, then continue offline
+## Capture once; derive and continue offline
 
 ```sh
-lsp-trace census SCOPE DIRECTORY
+lsp-trace census SCOPE CENSUS_DIRECTORY
+lsp-trace census read CENSUS_DIRECTORY
+lsp-trace structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY
+lsp-trace structure read STRUCTURE_DIRECTORY
+lsp-trace inventory start CENSUS_DIRECTORY DIRECTORY --structure STRUCTURE_DIRECTORY
 lsp-trace inventory read DIRECTORY
-lsp-trace inventory --help
-lsp-trace inspect --help
+lsp-trace refactor CENSUS_DIRECTORY --direction outgoing
+lsp-trace refactor CENSUS_DIRECTORY --direction incoming --structure STRUCTURE_DIRECTORY
 ```
 
-`SCOPE` is the workspace; `DIRECTORY` must be new and its parent must exist.
-Census uses the existing provider owner, roots `["."]`, down=1 and up=0. It saves
-`inventory.json` and retained reference objects. After checked provider/transport
-cleanup, the same owner computes the existing directed, unit-occurrence Leiden
-partition in memory (seed=1, resolution=1) and creates one Describe task per
-eligible community. The actual partition, ordered membership, source bindings,
-and acquisition-bound task identities live in that inventory snapshot. Its typed
-partition-detail reference points into the existing artifact store; the complete
-canonical input/math/evidence document is stored there once in reversible readable
-form, not duplicated into the snapshot. There is no separate preparation owner or
-store. No overwrite or automatic retry is provided.
+`SCOPE` is the workspace. Each destination must be new and its parent must exist.
+Census uses the existing provider owner, roots `["."]`, outgoing depth=1 and
+incoming depth=0 (override with `--down-depth`/`--up-depth`). It writes **census.json**,
+never inventory tasks or a partition. The immutable retained census reference binds
+both native evidence and the terminal cleanup/cancellation outcome. A rewritten
+manifest cannot promote failed evidence to ready. Valid partial diagnostics remain
+readable; no overwrite or automatic retry is provided.
 
-Only current inventory snapshot format 5 is supported. Older inventory snapshots
-are rejected, not migrated, reinterpreted, or silently continued. There is no
-prepare command, group-mode switch, per-symbol fallback, or second startup step.
-Provider evidence/storage versions have their own separate validation contracts.
+The independent `structure` owner uses existing Leiden parameters seed=1,
+resolution=1 and unchanged endpoint/weight policies. **structure.json** binds exact
+census identity and byte length, qualified members, execution-witness roots, and
+canonical numerical detail in the existing global artifact store. Reopening replays
+original census correspondence, not just internally consistent mathematics. Empty
+task eligibility or no-target communities do not invalidate a structural result.
+
+`inventory start` creates **inventory.json** and derives Describe selectors from
+retained inputs. Omit `--structure` to derive/retain through the same independent
+structure API. Supplied structure must match the selected census exactly. Two
+inventories can consume one census without modifying it. No eligible Describe tasks
+produces an explicit failed inventory, not fallback tasks or an invalid census.
+Reads/start/derive/refactor need only normal user `artifact_store` configuration,
+not provider configuration, PATH executables, or the source workspace.
+
+`refactor` is a read-only JSON report before any inventory exists. It reports all
+eligible pairs without structure, or only cross-community comparisons when supplied
+structure is verified; same-community pairs remain `NOT_COMPARED`. The family rule
+is Jaccard >= 0.5 **and** at least two shared neighbors, independently per direction.
+Incoming comes from incoming observations, never reversed outgoing edges. Unknown,
+failed, unavailable and partial sets are not empty. Connected families retain
+isolates and within-family gaps; they are not cliques or semantic abstractions.
+See [retained owner contracts and refactoring policy](docs/retained-owners.md).
+
+This is a clean break: previous combined-startup artifacts are unsupported and are
+not migrated, even when their outer inventory snapshot version is also 5. Provider
+and structural storage versions have separate validation contracts.
 
 Ordinary read returns the saved Run and one metadata/index entry without claiming work. Explicit `read DIRECTORY --worker WORKER --request REQUEST` persists an assignment before returning its native packet; use this pull loop for execution. Copy actual task IDs,
 revisions, evidence IDs and kinds; follow `Page.Next`. `Next` is page-local, not a
@@ -371,6 +394,22 @@ snapshot hashing/rename remain unchanged. The provider owner manages one foregro
 child, not a process tree; successful shutdown gets one second of cooperative grace.
 
 ## Repeat acceptance
+
+The current independent-owner acceptance command is:
+
+```sh
+env -u GORACE -u GOOS -u GOARCH -u MINIMAL_LIVE_GOPLS \
+  GOENV=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off \
+  GOTELEMETRY=off GOPACKAGESDRIVER=off GOFLAGS=-mod=readonly \
+  go test ./census ./structure ./refactoring ./inventory ./cmd/lsp-trace \
+  ./internal/inventoryconsumer ./internal/acquisition/provider \
+  ./internal/publication ./internal/sourceobject
+```
+
+The external Python/native-runner procedures below describe the earlier combined
+startup harness, not qualification of this clean-break API. They require their own
+explicitly authorized adaptation before use; no live provider run is implied by the
+controlled checks above. `TestLiveCensusRetainedWorkflow` is adapted but opt-in only.
 
 The current grouped path has controlled, dependency-free `TestGrouped*` fixtures
 in `inventory/group_workflow_test.go`. These cover the fresh owner, exact persisted

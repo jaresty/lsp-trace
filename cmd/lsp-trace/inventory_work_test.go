@@ -20,11 +20,7 @@ func workCLIFixture(t *testing.T) (string, inv.RunID) {
 	b, deps, _ := assignmentCLIBatch(t)
 	fixtureConfig(t, "artifact_store = "+strconv.Quote(deps.Artifacts.Path())+"\n")
 	dir := t.TempDir()
-	o, e := inv.NewReference(filepath.Join(dir, "inventory.json"), func(context.Context, inv.Scope) (inv.Batch, error) { return b, nil }, deps)
-	if e != nil {
-		t.Fatal(e)
-	}
-	run, e := o.Start(context.Background(), inv.Scope{Roots: []string{"selected.go"}})
+	o, run, e := inv.StartRetained(context.Background(), filepath.Join(dir, "inventory.json"), b.Reference.Acquisition, nil, deps)
 	if e != nil {
 		t.Fatal(e)
 	}

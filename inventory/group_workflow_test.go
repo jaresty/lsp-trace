@@ -199,13 +199,18 @@ func sourceBatchWithSetupTimeout(t *testing.T, setupTimeout time.Duration) (Batc
 }
 func startGroupFixture(t *testing.T, b Batch, d ReferenceDependencies, acquireErr error) (*Owner, RunID, View) {
 	t.Helper()
-	o, err := NewReference(filepath.Join(t.TempDir(), "inventory.json"), func(context.Context, Scope) (Batch, error) { return b, acquireErr }, d)
+	o, run, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), b.Reference.Acquisition, nil, d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Start(context.Background(), Scope{Roots: []string{"selected.go"}})
-	if err != nil {
-		t.Fatal(err)
+	// Explicit failed-state fixture for read/refusal tests; not an acquisition API.
+	if acquireErr != nil {
+		o.state.Status = "failed"
+		o.state.Failure = referenceFailure(acquireErr, nil)
+		o.state.Partition = nil
+		if err = o.save(context.Background(), o.state); err != nil {
+			t.Fatal(err)
+		}
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -663,39 +668,17 @@ func TestGroupedPreparationFailureAndCancellation(t *testing.T) {
 	b, deps, _ := sourceBatch(t)
 	bad := deps
 	bad.Objects = unavailableGroupObjects{deps.Objects}
-	o, _, v := startGroupFixture(t, b, bad, nil)
-	if v.Status != "failed" || o.state.Partition != nil || len(initial(o.state)) != 0 {
-		t.Fatal("failed group preparation exposed fallback tasks")
+	path := filepath.Join(t.TempDir(), "inventory.json")
+	if o, _, err := StartRetained(context.Background(), path, b.Reference.Acquisition, nil, bad); err == nil || o != nil {
+		t.Fatal("failed preparation exposed fallback owner")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed preparation published state", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	entered, release := make(chan struct{}), make(chan struct{})
-	o, err := NewReference(filepath.Join(t.TempDir(), "inventory.json"), func(context.Context, Scope) (Batch, error) { close(entered); <-release; return b, nil }, deps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := o.Start(ctx, Scope{Roots: []string{"selected.go"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-entered
 	cancel()
-	close(release)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		v, err = o.ReadContext(context.Background(), run, Selection{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if v.Status != "acquiring" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("cancellation timeout")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if v.Status != "canceled" || o.state.Partition != nil || len(initial(o.state)) != 0 {
-		t.Fatal("canceled preparation published ready/tasks")
+	if o, _, err := StartRetained(ctx, path, b.Reference.Acquisition, nil, deps); !errors.Is(err, context.Canceled) || o != nil {
+		t.Fatal("canceled preparation published owner", err)
 	}
 }
 

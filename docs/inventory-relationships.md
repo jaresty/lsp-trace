@@ -1,6 +1,9 @@
 # Offline relationship inspection
 
-Use a retained inventory directory, not a live source directory:
+For source-selected questions use an inventory initialized by
+`inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]`.
+Capture itself writes no inventory. Use the retained inventory directory, not a live
+source directory:
 
 ```sh
 lsp-trace inspect DIRECTORY callers NAME
@@ -23,6 +26,18 @@ lsp-trace inventory read DIRECTORY RUN '{"Relations":{"NodeIDs":["EXACT_DISCOVER
 Use `Kind: "observations"` to read provider observations separately. Preserve the selector and run when passing `Page.Next` back as `Page.After`.
 
 These operations validate retained global reference evidence. They do not start a provider or hydrate unavailable source bodies. Source packet reading is a separate, digest-validated operation. Evidence remains provider-reported rather than a proof of runtime behavior or repository completeness.
+
+## Read-only overlap before inventory
+
+`refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]`
+consumes native census observations before semantic work exists. JSON reports all
+eligible pairs without structure, or cross-community comparisons with verified
+structure. Same-community pairs remain `NOT_COMPARED`; unavailable, absent, failed,
+partial, contradictory and observed-empty states are distinct. Incoming is never
+inferred from reversed outgoing edges. The Jaccard >= 0.5 plus >=2 shared-neighbor
+rule creates connected families, not cliques or abstractions; isolates and all
+within-family gaps remain visible. See [eligibility and evidence policy](retained-owners.md).
+No model, source mutation, scoring cache or hidden numerical partition is invoked.
 
 ## Reviewed-content source attribution
 

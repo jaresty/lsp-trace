@@ -22,6 +22,26 @@ files, the raw artifact store, or prior semantic conclusions. This restricts age
 evidence access, not the native CLI reader's internal access to retained source
 objects. It is an operating contract, not an agent security sandbox.
 
+## Host preparation: independent retained owners
+
+Before starting savants, the authorized host captures and initializes separately:
+
+```sh
+"$BIN" census "$SCOPE" "$CENSUS"
+"$BIN" structure derive "$CENSUS" "$STRUCTURE"
+"$BIN" inventory start "$CENSUS" "$DIR" --structure "$STRUCTURE"
+```
+
+Omit `--structure` to derive through the independent structure owner. Capture writes
+only `census.json`; structure writes `structure.json`; inventory writes `inventory.json`.
+Start/derive/read are offline and need only configured `artifact_store`. Failure or
+cancellation is immutably bound to census evidence and cannot authorize inventory
+startup. Zero Describe eligibility does not invalidate census or structure. Two
+inventories may independently consume one census. No existing directory is overwritten
+or migrated. This preparation is host authority, not implicit savant permission.
+See [retained owner contracts](retained-owners.md), including the separate read-only
+`refactor` report and its non-semantic, non-clique family qualifications.
+
 ## Minimal path: claim, read, respond, retain receipt
 
 Use the host's absolute executable path as `BIN`, authorized inventory as `DIR`,

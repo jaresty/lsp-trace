@@ -12,6 +12,15 @@ API, model SDK or child-agent launch is required. The CLI never invokes a model.
 
 Use an existing authorized inventory. This skill does not authorize census, providers,
 source acquisition, a different store, migration, guard deletion or inventory edits.
+The host prepares it separately: `census SCOPE CENSUS_DIRECTORY` captures evidence only;
+`structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` retains provisional structure;
+`inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]`
+creates semantic work. Omitted structure uses the same independent structure API.
+Census failure/cancellation cannot be promoted by a manifest edit. The three owners
+share only the configured artifact store and exact retained references. A read-only
+`refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]`
+report is not an inventory, a semantic approval, or authority to alter source. Its
+connected families are not cliques or established abstractions.
 The [native workflow contract](../../../../docs/inventory-harness-workflow.md) gives
 additional command/receipt details in a source checkout; the operating rules below
 are self-contained when this skill is distributed alone. Retrieve this exact compiled

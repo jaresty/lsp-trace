@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"lsp-trace/census"
+	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/censusacquisition"
 	"lsp-trace/internal/sourceobject"
 	inv "lsp-trace/inventory"
@@ -61,12 +63,12 @@ func censusSourceConfig(o censusCLIOptions) (inventorySourceConfig, error) {
 }
 
 type censusInventoryView struct {
-	inv.View
+	census.Manifest
 	Directory, Snapshot, ArtifactStore string
 }
 
 // The global operational store and exclusive directory guard remain held until
-// the common owner has joined acquisition and persisted its terminal state.
+// the census owner has completed acquisition and persisted its bound terminal state.
 // No intermediate native preparation, conversion or automatic retry exists.
 func runCensusDirectory(ctx context.Context, destination string, config inventorySourceConfig, out, stderr io.Writer) (code int) {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
@@ -83,10 +85,10 @@ func runCensusDirectory(ctx context.Context, destination string, config inventor
 	var layout inventoryDirectory
 	defer func() {
 		if code != 0 && layout.Directory != "" {
-			fmt.Fprintf(stderr, "Inventory NOT_READY or output uncertain at %s; inspect existing state with inventory read; no overwrite or automatic acquisition retry.\n", layout.Directory)
+			fmt.Fprintf(stderr, "Census NOT_READY or output uncertain at %s; inspect existing state with census read; no overwrite or automatic acquisition retry.\n", layout.Directory)
 		}
 		if err := root.Close(); err != nil {
-			fmt.Fprintln(stderr, "inventory: global store close:", err)
+			fmt.Fprintln(stderr, "census: global store close:", err)
 			code = 1
 		}
 	}()
@@ -94,7 +96,7 @@ func runCensusDirectory(ctx context.Context, destination string, config inventor
 	if err != nil {
 		return fail(err)
 	}
-	deps := inv.ReferenceDependencies{Artifacts: root, Objects: objects}
+	deps := census.Dependencies{Artifacts: root, Objects: objects}
 	if err := config.validate(); err != nil {
 		return fail(err)
 	}
@@ -102,27 +104,18 @@ func runCensusDirectory(ctx context.Context, destination string, config inventor
 	if err != nil {
 		return fail(err)
 	}
+	layout.Snapshot = filepath.Join(layout.Directory, "census.json")
 	path, release, err := inventoryAdmit(layout.Snapshot)
 	if err != nil {
 		return fail(err)
 	}
 	defer func() {
 		if err := release(); err != nil {
-			fmt.Fprintln(stderr, "inventory: writer guard release failed; state may already be committed:", err)
+			fmt.Fprintln(stderr, "census: writer guard release failed; state may already be committed:", err)
 			code = 1
 		}
 	}()
-	owner, err := inv.NewReference(path, func(active context.Context, _ inv.Scope) (inv.Batch, error) {
-		return inventorySourceAcquire(active, config, deps)
-	}, deps)
-	if err != nil {
-		return fail(err)
-	}
-	run, err := startInventoryOwner(ctx, owner, inv.Scope{Roots: append([]string(nil), config.Roots...)})
-	if err != nil {
-		return fail(err)
-	}
-	view, err := owner.ReadContext(ctx, run, inv.Selection{Index: &inv.PageRequest{Size: 1}})
+	view, err := census.Capture(ctx, path, deps, func(active context.Context) (provider.Record, error) { return inventorySourceAcquire(active, config) })
 	if err != nil {
 		return fail(err)
 	}

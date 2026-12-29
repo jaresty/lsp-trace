@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-const censusUsage = "usage: lsp-trace census [--down-depth N] [--up-depth N] SCOPE DIRECTORY"
-const censusDepthHelp = "--down-depth N: outgoing/callee depth (default 1); --up-depth N: incoming/caller depth (default 0). Nonnegative integers; zero disables that direction. Flags may precede or follow positionals. Depth bounds traversal, not graph completeness."
+const censusUsage = "usage: lsp-trace census [--down-depth N] [--up-depth N] SCOPE CENSUS_DIRECTORY | census read CENSUS_DIRECTORY"
+const censusDepthHelp = "--down-depth N: outgoing/callee depth (default 1); --up-depth N: incoming/caller depth (default 0). Nonnegative integers; zero disables that direction. Flags may precede or follow positionals. Depth bounds traversal, not graph completeness. Capture writes census.json only; structure derive and inventory start are separate offline commands. authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED."
 
 // Parse before resolving scope/configuration or opening files. FlagSet retains
 // standard integer, equals-form, repeated-flag and error semantics; the small

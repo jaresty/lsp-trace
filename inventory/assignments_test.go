@@ -192,7 +192,7 @@ func TestAssignmentsPersistenceAndCancellation(t *testing.T) {
 	if _, err = ReopenReferenceContext(ctx, o.path, deps); err != nil {
 		t.Fatal(err)
 	}
-	for _, status := range []string{"failed", "interrupted", "acquiring"} {
+	for _, status := range []string{"failed", "canceled"} {
 		// Separate valid metadata-only fixture states, not a canceled claim
 		// history relabeled with an incompatible terminal status.
 		o.state = snapshot{Version: 5, Origin: referenceOrigin, Run: run, Scope: Scope{Roots: []string{"selected.go"}}, Status: status}
@@ -220,7 +220,7 @@ func TestAssignmentsAdmission(t *testing.T) {
 		t.Fatal(e)
 	}
 	original := clone(o.state)
-	t.Run("interrupted-read-only", func(t *testing.T) {
+	t.Run("obsolete-acquisition-state", func(t *testing.T) {
 		s := snapshot{Version: 5, Origin: referenceOrigin, Run: run, Scope: original.Scope, Status: "acquiring"}
 		if err := o.save(ctx, s); err != nil {
 			t.Fatal(err)
@@ -229,13 +229,8 @@ func TestAssignmentsAdmission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reopened, err := ReopenReferenceContext(ctx, o.path, deps)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, err := reopened.ReadContext(ctx, run, Selection{})
-		if err != nil || v.Status != "interrupted" {
-			t.Fatal("interruption not reported", err, v.Status)
+		if _, err := ReopenReferenceContext(ctx, o.path, deps); !errors.Is(err, ErrInvalid) {
+			t.Fatal("inventory admitted obsolete acquisition lifecycle", err)
 		}
 		after, err := os.ReadFile(o.path)
 		if err != nil || string(before) != string(after) {

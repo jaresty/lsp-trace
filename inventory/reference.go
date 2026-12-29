@@ -6,7 +6,7 @@ import (
 	json "encoding/json"
 	errors "errors"
 	fmt "fmt"
-	io "io"
+	"lsp-trace/census"
 	acquisition "lsp-trace/internal/acquisition"
 	provider "lsp-trace/internal/acquisition/provider"
 	censusacquisition "lsp-trace/internal/censusacquisition"
@@ -14,8 +14,8 @@ import (
 	publication "lsp-trace/internal/publication"
 	sourceobject "lsp-trace/internal/sourceobject"
 	sp "lsp-trace/internal/sourceprojection"
-	strictjson "lsp-trace/internal/strictjson"
 	sg "lsp-trace/internal/structuralgrouping"
+	"lsp-trace/structure"
 	reflect "reflect"
 	sort "sort"
 	strings "strings"
@@ -33,7 +33,7 @@ const partialValidation = "PARTIAL_LOCAL_CORRESPONDENCE_VALIDATED; GLOBAL_REPLAY
 
 const referenceOrigin runOrigin = "source-reference"
 
-const acquisitionPrefix = "inventory-provider-"
+const acquisitionPrefix = census.ArtifactPrefix
 
 const referenceFormat = "inventory-provider-selected-reading.v4"
 
@@ -71,24 +71,6 @@ func referenceFailure(err, contextErr error) string {
 type ReferenceObjects interface {
 	Publish([]byte) (sourceobject.Identity, error)
 	Get(sourceobject.Identity) (sourceobject.Object, error)
-}
-
-// Context-aware concrete stores receive the acquisition context without changing
-// the compatibility interface used by retained readers.
-func publishReferenceObject(ctx context.Context, objects ReferenceObjects, raw []byte) (sourceobject.Identity, error) {
-	if err := ctx.Err(); err != nil {
-		return sourceobject.Identity{}, err
-	}
-	if store, ok := objects.(interface {
-		PublishContext(context.Context, []byte) (sourceobject.Identity, error)
-	}); ok {
-		return store.PublishContext(ctx, raw)
-	}
-	id, err := objects.Publish(raw)
-	if e := ctx.Err(); e != nil {
-		return sourceobject.Identity{}, errors.Join(err, e)
-	}
-	return id, err
 }
 
 // getReferenceObject cannot preempt a synchronous legacy callback. It checks
@@ -142,15 +124,7 @@ type ReferenceSource struct {
 	Object sourceobject.Identity
 }
 
-type ReferenceMember struct {
-	NodeID                string `json:",omitempty"` // New format: native node, distinct from qualified endpoint ID.
-	PositionEncoding      string `json:",omitempty"`
-	LanguageID            string `json:",omitempty"`
-	ID, URI, RangeSource  string
-	Range, SelectionRange graph.Range
-	Source                *sourceobject.Identity `json:",omitempty"`
-	Status, Gap           string
-}
+type ReferenceMember = structure.Member
 
 type ReferenceTask struct {
 	Ref                     EvidenceRef
@@ -199,88 +173,13 @@ func storedIdentity(raw []byte) publication.StoredObject {
 	return publication.StoredObject{ID: strings.TrimPrefix(digest(raw), "sha256:"), Bytes: len(raw)}
 }
 
-func decodeProvider(raw []byte) (provider.Record, error) {
-	var r provider.Record
-	if err := strictjson.RejectDuplicates(raw); err != nil {
-		return r, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return r, err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return r, ErrInvalid
-	}
-	return r, r.Validate()
-}
-
-// referenceAcquisition holds source-free projection metadata and native provider
-// references. Projection is producer output, not proof of replay on reopen.
+// referenceAcquisition is an operation-local inventory projection, never a stored
+// census artifact. Its Projection must still match fresh native replay.
 type referenceAcquisition struct {
 	Version    string
 	Scope      Scope
 	Provider   provider.RetainedRecord
 	Projection Batch
-}
-
-// ReferenceBatch accepts provider.Record JSON bytes, never persists that envelope.
-// Unique source/token objects precede the reference artifact and final state save;
-// failures may leave unreferenced objects. No cleanup or GC is implied.
-func ReferenceBatch(ctx context.Context, raw []byte, d ReferenceDependencies) (Batch, error) {
-	if ctx == nil {
-		return Batch{}, ErrInvalid
-	}
-	if err := ctx.Err(); err != nil {
-		return Batch{}, err
-	}
-	if err := d.validate(); err != nil {
-		return Batch{}, err
-	}
-	r, err := decodeProvider(raw)
-	if err != nil {
-		return Batch{}, err
-	}
-	b, err := projectReference(ctx, r)
-	if err != nil {
-		return Batch{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return Batch{}, err
-	}
-	retained, objects, err := provider.RetainRecord(r)
-	if err != nil {
-		return Batch{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return Batch{}, err
-	}
-	artifact := referenceAcquisition{Version: referenceAcquisitionVersion, Scope: Scope{Roots: r.Scope.Roots}, Provider: retained, Projection: b}
-	metadata, err := json.Marshal(artifact)
-	if err != nil {
-		return Batch{}, err
-	}
-	for _, object := range objects {
-		if err := ctx.Err(); err != nil {
-			return Batch{}, err
-		}
-		got, err := publishReferenceObject(ctx, d.Objects, object.Bytes)
-		if err != nil {
-			return Batch{}, err
-		}
-		if got != object.Identity {
-			return Batch{}, fmt.Errorf("%w: published object identity", ErrInvalid)
-		}
-	}
-	ref, err := publication.StoreObjectContext(ctx, d.Artifacts, acquisitionPrefix, metadata)
-	if err != nil {
-		return Batch{}, err
-	}
-	if ref != storedIdentity(metadata) {
-		return Batch{}, ErrInvalid
-	}
-	return bindReference(b, ref), nil
 }
 
 func bindReference(b Batch, acquisition publication.StoredObject) Batch {
@@ -289,20 +188,6 @@ func bindReference(b Batch, acquisition publication.StoredObject) Batch {
 	b.Coverage.Run = "sha256:" + acquisition.ID
 	b.Coverage.Plan = b.Coverage.Run
 	return b
-}
-
-// projectReference creates only structural selectors. Content availability and
-// UTF/range validity are deliberately deferred until the member is selected.
-func projectReference(ctx context.Context, r provider.Record) (Batch, error) {
-	execution, err := r.Projection()
-	if err != nil {
-		return Batch{}, err
-	}
-	sources := make([]provider.RetainedSource, 0, len(r.Sources))
-	for _, s := range r.Sources {
-		sources = append(sources, provider.RetainedSource{Path: s.Path, URI: s.URI, LanguageID: s.LanguageID, Object: sourceobject.Identity{Digest: s.Digest, ByteLength: uint64(len(s.Content))}})
-	}
-	return projectReferenceMetadata(ctx, r.Scope, r.Discovery, sources, r.Failure, execution)
 }
 
 func projectReferenceMetadata(ctx context.Context, scope provider.Scope, discovery censusacquisition.Discovery, sources []provider.RetainedSource, failure string, execution acquisition.MixedExecutionResult) (Batch, error) {
@@ -351,7 +236,7 @@ func projectReferenceMetadata(ctx context.Context, scope provider.Scope, discove
 		ref.Members = append(ref.Members, m)
 	}
 	sort.Slice(ref.Members, func(i, j int) bool { return ref.Members[i].ID < ref.Members[j].ID })
-	b.Structure = &StructuralEvidence{Qualification: referenceQualification, Gaps: []string{"The exact provisional partition is computed before ready and retained in the inventory snapshot.", fmt.Sprintf("Discovery complete=%t; bounded acquisition complete=%t; down/up=%d/%d", discovery.Complete, execution.AcquisitionComplete, scope.DownDepth, scope.UpDepth)}}
+	b.Structure = &StructuralEvidence{Qualification: referenceQualification, Gaps: []string{"The independently retained provisional structure supplies inventory selectors; structural membership is not semantic acceptance.", fmt.Sprintf("Discovery complete=%t; bounded acquisition complete=%t; down/up=%d/%d", discovery.Complete, execution.AcquisitionComplete, scope.DownDepth, scope.UpDepth)}}
 	return b, nil
 }
 
@@ -386,22 +271,26 @@ func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquis
 	if ref == nil || !ref.Acquisition.Valid() {
 		return zero, ErrInvalid
 	}
-	raw, err := publication.ReadObjectExactContext(ctx, d.Artifacts, acquisitionPrefix, ref.Acquisition)
+	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
+	if s.Status == "ready" {
+		m, err := census.Outcome(ctx, ref.Acquisition, cd)
+		if err != nil {
+			return zero, err
+		}
+		if m.Status != "ready" {
+			return zero, ErrInvalid
+		}
+	}
+	retained, err := census.Admit(ctx, ref.Acquisition, cd)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrAcquisitionUnavailable, err)
 	}
-	var artifact referenceAcquisition
-	if strictjson.RejectDuplicates(raw) != nil || json.Unmarshal(raw, &artifact) != nil {
-		return zero, ErrInvalid
-	}
-	canonical, err := json.Marshal(artifact)
-	if err != nil || !bytes.Equal(raw, canonical) || artifact.Version != referenceAcquisitionVersion {
-		return zero, ErrInvalid
-	}
-	if err := provider.AdmitRetainedRecord(artifact.Provider); err != nil {
-		return zero, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	p := artifact.Projection
+	// Inventory projection metadata is derived state, never stored in census.
+	p := clone(s.Batch)
+	p.Reference.Acquisition = publication.StoredObject{}
+	p.Coverage.Run = ""
+	p.Coverage.Plan = ""
+	artifact := referenceAcquisition{Version: referenceAcquisitionVersion, Scope: s.Scope, Provider: retained, Projection: p}
 	if p.Reference == nil || p.Source != nil || len(p.Evidence) != 0 || p.Structure == nil || len(p.Structure.Native) != 0 || (len(p.Structure.Proposal) != 0 && !bytes.Equal(p.Structure.Proposal, []byte("null"))) || p.Reference.Version != ReferenceVersion || p.Reference.Format != referenceFormatID() || p.Reference.RevisionKind != "CONTENT_SHA256" || p.Reference.DocumentVersion != "NOT_REPORTED" || p.Structure.Qualification != referenceQualification || p.Reference.Acquisition != (publication.StoredObject{}) {
 		return zero, ErrInvalid
 	}

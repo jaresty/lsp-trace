@@ -57,7 +57,8 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(base, "inventory")
-	statePath := filepath.Join(destination, "inventory.json")
+	censusDirectory := filepath.Join(base, "census")
+	statePath := filepath.Join(censusDirectory, "census.json")
 	evidenceDir := liveFixtureEvidence(t)
 	t.Cleanup(func() {
 		finalDir := filepath.Join(evidenceDir, "final")
@@ -86,11 +87,11 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		var e struct{ State struct{ Status string } }
+		var e struct{ Status string }
 		if err = json.Unmarshal(raw, &e); err != nil {
 			return err
 		}
-		if e.State.Status != "acquiring" {
+		if e.Status != "acquiring" {
 			return errors.New("terminal state published before owned cleanup boundary")
 		}
 		closed++
@@ -99,17 +100,33 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	}
 	defer func() { testHookOwnedTransportClosed = nil }()
 	var output, diagnostic bytes.Buffer
-	code := runContext(context.Background(), []string{"census", fixture, destination}, &output, &diagnostic)
+	code := runContext(context.Background(), []string{"census", fixture, censusDirectory}, &output, &diagnostic)
 	saveLiveEvidence(t, evidenceDir, "census.stdout", output.Bytes())
 	saveLiveEvidence(t, evidenceDir, "census.stderr", diagnostic.Bytes())
 	saveLiveStore(t, evidenceDir, statePath, store)
 	if code != 0 {
 		t.Fatalf("REAL CENSUS FAILED code=%d stderr=%s stdout=%s", code, diagnostic.String(), output.String())
 	}
-	var acquired censusInventoryView
+	var captured censusInventoryView
+	if err := json.Unmarshal(output.Bytes(), &captured); err != nil {
+		t.Fatal(err)
+	}
+	if captured.Status != "ready" || captured.Evidence == nil {
+		t.Fatal("census not ready")
+	}
+	if _, err := os.Stat(filepath.Join(censusDirectory, "inventory.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("census wrote inventory state")
+	}
+	output.Reset()
+	diagnostic.Reset()
+	if code := runContext(context.Background(), []string{"inventory", "start", censusDirectory, destination}, &output, &diagnostic); code != 0 {
+		t.Fatal("inventory start", diagnostic.String())
+	}
+	var acquired inv.View
 	if err := json.Unmarshal(output.Bytes(), &acquired); err != nil {
 		t.Fatal(err)
 	}
+	statePath = filepath.Join(destination, "inventory.json")
 	// Capture native evidence, full pages and source bindings BEFORE semantic assertions.
 	sequence := 0
 	captureRead := func(selection inv.Selection) (inv.View, error) {
@@ -179,13 +196,13 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if code == 0 {
 		t.Fatal("cleanup failure returned success")
 	}
-	raw, err := os.ReadFile(filepath.Join(failedDir, "inventory.json"))
+	raw, err := os.ReadFile(filepath.Join(failedDir, "census.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	saveLiveEvidence(t, evidenceDir, "cleanup-failure-snapshot.json", raw)
-	var failed struct{ State struct{ Status string } }
-	if err = json.Unmarshal(raw, &failed); err != nil || failed.State.Status != "failed" {
+	var failed struct{ Status string }
+	if err = json.Unmarshal(raw, &failed); err != nil || failed.Status != "failed" {
 		t.Fatalf("cleanup failure state: %s %v", raw, err)
 	}
 	t.Log("actual acquisition with injected cleanup failure persisted failed, never ready")
