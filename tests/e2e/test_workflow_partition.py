@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from workflow_partition import check_partition, check_packet, full_pages, preserve_fixture, BODIES
+from workflow_partition import check_partition, check_packet, full_pages, preserve_fixture, preserve_owner_fixture, BODIES
 
 
 def fixture(split=False, context=False):
@@ -186,6 +186,52 @@ class PartitionExpectations(unittest.TestCase):
             self.assertEqual(json.loads((Path(evidence) / 'fixture-snapshot.json').read_text()), {'fixture': True})
             records = json.loads((Path(evidence) / 'fixture-store-metadata.json').read_text())
             self.assertEqual(records[0]['SHA256'], 'sha256:' + hashlib.sha256(b'tiny').hexdigest())
+
+    def test_current_owner_manifests_outlive_fixture(self):
+        with tempfile.TemporaryDirectory() as evidence:
+            evidence = Path(evidence)
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                store = root / 'store'; store.mkdir()
+                (store / 'body-not-copied').write_bytes(b'only metadata is retained')
+                expected = {}
+                for prefix in ('tiny', 'ambiguous'):
+                    for owner in ('census', 'structure', 'inventory'):
+                        destination = root / (prefix + '-' + owner); destination.mkdir()
+                        manifest = owner + '.json'
+                        raw = ('{"owner":"' + prefix + '-' + owner + '","Status":"failed"}\n').encode()
+                        (destination / manifest).write_bytes(raw)
+                        args = {'census': ['census', root / 'source', destination],
+                                'structure': ['structure', 'derive', root / 'census', destination],
+                                'inventory': ['inventory', 'start', root / 'census', destination,
+                                              '--structure', root / 'structure']}[owner]
+                        preserve_owner_fixture(evidence, args, store)
+                        label = destination.name + '-' + owner
+                        expected[label + '-snapshot.json'] = raw
+                        self.assertTrue((evidence / (label + '-snapshot.json')).is_file(),
+                                        'owner-specific manifest was not preserved: ' + manifest)
+                        self.assertEqual((evidence / (label + '-snapshot.json')).read_bytes(), raw)
+                        metadata = json.loads((evidence / (label + '-store-metadata.json')).read_text())
+                        self.assertEqual(metadata[0]['Name'], 'body-not-copied')
+                        self.assertEqual(metadata[0]['Bytes'], len(b'only metadata is retained'))
+                        # Read calls must not overwrite creation-time diagnostics.
+                        (destination / manifest).write_bytes(b'changed later')
+                        preserve_owner_fixture(evidence, [owner, 'read', destination], store)
+                self.assertFalse((evidence / 'body-not-copied').exists())
+            self.assertEqual(len(expected), 6)
+            for name, raw in expected.items():
+                self.assertEqual((evidence / name).read_bytes(), raw)
+
+    def test_owner_creation_without_manifest_keeps_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evidence = root / 'evidence'; evidence.mkdir()
+            store = root / 'store'; store.mkdir()
+            missing = root / 'failed-census'
+            preserve_owner_fixture(evidence, ['census', root / 'source', missing], store)
+            self.assertFalse((evidence / 'failed-census-census-snapshot.json').exists())
+            self.assertEqual(json.loads((evidence / 'failed-census-census-store-metadata.json').read_text()), [])
+
 
 if __name__ == '__main__':
     unittest.main()

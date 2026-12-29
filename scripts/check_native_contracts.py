@@ -88,6 +88,18 @@ TEST_NAMES = (
     'TestOwnedOccurrenceIsolation', 'TestOwnedNormalAPIsRemainFresh', 'TestOwnedSeparateHandles',
     'TestOwnedConnectEquivalence', 'TestOwnedSeparateConnect',
     'TestOwnedAdjacencyOverlay', 'TestOwnedOverlaySeamGuard',
+    'TestStrictManifestDecode', 'TestInterruptedReadDoesNotRewrite',
+    'TestStrictRetainedDetail',
+    'TestComparisonCancellationProgress', 'TestFamilyAccountingContent',
+    'TestFamilyAccountingSinglePairPass', 'TestJaccardChainIsolateAndGaps',
+    'TestUnknownNotEmptyAndSameCommunity', 'TestSharedNeighborMinimum',
+    'TestObservationStatesAndDirection', 'TestDuplicateEntriesAndContradictoryObservations',
+    'TestMissingReturnedSourceIsPartial',
+    'TestExplorationQueriesInternalOnly', 'TestExplorationAdmissionGuards',
+    'TestExplorationSupplyCustody', 'TestExplorationRetainedPolicyIntegrity',
+    'TestExplorationLiveRefusals', 'TestExplorationRootPreflight',
+    'TestCensusExplorationSelection', 'TestCensusExplorationRejectsEscape',
+    'TestExplorationConsumerHandoffs',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'
@@ -95,7 +107,8 @@ GOPLS_VERSION = 'golang.org/x/tools/gopls v0.23.0'
 PACKAGES = ['./cmd/lsp-trace', './internal/server', './scripts/platformguard',
             './internal/publication', './internal/sourceobject', './inventory',
             './internal/acquisition/provider', './internal/readablejson',
-            './internal/inventoryreading', './internal/retainedpath', './internal/acquisition']
+            './internal/inventoryreading', './internal/retainedpath', './internal/acquisition',
+            './census', './structure', './refactoring']
 OFFLINE = dict(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
                GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
 

@@ -10,7 +10,8 @@ import os
 import tempfile
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
-from workflow_partition import full_pages, collect_structure, collect_packet, check_partition, check_packet, packet_sections, preserve_fixture, EXPECTED_BODIES
+from workflow_partition import full_pages, collect_structure, collect_packet, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES
+from workflow_owners import initialize_owners
 from workflow_readable import prepare_bridge, native_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,14 +43,13 @@ try:
         config = configdir / 'config.toml'
         store_config = 'artifact_store = ' + json.dumps(str(store)) + '\n'
         config.write_text(store_config + 'default_profile = "go"\n[profiles.go]\ncommand = ' + json.dumps(GOPLS) + '\n')
-        destination = base / 'inventory'
+        census_directory, structure_directory, destination = base / 'census', base / 'structure', base / 'inventory'
 
         def call(args, success=True, text=False, stdin=None):
             snapshot = destination / 'inventory.json'
             before = snapshot.read_bytes() if not success and snapshot.exists() else None
             result = recorder.run([str(BINARY), *map(str, args)], cwd=base, env=env, stdin=stdin)
-            if args[0] == 'census':
-                preserve_fixture(evidence, Path(args[2]).name, Path(args[2]), store)
+            preserve_owner_fixture(evidence, args, store)
             log.append('$ lsp-trace ' + ' '.join(map(str, args)))
             log.append('exit=' + str(result.returncode))
             if result.stderr:
@@ -64,35 +64,41 @@ try:
 
         fixture_source = (source / 'tiny.go').read_bytes()
         (evidence / 'tiny.go').write_bytes(fixture_source)
-        acquired = call(['census', source, destination])
-        def read(selection=None):
-            return call(['inventory', 'read', destination] + ([] if selection is None else [json.dumps(selection)]))
-        def index():
-            return full_pages(read, 'Index')
-        # ChildRecorder persists exact Structure/native payloads, selected binding
-        # export and every index/coverage page before fixture assertions.
-        initial_structure = collect_structure(read)
-        initial_export = read({'Export': {}})
-        initial_index = index()
-        full_pages(read, 'Coverage')
-        fixture_tasks = check_partition(initial_structure, initial_export['References'], initial_index,
-                                        (source / 'tiny.go').as_uri(), fixture_source)
-        assert acquired['Status'] == 'ready' and acquired['Coverage'] == initial_structure['Coverage']
-        assert not (destination / 'inventory.json.inventory-writer').exists()
         ambiguous_source = base / 'ambiguous-source'
         ambiguous_source.mkdir()
         (ambiguous_source / 'go.mod').write_text('module example.invalid/ambiguous\n\ngo 1.27.4\n')
         for package in ('a', 'b'):
             (ambiguous_source / package).mkdir()
             (ambiguous_source / package / 'shared.go').write_text('package ' + package + '\nfunc Shared() int { return 7 }\n')
+        ambiguous_census = base / 'ambiguous-census'
+        ambiguous_structure = base / 'ambiguous-structure'
         ambiguous_destination = base / 'ambiguous-inventory'
-        ambiguity_acquired = call(['census', ambiguous_source, ambiguous_destination])
+        primary, ambiguity = initialize_owners(call, [
+            (source, census_directory, structure_directory, destination),
+            (ambiguous_source, ambiguous_census, ambiguous_structure, ambiguous_destination),
+        ], config, store_config, env)
+        captured, acquired = primary['census'], primary['inventory']
+        ambiguity_captured, ambiguity_acquired = ambiguity['census'], ambiguity['inventory']
         assert ambiguity_acquired['Status'] == 'ready'
-        ambiguous_source.rename(base / 'ambiguous-source-unavailable')
-        log.append('PASS external CLI real census ready: ' + acquired['Run'])
-        config.write_text(store_config)
-        source.rename(base / 'source-unavailable')
-        env['PATH'] = ''
+        assert ambiguity['export']['References']['Acquisition'] == ambiguity_captured['Evidence']
+        def read(selection=None):
+            return call(['inventory', 'read', destination] + ([] if selection is None else [json.dumps(selection)]))
+        def index():
+            return full_pages(read, 'Index')
+        # Both workspaces and provider configuration are already unavailable.
+        # ChildRecorder persists exact Structure/native payloads, selected binding
+        # export and every index/coverage page before fixture assertions.
+        initial_structure = collect_structure(read)
+        initial_export = read({'Export': {}})
+        assert initial_export['References']['Acquisition'] == captured['Evidence']
+        initial_index = index()
+        full_pages(read, 'Coverage')
+        fixture_tasks = check_partition(initial_structure, initial_export['References'], initial_index,
+                                        (source / 'tiny.go').as_uri(), fixture_source)
+        assert acquired['Status'] == 'ready' and acquired['Coverage'] == initial_structure['Coverage']
+        assert not (destination / 'inventory.json.inventory-writer').exists()
+        log.append('PASS external CLI independent owners ready offline: ' + acquired['Run'])
+        log.append('PASS both refactor directions use the primary retained census offline')
         metadata = call(['inventory', 'read', destination])
         assert metadata['Run'] == acquired['Run'] and 'DEFERRED' in metadata['ReferenceValidation']
         export = call(['inventory', 'read', destination, '{"Export":{}}'])
@@ -343,8 +349,11 @@ try:
         assert read()['Status'] == 'reviewed'
         assert len(read({'Grouping': True})['Grouping']['History']) == 2
         log.append('PASS targeted post-approval correction stales grouping; durable history preserved and regrouped')
-        acquisition = store / ('inventory-provider-' + export['References']['Acquisition']['ID'] + '.json')
+        assert export['References']['Acquisition'] == captured['Evidence'], 'negative control must target captured census'
+        acquisition = store / ('census-native-' + captured['Evidence']['ID'] + '.json')
         raw = acquisition.read_bytes()
+        assert len(raw) == captured['Evidence']['Bytes']
+        assert hashlib.sha256(raw).hexdigest() == captured['Evidence']['ID']
         acquisition.unlink()
         call(['inventory', 'read', destination], False)
         acquisition.write_bytes(b'x' * len(raw))

@@ -37,18 +37,24 @@ class CurrentReadableConsumer(unittest.TestCase):
         original = '{"number":-0.2e+3,"unicode":"日本語","replacement":"�","html":"\\u003c"}'.encode()
         encoded = codec_bytes(original, 'build')
         self.assertEqual(codec_bytes(encoded), original)
-        detail = b'{"Version":"lsp-trace.inventory-partition-detail.v1","Structure":' + encoded + b'}'
+        detail = b'{"Version":"lsp-trace.structure.v1","Structure":' + encoded + b'}'
         self.assertEqual(codec_bytes(detail, 'detail'), original)
         malformed = encoded.replace('�'.encode(), b'\xff', 1)
         self.assertNotEqual(encoded, malformed)
         with self.assertRaises(subprocess.CalledProcessError):
             codec_bytes(malformed)
 
+    def test_retired_detail_version_is_rejected(self):
+        encoded = codec_bytes(b'{"number":-0.2e+3,"html":"\\u003c"}', 'build')
+        retired = b'{"Version":"lsp-trace.inventory-partition-detail.v1","Structure":' + encoded + b'}'
+        with self.assertRaises(subprocess.CalledProcessError):
+            codec_bytes(retired, 'detail')
+
     def current_pages(self):
         native, refs, rows, uri, source = fixture(split=True)
         proposal = canonical(native['Structure']['Proposal'])
         encoded = codec_bytes(proposal, 'build')
-        detail = b'{"Version":"lsp-trace.inventory-partition-detail.v1","Structure":' + encoded + b'}'
+        detail = b'{"Version":"lsp-trace.structure.v1","Structure":' + encoded + b'}'
         evidence = codec_bytes(canonical(native['ReferenceEvidence']), 'build')
         streams = {'communities': native['Structure']['Communities'], 'roots': native['Structure']['Roots']}
         for kind, raw in (('detail', detail), ('evidence', evidence)):

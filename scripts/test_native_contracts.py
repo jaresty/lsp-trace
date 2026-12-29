@@ -169,11 +169,40 @@ class NativeContracts(unittest.TestCase):
             'TestAssignmentTargetedGroupingArbitration', 'TestAssignmentTargetedGroupingHistory',
             'TestInventoryTargetedGroupingCLI', 'TestInventoryTargetedGroupingGuard',
         }.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.TEST_NAMES), 137)
-        self.assertEqual(len(check.PACKAGES), 11)
+        self.assertEqual(len(check.TEST_NAMES), 158)
+        self.assertEqual(len(check.PACKAGES), 14)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)
+
+    def test_current_owner_and_exploration_selection(self):
+        selected = {
+            './census': {'TestStrictManifestDecode', 'TestInterruptedReadDoesNotRewrite'},
+            './structure': {'TestStrictRetainedDetail'},
+            './refactoring': {
+                'TestComparisonCancellationProgress', 'TestFamilyAccountingContent',
+                'TestFamilyAccountingSinglePairPass', 'TestJaccardChainIsolateAndGaps',
+                'TestUnknownNotEmptyAndSameCommunity', 'TestSharedNeighborMinimum',
+                'TestObservationStatesAndDirection', 'TestDuplicateEntriesAndContradictoryObservations',
+                'TestMissingReturnedSourceIsPartial'},
+            './internal/acquisition/provider': {
+                'TestExplorationQueriesInternalOnly', 'TestExplorationAdmissionGuards',
+                'TestExplorationSupplyCustody', 'TestExplorationRetainedPolicyIntegrity',
+                'TestExplorationLiveRefusals', 'TestExplorationRootPreflight'},
+            './cmd/lsp-trace': {
+                'TestCensusExplorationSelection', 'TestCensusExplorationRejectsEscape',
+                'TestExplorationConsumerHandoffs'},
+        }
+        import re
+        for package, names in selected.items():
+            with self.subTest(package=package):
+                self.assertIn(package, check.PACKAGES)
+                self.assertTrue(names.issubset(check.TEST_NAMES), names - set(check.TEST_NAMES))
+                for name in names:
+                    self.assertIsNotNone(re.fullmatch(check.TEST_PATTERN, name))
+                    self.assertIsNone(re.fullmatch(check.TEST_PATTERN, name + 'NotSelected'))
+        self.assertEqual(check.LIVE_TEST, 'TestLiveCensusRetainedWorkflow')
+        self.assertEqual(check.GOPLS_VERSION, 'golang.org/x/tools/gopls v0.23.0')
 
     def test_explicit_local_modes_never_downgrade_ci(self):
         with patch.dict(check.os.environ, {}, clear=True):

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+from pathlib import Path
 from workflow_readable import native_json
 
 EXPECTED_BODIES = {
@@ -14,9 +15,10 @@ BODIES = {
     b'func Callee() int { return 7 }': 'Callee returns integer 7.',
 }
 
-def preserve_fixture(evidence, label, destination, store):
+def preserve_fixture(evidence, label, destination, store, manifest_name='inventory.json'):
     # Append diagnostics to the existing runner evidence owner, not a recorder.
-    snapshot = destination / 'inventory.json'
+    assert manifest_name in ('census.json', 'structure.json', 'inventory.json')
+    snapshot = destination / manifest_name
     if snapshot.exists():
         (evidence / (label + '-snapshot.json')).write_bytes(snapshot.read_bytes())
     records = []
@@ -26,6 +28,25 @@ def preserve_fixture(evidence, label, destination, store):
                 digest = hashlib.file_digest(stream, 'sha256').hexdigest()
             records.append({'Name': path.name, 'Bytes': path.stat().st_size, 'SHA256': 'sha256:' + digest})
     (evidence / (label + '-store-metadata.json')).write_text(json.dumps(records, indent=2))
+
+def preserve_owner_fixture(evidence, args, store):
+    """Only the three explicit creation commands have owner manifests to retain.
+
+    Called before checking the CLI outcome so a failed creation's diagnostic
+    manifest survives too. Read/refactor/actor calls retain only ChildRecorder's
+    existing receipts. No artifact bodies are copied.
+    """
+    if len(args) == 3 and args[0] == 'census' and args[1] != 'read':
+        destination, manifest = Path(args[2]), 'census.json'
+    elif len(args) == 4 and args[:2] == ['structure', 'derive']:
+        destination, manifest = Path(args[3]), 'structure.json'
+    elif len(args) in (4, 6) and args[:2] == ['inventory', 'start']:
+        destination, manifest = Path(args[3]), 'inventory.json'
+    else:
+        return
+    label = destination.name + '-' + manifest.removesuffix('.json')
+    preserve_fixture(evidence, label, destination, store, manifest)
+
 
 def unique(rows, field):
     result = {r[field]: r for r in rows}

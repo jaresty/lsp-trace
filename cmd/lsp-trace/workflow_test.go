@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"lsp-trace/census"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/server"
@@ -240,7 +241,7 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		t.Fatalf("offline replay: %+v %d %s", view, code, diag)
 	}
 	t.Log("provider-free metadata AND global retained replay passed with source unavailable and empty PATH")
-	acquisition := filepath.Join(store, "inventory-provider-"+view.References.Acquisition.ID+".json")
+	acquisition := filepath.Join(store, census.ArtifactPrefix+view.References.Acquisition.ID+".json")
 	original, err := os.ReadFile(acquisition)
 	if err != nil {
 		t.Fatal(err)
