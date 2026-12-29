@@ -21,8 +21,21 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 137
-non-live test roots in eleven packages, with `LIVE_TEST` separate. This includes the
+it does not parse another runner's source. The current explicit selection is 168
+non-live test names in fifteen packages, with `LIVE_TEST` separate. Names shared
+by packages (capture lifecycle and replay) produce distinct package-qualified roots.
+The independent capture additions are `TestCaptureCapabilityMatrix`,
+`TestCaptureMethodOutcomes`, `TestCaptureExplicitPositions`, `TestCaptureStrictReplay`,
+`TestCaptureLifecycle`, `TestCaptureCLI`, `TestCaptureObservedInitialization`, and
+`TestCaptureRepair`, `TestCaptureExact`, and `TestCaptureQualification`. Exact-key
+protocol authority, case-distinct opaque extensions, wrapped/joined stop custody,
+and independently selectable governing assertions supplement the original families.
+The repair root exercises source-root/pruning correspondence,
+error/result exclusion, unstarted initialization, typed local stops, source-store
+failure, protocol types/extensions and empty query-plan preflight.
+They use controlled framed fixtures/re-exec, never a real language server. A local
+`--offline-only --include-untracked-go` result is development/offline evidence,
+not full, live, tracked-only or hosted qualification. This includes the
 seven parallel-reading/publication/packet-local roots and saved-operation recovery
 (92 to 100), then `TestEmbeddedSkillCommand` (100 to 101). The latter checks canonical
 embedded bytes, argument/output failures and the executable's production main under

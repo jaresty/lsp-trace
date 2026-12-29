@@ -169,8 +169,7 @@ class NativeContracts(unittest.TestCase):
             'TestAssignmentTargetedGroupingArbitration', 'TestAssignmentTargetedGroupingHistory',
             'TestInventoryTargetedGroupingCLI', 'TestInventoryTargetedGroupingGuard',
         }.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.TEST_NAMES), 158)
-        self.assertEqual(len(check.PACKAGES), 14)
+        self.assertEqual(len(check.PACKAGES), 15)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)
@@ -330,6 +329,31 @@ class PreflightContracts(unittest.TestCase):
                         else:
                             self.assertEqual(stream.getvalue(), retained.decode('utf-8', errors='replace'))
                         stream.close()
+
+
+class CaptureSelectorContracts(unittest.TestCase):
+    def test_capture_selector_count(self):
+        self.assertEqual(len(check.TEST_NAMES), 168, 'P6 exact selector cardinality')
+
+    def test_capture_lsp_package(self):
+        self.assertIn('./internal/lsp', check.PACKAGES, 'P6 observed initialization package')
+
+
+def _capture_selector_test(root):
+    def test(self):
+        self.assertIn(root, check.TEST_NAMES, f'P6 capture selector root {root}')
+    return test
+
+
+for _capture_root in (
+    'TestCaptureCapabilityMatrix', 'TestCaptureMethodOutcomes',
+    'TestCaptureExplicitPositions', 'TestCaptureStrictReplay',
+    'TestCaptureLifecycle', 'TestCaptureCLI',
+    'TestCaptureObservedInitialization', 'TestCaptureRepair',
+    'TestCaptureExact', 'TestCaptureQualification',
+):
+    setattr(CaptureSelectorContracts, 'test_capture_selector_' + _capture_root,
+            _capture_selector_test(_capture_root))
 
 
 if __name__ == '__main__':

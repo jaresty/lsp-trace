@@ -1,5 +1,113 @@
 # Independent retained owners
 
+## Independent capability capture (slice 01)
+
+```
+lsp-trace census capture /absolute/scope /absolute/new-capture
+lsp-trace census capture /absolute/scope /absolute/new-capture --queries queries.json
+lsp-trace census inspect /absolute/new-capture
+```
+
+Flags may precede or follow the two capture positionals. Only `--queries` is
+accepted; exploration/depth flags are refused. The normal user TOML selects the
+artifact store and capture provider. Inspect needs only the artifact store; it does
+not consult the retained workspace or resolve/start a provider. No returned endpoint
+causes a source read or recursive query.
+
+Capture writes **capture.json**, not the legacy **census.json**. Its immutable schema
+is `lsp-trace.census-capture.v1`; the detached provider invocation/state use
+`lsp-trace.provider-capture.v1`. This carrier does not construct
+`MixedExecutionResult`, and is not admitted by old census/structure/inventory or
+refactoring consumers. The older commands below remain unchanged during migration.
+
+Selected source is published before initialization and DidOpen. A source-store
+failure or incorrect returned identity fails capture even without a query plan;
+preceding valid source and failure diagnostics remain retained. Capture-specific
+replay checks canonical relative roots (or `.`), lexical enumeration membership,
+and the enumerator's exact slash-delimited pruning policy without reading a
+workspace. Source digest identities require lowercase SHA-256 hexadecimal syntax.
+With no query plan,
+only advertised document symbols are requested; the other methods carry explicit
+`no-query-plan` reasons. Zero advertised capabilities is valid source capture, not
+semantic readiness. D/R positions never come from symbols or preparation.
+
+A plan is strict JSON (unknown internal fields, duplicate keys and trailing data
+are refused). Example, with the actual source digest and byte length substituted:
+
+```json
+{
+  "version": "lsp-trace.capture-queries.v1",
+  "queries": [{
+    "path": "x.go",
+    "digest": "sha256:<64 lowercase hex digits>",
+    "byteLength": 21,
+    "encoding": "utf-16",
+    "position": {"line": 1, "character": 5},
+    "definition": true,
+    "references": true,
+    "includeDeclaration": true,
+    "prepare": true,
+    "incoming": true,
+    "outgoing": true
+  }]
+}
+```
+
+Coordinates are zero-based and validated against retained source at acquisition;
+UTF-16 surrogate-splitting positions are refused. References require an explicit
+`includeDeclaration`; directions require explicit preparation. An invalid source
+binding/position refuses the whole plan before provider dispatch, preserving already
+retained source and a failed diagnostic where available. Invalid plan syntax fails
+before destination creation. The client offers only UTF-16. An absent server encoding
+uses the separately labeled LSP 3.17 UTF-16 normative default; a conflicting or invalid
+selection refuses positional queries. An explicit empty `--queries` value is a
+preflight error, not an omitted plan. Absent/unadvertised, false/unsupported,
+invalid/unknown and supported advertisements remain distinct.
+
+Initialization params/result and each observation's params/result have exact object
+references; result tokens retain opaque extensions. They are JSON payload bytes,
+not frames, transport IDs, original error envelopes, or authenticated provenance.
+Mandatory protocol values are checked independently of internal projection fields;
+legal opaque extensions such as a DocumentSymbol `flat` value remain preserved.
+A transport error has zero result-token bytes; JSON `null` is a result, not an
+absent error result. Prelaunch/refused states have no initialization or encoding
+observation. Local context stops use typed canceled/deadline metadata, separately
+from RPC cancellation codes. `Attempted` means RequestResult was entered, not that
+a wire frame was sent; an independently recorded stop boundary binds that distinction
+in replay. The boundary retains its typed cause and exact diagnostic, including
+error wrappers. Finalization cannot overwrite that execution stop; final typed
+causes are separately retained in `FinalContextStops`, including both cancellation
+and deadline when cleanup joins them. The final failure diagnostic is not normalized
+or discarded. Stops before unqueried entries and at completion cannot become success.
+Observed initialization and its replay use exact lowercase protocol keys. Opaque
+case-distinct extensions such as `Capabilities`, `DefinitionProvider`, and
+`PositionEncoding` neither replace the actual fields nor change support/encoding.
+Legacy `Initialize` behavior is unchanged. Prepared-item authority likewise uses
+only exact lowercase `uri`; an opaque `URI` cannot authorize or suppress a query.
+Directional params preserve the original item bytes and extensions at the
+`RequestResult` input boundary. Transport framing is not retained; controlled
+fixtures separately check the dispatched item's protocol values and extensions.
+Incoming/outgoing item queries bind the exact preparation ID and item ordinal and
+preserve opaque item data. Each direction is independent of ordinary method errors
+in the other. Prepared items outside the selected supplied source set are refused.
+
+Inspect freshly checks all global invocation/state/protocol references, recomputes
+traffic, dependencies and method outcomes, and checks the terminal manifest binding.
+Source-body reads and source-content/coordinate-receipt verification are explicitly
+**DEFERRED**, not silently treated as verified content. It performs no mutation,
+recapture, workspace fallback, or consumer-readiness evaluation.
+
+Lifecycle is `acquiring` then `completed`, `failed`, or `canceled`, with terminal
+publication after owned provider cleanup. Ordinary method RPC errors and invalid
+method payloads remain method evidence and need not make the transport lifecycle
+fail. Initialization, fatal transport, cancellation, cleanup and publication errors
+are not successful capture. Interrupted `acquiring` reads as `interrupted` without
+rewriting it; there is no retry/resumption. Destinations are exclusive creations.
+
+All outputs retain `ANALYZED_VERSION_UNVERIFIED`, authority=0, accepted=false,
+completeness=UNKNOWN and absence=PROHIBITED. Consumer readiness is NOT_EVALUATED;
+symbols, graphs, numerical grouping, inventory and refactoring are NOT_ADMITTED.
+
 ## Commands and authority
 
 | Command | Owner and effect |

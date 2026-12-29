@@ -130,6 +130,9 @@ type InitializeResult struct {
 }
 
 type ServerCapabilities struct {
+	DefinitionProvider      json.RawMessage `json:"definitionProvider,omitempty"`
+	ReferencesProvider      json.RawMessage `json:"referencesProvider,omitempty"`
+	PositionEncoding        json.RawMessage `json:"positionEncoding,omitempty"`
 	CallHierarchyProvider   json.RawMessage `json:"callHierarchyProvider,omitempty"`
 	TypeHierarchyProvider   json.RawMessage `json:"typeHierarchyProvider,omitempty"`
 	DocumentSymbolProvider  json.RawMessage `json:"documentSymbolProvider,omitempty"`

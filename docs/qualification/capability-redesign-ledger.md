@@ -2,7 +2,7 @@
 
 ## Authorization and boundaries
 
-Owner-approved work: implement the fourteen user-facing slices below; qualify and commit after each slice; keep this ledger. Backward compatibility of the current inventory/structure formats is not required. No push is requested.
+Owner-approved work: implement the original fourteen user-facing slices plus the recursive-acquisition checkpoint 05a added below; qualify and commit after each slice; keep this ledger. Backward compatibility of the current inventory/structure formats is not required. No push is requested.
 
 Engineering checkout: `/private/tmp/lsp-minimal-inventory`.
 Branch: `experiment/minimal-inventory`.
@@ -26,20 +26,96 @@ Qualification levels must remain distinct: named tests, affected-package accepta
 
 | Slice | User-visible outcome | Required acceptance boundary | Status | Commit / receipt |
 |---|---|---|---|---|
-| 01 | Capture available evidence and explain outcomes | Independent retention across capability combinations and query outcomes; no false graph/symbol readiness | Investigation | Read-only planner `6c9f039d-db38-4b4`; implementation not started |
+| 01 | Capture available evidence and explain outcomes | Independent retention across capability combinations and query outcomes; no false graph/symbol readiness | Accepted — offline qualified | Receipt `20261229193955-5078`; commit subject `feat: capture capability-independent LSP evidence`; [frozen plan](capability-slice-01-plan.md) |
 | 02 | Read an exact retained source range | Verified bytes and explicit extent without symbols, grouping or inventory | Planned | — |
 | 03 | Stop reading and continue later | Exact replay/resume, changed-selection rejection and fresh source validation | Planned | — |
 | 04 | Find a symbol and inspect its supported extent | Source-bound correspondence; explicit unresolved, limited and conflicting evidence | Planned | — |
 | 05 | Inspect relationships with their actual meaning | Distinct definition/reference/incoming/outgoing evidence and availability | Planned | — |
+| 05a | Acquire a bounded relationship graph recursively from explicit seeds | Explicit channel/depth/exploration policy; source-bound endpoint admission; cycle/repeated-expansion handling; selected subjects remain separate from supporting nodes; retained stopping reasons and partial-coverage limits | Planned — prerequisite for slice 10's seed-based Leiden workflow | — |
+| 10 | Request structural grouping suggestions, including Leiden | Depends on qualified slice 05a for the seed-based workflow; named graph/weight/direction policy; provisional results or precise insufficiency; missing/truncated observations never become zero edges or completeness | Planned — immediately after 05a | — |
 | 06 | Submit a grounded inventory description | Exact evidence binding, durable submission and idempotent receipt; not approval | Planned | — |
 | 07 | Independently review a description | Exact candidate, independent reviewer, stale/retry protection | Planned | — |
 | 08 | Resume inventory work | Accurate pending/blocked/eligible state after interruption and lost acknowledgement | Planned | — |
 | 09 | Correct a contribution without erasing history | Explicit revision/supersession, new review and dependency invalidation | Planned | — |
-| 10 | Request structural grouping suggestions | Named policy prerequisites; provisional results or precise insufficiency | Planned | — |
 | 11 | Build and review a semantic inventory | Groups over exact reviewed contributions, independent review and preserved history | Planned | — |
 | 12 | Inspect a refactoring candidate with evidence | Shared symbols/source reading; no inventory task or custom source joins | Planned | — |
 | 13 | Record and resume refactoring review | Domain-specific dispositions, durable replay/correction; no code-change approval | Planned | — |
 | 14 | Safely resume interrupted acquisition | Authorized restart admission, explicit uncertain attempts, immutable publication and cleanup | Planned | — |
+
+## Recursive-acquisition ordering correction
+
+The original ledger omitted an explicit recursive-acquisition checkpoint. The owner's follow-up about recursion and Leiden exposed that omission. The owner subsequently approved moving structural grouping immediately after recursive acquisition, ahead of description/review work. The table above is in delivery order, not numeric ID order; existing slice IDs remain stable.
+
+Approved delivery order: **01 → 02 → 03 → 04 → 05 → 05a → 10 → 06 → 07 → 08 → 09 → 11 → 12 → 13 → 14**.
+
+Delivering Leiden before descriptions is a sequencing choice, not a runtime prerequisite: descriptions of explicit subjects must remain possible without structural grouping.
+
+Leiden consumes a graph, not a recursion mechanism. This delivery prerequisite establishes the planned seed-based workflow's bounded graph acquisition; it does not claim that every possible Leiden input must be acquired recursively. Slice 05a must expose its acquisition boundaries and stopping reasons without claiming graph completeness. Each relationship channel remains independent and optional.
+
+Slice 01 remains nonrecursive. Slice 05a initially supports finite bounded acquisition with truthful interruption reporting, but no acquisition restart. Slice 14 remains later and adds safe resumption of interrupted authorized acquisition; it does not substitute for implementing or qualifying recursive expansion. Reading continuation (03) and inventory-work continuation (08) remain separate. No recursive implementation or qualification is claimed by this ledger update.
+
+## Code reuse and adaptation references
+
+These references are implementation starting points, not permission to copy current coupling or weaken validation. Unless marked **candidate**, citations refer to previously inspected baseline commit `06c22f4a1d9570f634e58773aef0a9a76154b795`; paths are relative to this checkout. Line numbers are baseline locators, not current-candidate guarantees. Resolve the named functions and recheck their contracts before each slice's frozen writer assignment. The first slice's fuller contract is [capability-slice-01-plan.md](capability-slice-01-plan.md).
+
+| Slice | Existing code to reuse or reference | Adaptation / new-work boundary |
+|---|---|---|
+| 01 | `internal/acquisition/provider/adapter.go:45–56,274–294` — `Observation`, `owner.query`; `census/census.go:191–224` — `Lookup.Get`; `internal/acquisition/provider/retained_record.go:90–103` — strict reference decoding | Reuse exact observation/source-object custody mechanics. Add independent capture/replay; do not loosen `adapter.go:140–166` zero-target gate or `source_validation.go:37–70` old discovery/scheduler lifecycle. **Accepted slice 01:** `provider/capture*.go`, `census/capture*.go`, `cmd/lsp-trace/census_capture.go`; offline-only qualification and source-object storage, not the future Git backend. |
+| 02 | `census/census.go:191–224` — `Lookup.Get`; `internal/sourceprojection/core.go:123–297` — `Project`; `inventory/reference.go:584–603` — `referenceReader.body` | Verify digest AND byte length before projection; remove inventory-task prerequisite. Integrate with the qualified independent capture carrier, not an implicit old-carrier fallback. |
+| 03 | `internal/inventoryreading/assembly.go:54–124` — `Split`, `SplitRecords`; `inventory/read.go:145–176` — `pageWindow`; `inventory/packet.go:229–257` — `packetRevision`; `inventory/packet_local_test.go:14–43,99–135` | Reuse splitting and selected-dependency/cursor binding. Adapt away from task/partition identity; preserve exact order, presentation and fresh source validation. Cited test assertions were inspected historically, not newly executed by this map update. |
+| 04 | `structure/structure.go:219–243` — `BindMembers`; `:251–280` — `derive` | Extract source-bound symbol correspondence from numerical grouping. Replace the first-match behavior at `:225–229` with explicit unresolved/conflicting correspondence; identity does not establish preferred extent. |
+| 05 | `inventory/relationships.go:17–38` — `DiscoveryRequest`, `RelationsRequest`; `internal/acquisition/coordinator.go:914–1001` — `locationNeighbors` | Preserve reference occurrences even when endpoint resolution fails. Remove mandatory call-item starting point; keep definitions, references and each call direction distinct. |
+| 05a | `internal/acquisition/provider/exploration.go` — `queryAdmission`; provider `Scope.ExplorationRoots`; `internal/acquisition/coordinator.go`, including `locationNeighbors:914–1001`; `cmd/lsp-trace/census_flags.go`; `internal/acquisition/provider/exploration_test.go`; `cmd/lsp-trace/census_exploration_test.go` | Reference existing selected-versus-exploration authority and depth/traversal behavior; adapt for independently optional methods, explicit channel policy, source-bound expansion identity and retained stopping reasons. Do not copy the old mandatory discovery/call-preparation chain. **Candidate:** independent `CaptureSession`/`ReplayCapture` in `provider/capture.go` may supply qualified observation mechanics only after slice 01 acceptance. See the [detailed recursion and Leiden seam map](capability-recursion-leiden-seams.md) for scheduler/BFS/cache/source-supply citations and remaining contract/test decisions before freezing 05a. |
+| 10 | `structure/structure.go:88–108` — `Compute`; `:294–319` — `Open` and rederivation/correspondence | Reuse the numerical grouping owner as a named-policy consumer, not the owner of symbol identity/extents. Bind graph construction/weights/direction and acquisition limits explicitly; unavailable evidence is not an empty graph. The [detailed recursion and Leiden seam map](capability-recursion-leiden-seams.md) traces the actual directed Gonum Leiden backend, occurrence weights, graph construction and correspondence checks; freeze the new carrier admission policy before the slice assignment. |
+| 06 | `inventory/api.go:243–254` — `apply`; `:269–304` — `Owner.submit` retry checks | Replace numerical-community-dependent subjects with explicit evidence-bound subjects; preserve exact author/candidate/payload bindings and conflicting-retry rejection. |
+| 07 | `inventory/api.go:230–242` — candidate/self-review guards; `:312–320` — active actor/task/revision assignment checks | Preserve independent review and exact contribution binding under the redesigned subject model. Approval must not transfer to a different revision. |
+| 08 | `inventory/assignments.go:87–111` — `pendingTasks`; `:166–220` — `acquireWork`; `:223–240` — `recordWork` | Reuse durable work-state and save-before-return semantics. Keep domain-specific blocked/waiting/complete states; the mutex does not replace the host's exclusive directory guard (`:150–152`). |
+| 09 | `inventory/assignments.go:93–96,114–164` — `AcquireTask`/targeted correction; `inventory/grouping.go:157–180`; `inventory/assignment_correction_test.go:65` | Preserve explicit reopening, revision history and supersession/invalidation. Adapt bindings to new subjects; do not inherit prior approval. |
+| 11 | `inventory/grouping.go:95–110` — `parseGroups`; `:114–153` — `applyGroup` | Preserve reviewed-member eligibility, exact candidate, independent reviewer and correction history. Semantic acceptance remains separate from numerical suggestions. |
+| 12 | `refactoring/comparisons.go:10–100` — `compare`; `refactoring/analyze.go:25–114` — `Analyze` | Reuse comparison policy: Jaccard >= 0.5 AND at least two shared neighbors; families are connected components, not accepted abstractions. Replace separate symbol/range construction with shared correspondence/reading; optional structure supplies communities, not authoritative ranges. |
+| 13 | `inventory/api.go:269–320` — exact retry/review checks; `inventory/assignments.go:166–240` — durable acquisition/recording mechanics | Reference proven commit/retry mechanics but implement separate refactoring dispositions. Extract common persistence only after demonstrated second-domain reuse; no universal acceptance state or code-change approval. |
+| 14 | `census/census.go:241–303` — `Capture`, exclusive creation and terminal publication after callback cleanup | Reference lifecycle/ownership safeguards. The existing contract explicitly says “No retry exists.” Checkpointing, uncertain dispatch, new-attempt retry and safe resumption are NEW work, not existing functionality. Adapt to the then-qualified recursive capture owner. |
+
+Additional inspected source map: [Recursive acquisition and Leiden — inspected reuse seams](capability-recursion-leiden-seams.md), pinned to setup HEAD `d05b477c1bba7fa7e3d1f15282dde75d0c4e1ceb` with unchanged cited baseline source. It distinguishes existing mechanics, adaptations, new contracts and unverified cycle-test coverage. No tests or providers were run for that investigation.
+
+The map records known reuse candidates for every slice. It does not replace the mandatory per-slice source inspection, exact seam selection, dependency-impact review, or executed acceptance tests. In particular, recursive expansion and acquisition restart need new contracts; existing traversal code is evidence to inspect, not automatic authority to broaden queries.
+
+## Accepted source storage design — clean commit, reference-first
+
+Owner accepted the proposed lightweight model after explicitly allowing refusal of dirty repositories to reduce storage and complexity. For this workflow, the intended default is clean, commit-bound, reference-backed capture; dirty-worktree capture is initially unsupported. The current slice-01 contract still retains source objects: this accepted design is not a claim that Git-backed retention is implemented.
+
+### Retained capture contents
+
+- Repository locator/identity and exact commit ID.
+- Selected file manifest: committed paths, Git blob IDs, expected content digests AND byte lengths.
+- Original capture request and policy: scope, exclusions, explicit positions, requested methods and applicable traversal bounds.
+- Provider identity/configuration metadata and observed capabilities/encoding, without unnecessarily retaining secrets.
+- Original LSP request parameters/result payloads, outcomes and diagnostics.
+- Integrity/correspondence references and lifecycle records.
+
+Reuse locally retained Git blobs rather than copying committed source, the worktree or the Git object database per capture. Do not duplicate source snippets for every observation. Content-addressed evidence storage should share identical retained payloads; storage savings are not yet measured and LSP evidence itself can remain substantial.
+
+### Existing cleanliness implementation to reference
+
+Read-only source lookup found an existing clean-HEAD policy in the protected checkout's separate ADR0011 acquisition path: `internal/adr0011acquisition/host_git_probe.go:84–109` and `selected_git_observation.go:151–177` observe repository root, exact HEAD and `git status --porcelain=v1 --untracked-files=all`, rejecting nonempty status. `owner.go:247–274` observes before and after the method; `internal/adr0011methodresult/host_git_evidence.go:51–61` checks retained before/after correspondence. The inspected probes use the existing checkout; worktree listing is observation, not checkout creation. That existing policy rejects all status-reported untracked files, not just source files. The owner-approved reset below deliberately does not reuse that rejection rule: cleanliness applies to tracked files, not directory tidiness.
+
+This is source evidence from `/Users/schwa/dev/lsp-trace`, not executed qualification or proof that the new census capture integrates those guards. The engineering candidate's `PrepareCapture` instead enumerates selected filesystem paths, calls `readStableSource` and publishes the bytes; `readStableSource` checks file stability, not Git cleanliness. Git-backed source storage also remains a separate implementation obligation.
+
+### Admission, availability and reading
+
+- Use the existing checkout and bind to its exact HEAD commit. Do not create a checkout/worktree, switch revisions, stash, reset or clean on the user's behalf. Branch names and mutable paths are not source identities.
+- Owner-approved reset: require tracked files to match the pinned HEAD. Reject staged or unstaged changes to tracked files; do not require a pristine directory. Capture source only from that commit's Git blobs, with committed path/blob identity and content digest AND byte length. Untracked and ignored files never become retained source implicitly.
+- Allow untracked and ignored files to exist, including `go.work`, caches and build outputs. No untracked-file exception list is required. Record effective workspace/module configuration as explicit analysis-input provenance separately from source admission; an untracked configuration file need not be committed merely to pass cleanliness. Freeze the exact configuration-recording contract and test workspace/multi-module cases before implementation.
+- Pin HEAD and check tracked-file cleanliness at admission, then check both again before publication. Refuse publication if HEAD changed or tracked files became dirty. These observations do not prove that no temporary change occurred between checks.
+- Every participating repository whose source is captured needs its own commit binding and tracked-clean checks. Do not silently broaden source scope to workspace dependencies.
+- Untracked files, generated output, dependencies, workspace configuration and provider state may influence the language server. Retained source correspondence to a commit is not a claim that the server analyzed only that source.
+- Resolve source offline from the referenced Git object and verify expected digest and byte length before projection. Missing or mismatched content is explicit; no silent workspace substitution, network fetch or recapture.
+- Specify local object retention/GC ownership: a locator alone is not a guarantee of readable content. Lightweight captures depend on the referenced objects remaining available.
+- Self-contained export is an explicit option that includes required source blobs once, not an automatic copy on every capture. Its implementation scope must be scheduled explicitly.
+
+Retain `ANALYZED_VERSION_UNVERIFIED`: cleanliness and commit metadata do not establish which bytes/dependencies the language server analyzed.
+
+Before freezing slice 02, scope the necessary capture-side storage/admission revision and source resolver together, including migration/rejection policy for experimental carriers. This owner-approved direction does not silently amend the active frozen slice-01 repair contract or claim delivery of a new backend. Parent must explicitly reconcile the slice boundary before assigning implementation.
 
 ## Qualification policy
 
@@ -60,8 +136,11 @@ No live provider, managed MCP, new acquisition, installation/download, hosted ru
 
 - Baseline clean checkout confirmed with `git status --short` and `git rev-parse HEAD`.
 - Existing qualification documentation and `go.mod` read; module is `lsp-trace`, Go requirement is `1.27.4`.
-- Slice 01 precise acquisition/admission integration plan is the next checkpoint.
-- All slice implementation and acceptance results remain pending.
+- Setup ledger commit: `d05b477c1bba7fa7e3d1f15282dde75d0c4e1ceb` (`docs: track capability-independent delivery slices`).
+- Slice 01 frozen plan: [capability-slice-01-plan.md](capability-slice-01-plan.md).
+- Read-only planner `6c9f039d-db38-4b4` partially adopted after attributable transcript and direct source inspection; integration receipt `20261229142015-3892` preserves process/evidence limitations.
+- Current phase: slice 01 accepted after bounded closure and independent verification; writer `039ce30a-0bb2-41f` (`luna-capability-s1`) has relinquished implementation custody. Parent retains plan/ledger and all Git commit custody.
+- Slice 01 is accepted for the frozen scope; see the final disposition below. Slices 02–14, including added checkpoint 05a, have not begun. The approved Git-storage/admission revision must be explicitly scoped before slice 02.
 
 ## Baseline qualification — before slice 01
 
@@ -74,3 +153,101 @@ Evidence: `/private/tmp/lsp-capability-baseline.crj0nplb/commands.json` and numb
 | `go test ./census ./structure ./refactoring ./internal/acquisition/provider` | PASS — all four packages |
 
 The offline Go environment above was applied. No live/hosted/native-full qualification is claimed. The setup commit contains only this ledger and is not a delivered product slice.
+
+Subsequent native baseline at clean setup commit `d05b477c1bba7fa7e3d1f15282dde75d0c4e1ceb`:
+
+- Command: `python3 scripts/check_native_contracts.py --offline-only --include-untracked-go`, with the offline environment above.
+- Result: `offline-only-passed-NOT-FULL-QUALIFICATION` (exit 0).
+- Evidence: `evidence/native/run-td2nmm1r`.
+- Host: macOS arm64; Go `go1.27.4`.
+- Candidate binary SHA256: `515ca133fbf7bcdd1c5de6d8fcaea56ccdd85b5c4a13183915d534e3a07d180e`.
+- Explicit local modes retained: `offline-only`, `include_untracked_go=true`.
+- Live result: `NOT RUN (explicit local mode)`; no hosted qualification.
+
+## Slice 01 — first candidate review, not accepted
+
+- Writer candidate report: `/private/tmp/lsp-capability-slice01.Xd7DyF/HANDOFF.md`; assertion map: `ASSERTION-EVIDENCE.md` alongside it.
+- Writer reports passing affected/race/vet/Python/native-offline gates, but only fifteen named RED/GREEN outcomes; other assertions remain GREEN-only. Parent has not accepted this as full frozen-plan qualification.
+- Read-only provider/LSP reviewer: `3a0f026b-87a2-439`. Seven source-derived cases were returned: roots/pruning replay, result/error exclusivity, early initialization correspondence, local cancellation, no-plan publication failure, required LSP field types and opaque extension collisions. These are not yet parent-executed reproductions.
+- Parent directly inspected census capture/protocol/CLI/tests and provider replay/execution sections; candidate remains uncommitted and unstaged.
+- Parent acceptance attempt evidence: `/private/tmp/lsp-capability-parent-review.uo8o75te`. First affected-package invocation hit the tool's 120-second timeout after lsp/provider/census pass output. A JSON rerun of the other packages also hit 120 seconds; retained events contain package passes for CLI/structure/refactoring and inventory PASS/ok output, but no clean aggregate exit. Neither invocation is accepted as a completed gate.
+- Existing writer resumed for named regression reproduction, bounded invariant repairs and further counterfactual qualification. Added strict CLI check: separated `--queries` with an empty value must not silently become the no-plan default.
+- Original ownership/protected-evidence constraints and P1–P6 remain unchanged. Slice 02 is blocked on slice 01 acceptance and commit.
+
+## Slice 01 — repaired candidate, independent gates and residual findings
+
+Repair handoff: `/private/tmp/lsp-capability-slice01-repair.9KxgC8/HANDOFF.md`; detailed assertion accounting: `ASSERTION-EVIDENCE.md` and `assertion-coverage.csv` alongside it. The writer reports all eight requested repair areas addressed, with 110 named repair outcomes having RED/GREEN evidence. Its broader index reports 135 of 216 capture leaf outcomes with current-phase RED/GREEN, 81 GREEN-only outcomes, and explicitly unwitnessed later/compound predicates. These counts are writer-reported accounting, not parent acceptance of assertion adequacy.
+
+Parent-executed gates on the delivered repair bytes, before the next writer phase:
+
+| Gate | Result |
+|---|---|
+| `go test ./internal/lsp ./internal/acquisition/provider ./census ./cmd/lsp-trace ./structure ./inventory ./refactoring -count=1 -timeout 5m` | PASS, exit 0 — 56.287 seconds |
+| `go test -race ./census ./internal/acquisition/provider ./cmd/lsp-trace -run '^TestCapture' -count=1 -timeout 5m` | PASS, exit 0 |
+| `go vet ./internal/lsp ./internal/acquisition/provider ./census ./cmd/lsp-trace` | PASS, exit 0 |
+| `python3 -m unittest discover -s scripts -p test_native_contracts.py -v` | PASS, exit 0 |
+| `python3 -m unittest discover -s tests/e2e -p 'test_*.py' -v` | PASS, exit 0 |
+| `python3 scripts/check_native_contracts.py --offline-only --include-untracked-go` | PASS, exit 0; `offline-only-passed-NOT-FULL-QUALIFICATION` |
+| `git diff --check` | PASS, exit 0 |
+
+Every Go/native command used the offline environment above. Exact command/exit/duration records and numbered stdout/stderr: `/private/tmp/lsp-capability-parent-repair.26ha5vsi/commands.json`. Native evidence: `evidence/native/run-10ve2on2`; macOS arm64, Go `go1.27.4`, hosted=false, live NOT RUN. Binary SHA256: `293e34d2ae627e7facc3863b6169d5ecc02b28bac7576057e90b7f8303fa94d3`. Unlike the earlier parent timeout attempts, these calls returned clean aggregate exits. They do not qualify subsequent edits.
+
+Read-only re-review by `3a0f026b-87a2-439` found residual counterexamples. Parent inspected attributable local derivation/source evidence and directly checked these production sites:
+
+1. `provider/capture.go:427–450`: prepared-item authority extraction uses a case-insensitive struct projection, allowing a case-distinct `URI` extension to override the lowercase protocol `uri`. This can admit a directional query whose actual protocol endpoint is out of selected scope.
+2. `provider/capture.go:243–248,276–284,666–670` and `capture_context.go:28–35`: typed wrapped cancellation diagnostics conflict with exact-message replay checks; a later joined cleanup deadline can overwrite the original canceled query's classification.
+3. `internal/lsp/client.go:72–81` and `provider/capture_initialize.go:17–26`: full-result typed projection can reject a legal case-distinct `Capabilities` extension despite a valid lowercase capabilities object.
+
+These are source-supported counterexamples, not parent-executed failing reproductions. The same writer was resumed to add persistent reproductions, repair exact-key authority/initialization and typed-stop preservation, then close outstanding assertion-specific evidence. Frozen P1–P6, old-path admission, source/version qualifications and one-writer constraints remain unchanged. No slice-01 acceptance or commit; slice 02 remains blocked.
+
+## Slice 01 — exact-key/stop-custody candidate review
+
+- New writer handoff: `/private/tmp/lsp-capability-slice01-exact.eig3af/HANDOFF.md`, with `ASSERTION-EVIDENCE.md`, `assertion-certificate.json`, `assertion-matrix.csv` and final 30-file snapshot `final2-candidate/`. The writer reports 987 Go assertion pairs and 12 independently named Python selector pairs. Independent certificate audit `faa7a62c-0d09-46c` completed; see the reconciliation below. The count is not specification exhaustiveness or proof by itself.
+- Parent independently reran uncached affected-package tests, capture race, vet, Python contract/e2e suites, native offline and diff checks. All seven commands returned exit 0. Exact argv, output paths and durations: `/private/tmp/lsp-capability-parent-final.qqz34_y1/commands.json`. The affected run took 57.536 seconds; native offline took 58.882 seconds. The same frozen offline environment was applied. These results qualify only the candidate tested, not later edits or live/hosted execution.
+- Bounded re-review by `3a0f026b-87a2-439` reports exact-key URI and initialization findings A/C addressed, and the original wrapped/joined-error producer cases in B addressed. It identifies one remaining B correspondence gap: `FinalContextStops` can omit the independently retained execution stop.
+- Parent directly inspected `capture.go:277–286,489–496,674–678`, `capture_context.go` and exact-stop fixtures, then reproduced that gap without modifying the checkout using an external Go overlay. Both cancellation/deadline execution causes, with either only the opposite final cause retained or the entire final list removed, reached the intended rejection assertion and failed. Four behavioral RED cases are retained in `/private/tmp/lsp-capability-parent-final.qqz34_y1/stop-red.log`, exit 1; test source `stop_correspondence_test.go`, mapping `stop-overlay.json`. Genuine fixtures replayed before each corruption. This is an executed regression, not a compile failure or timeout.
+- Candidate acceptance and commit remain blocked on that narrow correspondence repair and final evidence adjudication. After the independent evidence audit completed, the same sole writer was resumed for bounded closure below. Preserve existing valid RED records where assertions remain unchanged, and require final-byte GREEN after any repair; do not restart an unrelated broad mutation campaign.
+
+### Independent witness audit and bounded closure assignment
+
+Auditor `faa7a62c-0d09-46c` found no confirmed witness-integrity blocker within its exhaustive accounting and bounded semantic review. It independently checked 987/987 Go pairs, 999 unique matrix rows including 12 Python checks, all 154 literal mutation reconstructions, and 9,180 retained source-file instances across 306 selected receipt folders with zero mismatch. No credited Go mutation changed test/assertion files. The nine nil-panic records were excluded and replaced by direct predicate failures. Parent inspected the attributable local derivation, retained check outputs and mapping implementation before adopting this bounded result. This establishes retained-record consistency, not execution authenticity or exhaustive semantic/specification coverage.
+
+The audit identified name-heuristic requirement mapping errors: A-598da5b410ea (original initialization result bytes) belongs under P2.4 rather than P4.3; A-b98a5f97b84b (no MixedExecutionResult construction) directly supports P2.1 rather than only old-consumer compatibility. Eleven requirement keys lack primary assignments; absence of a primary label does not itself prove missing behavior. Explicit cross-cutting/process dispositions are needed, especially for the complete P3.3 prohibition on returned-endpoint acquisition expansion and P3.4 selected-enumeration distinction. Broad inspection-error suppression witnesses observable rejection, not each internal validation branch; AST guards witness source construction prohibitions, not live execution.
+
+The same writer is assigned only: (1) the parent-reproduced final aggregate cause membership repair and persistent regressions; (2) corrected clause-level mapping using existing evidence first, with targeted guards only for demonstrated gaps; and (3) fresh final-byte GREEN and delivery gates. Existing valid RED witnesses may be reused with explicit unchanged-assertion applicability. Earlier reports remain immutable; a new supplement must bind reused RED and new GREEN. No wholesale rerun of the 154-mutation campaign is requested. Acceptance/commit remained pending at that assignment.
+
+## Slice 01 — final acceptance
+
+Parent accepts the frozen nonrecursive `census capture` / offline `census inspect` slice. Integration receipt: `20261229193955-5078`. Commit subject: `feat: capture capability-independent LSP evidence`.
+
+Closure handoff: `/private/tmp/lsp-capability-slice01-closure.kTNIog/HANDOFF.md`; source delta: `closure.patch`; clause dispositions: `CLAUSE-DISPOSITIONS.md`; assertion supplement: `supplemental-assertions.json`. The closure changes only provider capture implementation, its exact-test sibling registration and the new capture-owned closure tests. Replay now requires the independently retained execution stop to appear in final causes; Finish retains typed execution causes and preserves the execution diagnostic for nil final input.
+
+Parent inspected the attributable child-local derivation, retained results/failures, source patch, current source and all clause dispositions. The original parent overlay now passes all four cancellation/deadline × cause-removal cases. The corrected mapping and source/process dispositions are accepted at their stated evidential level: no claim that caller-visible rejection proves each internal branch, or that AST source checks prove runtime construction. Returned-endpoint non-expansion is supported by the bounded capture/parser source path and existing runtime corroboration, not universal syscall-level proof.
+
+The supplement binds 1,011 Go assertions and 12 Python selector assertions: 999 historical RED witnesses reused under the explicit owner-approved rule, plus 24 new narrow RED witnesses, with fresh current-byte GREEN references. Earlier reports remain historical and immutable. Parent verified unchanged old test files and the registration-only exact-test change; no wholesale mutation campaign was repeated. Counts are accounting, not proof of specification exhaustiveness.
+
+### Independent final gates
+
+Exact argv, exit codes, durations and output paths: `/private/tmp/lsp-capability-acceptance.ns4egmpu/commands.json`. All nine commands returned exit 0 under the frozen offline environment:
+
+- Original parent stop-correspondence overlay: all four cases PASS.
+- Seven affected/consumer Go packages, uncached: PASS (55.711 seconds).
+- Capture race tests: PASS.
+- Vet: PASS.
+- Python native-contract tests: PASS.
+- Python e2e tests: PASS.
+- Native offline with untracked Go inclusion: PASS (60.195 seconds).
+- `git diff --check`: PASS.
+- `gofmt -l` over delivered Go files: empty output.
+
+Native evidence: `evidence/native/run-pxhx7lfd`; status **`offline-only-passed-NOT-FULL-QUALIFICATION`**; binary SHA256 `fe8a5c4c1459d8a057297b7c04b66c60f1ca891099c0b2a51323b2e1df403fc8`. No live, hosted or full qualification. The earlier interrupted verification attempt is not counted as a completed gate.
+
+### Integrity and ledger reconciliation
+
+Parent integrity receipt: `/private/tmp/lsp-capability-acceptance.ns4egmpu/integrity.json`. All 31 delivered source fingerprints match the final tested snapshot; all 205 supplement files match the writer manifest; 9,875 protected files remain unchanged. The sole protected-file exception is this parent-owned ledger. Parent accepts its authorized storage-policy and subsequent tracked-clean reset edits separately; the writer's original protected-equality failure and drift report remain valid historical evidence, not rewritten as a global equality pass. No production source changed after the completed parent gates.
+
+### Limits and next boundary
+
+Slice 01 retains source objects and original protocol params/results; it does not implement Git-backed source retention, tracked-clean admission, exact source-range reading, recursion, grouping, inventory readiness or acquisition restart. Inspection explicitly defers selected-source body verification. Preserve `ANALYZED_VERSION_UNVERIFIED`, `authority=0`, `accepted=false`, `completeness=UNKNOWN`, `absence=PROHIBITED`; product-slice acceptance does not confer semantic acceptance on captured evidence.
+
+Next: scope the owner-approved tracked-clean / commit-backed capture revision and offline source resolver together before freezing slice 02, including workspace/module provenance, local object availability/retention, experimental-carrier rejection and explicit future export scheduling. No automatic checkout, network fallback or persistent LSP daemon is introduced by this acceptance.
