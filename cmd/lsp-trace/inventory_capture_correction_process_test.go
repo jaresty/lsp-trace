@@ -88,11 +88,18 @@ func (p *correctionProcess) command(want string, args ...string) []byte {
 	if c.ProcessState != nil {
 		exit = c.ProcessState.ExitCode()
 	}
+	after, afterErr := os.ReadFile(filepath.Join(p.dir, "inventory.json"))
+	if afterErr != nil && !os.IsNotExist(afterErr) {
+		p.t.Fatal(afterErr)
+	}
 	p.save(fmt.Sprintf("cli-%03d.json", p.sequence), p.marshal(struct {
 		Argv                                  []string
 		Stdout, Stderr, Error, ExpectedDomain string
 		Exit                                  int
-	}{c.Args, out.String(), stderr.String(), fmt.Sprint(e), want, exit}))
+		BeforeSHA256, AfterSHA256             string
+		BeforeExists, AfterExists             bool
+	}{c.Args, out.String(), stderr.String(), fmt.Sprint(e), want, exit,
+		correctionDigest(before), correctionDigest(after), readErr == nil, afterErr == nil}))
 	if want == "" {
 		if e != nil {
 			p.t.Fatalf("%v: %v\n%s\n%s", c.Args, e, stderr.String(), out.String())
