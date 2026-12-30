@@ -221,10 +221,9 @@ Optional parent guidance is
 retrieved with `lsp-trace skills show lsp-trace-retained-work` without configuration,
 provider, store or workspace access. Workers use `inventory --help` and native handoffs;
 parents must include the core's explicit launch constraints, especially staged grouping
-and all-contributor independence. The old `lsp-trace-feature-inventory` payload is removed,
-not aliased; its command returns a role-aware migration diagnostic. Git history is the
-archive. See the [rule-location checklist](docs/qualification/parent-retained-work-rule-locations.md)
-for delivery gaps and unexecuted roles; removal does not establish native-only qualification.
+and all-contributor independence. See the
+[rule-location checklist](docs/qualification/parent-retained-work-rule-locations.md)
+for delivery gaps and unexecuted roles; this guidance does not establish native-only qualification.
 
 ## Selected evidence and relationships
 

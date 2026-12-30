@@ -22,6 +22,12 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Obsolete skill compatibility cleanup — accepted offline
+
+Following the owner's simplification request, the remaining bespoke legacy-skill diagnostic was removed, so the former skill name now receives the ordinary unknown-skill response; current guidance no longer describes a migration or alias path, while historical records retain their original observations. Focused parent/embedded/help/selection checks passed after a baseline RED witness, with L1–L4, parent/worker responsibilities and native-gap qualification limits preserved; this cleanup does not establish native-only or all-role qualification.
+
+Parent receipt: `20261230031136-9259`. Writer evidence: `/private/tmp/lsp-skill-removal-cleanup.RwsxvB/HANDOFF.md`. Parent independently repeated the focused CLI tests (2.099s) and `git diff --check`. Commit subject: `refactor: remove obsolete skill compatibility handling`.
+
 ## Parent retained-work skill replacement — accepted offline
 
 Parent integration receipt `20261230025928-3199`; commit subject `feat: replace worker skill with retained-work parent guidance`. The owner explicitly authorized removing the old skill now and relying on Git history. The old payload is available at baseline `93a39f39dab25e606a7fcb18982fc011825dcd09`, path `cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md`; no duplicate legacy asset is retained.

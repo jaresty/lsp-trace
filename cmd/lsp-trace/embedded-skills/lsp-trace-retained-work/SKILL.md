@@ -14,10 +14,8 @@ not refactoring permission, authentication, or inventory approval. Neither struc
 CALLS, similarity nor protocol receipts establish feature identity or source truth.
 
 This product skill is optional; it does not prohibit required local nn/Bar procedures.
-Retrieve it with `lsp-trace skills show lsp-trace-retained-work`. The distinct
-`lsp-trace skills show lsp-trace-feature-inventory` now fails with an explicit removal
-notice: the old worker skill is archived only in Git history, not aliased to this parent
-payload. Workers use native help/handoffs plus the explicit launch constraints below.
+Retrieve it with `lsp-trace skills show lsp-trace-retained-work`. Workers use native
+help/handoffs plus the explicit launch constraints below.
 
 ## 2. Bind authorized inputs
 
@@ -124,9 +122,9 @@ For inventory, arrange a genuinely independent reader for each exact candidate a
 correction, and for complete grouping proposal/current inputs. Verify L1–L4 actually
 reached each worker; parent-only policy is not delivery. Native eligibility/actor labels
 are weaker than all-contributor independence. Review is not mere submission, and native
-approval is not external semantic acceptance. Old-skill removal is owner-authorized,
-not evidence that native-only delivery or all-role qualification is complete. Report
-any missing launch/native delivery and unresolved qualification for separate adjudication.
+approval is not external semantic acceptance. This guidance does not establish that
+native-only delivery or all-role qualification is complete. Report any missing
+launch/native delivery and unresolved qualification for separate adjudication.
 
 For triage, assess evidence-grounded `investigate-further` or `insufficient-evidence`
 dispositions under native guidance. There is no invented inventory-style approval stage.
@@ -143,6 +141,6 @@ and observed-empty distinctions; no inferred cross-capture CALLS or analyzed-ver
 Current scope is accepted08 coordination plus separate domain readers; later04/06/12
 integrations remain pending. Existing no-product-skill evidence covers only bounded
 inventory description and administratively clarified task-first pair triage. There is
-no fresh role-wide review/correction/grouping trial. This entry point alone establishes
-neither migration completion nor no-product-skill qualification. Controlled tests prove
+no fresh role-wide review/correction/grouping trial. This entry point alone does not
+establish no-product-skill qualification. Controlled tests prove
 CLI mechanics, not comprehension, model restart or external acceptance.

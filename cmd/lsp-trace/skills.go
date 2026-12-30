@@ -7,7 +7,6 @@ import (
 )
 
 const retainedWorkSkillName = "lsp-trace-retained-work"
-const removedInventorySkillName = "lsp-trace-feature-inventory"
 const skillsUsage = "usage: lsp-trace skills show " + retainedWorkSkillName
 const skillsRoles = "Optional parent guidance: lsp-trace skills show " + retainedWorkSkillName + "; workers use native help/handoffs: inventory --help or refactor work --help."
 
@@ -39,9 +38,6 @@ func runSkills(args []string, out, stderr io.Writer) int {
 	switch args[1] {
 	case retainedWorkSkillName:
 		return write(retainedWorkSkill)
-	case removedInventorySkillName:
-		fmt.Fprintf(stderr, "skills: %s removed; %s is parent guidance, not a worker-skill alias; workers use native help/handoffs: inventory --help or refactor work --help.\n", removedInventorySkillName, retainedWorkSkillName)
-		return 2
 	default:
 		fmt.Fprintf(stderr, "skills: unknown skill %q; available: %s (parent guidance); workers use native help/handoffs\n", args[1], retainedWorkSkillName)
 		return 2

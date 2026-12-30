@@ -8,7 +8,7 @@ analysis and inventory interfaces remain separate.
 Optional parent preparation/supervision: `lsp-trace skills show lsp-trace-retained-work`
 ([parent core](../cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md)).
 Workers use `refactor work --help` and returned native Guidance/Actions, with explicit
-bounded launch constraints; the removed inventory-worker skill is not a triage alias.
+bounded launch constraints.
 This entry point does not expand accepted08 coordination into pending04/06/12 integrations
 or qualify unexecuted inventory review/correction/grouping roles.
 

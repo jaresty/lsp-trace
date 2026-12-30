@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -33,15 +34,13 @@ func TestParentSkillContract(t *testing.T) {
 			t.Fatalf("parent exact embedded bytes: code=%d diagnostic=%q equal=%v", code, &diagnostic, bytes.Equal(out.Bytes(), source))
 		}
 	})
-	t.Run("removal", func(t *testing.T) {
-		var out, diagnostic bytes.Buffer
-		code := run([]string{"skills", "show", removedSkillTestName}, &out, &diagnostic)
-		if code != 2 || out.Len() != 0 {
-			t.Fatalf("removed name must fail without payload: code=%d bytes=%d", code, out.Len())
-		}
-		for _, text := range []string{"removed", parentSkillTestName, "parent guidance", "native help/handoffs"} {
-			if !strings.Contains(diagnostic.String(), text) {
-				t.Errorf("migration diagnostic missing %q: %s", text, &diagnostic)
+	t.Run("unknown", func(t *testing.T) {
+		for _, name := range []string{removedSkillTestName, "unknown"} {
+			var out, diagnostic bytes.Buffer
+			code := run([]string{"skills", "show", name}, &out, &diagnostic)
+			want := fmt.Sprintf("skills: unknown skill %q; available: %s (parent guidance); workers use native help/handoffs\n", name, parentSkillTestName)
+			if code != 2 || out.Len() != 0 || diagnostic.String() != want {
+				t.Errorf("ordinary unknown-name rejection %q: code=%d output=%q diagnostic=%q; want %q", name, code, &out, &diagnostic, want)
 			}
 		}
 		if _, err := os.Stat(filepath.Join("embedded-skills", removedSkillTestName, "SKILL.md")); !os.IsNotExist(err) {
@@ -134,8 +133,8 @@ func TestParentSkillProcessIsolation(t *testing.T) {
 			if !ok || exit.ExitCode() != 2 || out.Len() != 0 {
 				t.Fatalf("isolated rejection %q: %v %s", name, err, &diagnostic)
 			}
-			if name == removedSkillTestName && !strings.Contains(diagnostic.String(), "removed") {
-				t.Fatal("no migration diagnostic", &diagnostic)
+			if !strings.Contains(diagnostic.String(), "unknown skill") {
+				t.Fatal("no unknown-skill diagnostic", &diagnostic)
 			}
 		}
 	}
