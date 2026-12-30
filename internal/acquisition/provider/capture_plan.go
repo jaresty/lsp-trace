@@ -12,13 +12,17 @@ import (
 	"lsp-trace/internal/strictjson"
 )
 
-const CapturePlanVersion = "lsp-trace.capture-queries.v1"
+const CapturePlanVersion = "lsp-trace.capture-queries.v2"
 
-// CapturePlan has no implicit positions, traversal, or returned-source authority.
-// A nil plan means only advertised document symbols are requested.
+// CapturePlan is the sole recursive intent contract. Depths count relationship
+// steps, not preparation, source loading or protocol requests. A nil plan only
+// requests document symbols; old query-plan versions are not migrated.
 type CapturePlan struct {
-	Version string         `json:"version"`
-	Queries []CaptureQuery `json:"queries"`
+	Version          string         `json:"version"`
+	DownDepth        int            `json:"downDepth"`
+	UpDepth          int            `json:"upDepth"`
+	ExplorationRoots []string       `json:"explorationRoots,omitempty"`
+	Queries          []CaptureQuery `json:"queries"`
 }
 type CaptureQuery struct {
 	Path               string       `json:"path"`
@@ -59,7 +63,7 @@ func DecodeCapturePlan(raw []byte) (*CapturePlan, error) {
 		return nil, errors.New("capture: plan object required")
 	}
 	for key := range top {
-		if key != "version" && key != "queries" {
+		if key != "version" && key != "queries" && key != "downDepth" && key != "upDepth" && key != "explorationRoots" {
 			return nil, errors.New("capture: unknown plan field")
 		}
 	}
@@ -67,7 +71,15 @@ func DecodeCapturePlan(raw []byte) (*CapturePlan, error) {
 		return nil, err
 	}
 	if p.Version != CapturePlanVersion || p.Queries == nil {
-		return nil, errors.New("capture: plan version and queries required")
+		return nil, errors.New("capture: recursive plan v2 and queries required; incompatible plans are not migrated")
+	}
+	for _, key := range []string{"downDepth", "upDepth"} {
+		if len(top[key]) == 0 || bytes.Equal(bytes.TrimSpace(top[key]), []byte("null")) {
+			return nil, errors.New("capture: explicit finite downDepth and upDepth required")
+		}
+	}
+	if p.DownDepth < 0 || p.UpDepth < 0 {
+		return nil, errors.New("capture: negative relationship depth")
 	}
 	// Require explicit source coordinates, including zero-valued coordinates and
 	// byteLength. Struct zero values alone cannot distinguish omission from zero.

@@ -33,17 +33,18 @@ func captureFixture(t *testing.T) (Scope, *CapturePlan, []byte) {
 	}
 	captureCommitFixture(t, root)
 	yes := true
-	return Scope{Workspace: root, Roots: []string{"."}}, &CapturePlan{Version: CapturePlanVersion, Queries: []CaptureQuery{{Path: "x.go", Digest: digest(raw), ByteLength: uint64(len(raw)), Encoding: "utf-16", Position: lsp.Position{Line: 1, Character: 5}, Definition: true, References: true, IncludeDeclaration: &yes, Prepare: true, Incoming: true, Outgoing: true}}}, raw
+	return Scope{Workspace: root, Roots: []string{"."}}, &CapturePlan{Version: CapturePlanVersion, DownDepth: 1, UpDepth: 1, Queries: []CaptureQuery{{Path: "x.go", Digest: digest(raw), ByteLength: uint64(len(raw)), Encoding: "utf-16", Position: lsp.Position{Line: 1, Character: 5}, Definition: true, References: true, IncludeDeclaration: &yes, Prepare: true, Incoming: true, Outgoing: true}}}, raw
 }
 
 type captureFake struct {
-	mu      sync.Mutex
-	methods []string
-	params  [][]byte
-	caps    string
-	result  map[string]string
-	rpc     map[string]bool
-	rpcCode int
+	mu        sync.Mutex
+	methods   []string
+	params    [][]byte
+	caps      string
+	result    map[string]string
+	resultFor func(string, json.RawMessage) string
+	rpc       map[string]bool
+	rpcCode   int
 	// supplyProhibited marks a fixture whose input cannot be supplied as UTF-8.
 	supplyProhibited bool
 	beforeOpen       func()
@@ -104,6 +105,8 @@ func (f *captureFake) client(t *testing.T) *lsp.Client {
 				if f.rawInit != "" {
 					result = f.rawInit
 				}
+			} else if f.resultFor != nil {
+				result = f.resultFor(m.Method, m.Params)
 			} else if v, ok := f.result[m.Method]; ok {
 				result = v
 			}
@@ -176,7 +179,7 @@ func runCaptureFixture(t *testing.T, scope Scope, plan *CapturePlan, f *captureF
 	f.beforeWrite = func(method string) {
 		if method == "textDocument/didOpen" {
 			sawSupply = true
-			beforeSupply = s.invocation.GitBefore.Status == "clean" && len(s.bodies) == len(s.invocation.Sources) && len(s.bodies) != 0
+			beforeSupply = s.invocation.GitBefore.Status == "clean" && len(s.bodies) >= len(s.invocation.Sources) && len(s.bodies) != 0
 		}
 		if priorWrite != nil {
 			priorWrite(method)
@@ -324,7 +327,7 @@ func TestCaptureMethodOutcomes(t *testing.T) {
 		for _, a := range st.Attempts {
 			if strings.HasPrefix(a.Method, "callHierarchy/") {
 				n++
-				captureCheck(t, "P3-"+a.Method, func() bool { return a.Reason == "prepared-item-outside-supplied-scope" })
+				captureCheck(t, "P3-"+a.Method, func() bool { return a.Reason == "OUTSIDE_SOURCE_SCOPE" })
 			}
 		}
 		captureCheck(t, "P3-refusal-count", func() bool { return n == 2 })

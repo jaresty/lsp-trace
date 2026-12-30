@@ -56,6 +56,9 @@ func captureSymbolFixture(t *testing.T, body, caps string, planned bool, respons
 	return captureSymbolFixtureFiles(t, body, caps, planned, responses, nil)
 }
 func captureSymbolFixtureFiles(t *testing.T, body, caps string, planned bool, responses map[string]string, files map[string]string) (Dependencies, string, string) {
+	return captureSymbolFixtureConfigured(t, body, caps, planned, responses, files, nil)
+}
+func captureSymbolFixtureConfigured(t *testing.T, body, caps string, planned bool, responses map[string]string, files map[string]string, configure func(*provider.Scope, *provider.CapturePlan)) (Dependencies, string, string) {
 	t.Helper()
 	d := captureTestDeps(t)
 	root, e := filepath.EvalSymlinks(t.TempDir())
@@ -73,7 +76,7 @@ func captureSymbolFixtureFiles(t *testing.T, body, caps string, planned bool, re
 	captureCommitFixture(t, root)
 	var plan *provider.CapturePlan
 	if planned {
-		plan = &provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: capturegit.Digest([]byte(body)), ByteLength: uint64(len(body)), Encoding: "utf-16", Position: lsp.Position{}, Prepare: true, Incoming: true, Outgoing: true}}}
+		plan = &provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: capturegit.Digest([]byte(body)), ByteLength: uint64(len(body)), Encoding: "utf-16", Position: lsp.Position{}, Prepare: true, Incoming: true, Outgoing: true}}}
 		_, plan.Queries[0].Definition = responses["textDocument/definition"]
 		_, plan.Queries[0].References = responses["textDocument/references"]
 		if plan.Queries[0].References {
@@ -134,7 +137,11 @@ func captureSymbolFixtureFiles(t *testing.T, body, caps string, planned bool, re
 	defer func() { _ = a.Close(); _ = b.Close(); <-conn.Done(); <-done }()
 	manifest := filepath.Join(t.TempDir(), "capture.json")
 	_, e = CaptureIndependent(context.Background(), manifest, d, func(ctx context.Context) (provider.CaptureResult, error) {
-		s, e := provider.PrepareCapture(ctx, provider.Scope{Workspace: root, Roots: []string{"."}}, plan, d.Objects.Publish)
+		scope := provider.Scope{Workspace: root, Roots: []string{"."}}
+		if configure != nil {
+			configure(&scope, plan)
+		}
+		s, e := provider.PrepareCapture(ctx, scope, plan, d.Objects.Publish)
 		if e != nil {
 			return s.Finish(e), e
 		}

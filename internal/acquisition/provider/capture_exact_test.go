@@ -109,7 +109,7 @@ func TestCaptureExact(t *testing.T) {
 							allowed := mode != "outside"
 							reason := ""
 							if !allowed {
-								reason = "prepared-item-outside-supplied-scope"
+								reason = "OUTSIDE_SOURCE_SCOPE"
 							}
 							switch guard {
 							case "attempt":

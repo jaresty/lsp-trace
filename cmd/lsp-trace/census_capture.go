@@ -25,7 +25,7 @@ const censusRelationshipsUsage = "census relationships DIRECTORY [--method defin
 
 const censusSymbolsUsage = "census symbols DIRECTORY [--path PATH] [--name EXACT_NAME] | census symbol DIRECTORY --occurrence TOKEN"
 
-const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage + " | " + censusRelationshipsUsage
+const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json (v2: explicit downDepth/upDepth, optional explorationRoots)] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage + " | " + censusRelationshipsUsage
 
 // finishCaptureOffline closes the owned store before any successful JSON output.
 // Reading and symbol routes share this small failure boundary; it does not open
@@ -140,7 +140,7 @@ func parseCaptureArgs(args []string) (scope, destination, queries string, err er
 			continue
 		}
 		if strings.HasPrefix(a, "-") {
-			return "", "", "", fmt.Errorf("capture: unsupported flag %s (no exploration/depth flags)", a)
+			return "", "", "", fmt.Errorf("capture: unsupported flag %s (depths and exploration belong in the v2 query plan)", a)
 		}
 		positional = append(positional, a)
 	}

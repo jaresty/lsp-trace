@@ -38,7 +38,7 @@ func TestCaptureQualification(t *testing.T) {
 		}
 		sum := sha256.Sum256(source)
 		position := lsp.Position{Line: 1, Character: 5}
-		plan := provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: fmt.Sprintf("sha256:%x", sum), ByteLength: uint64(len(source)), Encoding: "utf-16", Position: position, Definition: true}}}
+		plan := provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: fmt.Sprintf("sha256:%x", sum), ByteLength: uint64(len(source)), Encoding: "utf-16", Position: position, Definition: true}}}
 		planPath := filepath.Join(t.TempDir(), "plan.json")
 		rawPlan, _ := json.Marshal(plan)
 		if err := os.WriteFile(planPath, rawPlan, 0600); err != nil {

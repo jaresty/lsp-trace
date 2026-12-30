@@ -14,7 +14,7 @@ import (
 	"lsp-trace/internal/sourceposition"
 )
 
-const CaptureRelationshipsVersion = "lsp-trace.capture-relationships.v1"
+const CaptureRelationshipsVersion = "lsp-trace.capture-relationships.v2"
 const captureRelationshipTokenVersion = "lsp-trace.capture-relationship-token.v1"
 
 // Relationships retain observations, not inferred edges or semantic identity.
@@ -23,7 +23,7 @@ type CaptureRelationshipQuery struct {
 	URI                string
 	Position           *sourceposition.Position `json:",omitempty"`
 	IncludeDeclaration *bool                    `json:",omitempty"`
-	Prepared           *CaptureSymbol           `json:",omitempty"`
+	Item               *CaptureSymbol           `json:",omitempty"` // exact supplied item observation, from preparation or a prior call
 }
 type CaptureRelationshipComponent struct {
 	Token, Role             string
@@ -221,7 +221,7 @@ func listCaptureRelationshipsView(ctx context.Context, view CaptureInspection, r
 				if err := ctx.Err(); err != nil {
 					return CaptureRelationships{}, err
 				}
-				loc := CaptureSymbolLocator{Attempt: i, ID: a.ID, Method: a.Method, Path: a.Path, Query: a.Query, Preparation: a.Preparation, Item: a.Item}
+				loc := CaptureSymbolLocator{Attempt: i, ID: a.ID, Method: a.Method, Path: a.Path, Query: a.Query, Preparation: a.Preparation, Component: a.Component, Item: a.Item}
 				attempt := CaptureRelationshipAttempt{Locator: loc, Attempted: a.Attempted, Outcome: a.Outcome, Reason: a.Reason, Error: a.Error, ErrorCode: a.ErrorCode, Fatal: a.Fatal, ContextStop: a.ContextStop, RawResult: relationshipRawShape(a.Result)}
 				rows := []CaptureRelationship{}
 				if a.Attempted && len(a.Result) != 0 {
@@ -288,7 +288,7 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		c.Limitations = append(c.Limitations, "capture invocation/state unavailable")
 		return
 	}
-	for _, s := range view.Invocation.Sources {
+	for _, s := range provider.CaptureSources(*view.Invocation, *view.State) {
 		if c.URI != "" && s.File.URI == c.URI {
 			c.Candidates = append(c.Candidates, s.File.Path)
 		}
@@ -303,11 +303,14 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 	}
 	c.Path = c.Candidates[0]
 	c.SourceResolution = "selected-unverified"
+	if captureSupportPath(view, c.Path) {
+		c.SourceResolution = "support-unverified"
+	}
 	if r := view.Invocation.GitBefore.Repository; r != nil {
 		copy := *r
 		c.Repository = &copy
 	}
-	for _, s := range view.Invocation.Sources {
+	for _, s := range provider.CaptureSources(*view.Invocation, *view.State) {
 		if s.File.Path == c.Path && s.Git != nil {
 			copy := *s.Git
 			c.Source = &copy
@@ -327,7 +330,7 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		c.Limitations = append(c.Limitations, "reported range unavailable")
 		return
 	}
-	extent, err := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range})
+	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range})
 	if err != nil {
 		c.SourceResolution = "unavailable"
 		c.Limitations = append(c.Limitations, err.Error())
@@ -341,7 +344,7 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		if constraint.r == nil {
 			continue
 		}
-		other, e := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *constraint.r})
+		other, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *constraint.r})
 		if e != nil {
 			c.Limitations = append(c.Limitations, e.Error())
 			return
@@ -356,6 +359,9 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		}
 	}
 	c.SourceResolution = "verified-selected-source"
+	if captureSupportPath(view, c.Path) {
+		c.SourceResolution = "verified-support-source"
+	}
 	c.Readable = true
 }
 func readCaptureRelationshipView(ctx context.Context, view CaptureInspection, token string) (CaptureRelationshipReading, CaptureSourceRange, error) {
@@ -367,6 +373,6 @@ func readCaptureRelationshipView(ctx context.Context, view CaptureInspection, to
 	if !c.Readable || c.Range == nil {
 		return metadata, CaptureSourceRange{}, fmt.Errorf("capture relationship: component unavailable: %s", strings.Join(c.Limitations, "; "))
 	}
-	src, err := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range})
+	src, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range})
 	return metadata, src, err
 }

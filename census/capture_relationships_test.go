@@ -59,7 +59,7 @@ func TestCaptureRelationshipsLocations(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			for _, row := range out.Occurrences {
-				if row.Variant != tc.variant || row.Query.URI == "" || row.Query.Position == nil || row.Query.Prepared != nil {
+				if row.Variant != tc.variant || row.Query.URI == "" || row.Query.Position == nil || row.Query.Item != nil {
 					t.Fatalf("P2 query/variant: %+v", row)
 				}
 				if tc.method == relationReferences && (row.Query.IncludeDeclaration == nil || !*row.Query.IncludeDeclaration) {
@@ -124,7 +124,8 @@ func TestCaptureRelationshipsDirection(t *testing.T) {
 		caller := relationshipComponent(t, row, "caller", 0)
 		callee := relationshipComponent(t, row, "callee", 0)
 		site0 := relationshipComponent(t, row, "call-site", 0)
-		if row.Locator.Path != "x.go" || row.Query.Prepared == nil || row.Query.Prepared.Path != "y.go" {
+		// Attempt path binds the dispatched item source; Query retains the explicit seed index.
+		if row.Locator.Path != "y.go" || row.Locator.Query != 0 || row.Query.Item == nil || row.Query.Item.Path != "y.go" {
 			t.Fatalf("P2 prepared endpoint: %+v", row.Query)
 		}
 		if row.Locator.Method == symbolIncoming {

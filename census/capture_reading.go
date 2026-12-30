@@ -16,8 +16,8 @@ import (
 
 const CaptureReadingVersion = "lsp-trace.capture-reading.v1"
 const captureReadingCursorVersion = "lsp-trace.capture-reading-cursor.v1"
-const CaptureRelationshipReadingVersion = "lsp-trace.capture-relationship-reading.v1"
-const captureRelationshipReadingCursorVersion = "lsp-trace.capture-relationship-reading-cursor.v1"
+const CaptureRelationshipReadingVersion = "lsp-trace.capture-relationship-reading.v2"
+const captureRelationshipReadingCursorVersion = "lsp-trace.capture-relationship-reading-cursor.v2"
 const CaptureSymbolReadingVersion = "lsp-trace.capture-symbol-reading.v1"
 const captureSymbolReadingCursorVersion = "lsp-trace.capture-symbol-reading-cursor.v1"
 const captureReadingMaxBytes = 16384
@@ -180,6 +180,9 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 		raw = []byte(src.Text)
 		page.Source = &CaptureReadingSource{src.Repository, src.Source, src.StartByte, src.EndByte, src.ByteLength}
 		page.SourceVerification = "VERIFIED_SELECTED_SOURCE_ONLY"
+		if row.Component.SourceResolution == "verified-support-source" {
+			page.SourceVerification = "VERIFIED_SUPPORT_SOURCE_ONLY"
+		}
 	} else if selection.Mode == "symbol" {
 		row, src, e := readCaptureSymbolView(ctx, view, selection.Symbol)
 		if e != nil {
@@ -190,6 +193,9 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 		raw = []byte(src.Text)
 		page.Source = &CaptureReadingSource{src.Repository, src.Source, src.StartByte, src.EndByte, src.ByteLength}
 		page.SourceVerification = "VERIFIED_SELECTED_SOURCE_ONLY"
+		if row.SourceResolution == "verified-support-source" {
+			page.SourceVerification = "VERIFIED_SUPPORT_SOURCE_ONLY"
+		}
 	} else if selection.Mode == "source" {
 		src, e := readCaptureSourceView(ctx, view, *selection.Source)
 		if e != nil {

@@ -11,7 +11,7 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
-const CaptureVersion = "lsp-trace.census-capture.v2"
+const CaptureVersion = "lsp-trace.census-capture.v3"
 const CaptureArtifactPrefix = "census-capture-"
 const CaptureQualification = Qualification + " Source-content verification DEFERRED. Consumer readiness NOT_EVALUATED; symbols, graph, numerical grouping, inventory and refactoring NOT_ADMITTED."
 
@@ -183,7 +183,7 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 	}
 	m := out.Manifest
 	if m.Version != CaptureVersion {
-		return out, errors.New("capture: unsupported capture version (v2 required; v1 is not migrated)")
+		return out, errors.New("capture: unsupported capture version (v3 required; incompatible carriers are not migrated)")
 	}
 	if m.Qualification != CaptureQualification {
 		return out, ErrInvalid
@@ -222,7 +222,7 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 		return out, err
 	}
 	if carrier.Version != CaptureVersion {
-		return out, errors.New("capture: unsupported carrier version (v2 required)")
+		return out, errors.New("capture: unsupported carrier version (v3 required)")
 	}
 	if carrier.Status != m.Status || carrier.Failure != m.Failure {
 		return out, ErrInvalid

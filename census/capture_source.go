@@ -5,6 +5,7 @@ import (
 	"errors"
 	"unicode/utf8"
 
+	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/sourceposition"
@@ -47,13 +48,23 @@ func ReadCaptureSource(ctx context.Context, manifest string, d Dependencies, req
 // readCaptureSourceView consumes the caller's freshly verified inspection. It is
 // internal so reading can bind source and capture identity without inspecting twice.
 func readCaptureSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest) (CaptureSourceRange, error) {
+	return readCaptureSourceScopeView(ctx, view, request, false)
+}
+func readCaptureAdmittedSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest) (CaptureSourceRange, error) {
+	return readCaptureSourceScopeView(ctx, view, request, true)
+}
+func readCaptureSourceScopeView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest, support bool) (CaptureSourceRange, error) {
 	out := CaptureSourceRange{Path: request.Path, Encoding: request.Encoding, Range: request.Range, Qualification: CaptureQualification, ConsumerReadiness: "NOT_EVALUATED / NOT_ADMITTED"}
 	if view.Invocation == nil || view.State == nil || view.Invocation.GitBefore.Status != "clean" || view.State.GitAfter.Status != "clean" || view.Invocation.GitBefore.Repository == nil {
 		return out, errors.New("capture source: Git admission/postcheck unavailable or failed")
 	}
 	out.CaptureStatus = view.Manifest.Status
 	out.Repository = *view.Invocation.GitBefore.Repository
-	for _, src := range view.Invocation.Sources {
+	sources := view.Invocation.Sources
+	if support {
+		sources = provider.CaptureSources(*view.Invocation, *view.State)
+	}
+	for _, src := range sources {
 		if src.File.Path != request.Path {
 			continue
 		}

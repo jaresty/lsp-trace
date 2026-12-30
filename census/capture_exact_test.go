@@ -65,7 +65,7 @@ func TestCaptureExact(t *testing.T) {
 					captureCommitFixture(t, scope)
 					sum := sha256.Sum256(body)
 					digest := fmt.Sprintf("sha256:%x", sum)
-					plan := &provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: digest, ByteLength: uint64(len(body)), Encoding: "utf-16", Definition: true}}}
+					plan := &provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: digest, ByteLength: uint64(len(body)), Encoding: "utf-16", Definition: true}}}
 					stop, other := error(context.Canceled), error(context.DeadlineExceeded)
 					want := provider.CaptureCanceled
 					if cause == "deadline" {

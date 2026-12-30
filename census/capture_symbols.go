@@ -34,6 +34,7 @@ type CaptureSymbolLocator struct {
 	ID, Method, Path string
 	Query            int
 	Preparation      string
+	Component        string
 	Item             int
 	ResultPath       []CaptureSymbolStep
 }
@@ -176,7 +177,7 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 				if a.Method != m.method {
 					continue
 				}
-				loc := CaptureSymbolLocator{Attempt: i, ID: a.ID, Method: a.Method, Path: a.Path, Query: a.Query, Preparation: a.Preparation, Item: a.Item}
+				loc := CaptureSymbolLocator{Attempt: i, ID: a.ID, Method: a.Method, Path: a.Path, Query: a.Query, Preparation: a.Preparation, Component: a.Component, Item: a.Item}
 				status := "unqueried"
 				switch {
 				case a.Error != "":
@@ -252,7 +253,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 		row.Limitations = append(row.Limitations, "capture invocation/state unavailable")
 		return
 	}
-	for _, src := range view.Invocation.Sources {
+	for _, src := range provider.CaptureSources(*view.Invocation, *view.State) {
 		if src.File.URI == row.URI && row.URI != "" {
 			row.Candidates = append(row.Candidates, src.File.Path)
 		}
@@ -273,13 +274,16 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 		copy := *repository
 		row.Repository = &copy
 	}
-	for _, source := range view.Invocation.Sources {
+	for _, source := range provider.CaptureSources(*view.Invocation, *view.State) {
 		if source.File.Path == row.Path && source.Git != nil {
 			copy := *source.Git
 			row.Source = &copy
 		}
 	}
 	row.SourceResolution = "selected-unverified"
+	if captureSupportPath(view, row.Path) {
+		row.SourceResolution = "support-unverified"
+	}
 	if len(row.Limitations) > 0 {
 		return
 	} // ambiguous wire shape never acquires readable authority
@@ -291,7 +295,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 		row.Limitations = append(row.Limitations, "reported extent unavailable")
 		return
 	}
-	extent, err := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range})
+	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range})
 	if err != nil {
 		row.SourceResolution = "unavailable"
 		row.Limitations = append(row.Limitations, err.Error())
@@ -300,7 +304,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 	row.Repository = &extent.Repository
 	row.Source = &extent.Source
 	if row.SelectionRange != nil {
-		selection, e := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.SelectionRange})
+		selection, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.SelectionRange})
 		if e != nil {
 			row.Limitations = append(row.Limitations, e.Error())
 			return
@@ -326,6 +330,9 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 		row.Limitations = append(row.Limitations, "no selection evidence; location excerpt only")
 	}
 	row.SourceResolution = "verified-selected-source"
+	if captureSupportPath(view, row.Path) {
+		row.SourceResolution = "verified-support-source"
+	}
 	row.Readable = true
 }
 func correlateCaptureSymbols(rows []CaptureSymbol) {
@@ -365,6 +372,6 @@ func readCaptureSymbolView(ctx context.Context, view CaptureInspection, token st
 	if !row.Readable || row.Range == nil {
 		return row, CaptureSourceRange{}, fmt.Errorf("capture symbol: occurrence extent unavailable: %s", strings.Join(row.Limitations, "; "))
 	}
-	src, err := readCaptureSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range})
+	src, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range})
 	return row, src, err
 }

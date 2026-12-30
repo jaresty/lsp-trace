@@ -7,7 +7,7 @@ See the [rule-location checklist](qualification/parent-retained-work-rule-locati
 mandatory delivery limits. Accepted08 coordination and separate readers do not establish
 pending04/06/12 integrations, native-only all-role qualification, or semantic acceptance.
 
-## Independent capability capture (slice 02, experimental v2)
+## Independent capability capture (slice 05a, experimental v3)
 
 ```
 lsp-trace census capture /absolute/scope /absolute/new-capture
@@ -19,12 +19,12 @@ lsp-trace census source /absolute/new-capture --path src/main.py --start 0:0 --e
 Flags may precede or follow the two capture positionals. Only `--queries` is
 accepted; exploration/depth flags are refused. The normal user TOML selects the
 artifact store and capture provider. Inspect needs only the artifact store; it does
-not consult the retained workspace or resolve/start a provider. No returned endpoint
-causes a source read or recursive query.
+not consult the retained workspace or resolve/start a provider. An explicit v2 query
+plan authorizes finite mixed-edge recursion; no plan means document-symbol capture only.
 
 Capture writes **capture.json**, not the legacy **census.json**. Its immutable schema
-is `lsp-trace.census-capture.v2`; the detached provider invocation/state use
-`lsp-trace.provider-capture.v2`. Experimental v1 is explicitly refused, not migrated. This carrier does not construct
+is `lsp-trace.census-capture.v3`; the detached provider invocation/state use
+`lsp-trace.provider-capture.v3`. Incompatible experimental carriers are explicitly refused, not migrated. This carrier does not construct
 `MixedExecutionResult`, and is not admitted by old census/structure/inventory or
 refactoring consumers. The older commands below remain unchanged during migration.
 
@@ -53,7 +53,9 @@ are refused). Example, with the actual source digest and byte length substituted
 
 ```json
 {
-  "version": "lsp-trace.capture-queries.v1",
+  "version": "lsp-trace.capture-queries.v2",
+  "downDepth": 2,
+  "upDepth": 1,
   "queries": [{
     "path": "x.go",
     "digest": "sha256:<64 lowercase hex digits>",
@@ -104,9 +106,57 @@ only exact lowercase `uri`; an opaque `URI` cannot authorize or suppress a query
 Directional params preserve the original item bytes and extensions at the
 `RequestResult` input boundary. Transport framing is not retained; controlled
 fixtures separately check the dispatched item's protocol values and extensions.
-Incoming/outgoing item queries bind the exact preparation ID and item ordinal and
-preserve opaque item data. Each direction is independent of ordinary method errors
-in the other. Prepared items outside the selected supplied source set are refused.
+Incoming/outgoing item queries bind the exact preparation result or prior call-result
+`from`/`to` item locator and preserve opaque item data. A recursive call item is not
+re-prepared. Relationship projection/reading use v2 and expose the supplied observation as
+`Query.Item`, whose locator identifies the real preparation or call result. No `Prepared`
+compatibility alias or fabricated preparation record is emitted. Each direction remains
+independent of ordinary method errors in the other.
+
+### Mixed-edge recursion
+
+Every explicit seed starts independent down and up BFS traversals. Down uses requested
+definitions and outgoing calls; up uses requested references and incoming calls. Each
+relationship step consumes one hop; preparation and source loading consume none. Depth
+zero dispatches no relationships, depth one queries the seed only, depth two also queries
+first-hop anchors. Reached anchors never switch traversal direction. D/R use exact returned
+Location starts or LocationLink target-selection starts, without inferred symbol ownership.
+
+`Traversals` retains seed, direction, depth, parent use, exact originating occurrence,
+operations/reuse links and frontier/refusal reasons. `Attempts` retains each actual operation
+and independent outcomes. Exact operation keys include provider context, method/direction,
+params, encoding and pinned repository/source digest AND length. Visited convergence retains
+links to the earlier expansion; duplicate observations/sites and natural caller-to-callee
+orientation remain intact. No reverse availability or complete-graph claim is inferred.
+
+Without `explorationRoots`, admission remains selected-only. Explicit exploration roots
+must contain selected roots and remain within the same workspace and pinned repository;
+existing exclusions, pruning and language policy apply. Recursive admission and replay
+use capture's scope-relative slash-prefix directory pruning, not legacy component-name
+matching: `generated/nested` excludes that subtree, not `generated/nested-near`, and
+`generated` does not exclude `other/generated`. Explicitly named pruned file/root inputs
+remain refused; a same-named regular file encountered in a directory walk is not a pruned
+directory. Reached support records retain causal origins and independent source/supply
+receipts in `SupportSources` and `Anchors`.
+They are not new seeds or selected sources. The current directory-only CLI selects its
+ordinary directory scope; narrower caller-supplied API selection is not widened by the plan.
+Qualified symbol/relationship component reading can resolve expressly retained support
+blobs, labeled `verified-support-source`; ordinary source and symbol-path selectors remain
+selected-only. Reading pages derive `SourceVerification` from the resolved symbol or
+relationship component: `verified-selected-source` yields `VERIFIED_SELECTED_SOURCE_ONLY`;
+`verified-support-source` yields `VERIFIED_SUPPORT_SOURCE_ONLY`. This distinction is part
+of the revision-bound metadata on initial, Replay and Next pages. Plain source selectors
+remain selected-only. Replays/continuations freshly inspect evidence and resolve exact Git
+bytes. These explicit support rules qualify the historical selected-only reader descriptions
+below; they do not add selection or acquisition authority.
+
+The existing optional API `MaxRequests` budget is honored without a new default cap;
+execution/request timeouts and caller cancellation remain explicit. Legacy scheduler
+node/path/evidence/message limits are not a claim of capture enforcement. In particular,
+the existing JSON-RPC framing reader has no response-byte resource quota, and finite depth
+does not bound total branching, retained bytes, or memory. No new transport/quota framework
+is introduced. Acquisition restart remains separate; repeated finalization returns the
+same immutable terminal evidence.
 
 Inspect freshly checks all global invocation/state/protocol references, recomputes
 traffic, dependencies and method outcomes, and checks the terminal manifest binding.
@@ -122,7 +172,9 @@ half-open UTF-8/16/32 range with byte offsets and identities. Provider failure a
 need not prevent reading. Later dirty/deleted workspace source is not a fallback or
 a dependency. Local Git objects must remain available: capture does not pin them,
 fetch them, guess relocated repositories, or provide self-contained export. See
-[capture-source.md](capture-source.md) for syntax, layouts and limits.
+[capture-source.md](capture-source.md) for range syntax, layouts and limits. Its v2
+carrier heading is historical; the v3 admission contract above supersedes those version
+statements. The range syntax and local-Git requirements are unchanged.
 
 Lifecycle is `acquiring` then `completed`, `failed`, or `canceled`, with terminal
 publication after owned provider cleanup. Ordinary method RPC errors and invalid

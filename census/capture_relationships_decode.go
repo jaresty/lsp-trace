@@ -97,13 +97,17 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 		}
 		return out
 	}
-	prepared := relationshipSymbol(symbols, a.Preparation, []CaptureSymbolStep{{"result", a.Item}})
-	q := CaptureRelationshipQuery{Prepared: prepared}
+	originPath := []CaptureSymbolStep{{"result", a.Item}}
+	if a.Component != "" {
+		originPath = symbolStep(originPath, a.Component, -1)
+	}
+	prepared := relationshipSymbol(symbols, a.Preparation, originPath)
+	q := CaptureRelationshipQuery{Item: prepared}
 	diagnostics := []string{}
 	for _, preparation := range attempts {
 		if preparation.ID == a.Preparation {
 			for _, item := range decodeCaptureSymbols(preparation, CaptureSymbolLocator{}) {
-				if reflect.DeepEqual(item.Locator.ResultPath, []CaptureSymbolStep{{"result", a.Item}}) {
+				if reflect.DeepEqual(item.Locator.ResultPath, originPath) {
 					diagnostics = append(diagnostics, item.Limitations...)
 				}
 			}
@@ -111,7 +115,7 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 	}
 	decodedItems := decodeCaptureSymbols(a, loc)
 	if prepared == nil {
-		diagnostics = append(diagnostics, "queried preparation/item locator unavailable")
+		diagnostics = append(diagnostics, "queried originating result/item locator unavailable")
 	} else {
 		q.URI = prepared.URI
 		// Replay establishes exact request/item correspondence. Check the interpreted
@@ -125,7 +129,7 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 		extent, re := symbolRange(item["range"])
 		selection, se := symbolRange(item["selectionRange"])
 		if e != nil || !symbolValue(item["uri"], &uri) || uri != prepared.URI || re != nil || se != nil || !reflect.DeepEqual(extent, prepared.Range) || !reflect.DeepEqual(selection, prepared.SelectionRange) {
-			diagnostics = append(diagnostics, "queried item differs from exact prepared endpoint")
+			diagnostics = append(diagnostics, "queried item differs from exact originating endpoint")
 		}
 	}
 	rows, ok := symbolArray(a.Result)

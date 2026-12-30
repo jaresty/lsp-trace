@@ -51,6 +51,10 @@ func TestCaptureRelationshipsCLIArgs(t *testing.T) {
 	}
 }
 func TestCaptureRelationshipsCLIProcess(t *testing.T) {
+	t.Run("selected", func(t *testing.T) { testCaptureRelationshipsCLIProcess(t, false) })
+	t.Run("recursive-crossfile", func(t *testing.T) { testCaptureRelationshipsCLIProcess(t, true) })
+}
+func testCaptureRelationshipsCLIProcess(t *testing.T, recursive bool) {
 	scope, dest, config := captureCLISetup(t)
 	scope, e := filepath.EvalSymlinks(scope)
 	if e != nil {
@@ -60,17 +64,31 @@ func TestCaptureRelationshipsCLIProcess(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(scope, "x.go"), []byte(body), 0600); e != nil {
 		t.Fatal(e)
 	}
+	if recursive {
+		if e = os.WriteFile(filepath.Join(scope, "y.go"), []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
 	captureCommitFixture(t, scope)
-	plan := provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: capturegit.Digest([]byte(body)), ByteLength: uint64(len(body)), Encoding: "utf-16", Definition: true}}}
+	plan := provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: capturegit.Digest([]byte(body)), ByteLength: uint64(len(body)), Encoding: "utf-16", Definition: true}}}
+	if recursive {
+		plan.DownDepth = 2
+		plan.UpDepth = 0
+		plan.ExplorationRoots = []string{"."}
+	}
 	raw, _ := json.Marshal(plan)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
 	if e = os.WriteFile(planPath, raw, 0600); e != nil {
 		t.Fatal(e)
 	}
-	uri, _ := json.Marshal(fileuri.FromPath(filepath.Join(scope, "x.go")))
+	target, input, count := "x.go", scope, 1
+	if recursive {
+		target, input, count = "y.go", scope, 2
+	}
+	uri, _ := json.Marshal(fileuri.FromPath(filepath.Join(scope, target)))
 	t.Setenv("CAPTURE_RELATIONSHIP_RESULT", `{"uri":`+string(uri)+`,"range":{"start":{"line":0,"character":0},"end":{"line":2100,"character":0}}}`)
 	var out, stderr bytes.Buffer
-	if code := runContext(context.Background(), []string{"census", "capture", scope, dest, "--queries", planPath}, &out, &stderr); code != 0 {
+	if code := runContext(context.Background(), []string{"census", "capture", input, dest, "--queries", planPath}, &out, &stderr); code != 0 {
 		t.Fatal("controlled capture", code, stderr.String())
 	}
 	configRaw, e := os.ReadFile(config)
@@ -82,6 +100,11 @@ func TestCaptureRelationshipsCLIProcess(t *testing.T) {
 	}
 	if e = os.Remove(filepath.Join(scope, "x.go")); e != nil {
 		t.Fatal(e)
+	}
+	if recursive {
+		if e = os.Remove(filepath.Join(scope, "y.go")); e != nil {
+			t.Fatal(e)
+		}
 	}
 	call := func(args []string, into any) {
 		t.Helper()
@@ -96,11 +119,14 @@ func TestCaptureRelationshipsCLIProcess(t *testing.T) {
 	}
 	var all census.CaptureRelationships
 	call([]string{"census", "relationships", dest}, &all)
-	if len(all.Occurrences) != 1 {
+	if len(all.Occurrences) != count {
 		t.Fatalf("P6 relationship list: %+v", all)
 	}
-	row := all.Occurrences[0]
+	row := all.Occurrences[count-1]
 	c := row.Components[0]
+	if recursive && (row.Locator.Path != "y.go" || c.SourceResolution != "verified-selected-source") {
+		t.Fatal("P3 recursive cross-file provenance absent")
+	}
 	var inspected census.CaptureRelationshipInspection
 	call([]string{"census", "relationship", dest, "--occurrence", row.Occurrence}, &inspected)
 	if !reflect.DeepEqual(inspected.Relationship, row) {
@@ -177,7 +203,7 @@ func TestCaptureRelationshipsCLIProcess(t *testing.T) {
 	t.Setenv("PATH", "")
 	var unavailable census.CaptureRelationships
 	call([]string{"census", "relationships", dest}, &unavailable)
-	if len(unavailable.Occurrences) != 1 || unavailable.Occurrences[0].Components[0].Readable {
+	if len(unavailable.Occurrences) != count || unavailable.Occurrences[count-1].Components[0].Readable {
 		t.Fatal("P4 missing Git false authority")
 	}
 	out.Reset()

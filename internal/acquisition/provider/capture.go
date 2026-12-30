@@ -18,7 +18,7 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
-const CaptureVersion = "lsp-trace.provider-capture.v2"
+const CaptureVersion = "lsp-trace.provider-capture.v3"
 
 // CaptureSource records retention independently of successful document supply.
 // PositionChecks are acquisition receipts bound by the detached invocation;
@@ -40,23 +40,28 @@ type CaptureInvocation struct {
 	GitBefore capturegit.Observation
 }
 type CaptureAttempt struct {
-	Attempted   bool // RequestResult was entered; false for skipped or pre-dispatch stop
-	ContextStop CaptureContextStop
-	ID          string
-	Method      string
-	Path        string
-	Query       int
-	Preparation string
-	Item        int
-	Params      []byte
-	Result      []byte
-	Error       string
-	ErrorCode   *int
-	Fatal       bool
-	Outcome     string
-	Reason      string
+	Attempted    bool // RequestResult was entered; false for skipped or pre-dispatch stop
+	ContextStop  CaptureContextStop
+	ID           string
+	Method       string
+	OperationKey string
+	Path         string
+	Query        int
+	Preparation  string
+	Component    string // exact originating call result component, or direct preparation row
+	Item         int
+	Params       []byte
+	Result       []byte
+	Error        string
+	ErrorCode    *int
+	Fatal        bool
+	Outcome      string
+	Reason       string
 }
 type CaptureState struct {
+	SupportSources    []CaptureSupportSource
+	Anchors           []CaptureAnchor
+	Traversals        []CaptureTraversal
 	GitAfter          capturegit.Observation
 	FinalContextStops []CaptureContextStop // final error causes; never replaces the execution stop
 	ContextBoundary   *CaptureStopBoundary
@@ -87,6 +92,7 @@ type CaptureSession struct {
 	bodies     map[string][]byte
 	stopError  error // typed error underlying ContextStop; never reconstructed from diagnostics
 	context    context.Context
+	finished   *CaptureResult
 }
 
 // PrepareCapture selects pinned committed blobs before any DidOpen or method.
@@ -98,13 +104,16 @@ func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish
 		return fail(errors.New("capture: context and publisher required"))
 	}
 	if scope.DownDepth != 0 || scope.UpDepth != 0 || len(scope.ExplorationRoots) != 0 {
-		return fail(errors.New("capture: exploration and depth are not authorized"))
+		return fail(errors.New("capture: depths and exploration must be specified in the recursive query plan"))
 	}
 	if err := captureScope(s.invocation); err != nil {
 		return fail(err)
 	}
 	if err := ValidateExplorationPolicy(scope); err != nil {
 		return fail(err)
+	}
+	if scope.Limits.MaxRequests != nil && *scope.Limits.MaxRequests < 0 {
+		return fail(errors.New("capture: negative request budget"))
 	}
 	if plan != nil {
 		raw, _ := json.Marshal(plan)
@@ -113,6 +122,11 @@ func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish
 			return fail(err)
 		}
 		s.invocation.Plan = p
+		s.invocation.Scope.DownDepth, s.invocation.Scope.UpDepth = p.DownDepth, p.UpDepth
+		s.invocation.Scope.ExplorationRoots = append([]string(nil), p.ExplorationRoots...)
+		if err := ValidateExplorationPolicy(s.invocation.Scope); err != nil {
+			return fail(err)
+		}
 	}
 	before, err := capturegit.Observe(ctx, scope.Workspace)
 	s.invocation.GitBefore = before
@@ -186,13 +200,18 @@ func (s *CaptureSession) Execute(ctx context.Context, client *lsp.Client, init l
 	if s == nil || ctx == nil || client == nil {
 		return errors.New("capture: session, client and context required")
 	}
+	if s.invocation.Scope.Limits.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.invocation.Scope.Limits.Timeout)
+		defer cancel()
+	}
 	defer func() {
 		if stop := captureStop(err); stop != "" {
 			s.state.ContextStop = stop
 			s.stopError = err
 		}
 	}()
-	if len(s.state.OpenErrors) != 0 || len(s.state.Attempts) != 0 || len(s.state.Initialization.Params) != 0 {
+	if s.finished != nil || len(s.state.OpenErrors) != 0 || len(s.state.Attempts) != 0 || len(s.state.Initialization.Params) != 0 {
 		return errors.New("capture: session already executed")
 	}
 	s.state.Phase = "initialization"
@@ -245,7 +264,13 @@ func (s *CaptureSession) Execute(ctx context.Context, client *lsp.Client, init l
 			return want, nil
 		}
 		want.Attempted = true
-		raw, err := client.RequestResult(ctx, want.Method, json.RawMessage(want.Params))
+		requestCtx := ctx
+		cancel := func() {}
+		if s.invocation.Scope.Limits.RequestTimeout > 0 {
+			requestCtx, cancel = context.WithTimeout(ctx, s.invocation.Scope.Limits.RequestTimeout)
+		}
+		raw, err := client.RequestResult(requestCtx, want.Method, json.RawMessage(want.Params))
+		cancel()
 		want.Result = append([]byte(nil), raw...)
 		if err != nil {
 			want.ContextStop = captureStop(err)
@@ -270,7 +295,7 @@ func (s *CaptureSession) Execute(ctx context.Context, client *lsp.Client, init l
 		return want, nil
 	}
 	s.state.Phase = "querying"
-	err = captureWalk(s.invocation, s.state, next)
+	err = captureRecursiveWalk(s.invocation, &s.state, next, s.captureResolve(ctx, client))
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -283,6 +308,9 @@ func (s *CaptureSession) Execute(ctx context.Context, client *lsp.Client, init l
 func (s *CaptureSession) Finish(err error) CaptureResult {
 	if s == nil {
 		return CaptureResult{}
+	}
+	if s.finished != nil {
+		return *s.finished
 	}
 	err = s.finishGit(err)
 	s.state.FinalContextStops = captureStops(errors.Join(s.stopError, err))
@@ -301,7 +329,9 @@ func (s *CaptureSession) Finish(err error) CaptureResult {
 	}
 	inv, _ := json.Marshal(s.invocation)
 	state, _ := json.Marshal(s.state)
-	return CaptureResult{inv, state}
+	result := CaptureResult{inv, state}
+	s.finished = &result
+	return result
 }
 
 func captureOutcome(a CaptureAttempt) string {
@@ -333,146 +363,6 @@ func captureOutcome(a CaptureAttempt) string {
 	return "nonempty"
 }
 
-func captureWalk(inv CaptureInvocation, state CaptureState, next func(CaptureAttempt) (CaptureAttempt, error)) error {
-	seq := 0
-	issue := func(method, path string, query int, prep string, item int, params any, reason string) (CaptureAttempt, error) {
-		raw, _ := json.Marshal(params)
-		if original, ok := params.(json.RawMessage); ok {
-			raw = append([]byte(nil), original...)
-		}
-		a := CaptureAttempt{ID: fmt.Sprintf("capture-%d", seq), Method: method, Path: path, Query: query, Preparation: prep, Item: item, Params: raw, Reason: reason}
-		seq++
-		return next(a)
-	}
-	sources := map[string]int{}
-	for i, s := range inv.Sources {
-		sources[s.File.Path] = i
-	}
-	reason := func(path, key string, positional bool) string {
-		i, ok := sources[path]
-		if !ok {
-			return "outside-selected-scope"
-		}
-		if inv.Sources[i].Object == nil {
-			return "source-not-retained"
-		}
-		if i >= len(state.OpenErrors) || state.OpenErrors[i] != "" {
-			return "source-not-supplied"
-		}
-		support := CaptureSupport(state.Initialization.Result, key)
-		if support != "supported" {
-			return "capability-" + support
-		}
-		if positional && state.Encoding != "utf-16" {
-			return "encoding-refused"
-		}
-		return ""
-	}
-	for _, s := range inv.Sources {
-		if _, err := issue("textDocument/documentSymbol", s.File.Path, -1, "", -1, lsp.DocumentSymbolParams{TextDocument: lsp.TextDocumentIdentifier{URI: s.File.URI}}, reason(s.File.Path, "documentSymbolProvider", false)); err != nil {
-			return err
-		}
-	}
-	if inv.Plan == nil {
-		for _, src := range inv.Sources {
-			for _, method := range []string{"textDocument/definition", "textDocument/references", "textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls"} {
-				if _, err := issue(method, src.File.Path, -1, "", -1, nil, "no-query-plan"); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for qi, q := range inv.Plan.Queries {
-		i, ok := sources[q.Path]
-		if !ok {
-			return errors.New("capture: query outside source")
-		}
-		src := inv.Sources[i]
-		pos := lsp.TextDocumentPositionParams{TextDocument: lsp.TextDocumentIdentifier{URI: src.File.URI}, Position: q.Position}
-		for _, m := range []struct {
-			method, key string
-			requested   bool
-		}{{"textDocument/definition", "definitionProvider", q.Definition}, {"textDocument/references", "referencesProvider", q.References}, {"textDocument/prepareCallHierarchy", "callHierarchyProvider", q.Prepare}} {
-			why := reason(q.Path, m.key, true)
-			if !m.requested {
-				why = "not-requested"
-			}
-			var params any = pos
-			if m.method == "textDocument/references" {
-				params = struct {
-					lsp.TextDocumentPositionParams
-					Context struct {
-						IncludeDeclaration bool `json:"includeDeclaration"`
-					} `json:"context"`
-				}{TextDocumentPositionParams: pos}
-				if q.IncludeDeclaration != nil {
-					params = map[string]any{"textDocument": pos.TextDocument, "position": pos.Position, "context": map[string]bool{"includeDeclaration": *q.IncludeDeclaration}}
-				}
-			}
-			a, err := issue(m.method, q.Path, qi, "", -1, params, why)
-			if err != nil {
-				return err
-			}
-			if m.method != "textDocument/prepareCallHierarchy" {
-				continue
-			}
-			var items []json.RawMessage
-			if a.Outcome == "nonempty" {
-				_ = json.Unmarshal(a.Result, &items)
-			}
-			if len(items) == 0 {
-				for _, direction := range []struct {
-					method    string
-					requested bool
-				}{{"callHierarchy/incomingCalls", q.Incoming}, {"callHierarchy/outgoingCalls", q.Outgoing}} {
-					why := "preparation-" + a.Outcome
-					if a.Reason != "" {
-						why = "preparation-" + a.Reason
-					}
-					if !direction.requested {
-						why = "not-requested"
-					}
-					if _, err := issue(direction.method, q.Path, qi, a.ID, -1, nil, why); err != nil {
-						return err
-					}
-				}
-			}
-			// Preparation outcomes remain independent; each item/direction is a separate
-			// observation. Original opaque fields survive via RawMessage, not typed items.
-			for ordinal, item := range items {
-				var endpoint map[string]json.RawMessage
-				_ = json.Unmarshal(item, &endpoint)
-				var uri string
-				_ = json.Unmarshal(endpoint["uri"], &uri)
-				allowed := false
-				for _, selected := range inv.Sources {
-					if selected.File.URI == uri && selected.Object != nil {
-						j := sources[selected.File.Path]
-						allowed = j < len(state.OpenErrors) && state.OpenErrors[j] == ""
-					}
-				}
-				for _, d := range []struct {
-					method    string
-					requested bool
-				}{{"callHierarchy/incomingCalls", q.Incoming}, {"callHierarchy/outgoingCalls", q.Outgoing}} {
-					why := ""
-					if !allowed {
-						why = "prepared-item-outside-supplied-scope"
-					}
-					if !d.requested {
-						why = "not-requested"
-					}
-					if _, err := issue(d.method, q.Path, qi, a.ID, ordinal, json.RawMessage(append(append([]byte(`{"item":`), item...), '}')), why); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
 // ReplayCapture re-derives exact expected traffic, dependency IDs, original item
 // parameters and method outcomes without reading source bodies or a workspace.
 // It does not authenticate origin or verify source-content position receipts.
@@ -484,7 +374,7 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 		return fail(err)
 	}
 	if inv.Version != CaptureVersion {
-		return fail(errors.New("capture: unsupported capture version (v2 required; v1 is not migrated)"))
+		return fail(errors.New("capture: unsupported capture version (v3 required; incompatible carriers are not migrated)"))
 	}
 	if err := captureDecode(stateRaw, &state); err != nil {
 		return fail(err)
@@ -497,11 +387,24 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	if err := captureGitCorrespondence(inv, state); err != nil {
 		return fail(err)
 	}
-	if inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
-		return fail(errors.New("capture: invocation version/scope"))
+	if err := captureValidateSupport(inv, state); err != nil {
+		return fail(err)
+	}
+	if inv.Plan == nil {
+		if inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
+			return fail(errors.New("capture: recursive scope without plan"))
+		}
+	} else if inv.Scope.DownDepth != inv.Plan.DownDepth || inv.Scope.UpDepth != inv.Plan.UpDepth || !slices.Equal(inv.Scope.ExplorationRoots, inv.Plan.ExplorationRoots) {
+		return fail(errors.New("capture: recursive plan/scope mismatch"))
 	}
 	if err := captureScope(inv); err != nil {
 		return fail(err)
+	}
+	if state.Phase != "querying" && state.Phase != "queried" && (len(state.Traversals) != 0 || len(state.Anchors) != 0 || len(state.SupportSources) != 0) {
+		return fail(errors.New("capture: recursive evidence outside query phase"))
+	}
+	if inv.Scope.Limits.MaxRequests != nil && *inv.Scope.Limits.MaxRequests < 0 && inv.Refusal == "" {
+		return fail(errors.New("capture: negative request budget"))
 	}
 	if state.ContextBoundary != nil && (state.ContextStop == "" || state.Phase != "querying") {
 		return fail(errors.New("capture: context boundary outside stopped query"))
@@ -671,7 +574,11 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 		}
 	}
 	n := 0
-	err = captureWalk(inv, state, func(want CaptureAttempt) (CaptureAttempt, error) {
+	derived := state
+	derived.Traversals = nil
+	anchorIndex := 0
+	resolver := captureReplayResolver(inv, state, &anchorIndex)
+	err = captureRecursiveWalk(inv, &derived, func(want CaptureAttempt) (CaptureAttempt, error) {
 		if n >= len(state.Attempts) {
 			return want, errors.New("capture: missing observation")
 		}
@@ -711,7 +618,10 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 			return got, errCaptureFatal
 		}
 		return got, nil
-	})
+	}, resolver)
+	if !captureSameJSON(derived.Traversals, state.Traversals) || anchorIndex != len(state.Anchors) {
+		return fail(errors.New("capture: traversal/admission correspondence"))
+	}
 	if errors.Is(err, errCaptureFatal) && state.Failure != "" && state.Phase == "querying" {
 		err = nil
 	} else if state.Phase != "queried" && !(state.Phase == "querying" && err == nil && state.ContextStop != "") {
