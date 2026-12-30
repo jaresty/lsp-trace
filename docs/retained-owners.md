@@ -231,6 +231,58 @@ server-analyzed-version evidence. The existing capture qualification remains lit
 ANALYZED_VERSION_UNVERIFIED**. Neither a readable extent nor a shared subject admits
 semantic inventory/refactoring work or establishes later slice06/12 integration.
 
+## Capture relationship observations and selected reading (slice 05)
+
+```sh
+lsp-trace census relationships /absolute/capture-directory
+lsp-trace census relationships /absolute/capture-directory --method incoming --attempt capture-3
+lsp-trace census relationship /absolute/capture-directory --occurrence RELATIONSHIP_TOKEN
+lsp-trace census reading /absolute/capture-directory --relationship-source COMPONENT_TOKEN --size 1
+lsp-trace census reading /absolute/capture-directory --after READING_CURSOR --size 2
+```
+
+These offline capture-v2 consumers require no document symbols, prepared call items
+for definition/reference queries, grouping or inventory. `--method` accepts only
+`definition`, `references`, `incoming`, or `outgoing`; `--attempt` selects a retained
+relationship attempt ID. Invalid filters fail. Availability remains visible even
+when filters yield no rows. It separately records capability advertisement,
+original attempt outcome/reason/error/context stop, raw result shape and component
+source readability. Raw `null` and `[]` remain distinct despite both original
+capture outcomes being `empty`. A missing retained attempt after interruption is
+not successful empty evidence; no-plan skipped attempts retain `no-query-plan`.
+
+Definition rows preserve the original query URI/position and the reported
+`Location`, `Location[]` or `LocationLink[]` variant. Link components distinguish
+`target` extent, `target-selection` and optional `origin-selection`; the origin
+hint never replaces the query. References retain reported locations and
+`includeDeclaration`, not inferred caller functions or call edges.
+
+Incoming rows mean returned caller → exact prepared callee. Outgoing rows mean
+exact prepared caller → returned callee. `call-site` components use the caller URI
+in both directions, not the attempt's source path. The queried prepared item is
+selected by exact preparation/item locators. Duplicate rows/sites and selfcalls
+remain separate observations; no reverse availability, deduplication, transitive
+edges or name/containment identity is inferred.
+
+Use a row's `Occurrence` for inspection and a component's `Token` for reading.
+These canonical versioned tokens bind the complete evidence reference, attempt,
+method, typed result path, and component role/ordinal. Call endpoints reuse exact
+slice04 occurrences/subjects, including conflict qualifications; definition and
+reference locations do not manufacture symbols. Interpreted malformed shapes
+remain diagnostic observations without readable authority. Opaque extensions
+remain in original evidence, not copied into each row.
+
+Component reading composes the same selected-source reader and text splitter.
+URI resolution must identify exactly one selected source; foreign/unselected
+locations remain observations with no fallback. Local Git, retained objects,
+digest/length checks, replay encoding, range bounds and selection containment are
+required for readable text. A query point does not authorize an inferred enclosing
+excerpt. `Replay`/`Next` freshly revalidate and preserve relationship/component
+provenance; page size is not revision material. Relationship-only versions and
+omitted optional fields leave existing source/evidence/symbol cursors unchanged.
+Mixed source/evidence/symbol/relationship selectors are refused. These commands
+acquire no new evidence and grant no semantic acceptance or recursive graph scope.
+
 ## Commands and authority
 
 | Command | Owner and effect |
@@ -239,6 +291,9 @@ semantic inventory/refactoring work or establishes later slice06/12 integration.
 | `census read CENSUS_DIRECTORY` | Strictly read the manifest and freshly validate retained diagnostic evidence. |
 | `census symbols DIRECTORY [--path PATH] [--name EXACT_NAME]` | Freshly inspect capture v2 and list qualified observations plus method availability; no inventory prerequisite. |
 | `census symbol DIRECTORY --occurrence TOKEN` | Revalidate one exact observation and its source-correspondence qualifications. |
+| `census relationships DIRECTORY [--method METHOD] [--attempt ID]` | Inspect independent retained definition/reference/incoming/outgoing observations and availability. |
+| `census relationship DIRECTORY --occurrence TOKEN` | Revalidate one exact relationship occurrence without inferring edges. |
+| `census reading DIRECTORY --relationship-source TOKEN [--size N]` | Read one verified reported component through the shared reader, retaining relationship provenance across continuation. |
 | `census reading DIRECTORY --symbol TOKEN [--size N]` | Read the selected verified Git extent with occurrence/subject metadata and resumable symbol selection. |
 | `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` | Require a ready bound census; retain provisional numerical structure and `structure.json`. |
 | `structure read STRUCTURE_DIRECTORY` | Verify exact census correspondence, policies, roots, source/member bindings, and deterministic numerical detail. |

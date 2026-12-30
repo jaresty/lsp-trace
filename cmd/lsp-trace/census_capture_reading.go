@@ -12,7 +12,7 @@ import (
 	"lsp-trace/census"
 )
 
-const censusReadingUsage = "usage: lsp-trace census reading DIRECTORY (--source PATH --start L:C --end L:C --encoding utf-8|utf-16|utf-32 | --symbol TOKEN | --evidence | --after TOKEN) [--size N]"
+const censusReadingUsage = "usage: lsp-trace census reading DIRECTORY (--source PATH --start L:C --end L:C --encoding utf-8|utf-16|utf-32 | --symbol TOKEN | --relationship-source TOKEN | --evidence | --after TOKEN) [--size N]"
 
 func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingRequest, error) {
 	var req census.CaptureReadingRequest
@@ -26,7 +26,7 @@ func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingReques
 	for i := 1; i < len(args); i++ {
 		key, val, eq := strings.Cut(args[i], "=")
 		switch key {
-		case "--source", "--start", "--end", "--encoding", "--evidence", "--symbol", "--after", "--size":
+		case "--source", "--start", "--end", "--encoding", "--evidence", "--symbol", "--relationship-source", "--after", "--size":
 		default:
 			return bad("unsupported argument " + key)
 		}
@@ -71,7 +71,12 @@ func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingReques
 			sourceFlags++
 		}
 	}
-	if values["--symbol"] != "" {
+	if values["--relationship-source"] != "" {
+		if sourceFlags != 0 || values["--symbol"] != "" || values["--evidence"] != "" || req.After != "" {
+			return bad("mixed relationship selectors")
+		}
+		req.Selection = &census.CaptureReadingSelection{Mode: "relationship", Relationship: values["--relationship-source"]}
+	} else if values["--symbol"] != "" {
 		if sourceFlags != 0 || values["--evidence"] != "" || req.After != "" {
 			return bad("mixed symbol selectors")
 		}

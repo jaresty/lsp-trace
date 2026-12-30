@@ -16,6 +16,8 @@ import (
 
 const CaptureReadingVersion = "lsp-trace.capture-reading.v1"
 const captureReadingCursorVersion = "lsp-trace.capture-reading-cursor.v1"
+const CaptureRelationshipReadingVersion = "lsp-trace.capture-relationship-reading.v1"
+const captureRelationshipReadingCursorVersion = "lsp-trace.capture-relationship-reading-cursor.v1"
 const CaptureSymbolReadingVersion = "lsp-trace.capture-symbol-reading.v1"
 const captureSymbolReadingCursorVersion = "lsp-trace.capture-symbol-reading-cursor.v1"
 const captureReadingMaxBytes = 16384
@@ -24,9 +26,10 @@ const captureReadingMaxLF = 1000
 // Selection is complete and mutually exclusive. A cursor carries this selection;
 // it is navigation data, not authenticated read/work/acquisition authority.
 type CaptureReadingSelection struct {
-	Mode   string
-	Source *CaptureSourceRequest
-	Symbol string `json:",omitempty"` // occurrence token; omitted to preserve legacy cursor bytes
+	Mode         string
+	Source       *CaptureSourceRequest
+	Symbol       string `json:",omitempty"` // occurrence token; omitted to preserve legacy cursor bytes
+	Relationship string `json:",omitempty"` // exact relationship component token
 }
 type CaptureReadingRequest struct {
 	Selection *CaptureReadingSelection
@@ -59,8 +62,9 @@ type CaptureReadingPage struct {
 	Capture                                              CaptureManifest
 	Presentation                                         CaptureReadingPresentation
 	Qualification, SourceVerification, ConsumerReadiness string
-	Source                                               *CaptureReadingSource `json:",omitempty"`
-	Symbol                                               *CaptureSymbol        `json:",omitempty"`
+	Source                                               *CaptureReadingSource       `json:",omitempty"`
+	Symbol                                               *CaptureSymbol              `json:",omitempty"`
+	Relationship                                         *CaptureRelationshipReading `json:",omitempty"`
 	Revision                                             string
 	Position, Total                                      int // part ordinals; Size is deliberately not revision material
 	Replay                                               string
@@ -76,6 +80,12 @@ type captureReadingCursor struct {
 }
 
 func validCaptureReadingSelection(s CaptureReadingSelection) bool {
+	if s.Mode == "relationship" {
+		return s.Relationship != "" && s.Source == nil && s.Symbol == ""
+	}
+	if s.Relationship != "" {
+		return false
+	}
 	if s.Mode == "symbol" {
 		return s.Source == nil && s.Symbol != ""
 	}
@@ -88,6 +98,9 @@ func validCaptureReadingSelection(s CaptureReadingSelection) bool {
 	return s.Mode == "source" && s.Source != nil && fileuri.RetainedRelativePath(s.Source.Path) && sourceposition.Supported(s.Source.Encoding)
 }
 func validCaptureReadingCursorVersion(c captureReadingCursor) bool {
+	if c.Selection.Mode == "relationship" {
+		return c.Version == captureRelationshipReadingCursorVersion
+	}
 	if c.Selection.Mode == "symbol" {
 		return c.Version == captureSymbolReadingCursorVersion
 	}
@@ -157,7 +170,17 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 	page := CaptureReadingPage{Selection: *selection, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: view.SourceVerification, ConsumerReadiness: view.ConsumerReadiness, Presentation: CaptureReadingPresentation{CaptureReadingVersion, readablejson.Format, readablejson.Grammar, readablejson.ReadingFormat, captureReadingMaxBytes, captureReadingMaxLF}}
 	var raw []byte
 	var records []readablejson.Record
-	if selection.Mode == "symbol" {
+	if selection.Mode == "relationship" {
+		row, src, e := readCaptureRelationshipView(ctx, view, selection.Relationship)
+		if e != nil {
+			return fail(e)
+		}
+		page.Relationship = &row
+		page.Presentation.Version = CaptureRelationshipReadingVersion
+		raw = []byte(src.Text)
+		page.Source = &CaptureReadingSource{src.Repository, src.Source, src.StartByte, src.EndByte, src.ByteLength}
+		page.SourceVerification = "VERIFIED_SELECTED_SOURCE_ONLY"
+	} else if selection.Mode == "symbol" {
 		row, src, e := readCaptureSymbolView(ctx, view, selection.Symbol)
 		if e != nil {
 			return fail(e)
@@ -221,6 +244,9 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 	page.Position = start
 	page.End = end == page.Total
 	cursorVersion := captureReadingCursorVersion
+	if selection.Mode == "relationship" {
+		cursorVersion = captureRelationshipReadingCursorVersion
+	}
 	if selection.Mode == "symbol" {
 		cursorVersion = captureSymbolReadingCursorVersion
 	}

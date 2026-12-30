@@ -53,6 +53,10 @@ func symbolResponses() map[string]string {
 // It creates only isolated committed repositories, never an engineering checkout.
 func captureSymbolFixture(t *testing.T, body, caps string, planned bool, responses map[string]string) (Dependencies, string, string) {
 	t.Helper()
+	return captureSymbolFixtureFiles(t, body, caps, planned, responses, nil)
+}
+func captureSymbolFixtureFiles(t *testing.T, body, caps string, planned bool, responses map[string]string, files map[string]string) (Dependencies, string, string) {
+	t.Helper()
 	d := captureTestDeps(t)
 	root, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
@@ -61,10 +65,21 @@ func captureSymbolFixture(t *testing.T, body, caps string, planned bool, respons
 	if e = os.WriteFile(filepath.Join(root, "x.go"), []byte(body), 0600); e != nil {
 		t.Fatal(e)
 	}
+	for name, text := range files {
+		if e = os.WriteFile(filepath.Join(root, name), []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
 	captureCommitFixture(t, root)
 	var plan *provider.CapturePlan
 	if planned {
 		plan = &provider.CapturePlan{Version: provider.CapturePlanVersion, Queries: []provider.CaptureQuery{{Path: "x.go", Digest: capturegit.Digest([]byte(body)), ByteLength: uint64(len(body)), Encoding: "utf-16", Position: lsp.Position{}, Prepare: true, Incoming: true, Outgoing: true}}}
+		_, plan.Queries[0].Definition = responses["textDocument/definition"]
+		_, plan.Queries[0].References = responses["textDocument/references"]
+		if plan.Queries[0].References {
+			include := true
+			plan.Queries[0].IncludeDeclaration = &include
+		}
 	}
 	a, b := net.Pipe()
 	conn := jsonrpc.New(a, a)
@@ -105,6 +120,7 @@ func captureSymbolFixture(t *testing.T, body, caps string, planned bool, respons
 				result = `{"capabilities":` + caps + `}`
 			} else if value, ok := responses[msg.Method]; ok {
 				result = strings.ReplaceAll(value, "$URI", strconv.Quote(fileuri.FromPath(filepath.Join(root, "x.go"))))
+				result = strings.ReplaceAll(result, "$OTHER", strconv.Quote(fileuri.FromPath(filepath.Join(root, "y.go"))))
 			}
 			response := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, msg.ID, result)
 			if result == "RPC_ERROR" {

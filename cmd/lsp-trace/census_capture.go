@@ -21,9 +21,11 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
+const censusRelationshipsUsage = "census relationships DIRECTORY [--method definition|references|incoming|outgoing] [--attempt ID] | census relationship DIRECTORY --occurrence TOKEN"
+
 const censusSymbolsUsage = "census symbols DIRECTORY [--path PATH] [--name EXACT_NAME] | census symbol DIRECTORY --occurrence TOKEN"
 
-const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage
+const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage + " | " + censusRelationshipsUsage
 
 // finishCaptureOffline closes the owned store before any successful JSON output.
 // Reading and symbol routes share this small failure boundary; it does not open
@@ -71,6 +73,45 @@ func parseCaptureSymbolsArgs(args []string) (string, census.CaptureSymbolsReques
 	}
 	request.Path, request.Name = values["--path"], values["--name"]
 	return args[1], request, values["--occurrence"], nil
+}
+
+func parseCaptureRelationshipsArgs(args []string) (string, census.CaptureRelationshipsRequest, string, error) {
+	var q census.CaptureRelationshipsRequest
+	bad := func() (string, census.CaptureRelationshipsRequest, string, error) {
+		return "", q, "", errors.New(censusRelationshipsUsage)
+	}
+	if len(args) < 2 || (args[0] != "relationships" && args[0] != "relationship") || args[1] == "" || strings.HasPrefix(args[1], "-") {
+		return bad()
+	}
+	values := map[string]string{}
+	for i := 2; i < len(args); i++ {
+		key, value, equal := strings.Cut(args[i], "=")
+		if args[0] == "relationship" && key != "--occurrence" || args[0] == "relationships" && key != "--method" && key != "--attempt" {
+			return bad()
+		}
+		if _, exists := values[key]; exists {
+			return bad()
+		}
+		if !equal {
+			if i+1 == len(args) {
+				return bad()
+			}
+			i++
+			value = args[i]
+		}
+		if value == "" || strings.HasPrefix(value, "--") {
+			return bad()
+		}
+		values[key] = value
+	}
+	if args[0] == "relationship" && values["--occurrence"] == "" {
+		return bad()
+	}
+	q.Method, q.Attempt = values["--method"], values["--attempt"]
+	if q.Method != "" && q.Method != "definition" && q.Method != "references" && q.Method != "incoming" && q.Method != "outgoing" {
+		return bad()
+	}
+	return args[1], q, values["--occurrence"], nil
 }
 
 func parseCaptureArgs(args []string) (scope, destination, queries string, err error) {
@@ -161,6 +202,27 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "relationships" || args[0] == "relationship") {
+		directory, request, token, err := parseCaptureRelationshipsArgs(args)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		deps, close, err := captureOfflineDependencies()
+		if err != nil {
+			return fail(err)
+		}
+		var result any
+		if args[0] == "relationship" {
+			result, err = census.InspectCaptureRelationship(ctx, filepath.Join(directory, "capture.json"), deps, token)
+		} else {
+			result, err = census.ListCaptureRelationships(ctx, filepath.Join(directory, "capture.json"), deps, request)
+		}
+		if err = finishCaptureOffline(out, close, result, err); err != nil {
 			return fail(err)
 		}
 		return 0
