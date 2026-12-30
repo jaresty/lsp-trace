@@ -6,10 +6,15 @@ Each savant pulls and submits its own assignments; there is no parent dispatch p
 The CLI is passive: it allocates persisted work, reads native selections, optionally
 exports selected pages, and accepts fenced native answers. No model SDK, autostart,
 daemon, execution API, central runner or batch API is provided. `respond --next` is
-not implemented. The canonical operating skill is
-[lsp-trace-feature-inventory](../cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md).
-Retrieve its exact compiled bytes with `lsp-trace skills show lsp-trace-feature-inventory`;
-this read-only command does not initialize configuration, a provider or an artifact store.
+not implemented. Optional parent guidance is
+[lsp-trace-retained-work](../cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md),
+retrieved with `lsp-trace skills show lsp-trace-retained-work` without configuration,
+provider, store or workspace access. Workers use `inventory --help` and native handoffs;
+parents must include the core's explicit launch constraints, especially staged grouping
+and all-contributor independence. The old `lsp-trace-feature-inventory` payload is removed,
+not aliased; its command returns a role-aware migration diagnostic. Git history is the
+archive. See the [rule-location checklist](qualification/parent-retained-work-rule-locations.md)
+for delivery gaps and unexecuted roles; removal does not establish native-only qualification.
 Only snapshot format 5 is supported. Format 4 is refused and remains untouched;
 conversion and automatic reacquisition are not implemented.
 
@@ -70,6 +75,30 @@ Take `RUN`, `TASK`, `REV`, and `ASSIGNMENT` from `claim.json`, never guessed val
 Save exact response bytes before responding. A delivered page is not evidence read;
 reading it does not by itself establish sufficiency. Select claim-critical context,
 qualify unread scope, and stop rather than force an unsupported answer.
+
+### Optional saved-packet metadata inspection
+
+For an existing local Python, this bounded metadata view validates the saved envelope;
+it is not semantic reading or candidate-completion proof. Read exact part files for
+content; never parse a truncated tool display or fetch again just to recover saved metadata.
+
+```sh
+python3 - "$BUNDLE/packet.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        p = json.load(f)
+    task = p["Packet"]["Task"]
+    if "View" in p or task != p["Selection"]["Packet"]["Task"]:
+        raise ValueError("wrong envelope or task binding")
+    result = {"Run": p["Run"], "Status": p["Status"],
+              "Task": {k: task[k] for k in ("ID", "Kind", "Revision", "Evidence")},
+              "Next": p["Page"]["Next"]}
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit("expected packet.json: complete native Selection + flattened View; check saved file/envelope")
+print(json.dumps(result))
+PY
+```
 
 ## 1. Acquire work explicitly
 

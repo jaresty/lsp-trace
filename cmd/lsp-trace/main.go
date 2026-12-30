@@ -30,7 +30,8 @@ func run(args []string, out, stderr io.Writer) int {
 func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "Experimental: census [--explore-root REPOSITORY] [--down-depth N] [--up-depth N] SCOPE CENSUS_DIRECTORY | census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY] | refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY] | refactor work --help | inventory --help | inspect --help | skills show lsp-trace-feature-inventory")
+		fmt.Fprintln(out, "Experimental: census [--explore-root REPOSITORY] [--down-depth N] [--up-depth N] SCOPE CENSUS_DIRECTORY | census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY] | refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY] | refactor work --help | inventory --help | inspect --help | skills show lsp-trace-retained-work")
+		fmt.Fprintln(out, skillsRoles)
 		fmt.Fprintln(out, censusCaptureUsage)
 		fmt.Fprintln(out, censusDepthHelp)
 		fmt.Fprintln(out, "Offline reference inventory: selected reading, descriptions, independent review/correction, grouping and callers/callees. Provisional; no MCP or native Trace.")

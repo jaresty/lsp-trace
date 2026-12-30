@@ -5,6 +5,13 @@ pairs from one supplied v1 refactoring report. It neither starts a provider nor
 fetches referenced census, structure, or source objects. Existing `refactor`
 analysis and inventory interfaces remain separate.
 
+Optional parent preparation/supervision: `lsp-trace skills show lsp-trace-retained-work`
+([parent core](../cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md)).
+Workers use `refactor work --help` and returned native Guidance/Actions, with explicit
+bounded launch constraints; the removed inventory-worker skill is not a triage alias.
+This entry point does not expand accepted08 coordination into pending04/06/12 integrations
+or qualify unexecuted inventory review/correction/grouping roles.
+
 ```text
 lsp-trace refactor work start REPORT_JSON DIRECTORY --pair 88297 --pair 97675
 lsp-trace refactor work claim DIRECTORY --worker worker-a --request request-1

@@ -216,15 +216,15 @@ acknowledgement. Output-device failure can prevent delivery; no second acknowled
 is attempted. See the workflow's error/exit contract before treating a nonzero exit
 as rejection or retrying an answer.
 
-The product-owned [lsp-trace-feature-inventory skill](cmd/lsp-trace/embedded-skills/lsp-trace-feature-inventory/SKILL.md)
-is the canonical passive-CLI/autonomous-savant workflow. Retrieve its exact embedded
-bytes with `lsp-trace skills show lsp-trace-feature-inventory` (also discoverable via
-`lsp-trace skills --help`). This read-only command needs no configuration, provider or
-store; it has no installer or mutable-filesystem fallback. The host starts independent
-savants once; each uses a stable identity and private durable operation journal to pull,
-read and submit its own work. No central runner, per-task parent dispatch or model SDK
-is required. Prior-contributor review eligibility is broader than genuine independence;
-the skill documents that ceiling and the additional operating discipline.
+Optional parent guidance is
+[lsp-trace-retained-work](cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md),
+retrieved with `lsp-trace skills show lsp-trace-retained-work` without configuration,
+provider, store or workspace access. Workers use `inventory --help` and native handoffs;
+parents must include the core's explicit launch constraints, especially staged grouping
+and all-contributor independence. The old `lsp-trace-feature-inventory` payload is removed,
+not aliased; its command returns a role-aware migration diagnostic. Git history is the
+archive. See the [rule-location checklist](docs/qualification/parent-retained-work-rule-locations.md)
+for delivery gaps and unexecuted roles; removal does not establish native-only qualification.
 
 ## Selected evidence and relationships
 

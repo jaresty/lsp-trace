@@ -1,5 +1,13 @@
 # Independent retained owners
 
+Optional parent guidance for existing inventory or selected retained-report pair triage:
+`lsp-trace skills show lsp-trace-retained-work`. Workers use `inventory --help` or
+`refactor work --help` and native handoffs, with the parent's explicit launch constraints.
+The old inventory-worker skill is removed, not a parent alias. See the
+[rule-location checklist](qualification/parent-retained-work-rule-locations.md) for
+mandatory delivery limits. Accepted08 coordination and separate readers do not establish
+pending04/06/12 integrations, native-only all-role qualification, or semantic acceptance.
+
 ## Independent capability capture (slice 02, experimental v2)
 
 ```

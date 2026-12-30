@@ -158,7 +158,7 @@ func TestInventoryPreciseSelection(t *testing.T) {
 		if code != 0 {
 			t.Fatal(stderr)
 		}
-		for _, path := range []string{"../../README.md", "../../docs/inventory-harness-workflow.md", "embedded-skills/lsp-trace-feature-inventory/SKILL.md"} {
+		for _, path := range []string{"../../README.md", "../../docs/inventory-harness-workflow.md"} {
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
