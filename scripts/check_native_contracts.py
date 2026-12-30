@@ -215,6 +215,42 @@ def validate_tests(text, expected):
     require(packages == {p for p, _ in expected}, 'selected package did not pass')
 
 
+def selected_shards(expected):
+    """Partition package-qualified roots; process budgets, not faster assertions."""
+    expected = set(expected)
+    require(bool(expected), 'no selected roots')
+    inventory = 'lsp-trace/inventory'
+    heavy = (inventory, 'TestSubmissionOperation')
+    remaining = sorted(root for root in expected if root[0] == inventory and root != heavy)
+    groups = [('noninventory', sorted(root for root in expected if root[0] != inventory)),
+              ('inventory-submission', sorted(expected & {heavy})),
+              ('inventory-a', remaining[::2]), ('inventory-b', remaining[1::2])]
+    shards = []
+    for name, roots in groups:
+        if not roots:
+            continue
+        packages = [p for p in PACKAGES if 'lsp-trace/' + p[2:] in {pkg for pkg, _ in roots}]
+        require({'lsp-trace/' + p[2:] for p in packages} == {pkg for pkg, _ in roots},
+                'shard package absent from selection')
+        pattern = '^(' + '|'.join(re.escape(n) for n in sorted({n for _, n in roots})) + ')$'
+        shards.append({'name': name, 'roots': roots, 'packages': packages,
+                       'pattern': pattern, 'timeout': '10m'})
+    covered = [root for shard in shards for root in shard['roots']]
+    require(set(covered) == expected and len(covered) == len(expected),
+            'shard partition lost or duplicated roots')
+    return shards
+
+
+def run_selected_tests(recorder, expected, status):
+    shards = selected_shards(expected)
+    status['test_shards'] = shards
+    for shard in shards:
+        output = recorder.command(['go', 'test', '-json', *shard['packages'],
+                                   '-run', shard['pattern'], '-count=1',
+                                   '-timeout=' + shard['timeout']])
+        validate_tests(output, set(shard['roots']))
+
+
 class Recorder:
     def __init__(self, directory, env):
         self.directory, self.env, self.sequence = directory, env, 0
@@ -313,7 +349,7 @@ def main(argv=None):
             require(bool(roots), 'no selected roots for ' + package)
             expected.update(('lsp-trace/' + package[2:], name) for name in roots)
         require({name for _, name in expected} == names, 'named checkpoint selection lost roots')
-        validate_tests(recorder.command(['go', 'test', '-json', *PACKAGES, '-run', pattern, '-count=1']), expected)
+        run_selected_tests(recorder, expected, status)
         status['selected_roots'] = sorted(expected)
         if args.offline_only:
             status['status'] = 'offline-only-passed-NOT-FULL-QUALIFICATION'

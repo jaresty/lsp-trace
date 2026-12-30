@@ -253,6 +253,163 @@ class NativeContracts(unittest.TestCase):
             self.assertEqual((Path(tmp) / '001.stdout').read_text(), 'raw failure\n')
 
 
+class ShardContracts(unittest.TestCase):
+    PACKAGES = ['./b', './inventory', './a']
+    ROOTS = {'./b': {'TestSame', 'TestSubmissionOperation'},
+             './inventory': {'TestSubmissionOperation', 'TestA', 'TestB', 'TestC', 'TestSame'},
+             './a': {'TestSame', 'TestOnlyA'}}
+
+    def expected(self):
+        return {('lsp-trace/' + p[2:], n) for p, names in self.ROOTS.items() for n in names}
+
+    def test_partition_exact_deterministic(self):
+        expected = self.expected()
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            shards = check.selected_shards(expected)
+            self.assertEqual(shards, check.selected_shards(list(reversed(sorted(expected)))))
+        flat = [root for shard in shards for root in shard['roots']]
+        self.assertEqual(set(flat), expected)
+        self.assertEqual(len(flat), len(expected))
+        self.assertTrue(all(shard['roots'] and shard['packages'] for shard in shards))
+        self.assertEqual(shards[0]['packages'], ['./b', './a'])
+        self.assertEqual(shards[1]['roots'], [('lsp-trace/inventory', 'TestSubmissionOperation')])
+        self.assertIn(('lsp-trace/b', 'TestSubmissionOperation'), shards[0]['roots'])
+        self.assertEqual([n for _, n in shards[2]['roots']], ['TestA', 'TestC'])
+        self.assertEqual([n for _, n in shards[3]['roots']], ['TestB', 'TestSame'])
+        self.assertEqual(sum(n == 'TestSame' for _, n in flat), 3)
+
+    def test_partition_empty_groups_and_unknown_package(self):
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            for root in [('lsp-trace/a', 'TestSame'),
+                         ('lsp-trace/inventory', 'TestSubmissionOperation'),
+                         ('lsp-trace/inventory', 'TestOnly')]:
+                shards = check.selected_shards({root})
+                self.assertEqual(len(shards), 1)
+                self.assertEqual(shards[0]['roots'], [root])
+            for expected in (set(), {('unknown/package', 'TestLost')}):
+                with self.assertRaises(RuntimeError):
+                    check.selected_shards(expected)
+
+    def test_partition_escaped_anchored_pattern(self):
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            shard, = check.selected_shards({('lsp-trace/b', 'TestA.+'), ('lsp-trace/b', 'TestB')})
+        self.assertEqual(shard['pattern'], r'^(TestA\.\+|TestB)$')
+        for name in ('TestA.+', 'TestB'):
+            self.assertIsNotNone(check.re.fullmatch(shard['pattern'], name))
+        for name in ('TestAxx', 'TestBExtra', 'OtherTestB'):
+            self.assertIsNone(check.re.fullmatch(shard['pattern'], name))
+
+    def fake_main(self, fault=None, live=True):
+        # Exercise the real main success/failure boundary with no Go/provider process.
+        calls, selected, live_calls, workflow_calls = [], [], [], []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name, content in [('go.mod', 'module lsp-trace\n'), ('fixture.go', 'package fixture\n'),
+                                  ('NATIVE-QUALIFICATION.md', 'fixture'),
+                                  ('.github/workflows/minimal-contracts.yml', 'fixture'),
+                                  ('binary', 'fixture binary'), ('gopls', 'fixture provider')]:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding='utf-8')
+            def command(argv):
+                calls.append(argv)
+                if argv[:3] == ['git', 'ls-files', '-z']:
+                    return 'fixture.go\0'
+                if argv[0] == 'git':
+                    return 'fixture' if argv[1] == 'rev-parse' else ''
+                if argv == [str(root / 'gopls'), 'version']:
+                    return check.GOPLS_VERSION
+                if argv[:2] == ['go', 'env']:
+                    return json.dumps({'GOMOD': str(root / 'go.mod'), 'GOOS': 'fixture',
+                                       'GOHOSTOS': 'fixture', 'GOARCH': 'fixture', 'GOHOSTARCH': 'fixture'})
+                if argv[:2] == ['go', 'list']:
+                    return json.dumps({'ImportPath': 'lsp-trace/fixture', 'Dir': str(root),
+                                       'Module': {'Main': True, 'Dir': str(root)}})
+                if argv[:2] in (['go', 'run'], ['go', 'build']):
+                    return ''
+                if argv[:2] == ['go', 'test'] and '-list' in argv:
+                    return '\n'.join(sorted(self.ROOTS[argv[2]])) + '\nok fixture'
+                if argv[:3] == ['go', 'test', '-json']:
+                    pattern = argv[argv.index('-run') + 1]
+                    if pattern == '^' + check.LIVE_TEST + '$':
+                        live_calls.append(len(selected))
+                        roots = {('lsp-trace/cmd/lsp-trace', check.LIVE_TEST)}
+                    else:
+                        selected.append(argv)
+                        packages = argv[3:argv.index('-run')]
+                        roots = {('lsp-trace/' + p[2:], n) for p in packages
+                                 for n in self.ROOTS[p] if check.re.fullmatch(pattern, n)}
+                    events = [{'Action': action, 'Package': p, 'Test': n}
+                              for p, n in sorted(roots) for action in ('run', 'pass')]
+                    events += [{'Action': 'pass', 'Package': p} for p in sorted({p for p, _ in roots})]
+                    if fault and len(selected) == 2:
+                        if fault == 'command':
+                            raise RuntimeError('controlled command failed')
+                        if fault == 'omitted':
+                            events = [e for e in events if 'Test' not in e]
+                        elif fault == 'unexpected':
+                            events.append({'Action': 'run', 'Package': 'lsp-trace/inventory', 'Test': 'TestUnexpected'})
+                        elif fault in ('fail', 'skip'):
+                            events.append({'Action': fault, 'Package': 'lsp-trace/inventory', 'Test': 'TestSubmissionOperation/child'})
+                        elif fault == 'package':
+                            events = [e for e in events if 'Test' in e]
+                        elif fault == 'run':
+                            events = [e for e in events if e['Action'] != 'run']
+                    return '\n'.join(map(json.dumps, events))
+                if argv[0] == check.sys.executable:
+                    workflow_calls.append(len(selected))
+                    return ''
+                raise AssertionError('unexpected fake command: ' + repr(argv))
+            names = sorted({n for names in self.ROOTS.values() for n in names})
+            pattern = '^(' + '|'.join(names) + ')$'
+            with patch.object(check, 'ROOT', root), patch.object(check, 'E2E', root / 'e2e'), \
+                    patch.object(check, 'PACKAGES', self.PACKAGES), patch.object(check, 'TEST_NAMES', names), \
+                    patch.object(check, 'TEST_PATTERN', pattern), patch.object(check, 'new_evidence', return_value=root), \
+                    patch.object(check, 'resolve_binary', return_value=root / 'binary'), \
+                    patch.object(check, 'fresh_build'), patch.object(check.Recorder, 'command', side_effect=command), \
+                    patch.dict(check.os.environ, {'MINIMAL_LIVE_GOPLS': str(root / 'gopls')}, clear=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                if fault:
+                    with self.assertRaises(RuntimeError):
+                        check.main([] if live else ['--offline-only'])
+                else:
+                    check.main([] if live else ['--offline-only'])
+            status = json.loads((root / 'status.json').read_text())
+        return status, selected, live_calls, workflow_calls
+
+    def test_main_process_sharding(self):
+        status, commands, live, workflow = self.fake_main()
+        self.assertEqual(len(commands), 4, 'P1 selected execution must use four nonempty processes')
+        expected_members = [self.expected() - {r for r in self.expected() if r[0] == 'lsp-trace/inventory'},
+                            {('lsp-trace/inventory', 'TestSubmissionOperation')},
+                            {('lsp-trace/inventory', n) for n in ('TestA', 'TestC')},
+                            {('lsp-trace/inventory', n) for n in ('TestB', 'TestSame')}]
+        for i, (argv, members) in enumerate(zip(commands, expected_members)):
+            packages = ['./b', './a'] if i == 0 else ['./inventory']
+            pattern = '^(' + '|'.join(check.re.escape(n) for n in sorted({n for _, n in members})) + ')$'
+            self.assertEqual(argv, ['go', 'test', '-json', *packages, '-run', pattern, '-count=1', '-timeout=10m'])
+            self.assertEqual(status['test_shards'][i]['roots'], [list(r) for r in sorted(members)])
+            self.assertEqual(status['test_shards'][i]['timeout'], '10m')
+        self.assertEqual(status['status'], 'passed')
+        self.assertEqual(status['selected_roots'], [list(r) for r in sorted(self.expected() | {('lsp-trace/cmd/lsp-trace', check.LIVE_TEST)})])
+        self.assertEqual(live, [4])
+        self.assertEqual(workflow, [4])
+        offline, _, live, workflow = self.fake_main(live=False)
+        self.assertEqual(offline['status'], 'offline-only-passed-NOT-FULL-QUALIFICATION')
+        self.assertEqual(offline['selected_roots'], [list(r) for r in sorted(self.expected())])
+        self.assertEqual((live, workflow), ([], []))
+
+    def test_main_shard_failure_never_succeeds(self):
+        for fault in ('omitted', 'unexpected', 'fail', 'skip', 'package', 'run', 'command'):
+            with self.subTest(fault=fault):
+                status, commands, live, workflow = self.fake_main(fault)
+                self.assertEqual(status['status'], 'failed')
+                self.assertNotIn('selected_roots', status)
+                self.assertIn('error', status)
+                self.assertEqual(len(commands), 2)
+                self.assertEqual((live, workflow), ([], []))
+
+
 class PreflightContracts(unittest.TestCase):
     STEPS = (
         ('Validate qualification guard', 'qualification-guard',

@@ -24,6 +24,23 @@ owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly
 it does not parse another runner's source. The current explicit selection is 193
 non-live test names in seventeen packages, with `LIVE_TEST` separate. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
+Selected roots run in sequential process shards within each existing platform job:
+all non-inventory packages together in the existing package order, inventory's
+`TestSubmissionOperation` alone, then the remaining inventory roots sorted and
+alternated into two groups. Empty groups are omitted; the package-qualified union
+must exactly equal discovery with no duplicate coverage. Each shard uses its exact
+escaped, anchored root selector, `-count=1`, and explicit `-timeout=10m`, with the
+existing run/pass/package/no-skip validation applied to that shard alone. Status
+records retain aggregate roots plus shard membership, selectors, and timeouts.
+The live workflow still runs once, only after every selected shard passes.
+
+This resets the per-package aggregate test-process budget; it does not accelerate
+assertions or increase a process's timeout to twenty minutes. In historical Windows
+run `52638072698`, the inventory package reached 600.048 seconds while the latest
+reported subtest took about one second; that observation did not establish an
+assertion failure. Windows requalification remains pending. Shards initially run
+sequentially, without a CI matrix change, thread pool, or product-fixture refactor.
+
 The independent capture additions are `TestCaptureCapabilityMatrix`,
 `TestCaptureMethodOutcomes`, `TestCaptureExplicitPositions`, `TestCaptureStrictReplay`,
 `TestCaptureLifecycle`, `TestCaptureCLI`, `TestCaptureObservedInitialization`, and
