@@ -21,7 +21,57 @@ import (
 	"lsp-trace/internal/sourceobject"
 )
 
-const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage
+const censusSymbolsUsage = "census symbols DIRECTORY [--path PATH] [--name EXACT_NAME] | census symbol DIRECTORY --occurrence TOKEN"
+
+const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage
+
+// finishCaptureOffline closes the owned store before any successful JSON output.
+// Reading and symbol routes share this small failure boundary; it does not open
+// stores, resolve configuration, acquire evidence, or grant read authority.
+func finishCaptureOffline(out io.Writer, close func() error, value any, readErr error) error {
+	if err := errors.Join(readErr, close()); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(value)
+}
+
+func parseCaptureSymbolsArgs(args []string) (string, census.CaptureSymbolsRequest, string, error) {
+	var request census.CaptureSymbolsRequest
+	bad := func() (string, census.CaptureSymbolsRequest, string, error) {
+		return "", request, "", errors.New(censusSymbolsUsage)
+	}
+	if len(args) < 2 || (args[0] != "symbols" && args[0] != "symbol") || args[1] == "" || strings.HasPrefix(args[1], "-") {
+		return bad()
+	}
+	values := map[string]string{}
+	for i := 2; i < len(args); i++ {
+		key, value, equal := strings.Cut(args[i], "=")
+		if args[0] == "symbol" && key != "--occurrence" || args[0] == "symbols" && key != "--path" && key != "--name" {
+			return bad()
+		}
+		if _, exists := values[key]; exists {
+			return bad()
+		}
+		if !equal {
+			if i+1 == len(args) {
+				return bad()
+			}
+			i++
+			value = args[i]
+		}
+		if value == "" || strings.HasPrefix(value, "--") {
+			return bad()
+		}
+		values[key] = value
+	}
+	if args[0] == "symbol" && values["--occurrence"] == "" {
+		return bad()
+	}
+	request.Path, request.Name = values["--path"], values["--name"]
+	return args[1], request, values["--occurrence"], nil
+}
 
 func parseCaptureArgs(args []string) (scope, destination, queries string, err error) {
 	var positional []string
@@ -98,14 +148,40 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 		return fail(errors.New("capture: context required"))
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-		fmt.Fprintln(out, censusCaptureUsage)
-		fmt.Fprintln(out, census.CaptureQualification)
+		_, err := fmt.Fprintln(out, censusCaptureUsage)
+		if err == nil {
+			_, err = fmt.Fprintln(out, census.CaptureQualification)
+		}
+		if err != nil {
+			return fail(err)
+		}
 		return 0
 	}
 	emit := func(v any) int {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "symbols" || args[0] == "symbol") {
+		directory, request, token, err := parseCaptureSymbolsArgs(args)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		deps, close, err := captureOfflineDependencies()
+		if err != nil {
+			return fail(err)
+		}
+		var result any
+		if args[0] == "symbol" {
+			result, err = census.InspectCaptureSymbol(ctx, filepath.Join(directory, "capture.json"), deps, token)
+		} else {
+			result, err = census.ListCaptureSymbols(ctx, filepath.Join(directory, "capture.json"), deps, request)
+		}
+		if err = finishCaptureOffline(out, close, result, err); err != nil {
 			return fail(err)
 		}
 		return 0

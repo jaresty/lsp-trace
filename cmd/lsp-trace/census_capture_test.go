@@ -59,6 +59,8 @@ func TestCaptureCLIHelper(t *testing.T) {
 		result := "null"
 		if m.Method == "initialize" {
 			result = `{"capabilities":{"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"callHierarchyProvider":true},"opaque":{"retain":1}}`
+		} else if m.Method == "textDocument/documentSymbol" && os.Getenv("CAPTURE_SYMBOL_RESULT") != "" {
+			result = os.Getenv("CAPTURE_SYMBOL_RESULT") // controlled fixture only
 		}
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":%s}`, m.ID, result)
 		fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(body), body)

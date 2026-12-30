@@ -160,12 +160,86 @@ The triage owner validates report content, not old census/graph admission or sou
 truth. See [refactoring-work.md](refactoring-work.md) for the passive claim/read/
 submit/retry loop and its non-approving qualification ceiling.
 
+## Capture symbol observations and selected reading (slice 04)
+
+```sh
+lsp-trace census symbols /absolute/capture-directory
+lsp-trace census symbols /absolute/capture-directory --path src/main.py --name main
+lsp-trace census symbol /absolute/capture-directory --occurrence OCCURRENCE_TOKEN
+lsp-trace census reading /absolute/capture-directory --symbol OCCURRENCE_TOKEN --size 1
+lsp-trace census reading /absolute/capture-directory --after READING_CURSOR --size 2
+```
+
+These are offline consumers of **capture.json v2**, not acquisition, grouping,
+inventory or refactoring commands. They use only the normal user artifact-store
+selector; provider settings are unnecessary. No supported symbol method is mandatory.
+List output retains method support and availability (including unqueried, error,
+null, empty and nonempty) even when an exact, case-sensitive name filter yields zero
+rows. `--path` must be a canonical selected relative path, not an absolute path or a
+scope expansion. Without that filter, foreign/unselected and malformed observations
+remain visible with their limitations. Correspondence is evaluated before filtering.
+
+An **Occurrence** token identifies one retained result-tree observation: the complete
+capture evidence reference, attempt ID/method and typed array/field path. Identical
+rows at different indices remain different occurrences. `Locator` retains attempt,
+query, preparation and item ordinals; `ResultPath` starts at the original method
+result, then follows `children`, `from` or `to` as applicable. The bound original is
+available through `census inspect`'s `State.Attempts[Locator.Attempt].Result`; original
+payload bytes are not repeated in every symbol row or reading page. Tokens are
+strict versioned navigation data, not authentication or authority.
+
+An optional **Subject** hashes capture evidence, retained repository and complete
+selected Git source identity, exact name/kind, replay-established encoding and exact
+selection range. Matching document/call observations can share it without merging
+their occurrence provenance or outer extents. It is **source correspondence only**,
+not semantic identity or a cross-capture identifier. Duplicate names at different
+selections stay distinct. Multiple candidates and differing outer extents are
+explicit qualifications; no first-match canonical extent is chosen. A valid explicitly
+chosen occurrence remains readable despite sibling extent conflicts.
+
+Nested document symbols inherit the original attempt document URI. Flat
+SymbolInformation and call items use their exact explicit URI, which must resolve
+to exactly one selected source before source access. Flat information has no selection
+range: it may provide a location excerpt but never an invented identifier range or
+selection-based subject. Duplicate interpreted keys, mixed/hybrid shapes, invalid
+coordinates, unsupported encoding and invalid UTF-8 deny readable extents while
+retaining diagnostics. Unknown extensions remain opaque in original evidence.
+
+**Source-bearing qualification and reading require local Git available through the
+normal environment and the retained repository/objects still present.** The existing
+resolver verifies commit/path/blob/mode, digest and byte length. Deleted workspace
+source is supported; workspace bytes, network, providers and recapture are never
+fallbacks. Missing Git or objects leaves observations and availability visible, with
+explicit source-unavailable limitations and no readable source page. Presence of
+`Repository`/`Source` metadata alone is not verification; consult `SourceResolution`
+and `Readable`. Evidence-only reading and help remain Git-independent. This follows
+[accepted slice02 P2](qualification/capability-slice-02-plan.md#p2--committed-source-custody-and-local-resolution).
+
+Symbol reading composes the existing source reader and bounded text splitter under
+one freshly inspected capture view. Encoding comes from replay; there is no symbol-mode
+encoding override. Parts reconstruct the exact reported extent, while compact page
+metadata preserves the occurrence, optional subject, supporting locators, source
+identity and ambiguity/conflicts/limitations. `Replay` and `Next` retain the symbol
+selection across process restarts; page size is not revision material. Symbol-only
+presentation/cursor versions do not change existing source/evidence v1 JSON or
+cursors. Mixed selectors and incompatible mode/version pairs are refused. Stores
+close before success output; read, close, cancellation and output failures are errors.
+
+Controlled offline fixtures exercise this behavior; they are not real-project or
+server-analyzed-version evidence. The existing capture qualification remains literal:
+**authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED;
+ANALYZED_VERSION_UNVERIFIED**. Neither a readable extent nor a shared subject admits
+semantic inventory/refactoring work or establishes later slice06/12 integration.
+
 ## Commands and authority
 
 | Command | Owner and effect |
 | --- | --- |
 | `census [--explore-root REPOSITORY] SCOPE CENSUS_DIRECTORY` | Acquire through the existing provider; publish `census.json` and native retained evidence only. |
 | `census read CENSUS_DIRECTORY` | Strictly read the manifest and freshly validate retained diagnostic evidence. |
+| `census symbols DIRECTORY [--path PATH] [--name EXACT_NAME]` | Freshly inspect capture v2 and list qualified observations plus method availability; no inventory prerequisite. |
+| `census symbol DIRECTORY --occurrence TOKEN` | Revalidate one exact observation and its source-correspondence qualifications. |
+| `census reading DIRECTORY --symbol TOKEN [--size N]` | Read the selected verified Git extent with occurrence/subject metadata and resumable symbol selection. |
 | `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` | Require a ready bound census; retain provisional numerical structure and `structure.json`. |
 | `structure read STRUCTURE_DIRECTORY` | Verify exact census correspondence, policies, roots, source/member bindings, and deterministic numerical detail. |
 | `inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]` | Require ready retained inputs; create independent task/assignment/semantic state. Without a supplied structure, use the independent structure API. |
@@ -178,8 +252,9 @@ document. Capture/derive outputs remain compact manifests/results. No pagination
 silent truncation is applied to these explicit diagnostic views.
 
 Only normal user TOML selects `artifact_store`. No command has an alternate store
-flag. Offline commands do not resolve provider profiles, launch processes, or use
-workspace fallback. Paths in evidence are retained locators, not live-file access.
+flag. Offline commands do not resolve provider profiles, launch providers, or use
+workspace fallback. Capture source-bearing readers invoke existing local Git; they
+fail explicitly when it is unavailable. Paths in evidence are retained locators, not live-file access.
 All destinations are exclusive creations; existing directories are never adopted,
 overwritten, automatically retried, or migrated. Inventory mutations retain existing
 host writer admission. Readers do not mutate their selected input.

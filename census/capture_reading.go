@@ -16,6 +16,8 @@ import (
 
 const CaptureReadingVersion = "lsp-trace.capture-reading.v1"
 const captureReadingCursorVersion = "lsp-trace.capture-reading-cursor.v1"
+const CaptureSymbolReadingVersion = "lsp-trace.capture-symbol-reading.v1"
+const captureSymbolReadingCursorVersion = "lsp-trace.capture-symbol-reading-cursor.v1"
 const captureReadingMaxBytes = 16384
 const captureReadingMaxLF = 1000
 
@@ -24,6 +26,7 @@ const captureReadingMaxLF = 1000
 type CaptureReadingSelection struct {
 	Mode   string
 	Source *CaptureSourceRequest
+	Symbol string `json:",omitempty"` // occurrence token; omitted to preserve legacy cursor bytes
 }
 type CaptureReadingRequest struct {
 	Selection *CaptureReadingSelection
@@ -57,6 +60,7 @@ type CaptureReadingPage struct {
 	Presentation                                         CaptureReadingPresentation
 	Qualification, SourceVerification, ConsumerReadiness string
 	Source                                               *CaptureReadingSource `json:",omitempty"`
+	Symbol                                               *CaptureSymbol        `json:",omitempty"`
 	Revision                                             string
 	Position, Total                                      int // part ordinals; Size is deliberately not revision material
 	Replay                                               string
@@ -72,10 +76,22 @@ type captureReadingCursor struct {
 }
 
 func validCaptureReadingSelection(s CaptureReadingSelection) bool {
+	if s.Mode == "symbol" {
+		return s.Source == nil && s.Symbol != ""
+	}
+	if s.Symbol != "" {
+		return false
+	}
 	if s.Mode == "evidence" {
 		return s.Source == nil
 	}
 	return s.Mode == "source" && s.Source != nil && fileuri.RetainedRelativePath(s.Source.Path) && sourceposition.Supported(s.Source.Encoding)
+}
+func validCaptureReadingCursorVersion(c captureReadingCursor) bool {
+	if c.Selection.Mode == "symbol" {
+		return c.Version == captureSymbolReadingCursorVersion
+	}
+	return c.Version == captureReadingCursorVersion
 }
 func encodeCaptureReadingCursor(c captureReadingCursor) string {
 	raw, _ := json.Marshal(c)
@@ -90,7 +106,7 @@ func decodeCaptureReadingCursor(token string) (captureReadingCursor, error) {
 	// Require the exact emitted schema/shape, including all zero-valued fields.
 	// Round-trip equality rejects duplicate/unknown/case-folded/missing keys, null
 	// for required values, alternate numeric spellings and trailing documents.
-	if encodeCaptureReadingCursor(c) != token || c.Version != captureReadingCursorVersion || !validCaptureReadingSelection(c.Selection) || c.Offset < 0 || len(c.Revision) != 64 {
+	if encodeCaptureReadingCursor(c) != token || !validCaptureReadingCursorVersion(c) || !validCaptureReadingSelection(c.Selection) || c.Offset < 0 || len(c.Revision) != 64 {
 		return c, errors.New("capture reading: invalid cursor shape or version")
 	}
 	for _, ch := range c.Revision {
@@ -129,7 +145,7 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 		selection = &cursor.Selection
 	}
 	if selection == nil || !validCaptureReadingSelection(*selection) {
-		return fail(errors.New("capture reading: complete source or evidence selection required"))
+		return fail(errors.New("capture reading: complete symbol, source or evidence selection required"))
 	}
 	view, err := InspectCapture(ctx, manifest, d)
 	if err != nil {
@@ -141,7 +157,17 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 	page := CaptureReadingPage{Selection: *selection, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: view.SourceVerification, ConsumerReadiness: view.ConsumerReadiness, Presentation: CaptureReadingPresentation{CaptureReadingVersion, readablejson.Format, readablejson.Grammar, readablejson.ReadingFormat, captureReadingMaxBytes, captureReadingMaxLF}}
 	var raw []byte
 	var records []readablejson.Record
-	if selection.Mode == "source" {
+	if selection.Mode == "symbol" {
+		row, src, e := readCaptureSymbolView(ctx, view, selection.Symbol)
+		if e != nil {
+			return fail(e)
+		}
+		page.Symbol = &row
+		page.Presentation.Version = CaptureSymbolReadingVersion
+		raw = []byte(src.Text)
+		page.Source = &CaptureReadingSource{src.Repository, src.Source, src.StartByte, src.EndByte, src.ByteLength}
+		page.SourceVerification = "VERIFIED_SELECTED_SOURCE_ONLY"
+	} else if selection.Mode == "source" {
 		src, e := readCaptureSourceView(ctx, view, *selection.Source)
 		if e != nil {
 			return fail(e)
@@ -194,9 +220,13 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 	end := start + min(size, page.Total-start) // subtraction before addition avoids overflow
 	page.Position = start
 	page.End = end == page.Total
-	page.Replay = encodeCaptureReadingCursor(captureReadingCursor{captureReadingCursorVersion, *selection, page.Revision, start})
+	cursorVersion := captureReadingCursorVersion
+	if selection.Mode == "symbol" {
+		cursorVersion = captureSymbolReadingCursorVersion
+	}
+	page.Replay = encodeCaptureReadingCursor(captureReadingCursor{cursorVersion, *selection, page.Revision, start})
 	if !page.End {
-		page.Next = encodeCaptureReadingCursor(captureReadingCursor{captureReadingCursorVersion, *selection, page.Revision, end})
+		page.Next = encodeCaptureReadingCursor(captureReadingCursor{cursorVersion, *selection, page.Revision, end})
 	}
 	page.Parts = make([]CaptureReadingPart, 0, end-start)
 	offset := 0

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,7 @@ import (
 	"lsp-trace/census"
 )
 
-const censusReadingUsage = "usage: lsp-trace census reading DIRECTORY (--source PATH --start L:C --end L:C --encoding utf-8|utf-16|utf-32 | --evidence | --after TOKEN) [--size N]"
+const censusReadingUsage = "usage: lsp-trace census reading DIRECTORY (--source PATH --start L:C --end L:C --encoding utf-8|utf-16|utf-32 | --symbol TOKEN | --evidence | --after TOKEN) [--size N]"
 
 func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingRequest, error) {
 	var req census.CaptureReadingRequest
@@ -27,7 +26,7 @@ func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingReques
 	for i := 1; i < len(args); i++ {
 		key, val, eq := strings.Cut(args[i], "=")
 		switch key {
-		case "--source", "--start", "--end", "--encoding", "--evidence", "--after", "--size":
+		case "--source", "--start", "--end", "--encoding", "--evidence", "--symbol", "--after", "--size":
 		default:
 			return bad("unsupported argument " + key)
 		}
@@ -72,7 +71,12 @@ func parseCaptureReadingArgs(args []string) (string, census.CaptureReadingReques
 			sourceFlags++
 		}
 	}
-	if values["--evidence"] != "" {
+	if values["--symbol"] != "" {
+		if sourceFlags != 0 || values["--evidence"] != "" || req.After != "" {
+			return bad("mixed symbol selectors")
+		}
+		req.Selection = &census.CaptureReadingSelection{Mode: "symbol", Symbol: values["--symbol"]}
+	} else if values["--evidence"] != "" {
 		if sourceFlags != 0 {
 			return bad("mixed evidence and source selectors")
 		}
@@ -105,14 +109,7 @@ func runCaptureReading(ctx context.Context, args []string, out, stderr io.Writer
 	}
 	page, err := census.ReadCaptureReading(ctx, filepath.Join(directory, "capture.json"), deps, request)
 	// Close before emitting: a close/validation failure must not emit a success page.
-	err = errors.Join(err, close())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	if err = encoder.Encode(page); err != nil {
+	if err = finishCaptureOffline(out, close, page, err); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
