@@ -35,7 +35,7 @@ func (c *progressCancellation) Err() error {
 }
 
 func comparisonFixture() Report {
-	r := Report{Scope: "CROSS_COMMUNITY", Candidates: []Candidate{
+	r := Report{CensusStatus: "completed", Scope: "CROSS_COMMUNITY", Candidates: []Candidate{
 		candidate("a", "OBSERVED_NONEMPTY", "x", "y"),
 		candidate("b", "OBSERVED_NONEMPTY", "x", "y", "z", "w"),
 		candidate("c", "OBSERVED_NONEMPTY", "z", "w"),

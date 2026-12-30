@@ -3,6 +3,7 @@ package refactoring
 import (
 	"context"
 	"encoding/json"
+	"lsp-trace/census"
 	"lsp-trace/internal/readablejson"
 	"os"
 	"path/filepath"
@@ -15,11 +16,13 @@ func triageFixture(t *testing.T) (string, string) {
 	t.Helper()
 	root := t.TempDir()
 	symbols := []Symbol{{ID: "one"}, {ID: "two"}, {ID: "three"}}
-	report := Report{Version: Version, Policy: Policy, Qualification: Qualification, Authority: 0, Accepted: false, Completeness: "UNKNOWN", Absence: "PROHIBITED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Direction: "outgoing", Scope: "ALL_ELIGIBLE_PAIRS", PositionEncoding: "utf-16", PairCount: 2}
+	report := Report{Census: census.Reference{ID: strings.Repeat("a", 64), Bytes: 1}, CensusStatus: "completed", CandidateSelection: CandidateSelection, Version: Version, Policy: Policy, Qualification: Qualification, Authority: 0, Accepted: false, Completeness: "UNKNOWN", Absence: "PROHIBITED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Direction: "outgoing", Scope: "ALL_ELIGIBLE_PAIRS", PositionEncoding: "utf-16", PairCount: 2}
 	for _, s := range symbols {
 		report.Candidates = append(report.Candidates, Candidate{Symbol: s, State: "UNASSESSED", Limitations: []string{strings.Repeat("uncertain evidence 🎯\r\n", 1500)}})
 	}
 	report.Pairs = []Pair{{Left: symbols[0], Right: symbols[1], LeftState: "UNASSESSED", RightState: "UNASSESSED", State: "UNASSESSED"}, {Left: symbols[1], Right: symbols[2], LeftState: "UNASSESSED", RightState: "UNASSESSED", State: "UNASSESSED"}}
+	report.EligibleCount = len(report.Candidates)
+	sealReport(&report)
 	raw, e := json.Marshal(report)
 	if e != nil {
 		t.Fatal(e)
@@ -187,6 +190,8 @@ func TestPairTriageAdmission(t *testing.T) {
 			case "contradiction":
 				r.Pairs[0].LeftState = "OBSERVED_EMPTY"
 			}
+			r.EligibleCount = len(r.Candidates)
+			sealReport(&r)
 			raw, e = json.Marshal(r)
 			if e != nil {
 				t.Fatal(e)

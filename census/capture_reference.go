@@ -11,6 +11,16 @@ type CaptureProjection struct {
 	Inspection    CaptureInspection
 	Symbols       CaptureSymbols
 	Relationships CaptureRelationships
+	Calls         []CaptureCallObservation
+}
+
+// CaptureCallObservation retains an attempt even when no relationship rows exist.
+// Diagnostics are query/global shape failures, not evidence of successful emptiness.
+type CaptureCallObservation struct {
+	Attempt       CaptureRelationshipAttempt
+	Query         CaptureRelationshipQuery
+	Diagnostics   []string
+	Relationships []string
 }
 
 func ProjectCaptureReference(ctx context.Context, ref Reference, d Dependencies) (CaptureProjection, error) {
@@ -27,7 +37,28 @@ func ProjectCaptureReference(ctx context.Context, ref Reference, d Dependencies)
 	if err != nil {
 		return out, err
 	}
-	out = CaptureProjection{view, symbols, relationships}
+	out = CaptureProjection{Inspection: view, Symbols: symbols, Relationships: relationships, Calls: []CaptureCallObservation{}}
+	if view.State != nil {
+		for _, availability := range relationships.Availability {
+			if availability.Method != "callHierarchy/incomingCalls" && availability.Method != "callHierarchy/outgoingCalls" {
+				continue
+			}
+			for _, attempt := range availability.Attempts {
+				if err := ctx.Err(); err != nil {
+					return CaptureProjection{}, err
+				}
+				a := view.State.Attempts[attempt.Locator.Attempt]
+				query, diagnostics := captureCallQuery(a, symbols.Occurrences, view.State.Attempts)
+				call := CaptureCallObservation{Attempt: attempt, Query: query, Diagnostics: diagnostics, Relationships: []string{}}
+				for _, row := range relationships.Occurrences {
+					if row.Locator.ID == a.ID {
+						call.Relationships = append(call.Relationships, row.Occurrence)
+					}
+				}
+				out.Calls = append(out.Calls, call)
+			}
+		}
+	}
 	return out, ctx.Err()
 }
 

@@ -35,6 +35,7 @@ func checkTriageSelectedConsistency(t *testing.T) {
 	p.Score = &score
 	encode := func(r Report) []byte {
 		t.Helper()
+		sealReport(&r)
 		raw, e := json.Marshal(r)
 		if e != nil {
 			t.Fatal(e)

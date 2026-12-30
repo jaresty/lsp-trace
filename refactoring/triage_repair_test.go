@@ -50,6 +50,7 @@ func repairReport(t *testing.T) (Report, string, string) {
 }
 func repairSaveReport(t *testing.T, source string, report Report) {
 	t.Helper()
+	sealReport(&report)
 	raw, e := json.Marshal(report)
 	if e != nil {
 		t.Fatal(e)

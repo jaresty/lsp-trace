@@ -13,7 +13,7 @@ func candidate(id, state string, neighbors ...string) Candidate {
 	return c
 }
 func TestJaccardChainIsolateAndGaps(t *testing.T) {
-	r := Report{Scope: "ALL_ELIGIBLE_PAIRS", Candidates: []Candidate{
+	r := Report{CensusStatus: "completed", Scope: "ALL_ELIGIBLE_PAIRS", Candidates: []Candidate{
 		candidate("a", "OBSERVED_NONEMPTY", "x", "y"), candidate("b", "OBSERVED_NONEMPTY", "x", "y", "z", "w"), candidate("c", "OBSERVED_NONEMPTY", "z", "w"), candidate("isolate", "OBSERVED_EMPTY"),
 	}}
 	if err := compare(context.Background(), &r); err != nil {
@@ -33,7 +33,7 @@ func TestJaccardChainIsolateAndGaps(t *testing.T) {
 	}
 }
 func TestUnknownNotEmptyAndSameCommunity(t *testing.T) {
-	r := Report{Scope: "CROSS_COMMUNITY", Candidates: []Candidate{candidate("a", "OBSERVED_NONEMPTY", "x", "y"), candidate("b", "OBSERVED_NONEMPTY", "x", "y"), candidate("c", "OBSERVED_NONEMPTY", "x", "y"), candidate("missing", "ABSENT"), candidate("empty", "OBSERVED_EMPTY")}}
+	r := Report{CensusStatus: "completed", Scope: "CROSS_COMMUNITY", Candidates: []Candidate{candidate("a", "OBSERVED_NONEMPTY", "x", "y"), candidate("b", "OBSERVED_NONEMPTY", "x", "y"), candidate("c", "OBSERVED_NONEMPTY", "x", "y"), candidate("missing", "ABSENT"), candidate("empty", "OBSERVED_EMPTY")}}
 	r.Candidates[0].Community = "one"
 	r.Candidates[1].Community = "one"
 	r.Candidates[2].Community = "two"
@@ -57,7 +57,7 @@ func TestUnknownNotEmptyAndSameCommunity(t *testing.T) {
 	}
 }
 func TestSharedNeighborMinimum(t *testing.T) {
-	r := Report{Scope: "ALL_ELIGIBLE_PAIRS", Candidates: []Candidate{candidate("a", "OBSERVED_NONEMPTY", "x"), candidate("b", "OBSERVED_NONEMPTY", "x")}}
+	r := Report{CensusStatus: "completed", Scope: "ALL_ELIGIBLE_PAIRS", Candidates: []Candidate{candidate("a", "OBSERVED_NONEMPTY", "x"), candidate("b", "OBSERVED_NONEMPTY", "x")}}
 	if err := compare(context.Background(), &r); err != nil {
 		t.Fatal(err)
 	}

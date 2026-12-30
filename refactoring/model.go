@@ -7,23 +7,34 @@ import (
 	"lsp-trace/census"
 	"lsp-trace/internal/graph"
 	"lsp-trace/internal/sourceobject"
+	"lsp-trace/internal/sourceposition"
 	"lsp-trace/structure"
 )
 
-const Version = "lsp-trace.refactoring.v1"
-const Policy = "SOURCE_QUALIFIED_FUNCTION_METHOD_QUERY_AND_RETURN_WITNESSES_V1"
-const Qualification = "authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED. Provider result-payload observations, not authenticated custody. Eligible functions (kind 12) and methods (kind 6) use the existing exact namespace/language/encoding/source-revision endpoint policy; retained source identity is required, bodies are not read. Neighbor sets include distinct observation-supported qualified returned endpoints, including self endpoints, without call-site weighting. Missing/excluded endpoints or incomplete/conflicting observations are not empty sets. All pairs are reported without caps. Components are connected candidate families, not cliques, abstractions, or equivalent behavior. No historical experiment parity is claimed; no similarity is added to Leiden weights."
+const Version = "lsp-trace.refactoring.v2"
+const Policy = "CAPTURE_EXACT_SELECTED_SUBJECT_DIRECTION_NEIGHBORS_V2"
+const CandidateSelection = "QUALIFIED_SELECTED_FILE_FUNCTION_METHOD_SUBJECTS; NOT_INVENTORY_SEED_ROOT_ELIGIBILITY"
+const Qualification = "authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED. Provider result-payload observations, not authenticated custody. Candidates are qualified selected-file function/method subjects, not inventory seed-root eligibility. Every occurrence and distinct extent is retained; reading requires an explicit occurrence. Support-only subjects may be neighbors, never candidates. Neighbor sets contain distinct exact qualified returned subjects, including self, without call-site weighting. Source readability is not provider availability. Incomplete/conflicting observations are not complete empty sets. All pairs are reported without caps. Families are connected components, not cliques, abstractions or equivalent behavior. No similarity is added to Leiden weights."
 
 var ErrInvalid = errors.New("refactoring: invalid or ambiguous evidence binding")
 
 type Symbol struct {
-	ID                    string
-	NativeID              string
-	Name                  string
-	Kind                  int
-	URI                   string
-	Range, SelectionRange graph.Range
-	Source                *sourceobject.Identity `json:",omitempty"`
+	ID                            string
+	NativeID                      string
+	Name                          string
+	Kind                          int
+	URI                           string
+	Range, SelectionRange         graph.Range
+	Source                        *sourceobject.Identity `json:",omitempty"`
+	Occurrences                   []census.CaptureSymbol
+	Extents                       []CaptureExtent
+	SelectedSource, SupportSource bool
+	ExclusionReason               string `json:",omitempty"`
+}
+
+type CaptureExtent struct {
+	Range       sourceposition.Range
+	Occurrences []string
 }
 type Binding struct {
 	ExecutionID, Method, State string
@@ -31,6 +42,7 @@ type Binding struct {
 	Result                     *sourceobject.Identity `json:",omitempty"`
 	EntryOrdinals              []int
 	Uses                       []string
+	Observation                census.CaptureCallObservation
 }
 type Candidate struct {
 	Symbol                Symbol
@@ -63,7 +75,10 @@ type Report struct {
 	Version, Direction, Scope, Policy, Qualification string
 	Census                                           census.Reference
 	CensusStatus, Availability                       string
-	Structure                                        *structure.Result `json:",omitempty"`
+	Structure                                        *structure.CaptureResult `json:",omitempty"`
+	CandidateSelection                               string
+	Calls                                            []census.CaptureCallObservation
+	Revision                                         sourceobject.Identity
 	GlobalDependencies                               []sourceobject.Identity
 	Candidates                                       []Candidate
 	Pairs                                            []Pair

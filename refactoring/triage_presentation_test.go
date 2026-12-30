@@ -27,6 +27,7 @@ func TestTriageTaskFirstPresentation(t *testing.T) {
 	for i := range report.Candidates {
 		report.Candidates[i].Limitations = []string{"endpoint evidence"}
 	}
+	sealReport(&report)
 	raw, err = json.Marshal(report)
 	if err != nil {
 		t.Fatal(err)

@@ -26,7 +26,7 @@ Capture writes **capture.json**, not the legacy **census.json**. Its immutable s
 is `lsp-trace.census-capture.v3`; the detached provider invocation/state use
 `lsp-trace.provider-capture.v3`. Incompatible experimental carriers are explicitly refused, not migrated. This carrier does not construct
 `MixedExecutionResult`. Inventory startup now consumes capture v3 directly; legacy
-census/structure and refactoring commands remain separate and are not migrated.
+census/structure commands remain separate. Refactoring now consumes exact capture-v3 references and emits self-bound v2 reports; incompatible old inputs are refused.
 
 Capture requires one existing Git repository with tracked files clean against exact
 HEAD before provider startup and after owned cleanup. All untracked and ignored
@@ -205,8 +205,8 @@ This remains a reading component, separate from shared inventory/refactoring CLI
 coordination. Cursors allocate no claims, grant no read credit or work authority,
 and do not restart acquisition. Existing inventory task/candidate fences remain.
 
-Slice08 adds `refactor work` for explicitly selected pairs in one retained v1
-report. Both production domains use `internal/workcoordination` decision helpers;
+Slice08 added `refactor work` for explicitly selected retained-report pairs.
+Slice12 admission requires a self-bound v2 report from a completed capture; historical reports/jobs are not rewritten. Both production domains use `internal/workcoordination` decision helpers;
 each domain retains its own snapshot, eligibility, identities and completion.
 The triage owner validates report content, not old census/graph admission or source
 truth. See [refactoring-work.md](refactoring-work.md) for the passive claim/read/
@@ -350,7 +350,8 @@ acquire no new evidence and grant no semantic acceptance or recursive graph scop
 | `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` | Require a ready bound census; retain provisional numerical structure and `structure.json`. |
 | `structure read STRUCTURE_DIRECTORY` | Verify exact census correspondence, policies, roots, source/member bindings, and deterministic numerical detail. |
 | `inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...]` | Directly admit capture v3, derive actual rooted numerical communities or explicitly selected subjects, and create independent task/assignment/semantic state. `--structure` is rejected. |
-| `refactor CENSUS_DIRECTORY --direction outgoing\|incoming [--structure STRUCTURE_DIRECTORY]` | Read-only JSON comparison of observation-supported neighbor sets; no inventory required and no refactoring is performed. |
+| `refactor CAPTURE_DIRECTORY --direction outgoing\|incoming [--structure-capture STRUCTURE_JSON]` | Version-2 exact capture-reference report over selected-file function/method subjects; no inventory or implicit partition. Optional capture-community context must freshly revalidate and cover every candidate uniquely. |
+| `refactor read REPORT_JSON --occurrence TOKEN [--after TOKEN] [--size N]` | Fresh complete-report revalidation followed by the shared committed-Git occurrence pager; reported candidate/neighbor occurrences only, with selected/support role inferred from evidence. |
 
 Explicit `census read` includes `Native`, the freshly validated provider reference
 view (original diagnostic observations and source identities, not source bodies).
@@ -460,18 +461,18 @@ actor strings alone cannot establish real execution independence.
 
 ## Refactoring eligibility and state
 
-Policy `SOURCE_QUALIFIED_FUNCTION_METHOD_QUERY_AND_RETURN_WITNESSES_V1` uses function
-(kind 12) and method (kind 6) endpoints admitted by the existing exact
-namespace/language/encoding/source-revision policy. Source identity must match a
-retained source object's digest and length; no body is implicitly fetched. The policy
-projection is not a numerical partition or hidden Leiden computation. Nonfunction or
-source-unbound endpoints are not promoted into eligible candidates. Source exclusions
-are disclosed; eligible counts are not repository-wide denominators. This policy is
-explicitly not a claim of exact parity with any historical experiment.
+Policy `CAPTURE_EXACT_SELECTED_SUBJECT_DIRECTION_NEIGHBORS_V2` selects qualified
+selected-file function (kind 12) and method (kind 6) shared subjects. This is not
+inventory seed-root eligibility. Shared Git source verification establishes exact
+occurrences, not authenticated provider custody. Every occurrence and distinct extent
+is retained; conflicting extents have no default reading selector. Support-only
+subjects may be neighbors, never candidates. Nonfunction and source-unbound exclusions
+are disclosed; eligible counts are not repository-wide denominators. The projection
+is not a numerical partition, hidden Leiden computation or historical parity claim.
 
-For the selected direction, each native execution is independently checked against
-its original params/results, typed operation outcomes, and exact QUERY/RETURNED
-endpoint witnesses. Incoming reads incoming result `from`; outgoing reads outgoing
+For the selected direction, each retained call attempt uses shared exact
+Preparation/Component/Item/result-path query attribution, including successful empty
+arrays, and its original outcome/error/stop/raw-shape and relationship evidence. Incoming reads incoming result `from`; outgoing reads outgoing
 result `to`. Graph edges, D/R results, call sites, and opposite-direction observations
 cannot substitute for a missing set. Duplicate entries are set-deduplicated while
 entry ordinals remain in evidence bindings. Reused/local uses do not multiply native
@@ -480,21 +481,25 @@ sets are `CONTRADICTORY` and unscored. Partial/excluded endpoints never become a
 empty complete set. Self endpoints remain ordinary observed neighbors.
 
 States distinguish `ABSENT`, `UNAVAILABLE`, `FAILED`, `PARTIAL`, `OBSERVED_EMPTY`,
-`OBSERVED_NONEMPTY`, and `CONTRADICTORY`. Only `OBSERVED_EMPTY` and `OBSERVED_NONEMPTY` authorize set comparison. A partial provider record lacks global source-policy admission:
-its report is explicitly partial with no established eligible comparisons, not an
-empty observed result. Cleanup-failed/canceled complete evidence can be inspected,
-but its report suppresses similarity scoring. Missing/corrupt dependencies fail.
+`OBSERVED_NONEMPTY`, and `CONTRADICTORY`. Only complete selected-direction sets in
+`completed` captures authorize comparison. Null, missing, skipped and refused attempts
+are not empty arrays. Failed/canceled captures retain diagnostic states but suppress
+scores. Missing/corrupt dependencies fail; source readability never substitutes for
+provider observational availability.
 
 ## Pair and family contract
 
-Without structure, scope is `ALL_ELIGIBLE_PAIRS`. With structure, exact census
-binding is required and scope is `CROSS_COMMUNITY`. Duplicate or ambiguous native
-membership is rejected, not resolved by choosing a first community. Same-community
+Without structure, scope is `ALL_ELIGIBLE_PAIRS`. Optional `--structure-capture`
+requires freshly revalidated capture-community context with the identical exact
+capture reference and scope becomes `CROSS_COMMUNITY`. Every candidate must have one
+unique membership; missing or duplicate membership is rejected, never filled. Same-community
 pairs remain present as `NOT_COMPARED`, including when they lie inside a family.
 
-Each pair carries endpoint IDs, native IDs, names, source locators, states, shared
-neighbor IDs/names, intersection/union counts and score when known. The candidate
-records supply exact execution and source-object evidence bindings. Unknown pairs
+Each pair carries canonical subject IDs, names, all occurrence/source locators,
+states, shared neighbor IDs/names, intersection/union counts and score when known.
+Candidate records preserve exact shared attempt and occurrence evidence. The report
+Revision binds canonical content with digest and byte length; fresh source reading
+recomputes the whole report before using the shared exact-reference source pager. Unknown pairs
 are `UNASSESSED` with null/omitted numeric values. Two observed-empty sets have
 `OBSERVED_EMPTY_UNION` and no defined Jaccard score; they do not form an edge.
 

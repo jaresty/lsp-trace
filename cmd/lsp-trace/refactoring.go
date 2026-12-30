@@ -8,13 +8,19 @@ import (
 	"lsp-trace/census"
 	"lsp-trace/refactoring"
 	"lsp-trace/structure"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
-const refactoringUsage = "refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]"
+const refactoringUsage = "refactor CAPTURE_DIRECTORY --direction outgoing|incoming [--structure-capture STRUCTURE_JSON]"
+const refactoringReadUsage = "refactor read REPORT_JSON --occurrence TOKEN [--after TOKEN] [--size N]"
 
 func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
+	if len(args) > 0 && args[0] == "read" {
+		return runRefactorRead(ctx, args[1:], out, stderr)
+	}
 	if len(args) > 0 && args[0] == "work" {
 		return runRefactorWork(ctx, args[1:], out, stderr)
 	}
@@ -23,6 +29,7 @@ func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (cod
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, "usage: lsp-trace "+refactoringUsage)
 		fmt.Fprintln(out, "work: "+refactoringWorkUsage)
+		fmt.Fprintln(out, "read: "+refactoringReadUsage)
 		fmt.Fprintln(out, refactoring.Qualification)
 		return 0
 	}
@@ -46,7 +53,7 @@ func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (cod
 		switch key {
 		case "--direction":
 			direction = value
-		case "--structure":
+		case "--structure-capture":
 			structural = value
 		default:
 			return usage()
@@ -68,22 +75,26 @@ func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (cod
 			code = 1
 		}
 	}()
-	captured, err := census.Read(ctx, filepath.Join(args[0], "census.json"), deps)
+	captured, err := census.InspectCapture(ctx, filepath.Join(args[0], "capture.json"), deps)
 	if err != nil {
 		return fail(err)
 	}
-	if captured.Evidence == nil {
-		return fail(fmt.Errorf("census %s has no retained diagnostic evidence", captured.Status))
+	if captured.Manifest.Evidence == nil {
+		return fail(fmt.Errorf("capture %s has no retained diagnostic evidence", captured.Manifest.Status))
 	}
-	var selected *structure.Result
+	var selected *structure.CaptureResult
 	if structural != "" {
-		result, err := structure.Read(ctx, filepath.Join(structural, "structure.json"), deps)
+		raw, err := os.ReadFile(structural)
+		if err != nil {
+			return fail(err)
+		}
+		result, err := refactoring.DecodeStructureCapture(raw)
 		if err != nil {
 			return fail(err)
 		}
 		selected = &result
 	}
-	report, err := refactoring.Analyze(ctx, *captured.Evidence, direction, selected, deps)
+	report, err := refactoring.Analyze(ctx, *captured.Manifest.Evidence, direction, selected, deps)
 	if err != nil {
 		return fail(err)
 	}
@@ -94,4 +105,65 @@ func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (cod
 		returnCode = fail(err)
 	}
 	return returnCode
+}
+
+func runRefactorRead(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
+	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	usage := func() int { fmt.Fprintln(stderr, "usage: lsp-trace "+refactoringReadUsage); return 2 }
+	if len(args) < 3 || len(args)%2 != 1 || !inventoryArgument(args[0]) {
+		return usage()
+	}
+	token, after, size := "", "", 0
+	seen := map[string]bool{}
+	for i := 1; i < len(args); i += 2 {
+		key, value := args[i], args[i+1]
+		if seen[key] || !inventoryArgument(value) {
+			return usage()
+		}
+		seen[key] = true
+		switch key {
+		case "--occurrence":
+			token = value
+		case "--after":
+			after = value
+		case "--size":
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 0 {
+				return usage()
+			}
+			size = n
+		default:
+			return usage()
+		}
+	}
+	if token == "" {
+		return usage()
+	}
+	if ctx == nil {
+		return fail(refactoring.ErrInvalid)
+	}
+	r, err := refactoring.ReadReport(ctx, args[0])
+	if err != nil {
+		return fail(err)
+	}
+	deps, close, err := retainedDependencies()
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if err := close(); err != nil {
+			fmt.Fprintln(stderr, err)
+			code = 1
+		}
+	}()
+	page, err := refactoring.ReadOccurrence(ctx, r, deps, token, after, size)
+	if err != nil {
+		return fail(err)
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(page); err != nil {
+		return fail(err)
+	}
+	return 0
 }

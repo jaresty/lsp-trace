@@ -23,7 +23,9 @@ import (
 	"lsp-trace/internal/workcoordination"
 )
 
-const TriageVersion = "lsp-trace.pair-triage.v1"
+// The v2 marker admits only v2 report jobs. Existing v1 jobs fail the existing
+// OpenTriage version gate before Claim/Submit can mutate their history.
+const TriageVersion = "lsp-trace.pair-triage.v2"
 const TriageCeiling = "Report-content triage only; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED. No independent validation of producer observations, source correspondence, Score or Admitted; no equivalence, refactoring approval, code-change authority or reading credit."
 const triagePrefix = "triage-report-"
 
@@ -195,8 +197,13 @@ func triageSelection(ctx context.Context, raw []byte, indices []int) (Report, ma
 	if e := ctx.Err(); e != nil {
 		return report, nil, nil, nil, e
 	}
-	if e := triageStrict(raw, &report); e != nil {
-		return report, nil, nil, nil, e
+	decoded, decodeErr := DecodeReport(raw)
+	if decodeErr != nil {
+		return report, nil, nil, nil, decodeErr
+	}
+	report = decoded
+	if report.CensusStatus != "completed" {
+		return report, nil, nil, nil, ErrTriage
 	}
 	if report.Version != Version || report.Policy != Policy || report.Qualification != Qualification || report.Authority != 0 || report.Accepted || report.Completeness != "UNKNOWN" || report.Absence != "PROHIBITED" || report.SourceCeiling != "ANALYZED_VERSION_UNVERIFIED" || (report.Direction != "incoming" && report.Direction != "outgoing") || report.PairCount != len(report.Pairs) {
 		return report, nil, nil, nil, ErrTriage
@@ -287,7 +294,7 @@ func triageSelection(ctx context.Context, raw []byte, indices []int) (Report, ma
 			shared[symbol.ID] = true
 		}
 		sameCommunity := report.Scope == "CROSS_COMMUNITY" && endpoints[0].Community == endpoints[1].Community
-		assessable := (report.CensusStatus == "" || report.CensusStatus == "ready") && known(endpoints[0].State) && known(endpoints[1].State)
+		assessable := report.CensusStatus == "completed" && known(endpoints[0].State) && known(endpoints[1].State)
 		if sameCommunity != (p.State == "NOT_COMPARED") || !sameCommunity && assessable == (p.State == "UNASSESSED") {
 			return report, nil, nil, nil, ErrTriage
 		}

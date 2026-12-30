@@ -31,6 +31,40 @@ func TestCaptureReferenceIndependentOfManifest(t *testing.T) {
 	}
 }
 
+func TestCaptureCallEmptyAttemptProjection(t *testing.T) {
+	responses := symbolResponses()
+	responses[symbolOutgoing] = "[]"
+	d, manifest, _ := captureSymbolFixture(t, symbolBody, relationCaps, true, responses)
+	view, err := InspectCapture(context.Background(), manifest, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ProjectCaptureReference(context.Background(), *view.Manifest.Evidence, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, call := range p.Calls {
+		if call.Attempt.Locator.Method != symbolOutgoing {
+			continue
+		}
+		found = true
+		if call.Query.Item == nil || call.Query.Item.Occurrence == "" || call.Attempt.RawResult != "empty-array" || len(call.Relationships) != 0 || len(call.Diagnostics) != 0 {
+			t.Fatalf("P1 empty attempt attribution: %+v", call)
+		}
+		if err := os.Remove(manifest); err != nil {
+			t.Fatal(err)
+		}
+		page, err := ReadCaptureReadingReference(context.Background(), *view.Manifest.Evidence, d, CaptureReadingRequest{Selection: &CaptureReadingSelection{Mode: "symbol", Symbol: call.Query.Item.Occurrence}})
+		if err != nil || page.Symbol == nil || page.Symbol.Occurrence != call.Query.Item.Occurrence {
+			t.Fatal("P4 shared exact-reference pager", err)
+		}
+	}
+	if !found {
+		t.Fatal("P1 missing empty call attempt")
+	}
+}
+
 func TestCaptureRelationshipPartialSiteSurvival(t *testing.T) {
 	responses := symbolResponses()
 	responses[symbolOutgoing] = `[{"to":` + symbolWire("run", 2, 5, 8, true) + `,"fromRanges":[{"start":{"line":1,"character":14},"end":{"line":1,"character":17}},{"start":{"line":1,"character":14}}]}]`

@@ -30,7 +30,7 @@ func run(args []string, out, stderr io.Writer) int {
 func runContext(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "Experimental: census [--explore-root REPOSITORY] [--down-depth N] [--up-depth N] SCOPE CENSUS_DIRECTORY | census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...] | refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY] | refactor work --help | inventory --help | inspect --help | skills show lsp-trace-retained-work")
+		fmt.Fprintln(out, "Experimental: census [--explore-root REPOSITORY] [--down-depth N] [--up-depth N] SCOPE CENSUS_DIRECTORY | census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...] | "+refactoringUsage+" | "+refactoringReadUsage+" | refactor work --help | inventory --help | inspect --help | skills show lsp-trace-retained-work")
 		fmt.Fprintln(out, skillsRoles)
 		fmt.Fprintln(out, censusCaptureUsage)
 		fmt.Fprintln(out, censusDepthHelp)

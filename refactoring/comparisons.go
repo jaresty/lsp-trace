@@ -42,7 +42,7 @@ func compare(ctx context.Context, r *Report) error {
 			switch {
 			case r.Scope == "CROSS_COMMUNITY" && a.Community == b.Community:
 				p.State = "NOT_COMPARED"
-			case r.CensusStatus != "" && r.CensusStatus != "ready":
+			case r.CensusStatus != "completed":
 				p.State = "UNASSESSED"
 			case known(a.State) && known(b.State):
 				left := map[string]Symbol{}

@@ -29,14 +29,7 @@ func TestPairTriageCLI(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "input.json")
 	dir := filepath.Join(root, "job")
-	symbols := []refactoring.Symbol{{ID: "a"}, {ID: "b"}, {ID: "c"}}
-	report := refactoring.Report{Version: refactoring.Version, Policy: refactoring.Policy, Qualification: refactoring.Qualification, Completeness: "UNKNOWN", Absence: "PROHIBITED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Direction: "outgoing", Scope: "ALL_ELIGIBLE_PAIRS", PositionEncoding: "utf-16", PairCount: 2}
-	for _, s := range symbols {
-		report.Candidates = append(report.Candidates, refactoring.Candidate{Symbol: s, State: "UNASSESSED", Limitations: []string{strings.Repeat("unknown\r\n", 5000)}})
-	}
-	for i := 0; i < 2; i++ {
-		report.Pairs = append(report.Pairs, refactoring.Pair{Left: symbols[i], Right: symbols[i+1], LeftState: "UNASSESSED", RightState: "UNASSESSED", State: "UNASSESSED"})
-	}
+	report := triageCLIReport(t, strings.Repeat("unknown\r\n", 5000), "")
 	raw, e := json.Marshal(report)
 	if e != nil {
 		t.Fatal(e)

@@ -11,6 +11,7 @@ import (
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/readablejson"
+	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceposition"
 )
 
@@ -35,6 +36,9 @@ type CaptureReadingRequest struct {
 	Selection *CaptureReadingSelection
 	After     string
 	Size      int // zero defaults to one; explicit CLI sizes must be positive
+	// Optional consumer identity is navigation binding, never source authority.
+	// The consumer must validate it; the shared reader always revalidates capture.
+	ConsumerRevision *sourceobject.Identity
 }
 type CaptureReadingPresentation struct {
 	Version, Format, Grammar, Reading string
@@ -66,7 +70,8 @@ type CaptureReadingPage struct {
 	Symbol                                               *CaptureSymbol              `json:",omitempty"`
 	Relationship                                         *CaptureRelationshipReading `json:",omitempty"`
 	Revision                                             string
-	Position, Total                                      int // part ordinals; Size is deliberately not revision material
+	ConsumerRevision                                     *sourceobject.Identity `json:",omitempty"`
+	Position, Total                                      int                    // part ordinals; Size is deliberately not revision material
 	Replay                                               string
 	Next                                                 string `json:",omitempty"`
 	End                                                  bool   // navigation exhaustion only, never reading/review completion
@@ -133,6 +138,30 @@ func decodeCaptureReadingCursor(token string) (captureReadingCursor, error) {
 // ReadCaptureReading reconstructs a selected presentation on every call. There is
 // no reading store or cursor advancement. Errors never return a partial page.
 func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, request CaptureReadingRequest) (CaptureReadingPage, error) {
+	if ctx == nil {
+		return CaptureReadingPage{}, ErrInvalid
+	}
+	view, err := InspectCapture(ctx, manifest, d)
+	if err != nil {
+		return CaptureReadingPage{}, err
+	}
+	return readCaptureReadingView(ctx, view, request)
+}
+
+// ReadCaptureReadingReference never reopens a mutable manifest. The occurrence
+// and pager retain the same exact-reference and selected/support source checks.
+func ReadCaptureReadingReference(ctx context.Context, ref Reference, d Dependencies, request CaptureReadingRequest) (CaptureReadingPage, error) {
+	if ctx == nil {
+		return CaptureReadingPage{}, ErrInvalid
+	}
+	view, err := InspectCaptureReference(ctx, ref, d)
+	if err != nil {
+		return CaptureReadingPage{}, err
+	}
+	return readCaptureReadingView(ctx, view, request)
+}
+
+func readCaptureReadingView(ctx context.Context, view CaptureInspection, request CaptureReadingRequest) (CaptureReadingPage, error) {
 	fail := func(err error) (CaptureReadingPage, error) { return CaptureReadingPage{}, err }
 	if ctx == nil || request.Size < 0 {
 		return fail(ErrInvalid)
@@ -160,14 +189,14 @@ func ReadCaptureReading(ctx context.Context, manifest string, d Dependencies, re
 	if selection == nil || !validCaptureReadingSelection(*selection) {
 		return fail(errors.New("capture reading: complete symbol, source or evidence selection required"))
 	}
-	view, err := InspectCapture(ctx, manifest, d)
-	if err != nil {
-		return fail(err)
-	}
 	if view.Manifest.Evidence == nil {
 		return fail(errors.New("capture reading: retained evidence unavailable"))
 	}
 	page := CaptureReadingPage{Selection: *selection, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: view.SourceVerification, ConsumerReadiness: view.ConsumerReadiness, Presentation: CaptureReadingPresentation{CaptureReadingVersion, readablejson.Format, readablejson.Grammar, readablejson.ReadingFormat, captureReadingMaxBytes, captureReadingMaxLF}}
+	if request.ConsumerRevision != nil {
+		revision := *request.ConsumerRevision
+		page.ConsumerRevision = &revision
+	}
 	var raw []byte
 	var records []readablejson.Record
 	if selection.Mode == "relationship" {

@@ -97,6 +97,15 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 		}
 		return out
 	}
+	q, diagnostics := captureCallQuery(a, symbols, attempts)
+	prepared := q.Item
+	decodedItems := decodeCaptureSymbols(a, loc)
+	return decodeCaptureCallRows(a, loc, symbols, q, prepared, diagnostics, decodedItems)
+}
+
+// captureCallQuery attributes only the exact retained originating result path.
+// Both relationship and attempt projections use this, including empty results.
+func captureCallQuery(a provider.CaptureAttempt, symbols []CaptureSymbol, attempts []provider.CaptureAttempt) (CaptureRelationshipQuery, []string) {
 	originPath := []CaptureSymbolStep{{"result", a.Item}}
 	if a.Component != "" {
 		originPath = symbolStep(originPath, a.Component, -1)
@@ -113,7 +122,6 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 			}
 		}
 	}
-	decodedItems := decodeCaptureSymbols(a, loc)
 	if prepared == nil {
 		diagnostics = append(diagnostics, "queried originating result/item locator unavailable")
 	} else {
@@ -132,6 +140,10 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 			diagnostics = append(diagnostics, "queried item differs from exact originating endpoint")
 		}
 	}
+	return q, diagnostics
+}
+
+func decodeCaptureCallRows(a provider.CaptureAttempt, loc CaptureSymbolLocator, symbols []CaptureSymbol, q CaptureRelationshipQuery, prepared *CaptureSymbol, diagnostics []string, decodedItems []CaptureSymbol) []CaptureRelationship {
 	rows, ok := symbolArray(a.Result)
 	if !ok {
 		loc.ResultPath = []CaptureSymbolStep{{"result", -1}}

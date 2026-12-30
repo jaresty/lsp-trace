@@ -38,8 +38,8 @@ absence=PROHIBITED.
 
 ## Read-only overlap before inventory
 
-`refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]`
-consumes native census observations before semantic work exists. JSON reports all
+`refactor CAPTURE_DIRECTORY --direction outgoing|incoming [--structure-capture STRUCTURE_JSON]`
+consumes exact retained capture-v3 observations before semantic work exists. JSON reports all
 eligible pairs without structure, or cross-community comparisons with verified
 structure. Same-community pairs remain `NOT_COMPARED`; unavailable, absent, failed,
 partial, contradictory and observed-empty states are distinct. Incoming is never
@@ -47,6 +47,16 @@ inferred from reversed outgoing edges. The Jaccard >= 0.5 plus >=2 shared-neighb
 rule creates connected families, not cliques or abstractions; isolates and all
 within-family gaps remain visible. See [eligibility and evidence policy](retained-owners.md).
 No model, source mutation, scoring cache or hidden numerical partition is invoked.
+
+Version-2 reports retain every candidate and neighbor occurrence and distinct extent.
+Candidates are qualified selected-file functions/methods, not inventory seed-root
+eligibility; support-only subjects are never candidates. Optional structure must be
+freshly revalidated capture-community context with the same exact reference and unique
+candidate memberships. Legacy report/census/structure inputs are refused, not migrated.
+`refactor read REPORT_JSON --occurrence TOKEN [--after TOKEN] [--size N]` freshly
+revalidates the entire report, then reads only a reported candidate/neighbor occurrence
+through the shared committed-Git pager. It does not reopen capture.json or fall back to
+workspace/network source. Report-content triage remains separate from fresh source verification.
 
 ## Reviewed-content source attribution
 

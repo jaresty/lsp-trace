@@ -18,13 +18,12 @@ func TestTriageHandoffPresentation(t *testing.T) {
 	if err != nil || !filepath.IsAbs(binary) {
 		t.Fatalf("actual absolute executable: %q, %v", binary, err)
 	}
-	t.Setenv("PATH", "")
 	ctx := context.Background()
 	root := t.TempDir()
 	dir := filepath.Join(root, "job with spaces")
 	source := filepath.Join(root, "report.json")
-	a, b := refactoring.Symbol{ID: "left"}, refactoring.Symbol{ID: "right"}
-	report := refactoring.Report{Version: refactoring.Version, Policy: refactoring.Policy, Qualification: refactoring.Qualification, Completeness: "UNKNOWN", Absence: "PROHIBITED", SourceCeiling: "ANALYZED_VERSION_UNVERIFIED", Direction: "outgoing", Scope: "ALL_ELIGIBLE_PAIRS", PositionEncoding: "utf-16", PairCount: 1, Candidates: []refactoring.Candidate{{Symbol: a, State: "UNASSESSED"}, {Symbol: b, State: "UNASSESSED"}}, Pairs: []refactoring.Pair{{Left: a, Right: b, LeftState: "UNASSESSED", RightState: "UNASSESSED", State: "UNASSESSED"}}, Limitations: []string{strings.Repeat("retained header\n", 3000)}}
+	report := triageCLIReport(t, "", strings.Repeat("retained header\n", 3000))
+	t.Setenv("PATH", "")
 	raw, _ := json.Marshal(report)
 	if err := os.WriteFile(source, raw, 0600); err != nil {
 		t.Fatal(err)
@@ -154,6 +153,11 @@ func TestTriageOrdinaryHelp(t *testing.T) {
 	var out, stderr bytes.Buffer
 	if runContext(context.Background(), []string{"--help"}, &out, &stderr) != 0 || !strings.Contains(out.String(), "refactor work --help") {
 		t.Error("global help lacks work route")
+	}
+	if !strings.Contains(out.String(), refactoringUsage) || !strings.Contains(out.String(), refactoringReadUsage) || strings.Contains(out.String(), "refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]") {
+		t.Error("P1 top-level refactor help must contain current analysis/read synopses and no obsolete synopsis")
+	} else {
+		t.Log("P1 top-level refactor help matches current analysis/read synopses")
 	}
 	out.Reset()
 	if runRefactorWork(context.Background(), []string{"--help"}, &out, &stderr) != 0 {

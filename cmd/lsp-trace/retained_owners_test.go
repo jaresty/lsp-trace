@@ -11,7 +11,6 @@ import (
 
 	"lsp-trace/census"
 	"lsp-trace/internal/acquisition/provider"
-	"lsp-trace/refactoring"
 	"lsp-trace/structure"
 )
 
@@ -49,7 +48,7 @@ func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
 	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	cdir := t.TempDir()
 	path := filepath.Join(cdir, "census.json")
-	m, err := census.Capture(context.Background(), path, cd, func(context.Context) (provider.Record, error) { return record, nil })
+	_, err := census.Capture(context.Background(), path, cd, func(context.Context) (provider.Record, error) { return record, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,15 +78,14 @@ func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
 	if json.Unmarshal(structureRaw, &readStructure) != nil || len(readStructure.Numerical) == 0 {
 		t.Fatal("explicit numerical detail missing")
 	}
+	// Capture-v3 refactoring explicitly refuses this legacy carrier. The genuine
+	// capture and selected/support source path is exercised by RefactorCaptureCLIProcesses.
 	for _, direction := range []string{"incoming", "outgoing"} {
-		raw := invoke("refactor", cdir, "--direction", direction)
-		var report refactoring.Report
-		if json.Unmarshal(raw, &report) != nil || report.Census != *m.Evidence || report.Direction != direction || report.Scope != "ALL_ELIGIBLE_PAIRS" || report.Truncated {
-			t.Fatal("invalid qualified report", string(raw))
-		}
-		raw = invoke("refactor", cdir, "--direction", direction, "--structure", sdir)
-		if json.Unmarshal(raw, &report) != nil || report.Scope != "CROSS_COMMUNITY" {
-			t.Fatal("structural comparison scope lost")
+		for _, args := range [][]string{{"refactor", cdir, "--direction", direction}, {"refactor", cdir, "--direction", direction, "--structure", sdir}} {
+			var out, stderr bytes.Buffer
+			if runContext(context.Background(), args, &out, &stderr) == 0 {
+				t.Fatal("legacy refactoring carrier admitted")
+			}
 		}
 	}
 	for i := 0; i < 2; i++ {

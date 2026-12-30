@@ -14,8 +14,9 @@ lsp-trace structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY
 lsp-trace structure read STRUCTURE_DIRECTORY
 lsp-trace inventory start CENSUS_DIRECTORY DIRECTORY --structure STRUCTURE_DIRECTORY
 lsp-trace inventory read DIRECTORY
-lsp-trace refactor CENSUS_DIRECTORY --direction outgoing
-lsp-trace refactor CENSUS_DIRECTORY --direction incoming --structure STRUCTURE_DIRECTORY
+lsp-trace refactor CAPTURE_DIRECTORY --direction outgoing > report.json
+lsp-trace refactor CAPTURE_DIRECTORY --direction incoming --structure-capture STRUCTURE_JSON
+lsp-trace refactor read report.json --occurrence OCCURRENCE_TOKEN [--after CURSOR] [--size N]
 ```
 
 Without exploration, `SCOPE` is the workspace and roots are `["."]`; queries remain

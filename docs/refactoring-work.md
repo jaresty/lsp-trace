@@ -1,16 +1,20 @@
 # Retained-report pair triage
 
 `refactor work` is a passive CLI pull loop over explicitly selected zero-based
-pairs from one supplied v1 refactoring report. It neither starts a provider nor
+pairs from one supplied self-bound v2 refactoring report from a completed capture. It neither starts a provider nor
 fetches referenced census, structure, or source objects. Existing `refactor`
-analysis and inventory interfaces remain separate.
+analysis and inventory interfaces remain separate. Incompatible old reports/jobs are
+refused, not migrated or rewritten. For fresh source verification, use the separate
+`refactor read REPORT_JSON --occurrence TOKEN [--after TOKEN] [--size N]` surface;
+report-content triage does not claim that verification.
 
 Optional parent preparation/supervision: `lsp-trace skills show lsp-trace-retained-work`
 ([parent core](../cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md)).
 Workers use `refactor work --help` and returned native Guidance/Actions, with explicit
 bounded launch constraints.
-This entry point does not expand accepted08 coordination into pending04/06/12 integrations
-or qualify unexecuted inventory review/correction/grouping roles.
+This entry point preserves accepted08 coordination; slice12 changes report admission
+and supplies separate fresh source reading, not independent semantic review or
+qualification of unexecuted inventory review/correction/grouping roles.
 
 ```text
 lsp-trace refactor work start REPORT_JSON DIRECTORY --pair 88297 --pair 97675
