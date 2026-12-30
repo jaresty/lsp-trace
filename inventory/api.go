@@ -12,6 +12,7 @@ import (
 	dr "lsp-trace/internal/describerequest"
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
+	"lsp-trace/internal/workcoordination"
 	os "os"
 	filepath "path/filepath"
 	reflect "reflect"
@@ -286,22 +287,21 @@ func (o *Owner) submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 		return receipt, ErrInvalid
 	}
 	r := submission{id, rev, clone(answer)}
-	for _, old := range o.state.Submissions {
-		if old.Task == id {
-			if !reflect.DeepEqual(old, r) {
-				return receipt, ErrStale
-			}
-			if err := ctx.Err(); err != nil {
-				return receipt, err
-			}
-			items, _, err := replayWithGroups(o.state)
-			if err != nil {
-				return receipt, err
-			}
-			receipt.Duplicate = true
-			receipt.Current = submittedCurrent(items, run, id, rev)
-			return receipt, nil
+	duplicate, retryErr := workcoordination.Retry(o.state.Submissions, r, func(a, b submission) bool { return a.Task == b.Task })
+	if retryErr != nil {
+		return receipt, ErrStale
+	}
+	if duplicate {
+		if err := ctx.Err(); err != nil {
+			return receipt, err
 		}
+		items, _, err := replayWithGroups(o.state)
+		if err != nil {
+			return receipt, err
+		}
+		receipt.Duplicate = true
+		receipt.Current = submittedCurrent(items, run, id, rev)
+		return receipt, nil
 	}
 	if o.state.Status == "canceled" {
 		return receipt, ErrCanceled
@@ -309,14 +309,16 @@ func (o *Owner) submit(ctx context.Context, run RunID, id TaskID, rev Revision, 
 	if o.state.Status != "ready" {
 		return receipt, ErrInvalid
 	}
-	claim := -1
-	for i, a := range o.state.Assignments {
-		if a.ID == answer.Assignment && a.Worker == answer.Actor && a.Task.ID == id && a.Task.Revision == rev && a.Disposition == "active" {
-			claim = i
-			break
-		}
+	type submissionTask struct {
+		ID       TaskID
+		Revision Revision
 	}
-	if claim < 0 {
+	claims := make([]workcoordination.Claim[submissionTask], len(o.state.Assignments))
+	for i, a := range o.state.Assignments {
+		claims[i] = workcoordination.Claim[submissionTask]{ID: a.ID, Worker: a.Worker, Disposition: a.Disposition, Task: submissionTask{a.Task.ID, a.Task.Revision}}
+	}
+	claim, fenceErr := workcoordination.Fence(claims, answer.Assignment, answer.Actor, submissionTask{id, rev})
+	if fenceErr != nil {
 		return receipt, ErrStale
 	}
 	items, groups, err := replayWithGroups(o.state)

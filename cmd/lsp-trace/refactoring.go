@@ -15,10 +15,14 @@ import (
 const refactoringUsage = "refactor CENSUS_DIRECTORY --direction outgoing|incoming [--structure STRUCTURE_DIRECTORY]"
 
 func runRefactor(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
+	if len(args) > 0 && args[0] == "work" {
+		return runRefactorWork(ctx, args[1:], out, stderr)
+	}
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	usage := func() int { fmt.Fprintln(stderr, "usage: lsp-trace "+refactoringUsage); return 2 }
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, "usage: lsp-trace "+refactoringUsage)
+		fmt.Fprintln(out, "work: "+refactoringWorkUsage)
 		fmt.Fprintln(out, refactoring.Qualification)
 		return 0
 	}

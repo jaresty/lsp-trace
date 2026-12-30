@@ -21,8 +21,8 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 187
-non-live test names in sixteen packages, with `LIVE_TEST` separate. Names shared
+it does not parse another runner's source. The current explicit selection is 193
+non-live test names in seventeen packages, with `LIVE_TEST` separate. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
 The independent capture additions are `TestCaptureCapabilityMatrix`,
 `TestCaptureMethodOutcomes`, `TestCaptureExplicitPositions`, `TestCaptureStrictReplay`,
@@ -49,6 +49,12 @@ stateless cursors, fresh dependencies, unavailable evidence, strict arguments an
 fresh-process CLI replay. Existing formatter/splitter and inventory task-local
 continuation tests remain regression controls; no task/candidate fence is removed.
 The reading helper entrypoint is re-exec infrastructure, not a selected test root.
+Slice08 adds six roots covering shared coordination decisions, retained-report
+pair triage, strict report admission, fresh original custody, and independent
+CLI-process recovery in both inventory and triage. The re-exec entrypoints are
+infrastructure, not behavioral roots. Inventory retains its existing assignment, independent-review,
+correction, task-local reading and admission regression roots. Triage acceptance
+means a saved non-approving response, not approval of refactoring or source truth.
 These tests do not create worktrees or exercise live linked-worktree layouts.
 They use controlled framed fixtures/re-exec, never a real language server. A local
 `--offline-only --include-untracked-go` result is development/offline evidence,

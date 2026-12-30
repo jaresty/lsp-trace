@@ -112,6 +112,8 @@ TEST_NAMES = (
     'TestCaptureReadingSource', 'TestCaptureReadingEvidence', 'TestCaptureReadingCursor',
     'TestCaptureReadingFresh', 'TestCaptureReadingUnavailable',
     'TestCaptureReadingArguments', 'TestCaptureReadingCLI',
+    'TestCoordination', 'TestPairTriageRecovery', 'TestPairTriageAdmission',
+    'TestPairTriageFreshEvidence', 'TestPairTriageCLI', 'TestInventoryCoordinationProcesses',
 )
 TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'
@@ -120,7 +122,7 @@ PACKAGES = ['./cmd/lsp-trace', './internal/server', './scripts/platformguard',
             './internal/publication', './internal/sourceobject', './inventory',
             './internal/acquisition/provider', './internal/readablejson',
             './internal/inventoryreading', './internal/retainedpath', './internal/acquisition',
-            './census', './structure', './refactoring', './internal/lsp', './internal/capturegit']
+            './census', './structure', './refactoring', './internal/lsp', './internal/capturegit', './internal/workcoordination']
 OFFLINE = dict(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
                GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
 

@@ -142,9 +142,16 @@ Git blob. Evidence mode projects that inspection without Git/source access and
 keeps verification DEFERRED. Exact parts, producer spans, digest/length and fixed
 presentation versions bind the revision. See [capture-source.md](capture-source.md).
 
-This is only the reading component of later shared inventory/refactoring CLI
+This remains a reading component, separate from shared inventory/refactoring CLI
 coordination. Cursors allocate no claims, grant no read credit or work authority,
 and do not restart acquisition. Existing inventory task/candidate fences remain.
+
+Slice08 adds `refactor work` for explicitly selected pairs in one retained v1
+report. Both production domains use `internal/workcoordination` decision helpers;
+each domain retains its own snapshot, eligibility, identities and completion.
+The triage owner validates report content, not old census/graph admission or source
+truth. See [refactoring-work.md](refactoring-work.md) for the passive claim/read/
+submit/retry loop and its non-approving qualification ceiling.
 
 ## Commands and authority
 

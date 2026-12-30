@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"lsp-trace/internal/workcoordination"
 	"strings"
 	"unicode/utf8"
 )
@@ -75,13 +76,16 @@ type availableTask struct {
 	author string
 }
 
-func activeTask(s snapshot, task Task) bool {
-	for _, a := range s.Assignments {
-		if a.Disposition == "active" && a.Task == task {
-			return true
-		}
+func coordinationClaims(s snapshot) []workcoordination.Claim[Task] {
+	claims := make([]workcoordination.Claim[Task], len(s.Assignments))
+	for i, a := range s.Assignments {
+		claims[i] = workcoordination.Claim[Task]{ID: a.ID, Worker: a.Worker, Request: a.Request, Disposition: a.Disposition, Task: a.Task, Target: a.Target}
 	}
-	return false
+	return claims
+}
+
+func activeTask(s snapshot, task Task) bool {
+	return workcoordination.Claimed(coordinationClaims(s), task)
 }
 
 func pendingTasks(s snapshot) ([]availableTask, error) {
@@ -175,13 +179,10 @@ func (o *Owner) acquireWork(ctx context.Context, run RunID, worker, request stri
 	if run == "" || run != o.state.Run {
 		return Work{}, ErrInvalid
 	}
-	for _, a := range o.state.Assignments {
-		if a.Request == request {
-			if a.Worker != worker || (a.Target == nil) != (target == nil) || target != nil && *a.Target != *target {
-				return Work{}, ErrStale
-			}
-			return workFor(a), nil
-		}
+	if i, err := workcoordination.Replay(coordinationClaims(o.state), worker, request, target); err != nil {
+		return Work{}, ErrStale
+	} else if i >= 0 {
+		return workFor(o.state.Assignments[i]), nil
 	}
 	if o.state.Status != "ready" {
 		return o.recordWork(ctx, worker, request, target, Task{}, "blocked", o.state.Status+": "+o.state.Failure)
@@ -252,21 +253,17 @@ func (o *Owner) ReleaseWork(ctx context.Context, run RunID, id, worker string) (
 	if run == "" || run != o.state.Run {
 		return Work{}, ErrInvalid
 	}
-	for i, a := range o.state.Assignments {
-		if a.ID == id {
-			if a.Worker != worker || a.Disposition != "active" {
-				return Work{}, ErrStale
-			}
-			s := clone(o.state)
-			s.Assignments[i].Disposition = "released"
-			if err := o.save(ctx, s); err != nil {
-				return Work{}, err
-			}
-			o.state = s
-			return workFor(s.Assignments[i]), nil
-		}
+	i, err := workcoordination.Release(coordinationClaims(o.state), id, worker)
+	if err != nil {
+		return Work{}, ErrStale
 	}
-	return Work{}, ErrStale
+	s := clone(o.state)
+	s.Assignments[i].Disposition = "released"
+	if err := o.save(ctx, s); err != nil {
+		return Work{}, err
+	}
+	o.state = s
+	return workFor(s.Assignments[i]), nil
 }
 
 func currentClaimTask(s snapshot, a Assignment) bool {
