@@ -19,6 +19,7 @@ func checkTriageAnswerBindings(t *testing.T) {
 		t.Fatal(e)
 	}
 	answer := *work.Example
+	answer.Disposition = "insufficient-evidence"
 	answer.Rationale = "Insufficient reported evidence."
 	changes := map[string]func(*TriageAnswer){
 		"actor":         func(a *TriageAnswer) { a.Actor = "other" },

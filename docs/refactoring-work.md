@@ -21,7 +21,23 @@ read authority. Keep the retained object available; there is no fallback/recaptu
 
 Claim returns exact assignment/task/revision/report/pair bindings, a response
 example, and the first reading page (or a postassignment presentation error).
-Replace the example rationale with your own nonblank UTF-8 rationale. The only
+Ordinary `lsp-trace --help` lists `refactor work --help`, which explains the loop
+without requiring a skill. CLI claim/release and read output add `Guidance` and
+`Actions`: argument arrays, not shell commands. Pass each element as one argv
+value, including directory/worker/request values containing spaces. Replace
+`<ANSWER_JSON_PATH>` with your saved answer path and `<NEW_REQUEST_ID>` with a
+new request identifier; never execute placeholders literally.
+
+Read the plain `Reading.Parts[].Text` (or `Parts[].Text` for read). Read enough
+selected pair and endpoint evidence before choosing a supported disposition.
+Unread pages are not missing or insufficient evidence in the full report.
+Use `ReadNext` to continue; consult later Header/provenance as needed. If you
+cannot finish, explicitly release rather than guess a disposition. These are
+guidance, not new admission or reading-credit rules.
+
+Replace both example disposition and rationale; the disposition is deliberately
+an invalid placeholder, not a recommendation. Preserve the exact bindings and
+write your own nonblank UTF-8 evidence-grounded rationale. The only
 response dispositions are `investigate-further` and `insufficient-evidence`.
 Neither approves code changes, equivalence, a semantic abstraction, source
 validity, or the producer's Score/Admitted assertions. The qualification ceiling
@@ -36,13 +52,26 @@ exists. Reading grants neither ownership nor completion credit.
 
 Repeat the same worker/request to recover its disposition, including completed,
 released, waiting or no-work outcomes; use a NEW request to obtain more work.
+`ReplayClaim` supplies the original worker/request. Active handoffs offer
+`Release` and reading actions; `Submit` is offered only when the claim's reading
+presentation succeeded, and remains conditional on sufficient reading and a
+completed answer. A postassignment error still means the assignment committed:
+use `ReplayClaim` or `ReadStart` to retry presentation, or `Release`; do not make
+another claim to recover it. Nonactive handoffs offer `MoreWork` with the explicit
+new-request placeholder, not submit/release. Read output has only navigation
+actions because reading itself grants no assignment ownership. `ReplayRead`
+repeats the page; `ReadNext` is absent at the end.
+
 Presentation size is not request identity. Release is explicit and requires the
 active assignment's worker. A repeated release is stale; replay the original
 claim request to recover its released disposition. Inventory retains its own
 richer review/correction semantics and current-state duplicate receipts.
 
 Reading derives only the selected pair, endpoint candidates and qualified report
-metadata. JSON locations identify selected records; omitted collections are
+metadata. Qualification and report identity come first, then the selected pair
+and endpoint candidates, followed by Header and omissions. A large pair or
+candidate can still span pages; this ordering does not promise a one-page task.
+JSON locations identify selected records; omitted collections are
 listed explicitly. Numerical structure contributes only its header/provenance,
 not unrelated roots, communities or members. The reversible formatter preserves
 selected null/missing values, and the splitter preserves exact UTF-8 text with
@@ -51,7 +80,10 @@ replay and next tokens bind the presentation. Page headers, total decode memory,
 and runtime are not bounded by content-part limits. Each read freshly checks the
 original object; the entire report is decoded for strict admission, but unrelated
 pairs are never formatted into pages. There is no persisted reader session.
-Unsigned cursors are navigation data, not authorization.
+Unsigned cursors are navigation data, not authorization. Presentation revisions
+remain bound to exact content. Old Header-first cursors are rejected, never
+silently rebound; restart with `read DIRECTORY --task TASK_ID` to obtain the new
+presentation and its cursors. Task/assignment identity is unchanged.
 
 Mutating CLI operations hold the existing exclusive snapshot guard BEFORE open
 and through commit/delivery. The guard suffix remains `.inventory-writer` for the

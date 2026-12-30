@@ -116,6 +116,7 @@ func TestPairTriageRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	answer := *a.Example
+	answer.Disposition = "insufficient-evidence"
 	answer.Rationale = "The reported evidence is insufficient."
 	// Discard the initial acknowledgement, reopen and retry exactly.
 	if receipt, e := reopen().Submit(ctx, answer); e != nil || !receipt.Accepted || receipt.Duplicate {

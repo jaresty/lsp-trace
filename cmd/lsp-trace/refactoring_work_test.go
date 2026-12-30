@@ -89,6 +89,7 @@ func TestPairTriageCLI(t *testing.T) {
 	}
 	command(true, "release", dir, "--assignment", b.Assignment.ID, "--worker", "B")
 	answer := *a.Example
+	answer.Disposition = "investigate-further"
 	answer.Rationale = "Reported evidence needs investigation."
 	raw, e = json.Marshal(answer)
 	if e != nil {

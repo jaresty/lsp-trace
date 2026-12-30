@@ -209,6 +209,7 @@ func checkTriageRepairCandidates(t *testing.T) {
 				t.Fatal("optional null score was lost")
 			}
 			answer := *work.Example
+			answer.Disposition = "insufficient-evidence"
 			answer.Rationale = "Structural repair control only."
 			if _, e = job.Submit(context.Background(), answer); e != nil {
 				t.Fatal(e)
@@ -355,6 +356,7 @@ func checkTriageRepairBindings(t *testing.T) {
 		t.Fatal("waiting control", e)
 	}
 	answer := *work.Example
+	answer.Disposition = "insufficient-evidence"
 	answer.Rationale = "Lost acknowledgement repair control."
 	if _, e = job.Submit(ctx, answer); e != nil {
 		t.Fatal(e)

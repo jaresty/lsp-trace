@@ -601,7 +601,7 @@ func (j *TriageJob) claims() []workcoordination.Claim[TriageTask] {
 func (j *TriageJob) work(a TriageAssignment) TriageWork {
 	w := TriageWork{Version: TriageVersion, Qualification: TriageCeiling, Run: j.state.Run, Disposition: a.Disposition, Assignment: a}
 	if a.Disposition == "active" {
-		w.Example = &TriageAnswer{Actor: a.Worker, Assignment: a.ID, Task: a.Task, Disposition: "insufficient-evidence", Rationale: "REPLACE with your nonblank evidence-grounded rationale"}
+		w.Example = &TriageAnswer{Actor: a.Worker, Assignment: a.ID, Task: a.Task, Disposition: "REPLACE with investigate-further or insufficient-evidence after reading", Rationale: "REPLACE with your nonblank evidence-grounded rationale"}
 	}
 	return w
 }
@@ -794,9 +794,9 @@ func (j *TriageJob) Read(ctx context.Context, id, after string, size int) (Triag
 	projection := struct {
 		Qualification      string
 		Report             publication.StoredObject
-		Header             map[string]json.RawMessage
 		Pair               record
 		Candidates         []record
+		Header             map[string]json.RawMessage
 		OmittedCollections []string
 	}{Qualification: TriageCeiling, Report: j.state.Report, Header: header, Pair: record{fmt.Sprintf("/Pairs/%d", task.Pair), pairs[task.Pair]}}
 	projection.OmittedCollections = []string{"/Pairs except selected index", "/Candidates except selected endpoints", "/Families", "/Excluded", "/Structure/Roots", "/Structure/Communities", "/Structure/Members"}
