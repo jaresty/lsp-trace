@@ -5,20 +5,28 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"lsp-trace/structure"
+	"lsp-trace/internal/publication"
+	"lsp-trace/internal/readablejson"
 )
 
-const partitionDetailPrefix = structure.DetailPrefix
-const partitionDetailVersion = structure.Version
+const partitionDetailPrefix = "inventory-capture-detail-"
+const partitionDetailVersion = "lsp-trace.inventory-capture-detail.v1"
 
-// Test-visible typed shape; the independent structure owner performs storage.
 type partitionDetail struct {
 	Version   string
 	Structure json.RawMessage
 }
 
 func retainPartition(ctx context.Context, p *preparationDocument, deps ReferenceDependencies) error {
-	id, err := structure.RetainDetail(ctx, p.Structure, deps.Artifacts)
+	encoded, err := readablejson.Build(ctx, p.Structure)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(partitionDetail{partitionDetailVersion, encoded})
+	if err != nil {
+		return err
+	}
+	id, err := publication.StoreObjectContext(ctx, deps.Artifacts, partitionDetailPrefix, raw)
 	if err != nil {
 		return err
 	}
@@ -29,9 +37,21 @@ func resolvePartition(ctx context.Context, p *preparationDocument, deps Referenc
 	if p == nil || p.Detail == nil || !p.Detail.Valid() || !validDigest(p.StructureSHA256) {
 		return nil, ErrInvalid
 	}
-	restored, err := structure.ReadDetail(ctx, *p.Detail, deps.Artifacts)
+	raw, err := publication.ReadObjectExactContext(ctx, deps.Artifacts, partitionDetailPrefix, *p.Detail)
 	if err != nil {
-		return nil, fmt.Errorf("%w: partition detail: %w", ErrInvalid, err)
+		return nil, fmt.Errorf("%w: capture detail: %w", ErrInvalid, err)
+	}
+	var d partitionDetail
+	if json.Unmarshal(raw, &d) != nil || d.Version != partitionDetailVersion {
+		return nil, ErrInvalid
+	}
+	canonical, _ := json.Marshal(d)
+	if !bytes.Equal(raw, canonical) {
+		return nil, ErrInvalid
+	}
+	restored, err := readablejson.Restore(ctx, d.Structure)
+	if err != nil {
+		return nil, err
 	}
 	if digest(restored) != p.StructureSHA256 || len(p.Structure) != 0 && !bytes.Equal(restored, p.Structure) {
 		return nil, ErrInvalid

@@ -20,8 +20,8 @@ help/handoffs plus the explicit launch constraints below.
 ## 2. Bind authorized inputs
 
 Bind the exact absolute binary, authorized absolute job directory, scope and normal
-user configuration. Inventory needs existing ready retained census and optionally its
-exact matching structure. Triage needs an exact existing retained report and explicitly
+user configuration. Inventory needs an existing retained capture-v3 reference with
+eligible rooted communities, or explicitly authorized selected-source subject occurrences. Triage needs an exact existing retained report and explicitly
 selected zero-based pair indices. No acquisition fallback: unavailable evidence does
 not authorize census, providers, recapture, another store or checkout access.
 
@@ -35,9 +35,10 @@ Skill retrieval itself requires no configuration, provider, store or workspace f
 After input authorization, use the actual absolute binary and paths:
 
 ```sh
-"$BIN" inventory start "$CENSUS" "$INVENTORY" --structure "$STRUCTURE"
-# inventory start CENSUS INVENTORY [--structure STRUCTURE]
-# Omit --structure to use the independent structure owner.
+"$BIN" inventory start "$CAPTURE" "$INVENTORY"
+# Optional explicit subject mode; repeat --subject only for authorized occurrences:
+"$BIN" inventory start "$CAPTURE" "$SUBJECT_INVENTORY" --subject "$OCCURRENCE"
+# Subject mode has no numerical partition; duplicate canonical subjects reject.
 "$BIN" refactor work start "$REPORT" "$DIRECTORY" --pair 0
 # refactor work start REPORT DIRECTORY --pair N; repeat --pair for authorized indices.
 ```
@@ -70,7 +71,8 @@ Mandatory inventory launch constraints (native instructions still own schemas/se
 
 - **L1 — evidence and reading:** delivered, saved, decoded or hashed does not mean read
   or sufficient. Read the brief, active instructions and exact parts; disclose honest
-  unread limits. Describe the provisional community, not merely its first root. Retain
+  unread limits. Describe the selected provisional community, not merely its first root;
+  explicit subject mode describes only the chosen source-qualified occurrence extent. Retain
   supported observed/intended distinctions, invariants, questions and source limits;
   no quota or forced feature identity. Review the complete exact candidate independently
   against selected original evidence, including invariants/questions; never substitute
@@ -138,8 +140,9 @@ actual unread scope, outstanding claims, correction lineage, blockers and qualif
 limits, not merely operation counts. Preserve UNKNOWN, unavailable, failed, bounded zero
 and observed-empty distinctions; no inferred cross-capture CALLS or analyzed-version claim.
 
-Current scope is accepted08 coordination plus separate domain readers; later04/06/12
-integrations remain pending. Existing no-product-skill evidence covers only bounded
+Current inventory startup uses capture-v3 community or explicit-subject selectors.
+Combined capture-inventory qualification remains pending parent acceptance; refactoring
+continues to use its separately retained report contract. Existing no-product-skill evidence covers only bounded
 inventory description and administratively clarified task-first pair triage. There is
 no fresh role-wide review/correction/grouping trial. This entry point alone does not
 establish no-product-skill qualification. Controlled tests prove

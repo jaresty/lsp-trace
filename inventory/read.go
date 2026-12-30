@@ -4,6 +4,7 @@ import (
 	context "context"
 	json "encoding/json"
 	errors "errors"
+	"lsp-trace/census"
 	provider "lsp-trace/internal/acquisition/provider"
 	pa "lsp-trace/internal/partitionaccounting"
 	sourceobject "lsp-trace/internal/sourceobject"
@@ -89,17 +90,18 @@ type Coverage struct {
 }
 
 type View struct {
-	Discovery                   *DiscoveryView          `json:",omitempty"`
-	Relations                   *RelationsView          `json:",omitempty"`
-	ReferenceValidation         string                  `json:",omitempty"`
-	ReferenceGlobalDependencies []sourceobject.Identity `json:",omitempty"`
-	ReferenceContentVerified    []string                `json:",omitempty"`
-	ReferenceEvidence           *provider.ReferenceView `json:",omitempty"`
-	References                  *ReferenceExport        `json:",omitempty"`
-	Source                      *provider.Record        `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
-	Grouping                    *GroupingView           `json:",omitempty"`
-	GroupIndex                  *GroupIndexView         `json:",omitempty"`
-	Structure                   *StructuralEvidence     `json:",omitempty"`
+	Discovery                   *DiscoveryView            `json:",omitempty"`
+	Relations                   *RelationsView            `json:",omitempty"`
+	ReferenceValidation         string                    `json:",omitempty"`
+	ReferenceGlobalDependencies []sourceobject.Identity   `json:",omitempty"`
+	ReferenceContentVerified    []string                  `json:",omitempty"`
+	CaptureEvidence             *census.CaptureInspection `json:",omitempty"`
+	ReferenceEvidence           *provider.ReferenceView   `json:",omitempty"`
+	References                  *ReferenceExport          `json:",omitempty"`
+	Source                      *provider.Record          `json:",omitempty"` // Explicit Structure selection only; exact source payload evidence.
+	Grouping                    *GroupingView             `json:",omitempty"`
+	GroupIndex                  *GroupIndexView           `json:",omitempty"`
+	Structure                   *StructuralEvidence       `json:",omitempty"`
 	Run                         RunID
 	Scope                       Scope
 	Status                      string // acquiring, ready, reviewed, failed, interrupted, canceled

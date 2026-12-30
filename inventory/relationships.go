@@ -11,7 +11,6 @@ import (
 	url "net/url"
 	filepath "path/filepath"
 	sort "sort"
-	strings "strings"
 )
 
 // DiscoveryRequest selects retained graph identities, not provider names or
@@ -428,42 +427,7 @@ func relationsView(ctx context.Context, revision string, p ac.MixedExecutionResu
 // readRelationships is called only after fresh global reference replay. It performs
 // no provider, grouping, source-range or source-body work.
 func (r *referenceReader) readRelationships(state snapshot, selection Selection, v *View) error {
-	revisionRaw, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	revision := digest(revisionRaw)
-	p := r.evidence.Projection()
-	if selection.Discovery != nil {
-		v.Discovery, v.Page, err = discoveryView(r.ctx, revision, p, state.Batch.Reference, r.ref.Workspace, r.encoding, *selection.Discovery)
-	} else {
-		var observations map[string]json.RawMessage
-		// Only observation rows need original entry tokens. Graph rows and
-		// direction summaries use the typed projection without another view.
-		if selection.Relations.Kind == "observations" {
-			native, e := r.evidence.View()
-			if e != nil {
-				return e
-			}
-			observations = map[string]json.RawMessage{}
-			for _, o := range native.Observations {
-				if strings.HasPrefix(o.Method, "callHierarchy/") {
-					observations[o.ID] = json.RawMessage(o.Result)
-				}
-			}
-		}
-		v.Relations, v.Page, err = relationsView(r.ctx, revision, p, state.Batch.Reference, observations, r.encoding, *selection.Relations)
-	}
-	if err == nil && r.evidence.Failure() != "" {
-		const reason = "Partial retained observations; global replay did not complete. No completeness or successful absence is established."
-		if v.Discovery != nil {
-			v.Discovery.Availability, v.Discovery.Reason = "PARTIAL", reason
-		}
-		if v.Relations != nil {
-			v.Relations.Availability, v.Relations.Reason = "PARTIAL", reason
-		}
-	}
-	return err
+	return unavailableRelationships(state, selection, v)
 }
 
 func unavailableRelationships(state snapshot, selection Selection, v *View) error {
@@ -471,7 +435,7 @@ func unavailableRelationships(state snapshot, selection Selection, v *View) erro
 	if err != nil {
 		return err
 	}
-	reason := "This carrier has no supported provider-reference relationship projection; no fallback or reconstruction was attempted."
+	reason := "Capture has no supported legacy discovery/relationship projection; use StructureRead Kind detail for original relationship observations and availability, or Kind evidence for the exact capture. No fallback or reconstruction was attempted."
 	if selection.Discovery != nil {
 		q := *selection.Discovery
 		if err := validateDiscovery(q); err != nil {

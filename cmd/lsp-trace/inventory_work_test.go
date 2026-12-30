@@ -16,8 +16,12 @@ import (
 )
 
 func workCLIFixture(t *testing.T) (string, inv.RunID) {
+	return workCLISeedFixture(t, []int{0, 2})
+}
+
+func workCLISeedFixture(t *testing.T, seeds []int) (string, inv.RunID) {
 	t.Helper()
-	b, deps, _ := assignmentCLIBatch(t)
+	b, deps, _ := assignmentCLISeedBatch(t, seeds)
 	fixtureConfig(t, "artifact_store = "+strconv.Quote(deps.Artifacts.Path())+"\n")
 	dir := t.TempDir()
 	o, run, e := inv.StartRetained(context.Background(), filepath.Join(dir, "inventory.json"), b.Reference.Acquisition, nil, deps)

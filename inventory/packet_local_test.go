@@ -98,7 +98,7 @@ func TestPacketContinuationTaskLocal(t *testing.T) {
 
 // A previously issued cursor is not a cached source-admission verdict.
 func TestPacketContinuationFreshSourceValidation(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &changingSelectedObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	o, run, v := startGroupFixture(t, b, deps, nil)
@@ -107,9 +107,11 @@ func TestPacketContinuationFreshSourceValidation(t *testing.T) {
 	if err != nil || first.Page.Next == "" {
 		t.Fatal(err)
 	}
+	var selected ReferenceMember
 	for _, m := range o.state.Partition.Members {
 		if m.ID == first.Packet.Members[0] && m.Source != nil {
 			objects.blocked = *m.Source
+			selected = m
 		}
 	}
 	if objects.blocked.Digest == "" {
@@ -119,7 +121,8 @@ func TestPacketContinuationFreshSourceValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects.deny = true
+	restore := captureSourceFault(t, selected, "missing")
+	defer restore()
 	q.Page.After = first.Page.Next
 	if _, err := o.ReadContext(context.Background(), run, Selection{Packet: &q}); err == nil {
 		t.Fatal("cursor bypassed fresh selected source validation")
@@ -128,7 +131,7 @@ func TestPacketContinuationFreshSourceValidation(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("failed read changed snapshot", err)
 	}
-	objects.deny = false
+	restore()
 	if _, err := o.ReadContext(context.Background(), run, Selection{Packet: &q}); err != nil {
 		t.Fatal("restored source", err)
 	}

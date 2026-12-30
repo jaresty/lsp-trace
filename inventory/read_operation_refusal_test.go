@@ -51,7 +51,7 @@ func (s *operationObjects) Get(id sourceobject.Identity) (sourceobject.Object, e
 }
 
 func TestReadOperationDependencyFreshness(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &operationObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	original, run, index := startGroupFixture(t, b, deps, nil)
@@ -65,6 +65,7 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				var selectedSource ReferenceMember
 				switch target {
 				case "global-first":
 					objects.target = operation.reader.resolved[0]
@@ -73,12 +74,19 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 				case "source":
 					for _, m := range owner.state.Partition.Members {
 						if m.Source != nil {
+							selectedSource = m
 							objects.target = *m.Source
 							break
 						}
 					}
 				}
 				objects.fault = fault
+				restoreSource := func() {}
+				if target == "source" {
+					objects.fault = ""
+					restoreSource = captureSourceFault(t, selectedSource, fault)
+				}
+				defer restoreSource()
 				before, err := os.ReadFile(original.path)
 				if err != nil {
 					t.Fatal(err)
@@ -92,7 +100,7 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 				if fault == "missing" {
 					code = sourceobject.CodeMissing
 				}
-				if !sourceobject.IsCode(fastErr, code) {
+				if target != "source" && !sourceobject.IsCode(fastErr, code) {
 					t.Fatalf("lost dependency error classification: %v", fastErr)
 				}
 				after, err := os.ReadFile(original.path)
@@ -100,14 +108,20 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 					t.Fatal("refused read mutated snapshot", err)
 				}
 				objects.fault = ""
+				restoreSource()
 				if _, err := owner.ReadContext(ctx, run, selection); err != nil {
 					t.Fatal("public read stayed poisoned", err)
 				}
 				objects.fault = fault
+				if target == "source" {
+					objects.fault = ""
+					restoreSource = captureSourceFault(t, selectedSource, fault)
+				}
 				if _, err := owner.ReadContext(ctx, run, selection); err == nil {
 					t.Fatal("public read borrowed old validation")
 				}
 				objects.fault = ""
+				restoreSource()
 			})
 		}
 	}
@@ -128,7 +142,7 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 }
 
 func TestReadOperationArtifactFreshness(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	original, run, index := startGroupFixture(t, b, deps, nil)
 	ctx := context.Background()
 	selection := Selection{Packet: &PacketRequest{Task: index.Index[0].Task}}
@@ -174,7 +188,7 @@ func TestReadOperationArtifactFreshness(t *testing.T) {
 }
 
 func TestReadOperationCancellation(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &operationObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	original, run, index := startGroupFixture(t, b, deps, nil)

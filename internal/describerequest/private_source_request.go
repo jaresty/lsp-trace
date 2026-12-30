@@ -18,6 +18,15 @@ func FormatGroupFolderRequestUnbounded(id, partitionDigest string, packet []byte
 	return packetRecord(id, partitionDigest, 0, 0, VariantEPromptPrefix+GroupFolderInstructions+string(packet), "UNRESOLVED", "MIXED_GROUP_FOLDER")
 }
 
+const SubjectFolderInstructions = "Describe only the explicitly selected source-qualified subject and chosen occurrence extent. No numerical partition or community is implied. Context is not membership, and selection is not semantic acceptance. Preserve missing evidence and uncertainty.\n"
+
+func FormatSubjectFolderRequestUnbounded(id, detailDigest string, packet []byte) (Record, error) {
+	if id == "" || !strings.HasPrefix(detailDigest, "sha256:") || len(packet) == 0 || packet[0] != '{' || !json.Valid(packet) {
+		return Record{}, fmt.Errorf("subject folder request syntax or identity")
+	}
+	return packetRecord(id, detailDigest, 0, 0, VariantEPromptPrefix+SubjectFolderInstructions+string(packet), "UNRESOLVED", "CAPTURE_SUBJECT_FOLDER")
+}
+
 func packetRecord(id, revision string, deadlineMS, maxBytes int, prompt, resolution, alternative string) (Record, error) {
 	if maxBytes > 0 && len(prompt) > maxBytes {
 		return Record{}, fmt.Errorf("private source prompt limit")

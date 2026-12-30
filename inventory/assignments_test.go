@@ -195,7 +195,7 @@ func TestAssignmentsPersistenceAndCancellation(t *testing.T) {
 	for _, status := range []string{"failed", "canceled"} {
 		// Separate valid metadata-only fixture states, not a canceled claim
 		// history relabeled with an incompatible terminal status.
-		o.state = snapshot{Version: 5, Origin: referenceOrigin, Run: run, Scope: Scope{Roots: []string{"selected.go"}}, Status: status}
+		o.state = snapshot{Version: 6, Origin: referenceOrigin, Run: run, Scope: Scope{Roots: []string{"selected.go"}}, Status: status}
 		got, e := o.AcquireWork(ctx, run, "other", "new-"+status)
 		if e != nil || got.Disposition != "blocked" {
 			t.Fatal(status, got, e)
@@ -221,7 +221,7 @@ func TestAssignmentsAdmission(t *testing.T) {
 	}
 	original := clone(o.state)
 	t.Run("obsolete-acquisition-state", func(t *testing.T) {
-		s := snapshot{Version: 5, Origin: referenceOrigin, Run: run, Scope: original.Scope, Status: "acquiring"}
+		s := snapshot{Version: 6, Origin: referenceOrigin, Run: run, Scope: original.Scope, Status: "acquiring"}
 		if err := o.save(ctx, s); err != nil {
 			t.Fatal(err)
 		}

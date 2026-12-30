@@ -30,7 +30,7 @@ func retainedDependencies() (census.Dependencies, func() error, error) {
 func runRetained(ctx context.Context, command string, args []string, out, stderr io.Writer) (code int) {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	usage := func() int {
-		fmt.Fprintln(stderr, "usage: census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]")
+		fmt.Fprintln(stderr, "usage: census read CENSUS_DIRECTORY | structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY | structure read STRUCTURE_DIRECTORY | inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...]")
 		return 2
 	}
 	if ctx == nil {
@@ -53,7 +53,7 @@ func runRetained(ctx context.Context, command string, args []string, out, stderr
 			return usage()
 		}
 	} else if command == "inventory" {
-		if !(len(args) == 3 || len(args) == 5 && args[3] == "--structure") || args[0] != "start" {
+		if len(args) < 3 || (len(args)-3)%2 != 0 || args[0] != "start" {
 			return usage()
 		}
 	} else {
@@ -63,7 +63,7 @@ func runRetained(ctx context.Context, command string, args []string, out, stderr
 		if !inventoryArgument(arg) {
 			return usage()
 		}
-		if i > 0 && strings.HasPrefix(arg, "--") && !(command == "inventory" && i == 3 && arg == "--structure") {
+		if i > 0 && strings.HasPrefix(arg, "--") && !(command == "inventory" && i >= 3 && i%2 == 1 && arg == "--subject") {
 			return usage()
 		}
 	}
@@ -71,13 +71,27 @@ func runRetained(ctx context.Context, command string, args []string, out, stderr
 	if err != nil {
 		return fail(err)
 	}
+	closed := false
+	closeOnce := func() error {
+		if closed {
+			return nil
+		}
+		closed = true
+		return close()
+	}
 	defer func() {
-		if err := close(); err != nil {
+		if err := closeOnce(); err != nil {
 			fmt.Fprintln(stderr, err)
 			code = 1
 		}
 	}()
 	emit := func(v any) int {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		if err := closeOnce(); err != nil {
+			return fail(err)
+		}
 		e := json.NewEncoder(out)
 		e.SetIndent("", "  ")
 		if err := e.Encode(v); err != nil {
@@ -98,6 +112,59 @@ func runRetained(ctx context.Context, command string, args []string, out, stderr
 			structure.Result
 			Numerical any
 		}{s, numerical})
+	}
+	if command == "inventory" {
+		request := structure.CaptureRequest{Mode: structure.CaptureCommunities}
+		for i := 3; i < len(args); i += 2 {
+			if args[i] != "--subject" {
+				return usage()
+			}
+			request.Mode = structure.CaptureSubjects
+			request.Occurrences = append(request.Occurrences, args[i+1])
+		}
+		captured, err := census.InspectCapture(ctx, filepath.Join(args[1], "capture.json"), deps)
+		if err != nil {
+			return fail(err)
+		}
+		if captured.Manifest.Evidence == nil {
+			return fail(inv.ErrInvalid)
+		}
+		layout, err := createInventoryDirectory(args[2])
+		if err != nil {
+			return fail(err)
+		}
+		path, release, err := inventoryAdmit(layout.Snapshot)
+		if err != nil {
+			return fail(err)
+		}
+		released := false
+		defer func() {
+			if !released {
+				if err := release(); err != nil {
+					fmt.Fprintln(stderr, err)
+					code = 1
+				}
+			}
+		}()
+		owner, run, err := inv.StartRetained(ctx, path, *captured.Manifest.Evidence, &request, inv.ReferenceDependencies{Artifacts: deps.Artifacts, Objects: deps.Objects})
+		if err != nil {
+			return fail(err)
+		}
+		view, err := owner.ReadContext(ctx, run, inv.Selection{Index: &inv.PageRequest{Size: 1}})
+		if err != nil {
+			return fail(err)
+		}
+		released = true
+		if err = release(); err != nil {
+			return fail(err)
+		}
+		if result := emit(view); result != 0 {
+			return result
+		}
+		if view.Status != "ready" {
+			return fail(fmt.Errorf("inventory is not ready: %s", view.Failure))
+		}
+		return 0
 	}
 	c, err := census.Read(ctx, filepath.Join(args[1], "census.json"), deps)
 	if err != nil {
@@ -124,54 +191,16 @@ func runRetained(ctx context.Context, command string, args []string, out, stderr
 	if c.Status != "ready" || c.Evidence == nil {
 		return fail(fmt.Errorf("census is not ready: %s", c.Status))
 	}
-	var s *structure.Result
-	if command == "inventory" && len(args) == 5 {
-		got, err := structure.Read(ctx, filepath.Join(args[4], "structure.json"), deps)
-		if err != nil {
-			return fail(err)
-		}
-		if got.Census != *c.Evidence {
-			return fail(inv.ErrInvalid)
-		}
-		s = &got
-	}
 	layout, err := createInventoryDirectory(args[2])
 	if err != nil {
 		return fail(err)
 	}
-	if command == "structure" {
-		got, err := structure.Derive(ctx, *c.Evidence, deps)
-		if err != nil {
-			return fail(err)
-		}
-		if err = structure.Save(ctx, filepath.Join(layout.Directory, "structure.json"), got, deps); err != nil {
-			return fail(err)
-		}
-		return emit(got)
-	}
-	path, release, err := inventoryAdmit(layout.Snapshot)
+	got, err := structure.Derive(ctx, *c.Evidence, deps)
 	if err != nil {
 		return fail(err)
 	}
-	defer func() {
-		if err := release(); err != nil {
-			fmt.Fprintln(stderr, err)
-			code = 1
-		}
-	}()
-	owner, run, err := inv.StartRetained(ctx, path, *c.Evidence, s, inv.ReferenceDependencies{Artifacts: deps.Artifacts, Objects: deps.Objects})
-	if err != nil {
+	if err = structure.Save(ctx, filepath.Join(layout.Directory, "structure.json"), got, deps); err != nil {
 		return fail(err)
 	}
-	view, err := owner.ReadContext(ctx, run, inv.Selection{Index: &inv.PageRequest{Size: 1}})
-	if err != nil {
-		return fail(err)
-	}
-	if code := emit(view); code != 0 {
-		return code
-	}
-	if view.Status != "ready" {
-		return fail(fmt.Errorf("inventory is not ready: %s", view.Failure))
-	}
-	return 0
+	return emit(got)
 }

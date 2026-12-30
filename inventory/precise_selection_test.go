@@ -10,7 +10,7 @@ import (
 
 func TestPreciseSelection(t *testing.T) {
 	ctx := context.Background()
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	o, run, index := startGroupFixture(t, b, deps, nil)
 	r, err := o.referenceReader(ctx)
 	if err != nil {

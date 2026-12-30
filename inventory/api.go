@@ -8,11 +8,13 @@ import (
 	json "encoding/json"
 	errors "errors"
 	fmt "fmt"
+	"lsp-trace/census"
 	provider "lsp-trace/internal/acquisition/provider"
 	dr "lsp-trace/internal/describerequest"
 	pa "lsp-trace/internal/partitionaccounting"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/workcoordination"
+	"lsp-trace/structure"
 	os "os"
 	filepath "path/filepath"
 	reflect "reflect"
@@ -51,12 +53,14 @@ type StructuralCommunity struct {
 }
 
 type StructuralEvidence struct {
+	Capture       *census.Reference         `json:",omitempty"`
 	Partition     string                    `json:",omitempty"`
 	Detail        *publication.StoredObject `json:",omitempty"`
 	Kind          string                    `json:",omitempty"`
 	Members       []ReferenceMember         `json:",omitempty"`
 	Parts         []PacketPart              `json:",omitempty"`
 	Roots         []preparedRoot            `json:",omitempty"`
+	CaptureRoots  []structure.CaptureRoot   `json:",omitempty"`
 	Communities   []StructuralCommunity     `json:",omitempty"`
 	Qualification string
 	Native        []byte
@@ -156,7 +160,7 @@ type snapshot struct {
 	Batch           Batch
 	Submissions     []submission
 	Assignments     []Assignment
-	Partition       *preparationDocument `json:",omitempty"`
+	Partition       *preparationDocument `json:"Preparation,omitempty"` // Capture selector preparation; subjects contain no numerical partition.
 }
 
 type envelope struct {
@@ -509,8 +513,8 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 	if err = json.Unmarshal(raw, &e); err != nil {
 		return nil, ErrInvalid
 	}
-	if e.State.Version != 5 {
-		return nil, fmt.Errorf("%w: inventory snapshot version %d (expected 5; no migration)", ErrUnsupported, e.State.Version)
+	if e.State.Version != 6 {
+		return nil, fmt.Errorf("%w: inventory snapshot version %d (expected 6; no migration)", ErrUnsupported, e.State.Version)
 	}
 	canonical, err := json.Marshal(e)
 	if err != nil || !bytes.Equal(raw, canonical) {

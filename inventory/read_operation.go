@@ -5,8 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"sync"
-
-	"lsp-trace/internal/sourceobject"
 )
 
 // ReadOperation is a one-shot handoff from reopen admission to selected delivery.
@@ -110,28 +108,8 @@ func (op *ReadOperation) referenceReader(ctx context.Context, state snapshot) (*
 
 // refreshReferenceReader reuses only derived admission results over identical inputs.
 // Callers must fence the snapshot and dependency owner before invoking it.
-func (o *Owner) refreshReferenceReader(ctx context.Context, state snapshot, r *referenceReader) (*referenceReader, error) {
-	if _, err := o.admitReference(ctx, state); err != nil {
-		return nil, err
-	}
-	// Re-resolve all dependencies without carrying bytes across the handoff. Keep
-	// the original resolution order and normal identity/length/digest checks. The
-	// immutable decoded evidence remains valid only if every check succeeds.
-	ids := r.resolved
-	r.ctx = ctx
-	r.objects = map[sourceobject.Identity][]byte{}
-	r.resolved = nil
-	r.used = 0
-	r.verified = map[string]bool{}
-	for _, id := range ids {
-		if _, err := r.Get(id); err != nil {
-			return nil, err
-		}
-	}
-	if state.Partition != nil {
-		if _, err := resolvePartition(ctx, state.Partition, *o.references); err != nil {
-			return nil, err
-		}
-	}
-	return r, ctx.Err()
+func (o *Owner) refreshReferenceReader(ctx context.Context, state snapshot, _ *referenceReader) (*referenceReader, error) {
+	// Identical state permits the handoff, not reuse of source or object verdicts.
+	// Rebuild an operation-local reader; its only cache lives inside this admission.
+	return o.captureReferenceReader(ctx, state)
 }

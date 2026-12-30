@@ -5,7 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	sg "lsp-trace/internal/structuralgrouping"
+	"lsp-trace/internal/sourceobject"
+	"lsp-trace/structure"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,26 +20,20 @@ func TestCompactCoherentInputCorrespondence(t *testing.T) {
 		t.Fatal(view.Failure)
 	}
 	s := clone(o.state)
-	var d sg.Document
+	var d structure.CaptureResult
 	if err := json.Unmarshal(s.Partition.Structure, &d); err != nil {
 		t.Fatal(err)
 	}
-	d.Input.Nodes[0].Node.Name = "changed retained observation"
-	computed, err := sg.Compute(context.Background(), d.Input, d.EvidenceKind, d.Evidence, d.Parameters)
+	d.Occurrences[0].Symbol.Name = "changed retained observation"
+	d.Revision = sourceobject.Identity{}
+	raw, _ := json.Marshal(d)
+	d.Revision = sourceobject.Identity{Digest: digest(raw), ByteLength: uint64(len(raw))}
+	batch, p, err := capturePreparation(d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = json.Unmarshal(computed.Bytes(), &d); err != nil {
-		t.Fatal(err)
-	}
-	s.Partition.Structure = computed.Bytes()
-	s.Partition.Communities, err = preparedCommunities(d, s.Partition.Roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = bindPartition(s.Partition, s.Batch.Reference); err != nil {
-		t.Fatal(err)
-	}
+	s.Batch = batch
+	s.Partition = &p
 	if err = retainPartition(context.Background(), s.Partition, deps); err != nil {
 		t.Fatal(err)
 	}
@@ -81,28 +76,37 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 	}
 	mutations := []struct {
 		name   string
-		change func(*sg.Document)
+		change func(*structure.CaptureResult)
 	}{
-		{"rehashed-replacement", func(d *sg.Document) {
-			all := []string{}
-			for _, n := range d.Input.Nodes {
-				all = append(all, n.ID)
+		{"rehashed-replacement", func(d *structure.CaptureResult) {
+			d.Numerical.Partition.Communities = d.Numerical.Partition.Communities[:1]
+			d.Numerical.Partition.Communities[0].Members = append([]string(nil), d.Nodes...)
+			d.Communities = d.Communities[:1]
+			d.Communities[0].Members = append([]string(nil), d.Nodes...)
+			d.Communities[0].Seeds = nil
+			for _, root := range d.Roots {
+				if root.Disposition == "ELIGIBLE" {
+					d.Communities[0].Seeds = append(d.Communities[0].Seeds, root.Seed)
+				}
 			}
-			d.Math.Partition.Communities = d.Math.Partition.Communities[:1]
-			d.Math.Partition.Communities[0].Members = all
 		}},
-		{"parameter", func(d *sg.Document) { d.Parameters.Seed++ }},
-		{"input", func(d *sg.Document) { d.Input.Nodes[0].Node.Name = "changed" }},
-		{"graph-weight", func(d *sg.Document) { d.Math.Graph[0].Weight++ }},
-		{"pair-weight", func(d *sg.Document) { d.Math.Pairs[0].Numerator = "999" }},
-		{"graph-endpoint", func(d *sg.Document) { d.Math.Graph[0].To = d.Math.Graph[0].From }},
-		{"algorithm", func(d *sg.Document) { d.Math.Partition.Algorithm = "OTHER" }},
-		{"partition-seed", func(d *sg.Document) { d.Math.Partition.Seed++ }},
-		{"partition-resolution", func(d *sg.Document) { d.Math.Partition.Resolution++ }},
-		{"logical-result", func(d *sg.Document) { d.Math.Partition.LogicalDigest = digest([]byte("different logical result")) }},
-		{"outcome", func(d *sg.Document) { d.Math.Partition.Outcome = "OTHER" }},
-		{"boundary", func(d *sg.Document) { d.BoundaryStatus = "COMPUTED" }},
-		{"coherent-pair-and-graph", func(d *sg.Document) { d.Math.Graph[0].Weight = 999; d.Math.Pairs[0].Numerator = "999" }},
+		{"parameter", func(d *structure.CaptureResult) { d.Parameters.Seed++ }},
+		{"input", func(d *structure.CaptureResult) { d.Occurrences[0].Symbol.Name = "changed" }},
+		{"graph-weight", func(d *structure.CaptureResult) { d.Numerical.Graph[0].Weight++ }},
+		{"pair-weight", func(d *structure.CaptureResult) { d.Numerical.Pairs[0].Numerator = "999" }},
+		{"graph-endpoint", func(d *structure.CaptureResult) { d.Numerical.Graph[0].To = d.Numerical.Graph[0].From }},
+		{"algorithm", func(d *structure.CaptureResult) { d.Numerical.Partition.Algorithm = "OTHER" }},
+		{"partition-seed", func(d *structure.CaptureResult) { d.Numerical.Partition.Seed++ }},
+		{"partition-resolution", func(d *structure.CaptureResult) { d.Numerical.Partition.Resolution++ }},
+		{"logical-result", func(d *structure.CaptureResult) {
+			d.Numerical.Partition.LogicalDigest = digest([]byte("different logical result"))
+		}},
+		{"outcome", func(d *structure.CaptureResult) { d.Numerical.Partition.Outcome = "OTHER" }},
+		{"boundary", func(d *structure.CaptureResult) { d.Reason = "OTHER" }},
+		{"coherent-pair-and-graph", func(d *structure.CaptureResult) {
+			d.Numerical.Graph[0].Weight = 999
+			d.Numerical.Pairs[0].Numerator = "999"
+		}},
 	}
 	if _, err := fixtureAssignment(t, owner, run, view.Index[0].Task.ID, "controlled-author"); err != nil {
 		t.Fatal(err)
@@ -110,20 +114,20 @@ func TestGroupedPartitionAdmission(t *testing.T) {
 	for _, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
 			s := clone(owner.state)
-			var d sg.Document
+			var d structure.CaptureResult
 			if err := json.Unmarshal(s.Partition.Structure, &d); err != nil {
 				t.Fatal(err)
 			}
 			mutation.change(&d)
-			s.Partition.Structure = mustStructureBytes(d)
-			var err error
-			s.Partition.Communities, err = preparedCommunities(d, s.Partition.Roots)
+			d.Revision = sourceobject.Identity{}
+			raw, _ := json.Marshal(d)
+			d.Revision = sourceobject.Identity{Digest: digest(raw), ByteLength: uint64(len(raw))}
+			batch, p, err := capturePreparation(d)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = bindPartition(s.Partition, s.Batch.Reference); err != nil {
-				t.Fatal(err)
-			}
+			s.Batch = batch
+			s.Partition = &p
 			// Bind the fixture fence to the mutated task so submission reaches
 			// numerical admission rather than failing earlier at fence lookup.
 			s.Assignments[0].Task = initial(s)[0].Task

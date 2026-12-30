@@ -29,7 +29,7 @@ func TestStructureAbsentProposalWire(t *testing.T) {
 }
 
 func TestCompactPartitionStorageAndReading(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	o, run, v := startGroupFixture(t, b, deps, nil)
 	if v.Status != "ready" {
 		t.Fatal(v.Failure)
@@ -42,7 +42,7 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 	if json.Unmarshal(raw, &disk) != nil {
 		t.Fatal("snapshot JSON")
 	}
-	if disk.State.Version != 5 || disk.State.Partition.Detail == nil || len(disk.State.Partition.Structure) != 0 {
+	if disk.State.Version != 6 || disk.State.Partition.Detail == nil || len(disk.State.Partition.Structure) != 0 {
 		t.Fatal("snapshot embeds full detail")
 	}
 	restored, err := resolvePartition(context.Background(), disk.State.Partition, deps)
@@ -66,7 +66,7 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 			if view.ReferenceEvidence != nil || view.Source != nil || len(view.Structure.Proposal) != 0 || len(view.ReferenceGlobalDependencies) != 0 {
 				t.Fatalf("implicit full evidence: Proposal=%q ReferenceEvidence=%t Source=%t GlobalDependencies=%d", view.Structure.Proposal, view.ReferenceEvidence != nil, view.Source != nil, len(view.ReferenceGlobalDependencies))
 			}
-			if len(view.Structure.Communities)+len(view.Structure.Roots)+len(view.Structure.Members) > 2 {
+			if len(view.Structure.Communities)+len(view.Structure.CaptureRoots)+len(view.Structure.Members) > 2 {
 				t.Fatal("unbounded rows")
 			}
 			for _, c := range view.Structure.Communities {
@@ -76,7 +76,7 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 				ids[c.ID] = true
 				count++
 			}
-			count += len(view.Structure.Roots) + len(view.Structure.Members)
+			count += len(view.Structure.CaptureRoots) + len(view.Structure.Members)
 			if view.Page.Next == "" {
 				if count != view.Page.Total {
 					t.Fatal("lost rows")
@@ -85,7 +85,7 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 			}
 			q.Page.After = view.Page.Next
 		}
-		want := map[string]int{"communities": len(o.state.Partition.Communities), "roots": len(o.state.Partition.Roots), "members": len(o.state.Partition.Members)}[kind]
+		want := map[string]int{"communities": len(o.state.Partition.Communities), "roots": len(o.state.Partition.CaptureRoots), "members": len(o.state.Partition.Members)}[kind]
 		if count != want {
 			t.Fatal("not actual partition", kind, count, want)
 		}
@@ -166,10 +166,10 @@ func TestCompactPartitionStorageAndReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalBytes, _ := json.Marshal(original)
-	if reader.document == nil {
+	if reader.capture == nil {
 		t.Fatal("admitted document not retained within operation")
 	}
-	fallback := &referenceReader{ctx: context.Background(), partition: reader.partition}
+	fallback := &referenceReader{ctx: context.Background(), partition: reader.partition, capture: reader.capture}
 	baselineContext, err := fallback.groupContext(selector)
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func (s *changingSelectedObjects) Get(id sourceobject.Identity) (sourceobject.Ob
 }
 
 func TestCompactFreshMandatorySourceValidation(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &changingSelectedObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	o, run, view := startGroupFixture(t, b, deps, nil)
@@ -220,6 +220,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 		t.Fatal(view.Failure)
 	}
 	var selected Task
+	var contextMember ReferenceMember
 	for _, task := range o.state.Partition.Tasks {
 		root := map[string]bool{}
 		for _, id := range task.Roots {
@@ -232,6 +233,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 			for _, m := range o.state.Partition.Members {
 				if m.ID == id && m.Source != nil {
 					objects.blocked = *m.Source
+					contextMember = m
 					for _, entry := range view.Index {
 						if entry.Evidence == task.Ref {
 							selected = entry.Task
@@ -269,7 +271,8 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := json.Marshal(o.state)
-	objects.deny = true
+	restore := captureSourceFault(t, contextMember, "missing")
+	defer restore()
 	if _, err := fixtureSubmit(t, o, context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err == nil {
 		t.Fatal("cached reading authorized missing mandatory non-root source")
 	}
@@ -277,7 +280,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("refused submission mutated state")
 	}
-	objects.deny = false
+	restore()
 	if _, err := fixtureSubmit(t, o, context.Background(), run, selected.ID, selected.Revision, Answer{Actor: "author", Description: controlledDescription}); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +294,7 @@ func TestCompactFreshMandatorySourceValidation(t *testing.T) {
 			review = item
 		}
 	}
-	objects.deny = true
+	restore = captureSourceFault(t, contextMember, "missing")
 	if _, err := fixtureSubmit(t, o, context.Background(), run, review.Task.ID, review.Task.Revision, Answer{Actor: "independent-reviewer", Review: &Decision{Candidate: review.Candidate.ID, Approve: true, Reason: "Controlled protocol only"}}); err == nil {
 		t.Fatal("review reused stale mandatory-source validation")
 	}

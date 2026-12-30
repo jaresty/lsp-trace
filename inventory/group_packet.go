@@ -3,22 +3,23 @@ package inventory
 import (
 	"encoding/json"
 	"fmt"
+	"lsp-trace/census"
 	dr "lsp-trace/internal/describerequest"
 	reading "lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/readablejson"
-	sg "lsp-trace/internal/structuralgrouping"
+	"lsp-trace/structure"
 	"strings"
 )
 
 const groupSharedReadingScope = "SharedReading selects only the first actual-community metadata page; follow Page.Next. It is not full shared acquisition or partition evidence. Use StructureRead Kind detail or evidence and read all of their parts explicitly; Packet.SourceReading selects acquisition evidence."
 
 func groupFormatID() string {
-	return digest([]byte(groupReferenceVersion + "\x00" + readablejson.Format + "\x00" + readablejson.ReadingFormat + "\x00" + readablejson.Grammar + "\x00" + dr.VariantEPromptPrefix + dr.GroupFolderInstructions + referenceQualification + groupSharedReadingScope))
+	return digest([]byte(groupReferenceVersion + "\x00" + readablejson.Format + "\x00" + readablejson.ReadingFormat + "\x00" + readablejson.Grammar + "\x00" + dr.VariantEPromptPrefix + dr.GroupFolderInstructions + dr.SubjectFolderInstructions + referenceQualification + groupSharedReadingScope))
 }
 
 func (r *referenceReader) groupSelector(ref EvidenceRef) (ReferenceTask, error) {
 	for _, t := range r.ref.Tasks {
-		if t.Ref == ref && t.Community != "" {
+		if t.Ref == ref && (t.SelectorKind == "community" && t.Community != "" || t.SelectorKind == "subject" && t.Occurrence != "") {
 			return t, nil
 		}
 	}
@@ -71,82 +72,30 @@ func (r *referenceReader) validateGroupSources(ref EvidenceRef, extra []string) 
 // Scoped context retains cross-community links and unavailable facets. Shared
 // run accounting and the complete raw acquisition remain separate selections.
 type groupPacketContext struct {
-	Qualification    string
-	Dispositions     []sg.MixedGroupingDisposition
-	Occurrences      []sg.MixedOccurrence
-	Facets           []sg.MixedFacet
-	SourceExclusions []sg.SourceExclusion
-	Executions       []sg.ExecutionWitness
-	Endpoints        []sg.MixedGroupingNode
+	Qualification            string
+	CaptureUnits             []structure.CaptureUnit
+	CaptureRoots             []structure.CaptureRoot
+	RelationshipAvailability []census.CaptureRelationshipAvailability
+	SymbolAvailability       []census.CaptureSymbolAvailability
 }
 
 func (r *referenceReader) groupContext(t ReferenceTask) (*groupPacketContext, error) {
-	d := r.document
-	if d == nil {
-		// Fresh controlled preparation/offline byte qualification has no admitted
-		// reader. Normal Read/Submit receives the same-operation immutable document.
-		d = &sg.Document{}
-		if err := json.Unmarshal(r.partition.Structure, d); err != nil {
-			return nil, err
-		}
+	if r.capture == nil {
+		return nil, ErrInvalid
 	}
-	nodes := map[string]bool{}
-	executions := map[string]bool{}
+	out := &groupPacketContext{Qualification: referenceQualification, RelationshipAvailability: clone(r.capture.RelationshipAvailability), SymbolAvailability: clone(r.capture.SymbolAvailability)}
+	selected := map[string]bool{}
 	for _, id := range t.Members {
-		nodes[id] = true
+		selected[id] = true
 	}
-	for _, n := range d.Input.Nodes {
-		if nodes[n.ID] {
-			for _, w := range n.Witnesses {
-				executions[w.ExecutionID] = true
-			}
+	for _, u := range r.capture.Units {
+		if selected[u.From] || selected[u.To] {
+			out.CaptureUnits = append(out.CaptureUnits, u)
 		}
 	}
-	for _, root := range d.Input.Occurrences.Roots {
-		for _, target := range t.Targets {
-			if root.Root.TargetID == target {
-				for _, id := range root.ExecutionIDs {
-					executions[id] = true
-				}
-			}
-		}
-	}
-	out := &groupPacketContext{Qualification: referenceQualification}
-	contextNodes := map[string]bool{}
-	for id := range nodes {
-		contextNodes[id] = true
-	}
-	for _, v := range d.Input.Dispositions {
-		if nodes[v.From] || nodes[v.To] || executions[v.Key.ExecutionID] {
-			out.Dispositions = append(out.Dispositions, v)
-			executions[v.Key.ExecutionID] = true
-			contextNodes[v.From] = true
-			contextNodes[v.To] = true
-		}
-	}
-	for _, v := range d.Input.Occurrences.Occurrences {
-		if executions[v.Key.ExecutionID] {
-			out.Occurrences = append(out.Occurrences, v)
-		}
-	}
-	for _, v := range d.Input.Occurrences.Facets {
-		if executions[v.ExecutionID] {
-			out.Facets = append(out.Facets, v)
-		}
-	}
-	for _, v := range d.Input.SourceExclusions {
-		if executions[v.ExecutionID] {
-			out.SourceExclusions = append(out.SourceExclusions, v)
-		}
-	}
-	for _, v := range d.Input.Executions {
-		if executions[v.ID] {
-			out.Executions = append(out.Executions, v)
-		}
-	}
-	for _, v := range d.Input.Nodes {
-		if contextNodes[v.ID] {
-			out.Endpoints = append(out.Endpoints, v)
+	for _, root := range r.capture.Roots {
+		if selected[root.Subject] {
+			out.CaptureRoots = append(out.CaptureRoots, root)
 		}
 	}
 	return out, nil
@@ -233,13 +182,17 @@ func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, expli
 		}
 		roots = append(roots, m)
 	}
+	partitionID := ""
+	if t.SelectorKind == "community" {
+		partitionID = digest(r.partition.Structure)
+	}
 	manifest := struct {
 		Version, Format, Qualification, Partition string
 		Selector                                  ReferenceTask
 		Roots, Members                            []ReferenceMember
 		SharedReading                             Selection
 		SharedReadingScope                        string
-	}{groupReferenceVersion, r.ref.Format, referenceQualification, digest(r.partition.Structure), t, roots, members, Selection{Structure: true}, groupSharedReadingScope}
+	}{groupReferenceVersion, r.ref.Format, referenceQualification, partitionID, t, roots, members, Selection{Structure: true}, groupSharedReadingScope}
 	var context *groupPacketContext
 	needContext := !explicit
 	for _, sel := range q.Sections {
@@ -261,7 +214,7 @@ func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, expli
 		}
 	}
 	sections, err := assemble(ids, q.Sections, func(sel reading.Selection) (reading.Section, error) {
-		section := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE", ContentPath: "retained community/" + sel.Section}
+		section := reading.Section{Section: sel.Section, MemberID: sel.MemberID, Status: "COMPLETE", ContentPath: "retained " + t.SelectorKind + "/" + sel.Section}
 		switch sel.Section {
 		case "root":
 			section.Content, _ = json.Marshal(roots) // plural root bindings; bodies follow as member sections
@@ -308,11 +261,13 @@ func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, expli
 		// Presentation only: retain every assembled section verbatim, but put exact
 		// bodies before the detailed reversible metadata. No new source queries.
 		var overview strings.Builder
-		fmt.Fprintf(&overview, "Community %s: %d roots, %d community members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.Community, len(t.Roots), len(t.Members), len(members))
+		fmt.Fprintf(&overview, "%s selector: %d roots, %d selected members, %d delivered members. Names and membership are provider-reported structural context, not feature identity.\n", t.SelectorKind, len(t.Roots), len(t.Members), len(members))
 		fmt.Fprintln(&overview, "Reading guide: root-first member bodies below (root membership does not establish project ownership); selectively inspect claim-critical context. Follow Page.Next with the same task/member/section selections to reach remaining bodies, relationships, then full root, manifest, dependencies and member-info sections. AdditionalReading selects original evidence; SourceReading selects paginated acquisition evidence. Metadata is not required reading unless a claim depends on it.")
 		names := map[string]string{}
-		for _, n := range context.Endpoints {
-			names[n.ID] = n.Node.Name
+		for _, m := range members {
+			if m.Provenance != nil {
+				names[m.ID] = m.Provenance.Name
+			}
 		}
 		for _, m := range members {
 			fmt.Fprintf(&overview, "%s name=%q %s status=%s rangeSource=%q gap=%q\n", m.ID, names[m.ID], memberSourceLocator(m), m.Status, m.RangeSource, m.Gap)
@@ -332,13 +287,13 @@ func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, expli
 			}
 		}
 		var relations strings.Builder
-		fmt.Fprintf(&relations, "Provider-reported scoped relationships: %d dispositions, %d facets. Observations are not runtime use, semantic identity or proof of absence. Full observations, occurrence multiplicity, facets and exclusions remain in dependencies below.\n", len(context.Dispositions), len(context.Facets))
-		for i, d := range context.Dispositions {
+		fmt.Fprintf(&relations, "Provider-reported scoped relationships: %d capture units. Observations are not runtime use, semantic identity or proof of absence. Full original observations, availability and exclusions remain in capture detail.\n", len(context.CaptureUnits))
+		for i, d := range context.CaptureUnits {
 			if i == 12 {
 				fmt.Fprintln(&relations, "Preview ends after 12 dispositions; follow Page.Next to full dependencies.")
 				break
 			}
-			fmt.Fprintf(&relations, "%s %s -> %s disposition=%s method=%s\n", d.Kind, d.From, d.To, d.Disposition, d.Key.Method)
+			fmt.Fprintf(&relations, "%s %s -> %s disposition=%s method=%s\n", d.Kind, d.From, d.To, d.Disposition, d.Relationship)
 		}
 		ordered = append(ordered, reading.Section{Section: "relationships", Status: "COMPLETE", ContentPath: "qualified relationship preview; full dependencies follow", Content: []byte(relations.String())})
 		for _, section := range sections {
@@ -365,7 +320,11 @@ func (r *referenceReader) sectionsForDelivery(e Evidence, q PacketRequest, expli
 		Delivery []sectionIdentity
 		Reading  string
 	}{q.Task, q.Members, q.Sections, delivery, "Read every selected packet section; these identities are not evidence delivery. " + readablejson.Grammar})
-	request, err := dr.FormatGroupFolderRequestUnbounded(string(e.Ref), digest(r.partition.Structure), raw)
+	formatter := dr.FormatGroupFolderRequestUnbounded
+	if t.SelectorKind == "subject" {
+		formatter = dr.FormatSubjectFolderRequestUnbounded
+	}
+	request, err := formatter(string(e.Ref), digest(r.partition.Structure), raw)
 	if err != nil {
 		return e, "", nil, nil, err
 	}

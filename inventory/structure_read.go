@@ -2,9 +2,12 @@ package inventory
 
 import (
 	"encoding/json"
+	"lsp-trace/census"
 	"lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/readablejson"
+	"lsp-trace/internal/sourceobject"
+	"lsp-trace/structure"
 )
 
 // StructureRequest reads real partition rows, not inferred features. Community
@@ -34,7 +37,7 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 	}
 	acquisition := ""
 	if q.Kind == "evidence" {
-		if r.ref == nil || r.evidence == nil || !r.ref.Acquisition.Valid() {
+		if r.ref == nil || r.capture == nil || !r.ref.Acquisition.Valid() {
 			return nil, nil, ErrInvalid
 		}
 		acquisition = "sha256:" + r.ref.Acquisition.ID
@@ -57,9 +60,12 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 			return nil, nil, ErrInvalid
 		}
 	}
-	out := &StructuralEvidence{Kind: q.Kind, Qualification: referenceQualification}
+	out := &StructuralEvidence{Kind: q.Kind, Qualification: referenceQualification, Capture: &r.capture.Capture}
 	if p != nil {
-		out.Partition, out.Detail = p.StructureSHA256, p.Detail
+		out.Detail = p.Detail
+		if p.Mode == "communities" {
+			out.Partition = p.StructureSHA256
+		}
 	}
 	var raw []byte
 	var err error
@@ -71,9 +77,9 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 		}
 		out.Communities = all.Communities
 	case "roots":
-		for _, root := range p.Roots {
-			if q.Community == "" || selected[root.Endpoint] {
-				out.Roots = append(out.Roots, root)
+		for _, root := range p.CaptureRoots {
+			if q.Community == "" || selected[root.Subject] {
+				out.CaptureRoots = append(out.CaptureRoots, root)
 			}
 		}
 	case "members":
@@ -89,7 +95,7 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 		raw, err = publication.ReadObjectExactContext(r.ctx, r.deps.Artifacts, partitionDetailPrefix, *p.Detail)
 	case "evidence":
 		// Explicit only. Never implicitly hydrate the acquisition in Structure.
-		native, e := r.evidence.View()
+		native, e := census.InspectCaptureReference(r.ctx, r.capture.Capture, census.Dependencies{Artifacts: r.deps.Artifacts, Objects: r.deps.Objects})
 		if e != nil {
 			return nil, nil, e
 		}
@@ -103,9 +109,18 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 	if err != nil {
 		return nil, nil, err
 	}
-	selector, _ := json.Marshal(struct{ Partition, Acquisition, Kind, Community string }{out.Partition, acquisition, q.Kind, q.Community})
+	// Numerical partition identity is intentionally absent for subjects. Every
+	// cursor must nevertheless bind the exact capture, retained detail and request.
+	// Page size is navigation and does not participate in this identity.
+	selector, _ := json.Marshal(struct {
+		Partition, Acquisition, Kind, Community string
+		Capture                                 census.Reference
+		Detail                                  *publication.StoredObject
+		Request                                 structure.CaptureRequest
+		Result                                  sourceobject.Identity
+	}{out.Partition, acquisition, q.Kind, q.Community, r.capture.Capture, out.Detail, r.capture.Request, r.capture.Revision})
 	revision := digest(selector)
-	total := len(out.Communities) + len(out.Roots) + len(out.Members)
+	total := len(out.Communities) + len(out.CaptureRoots) + len(out.Members)
 	var chunks [][]byte
 	if raw != nil {
 		chunks, err = inventoryreading.Split(raw, 16384, 1000)
@@ -123,7 +138,7 @@ func (r *referenceReader) structurePage(q StructureRequest) (*StructuralEvidence
 	case "communities":
 		out.Communities = out.Communities[start:end]
 	case "roots":
-		out.Roots = out.Roots[start:end]
+		out.CaptureRoots = out.CaptureRoots[start:end]
 	case "members":
 		out.Members = out.Members[start:end]
 	default:

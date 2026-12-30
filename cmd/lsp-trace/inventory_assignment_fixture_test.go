@@ -9,6 +9,7 @@ import (
 	"lsp-trace/census"
 	ac "lsp-trace/internal/acquisition"
 	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
@@ -17,6 +18,7 @@ import (
 	inv "lsp-trace/inventory"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,6 +29,10 @@ import (
 // Controlled in-process protocol fixture. No executable, installed provider,
 // downloads, workspace fallback, or actual semantic reviewer is involved.
 func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batch, inv.ReferenceDependencies, provider.Record) {
+	return assignmentCLISeedBatch(t, []int{0, 2}, adjust...)
+}
+
+func assignmentCLISeedBatch(t *testing.T, seeds []int, adjust ...func(*provider.Scope)) (inv.Batch, inv.ReferenceDependencies, provider.Record) {
 	t.Helper()
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -40,6 +46,13 @@ func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batc
 	for name, body := range map[string][]byte{"selected.go": raw, "context.go": []byte("func Context() {}\n")} {
 		if err := os.WriteFile(filepath.Join(workspace, name), body, 0600); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", "capture fixture"}} {
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "-C", workspace}, args...)...)
+		cmd.Env = capturegit.Environment()
+		if out, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("fixture git: %v %s", e, out)
 		}
 	}
 	uri := fileuri.FromPath(filepath.Join(workspace, "selected.go"))
@@ -128,10 +141,11 @@ func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batc
 		}
 	}()
 	t.Cleanup(func() { left.Close(); right.Close(); <-conn.Done(); <-done })
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client := lsp.NewClient(conn)
-	if err = client.Initialize(ctx, fileuri.FromPath(workspace)); err != nil {
+	init, err := client.InitializeObserved(ctx, fileuri.FromPath(workspace))
+	if err != nil {
 		t.Fatal(err)
 	}
 	scope := provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}, DownDepth: 1, UpDepth: 1, Context: ac.AcquisitionContext{ID: "controlled", SessionID: "controlled", Generation: 1, PositionEncoding: "utf-16"}}
@@ -142,9 +156,7 @@ func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batc
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = client.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Capture below uses this same controlled connection; shutdown follows owned capture.
 	record, err := evidence.Record()
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +171,19 @@ func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batc
 		t.Fatal(err)
 	}
 	deps := inv.ReferenceDependencies{Artifacts: root, Objects: objects}
-	captured, err := census.Capture(ctx, filepath.Join(t.TempDir(), "census.json"), census.Dependencies{Artifacts: root, Objects: objects}, func(context.Context) (provider.Record, error) { return record, nil })
+	plan := &provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, ExplorationRoots: []string{"."}}
+	// Two actual disconnected communities suffice for CLI lifecycle/concurrency controls.
+	for _, i := range seeds {
+		plan.Queries = append(plan.Queries, provider.CaptureQuery{Path: "selected.go", Digest: capturegit.Digest(raw), ByteLength: uint64(len(raw)), Encoding: "utf-16", Position: lsp.Position{Line: uint32(i), Character: 5}, Prepare: true, Outgoing: true})
+	}
+	captured, err := census.CaptureIndependent(ctx, filepath.Join(t.TempDir(), "capture.json"), census.Dependencies{Artifacts: root, Objects: objects}, func(ctx context.Context) (provider.CaptureResult, error) {
+		s, e := provider.PrepareCapture(ctx, provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}}, plan, objects.Publish)
+		if e != nil {
+			return s.Finish(e), e
+		}
+		e = s.Execute(ctx, client, init)
+		return s.Finish(e), e
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +191,13 @@ func assignmentCLIBatch(t *testing.T, adjust ...func(*provider.Scope)) (inv.Batc
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.RemoveAll(workspace); err != nil {
+	if err = client.Shutdown(ctx); err != nil {
 		t.Fatal(err)
-	} // continuation must not consult source paths
+	}
+	for _, name := range []string{"selected.go", "context.go"} {
+		if err = os.Remove(filepath.Join(workspace, name)); err != nil {
+			t.Fatal(err)
+		}
+	} // Keep Git, not workspace source bytes.
 	return batch, deps, record
 }

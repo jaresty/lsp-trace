@@ -8,19 +8,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lsp-trace/census"
 	ac "lsp-trace/internal/acquisition"
 	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
 	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/sourceobject"
 	sg "lsp-trace/internal/structuralgrouping"
+	"lsp-trace/structure"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +61,13 @@ func sourceBatchWithSetupTimeout(t *testing.T, setupTimeout time.Duration) (Batc
 	for name, body := range map[string][]byte{"selected.go": raw, "context.go": []byte("func Context() {}\n")} {
 		if err := os.WriteFile(filepath.Join(workspace, name), body, 0600); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", "controlled capture inventory fixture"}} {
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "commit.gpgsign=false", "-c", "user.name=CaptureFixture", "-c", "user.email=capture@invalid", "-C", workspace}, args...)...)
+		cmd.Env = capturegit.Environment()
+		if out, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("fixture git: %v %s", e, out)
 		}
 	}
 	uri := fileuri.FromPath(filepath.Join(workspace, "selected.go"))
@@ -151,18 +160,17 @@ func sourceBatchWithSetupTimeout(t *testing.T, setupTimeout time.Duration) (Batc
 	defer cancel()
 	phase = "initialize"
 	client := lsp.NewClient(conn)
-	if err = client.Initialize(ctx, fileuri.FromPath(workspace)); err != nil {
-		t.Fatal(err)
+	init, initErr := client.InitializeObserved(ctx, fileuri.FromPath(workspace))
+	if initErr != nil {
+		t.Fatal(initErr)
 	}
 	phase = "acquire"
 	evidence, err := provider.Acquire(ctx, client, provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}, DownDepth: 1, UpDepth: 1, Context: ac.AcquisitionContext{ID: "controlled", SessionID: "controlled", Generation: 1, PositionEncoding: "utf-16"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	phase = "shutdown"
-	if err = client.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Keep this controlled protocol connection for the independent capture owner.
+	// The legacy record below remains only for tests of unchanged legacy owners.
 	phase = "record"
 	record, err := evidence.Record()
 	if err != nil {
@@ -180,20 +188,36 @@ func sourceBatchWithSetupTimeout(t *testing.T, setupTimeout time.Duration) (Batc
 		t.Fatal(err)
 	}
 	deps := ReferenceDependencies{Artifacts: root, Objects: objects}
-	phase = "encode-record"
-	encoded, err := json.Marshal(record)
+	phase = "capture"
+	plan := &provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 1, ExplorationRoots: []string{"."}}
+	for i := 0; i < 8; i += 2 {
+		plan.Queries = append(plan.Queries, provider.CaptureQuery{Path: "selected.go", Digest: capturegit.Digest(raw), ByteLength: uint64(len(raw)), Encoding: "utf-16", Position: lsp.Position{Line: uint32(i), Character: 5}, Prepare: true, Outgoing: true})
+	}
+	cd := census.Dependencies{Artifacts: root, Objects: objects}
+	captured, err := census.CaptureIndependent(ctx, filepath.Join(t.TempDir(), "capture.json"), cd, func(ctx context.Context) (provider.CaptureResult, error) {
+		session, e := provider.PrepareCapture(ctx, provider.Scope{Workspace: workspace, Roots: []string{"selected.go"}}, plan, objects.Publish)
+		if e != nil {
+			return session.Finish(e), e
+		}
+		e = session.Execute(ctx, client, init)
+		return session.Finish(e), e
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	phase = "ReferenceBatch"
-	batch, err := ReferenceBatch(ctx, encoded, deps)
+	if err = client.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := BatchFromCensus(ctx, *captured.Evidence, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	phase = "remove-workspace"
-	if err = os.RemoveAll(workspace); err != nil {
-		t.Fatal(err)
-	} // continuation must not consult source paths
+	phase = "remove-workspace-source"
+	for _, name := range []string{"selected.go", "context.go"} {
+		if err = os.Remove(filepath.Join(workspace, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	complete = true
 	return batch, deps, record
 }
@@ -229,7 +253,7 @@ func startGroupFixture(t *testing.T, b Batch, d ReferenceDependencies, acquireEr
 }
 func readWholePacket(t *testing.T, o *Owner, run RunID, task Task) (*Packet, []PacketPart) {
 	t.Helper()
-	q := PacketRequest{Task: task, Page: PageRequest{Size: 2}}
+	q := PacketRequest{Task: task, Page: PageRequest{Size: 128}}
 	var parts []PacketPart
 	var packet *Packet
 	for {
@@ -250,8 +274,13 @@ func readWholePacket(t *testing.T, o *Owner, run RunID, task Task) (*Packet, []P
 var controlledDescription = []byte(" {\"verdict\":\"COMPLETE\",\"target_role\":\"Controlled community\",\"consumer_need\":{\"status\":\"UNRESOLVED\",\"value\":\"\"},\"provided_behavior\":{\"value\":\"Controlled behavior\",\"consumer_relative\":false},\"boundary_contribution\":\"Controlled boundary\",\"limitations\":[\"Not semantic acceptance\"]} \n")
 
 func TestGroupedDescribeWorkflow(t *testing.T) {
-	b, deps, record := sourceBatch(t)
-	before, err := publication.ReadObjectExactContext(context.Background(), deps.Artifacts, acquisitionPrefix, b.Reference.Acquisition)
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{pairedRoots: true})
+	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+	b, err := BatchFromCensus(context.Background(), ref, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := publication.ReadObjectExactContext(context.Background(), deps.Artifacts, census.CaptureArtifactPrefix, b.Reference.Acquisition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,21 +291,13 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 	if o.state.Partition == nil {
 		t.Fatal("fresh grouped path missing persisted partition")
 	}
-	input, err := record.GroupingInput(context.Background())
+	expected, err := structure.DeriveCapture(context.Background(), b.Reference.Acquisition, census.Dependencies{Artifacts: deps.Artifacts, Objects: deps.Objects}, structure.CaptureRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	retained, _, err := provider.RetainRecord(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(retained)
-	expected, err := sg.Compute(context.Background(), input, "PROVIDER_NATIVE_REFERENCES", raw, sg.Parameters{Seed: 1, Resolution: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(o.state.Partition.Structure, expected.Bytes()) {
-		t.Fatal("fresh tasks not bound to actual canonical partition")
+	expectedBytes, _ := json.Marshal(expected)
+	if !bytes.Equal(o.state.Partition.Structure, expectedBytes) {
+		t.Fatal("fresh tasks not bound to actual canonical capture partition")
 	}
 	eligible := 0
 	for _, g := range o.state.Partition.Communities {
@@ -284,15 +305,17 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 			eligible++
 		}
 	}
-	if len(v.Index) != eligible || eligible != 4 || len(o.state.Partition.Roots) != 8 || len(b.Reference.Tasks) != 0 {
+	if len(v.Index) != eligible || eligible != 2 || len(o.state.Partition.CaptureRoots) != 5 || len(b.Reference.Tasks) != 0 {
 		t.Fatalf("group/root accounting tasks=%d communities=%d roots=%d oldtasks=%d", len(v.Index), eligible, len(o.state.Partition.Roots), len(b.Reference.Tasks))
 	}
 	seenContext := false
+	pluralRoots := false
 	for _, entry := range v.Index {
 		packet, parts := readWholePacket(t, o, run, entry.Task)
-		if packet.Version != ReferenceVersion || len(packet.Roots) != 2 {
+		if packet.Version != ReferenceVersion || len(packet.Roots) == 0 {
 			t.Fatal("plural root identity missing")
 		}
+		pluralRoots = pluralRoots || len(packet.Roots) == 2
 		delivered := map[string]bool{}
 		for _, part := range parts {
 			if part.Section == "member" {
@@ -301,7 +324,7 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 				}
 				delivered[part.MemberID] = true
 			}
-			if part.Section == "member-info" && bytes.Contains(part.Content, []byte("context.go")) {
+			if part.Section == "member-info" && bytes.Contains(part.Content, []byte("y.go")) {
 				seenContext = true
 			}
 		}
@@ -315,7 +338,7 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 			t.Fatal("whole-run manifest leaked into group")
 		}
 	}
-	if !seenContext {
+	if !seenContext || !pluralRoots {
 		t.Fatal("nonroot source not delivered")
 	}
 	first := v.Index[0].Task
@@ -405,10 +428,10 @@ func TestGroupedDescribeWorkflow(t *testing.T) {
 		t.Fatal("native discovery unavailable after grouping", err)
 	}
 	structure, err := reopened.ReadContext(context.Background(), run, Selection{Structure: true})
-	if err != nil || len(structure.Structure.Proposal) != 0 || structure.ReferenceEvidence != nil || structure.Structure.Partition != digest(expected.Bytes()) || structure.Page.Total != len(o.state.Partition.Communities) {
-		t.Fatalf("Structure is not a bounded actual partition page: err=%v Proposal=%q ReferenceEvidence=%t PartitionMatch=%t Total=%d ExpectedTotal=%d", err, structure.Structure.Proposal, structure.ReferenceEvidence != nil, structure.Structure.Partition == digest(expected.Bytes()), structure.Page.Total, len(o.state.Partition.Communities))
+	if err != nil || len(structure.Structure.Proposal) != 0 || structure.ReferenceEvidence != nil || structure.Structure.Partition != digest(expectedBytes) || structure.Page.Total != len(o.state.Partition.Communities) {
+		t.Fatalf("Structure is not a bounded actual partition page: err=%v Proposal=%q ReferenceEvidence=%t PartitionMatch=%t Total=%d ExpectedTotal=%d", err, structure.Structure.Proposal, structure.ReferenceEvidence != nil, structure.Structure.Partition == digest(expectedBytes), structure.Page.Total, len(o.state.Partition.Communities))
 	}
-	after, err := publication.ReadObjectExactContext(context.Background(), deps.Artifacts, acquisitionPrefix, b.Reference.Acquisition)
+	after, err := publication.ReadObjectExactContext(context.Background(), deps.Artifacts, census.CaptureArtifactPrefix, b.Reference.Acquisition)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("acquisition object mutated", err)
 	}
@@ -429,7 +452,7 @@ func TestGroupedSnapshotAdmission(t *testing.T) {
 	if v.Status != "ready" {
 		t.Fatal(v.Failure)
 	}
-	for _, version := range []int{1, 2, 3, 4, 6} {
+	for _, version := range []int{1, 2, 3, 4, 5, 7} {
 		s := clone(o.state)
 		s.Version = version
 		body, _ := json.Marshal(s)
@@ -469,7 +492,7 @@ func TestGroupedSnapshotAdmission(t *testing.T) {
 			if !errors.Is(err, ErrInvalid) {
 				t.Fatal("rehashed corrupted partition admitted", err)
 			}
-			want := map[string]string{"membership": "partition membership binding", "tasks": "partition task/source binding", "source": "partition task/source binding"}[name]
+			want := map[string]string{"membership": "capture selector/source binding", "tasks": "capture selector/source binding", "source": "capture selector/source binding"}[name]
 			if want != "" && !strings.Contains(err.Error(), want) {
 				t.Fatalf("did not reach named semantic guard: want %q, got %v", want, err)
 			}
@@ -482,91 +505,63 @@ func TestGroupedSnapshotAdmission(t *testing.T) {
 }
 
 func TestGroupedNoEligibleOwner(t *testing.T) {
-	_, deps, record := sourceBatch(t)
-	// Controlled valid unavailable receipts: never substitute stale query supplies
-	// for failed returned-source captures, even though raw graph observations remain.
-	for i := range record.Observations {
-		for j := range record.Observations[i].ReturnedSources {
-			receipt := &record.Observations[i].ReturnedSources[j]
-			receipt.Outcome, receipt.Reason, receipt.Source = "UNAVAILABLE", "SOURCE_CHANGED", nil
-		}
-	}
-	selected := record.Sources[:0]
-	for _, source := range record.Sources {
-		if source.Kind == "" {
-			selected = append(selected, source)
-		}
-	}
-	record.Sources = selected
-	encoded, _ := json.Marshal(record)
-	b, err := ReferenceBatch(context.Background(), encoded, deps)
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{noPlan: true})
+	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+	b, err := BatchFromCensus(context.Background(), ref, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	o, _, v := startGroupFixture(t, b, deps, nil)
-	if v.Status != "failed" || v.Failure != errNoEligible.Error() || len(initial(o.state)) != 0 {
-		t.Fatalf("zero eligible became ready/fallback: status=%s failure=%s tasks=%d", v.Status, v.Failure, len(initial(o.state)))
+	if v.Status != "failed" || !strings.Contains(v.Failure, "INSUFFICIENT") || len(initial(o.state)) != 0 {
+		t.Fatalf("zero eligible became ready/fallback: %+v", v)
 	}
-	if o.state.Partition == nil {
-		t.Fatal("zero-eligible coverage lost")
+	if o.state.Partition == nil || len(o.state.Partition.Members) == 0 {
+		t.Fatal("taskless capture coverage lost")
+	}
+	bad := persistedSnapshot(o.state)
+	bad.Status = "ready"
+	bad.Failure = ""
+	body, _ := json.Marshal(bad)
+	encoded, _ := json.Marshal(envelope{Digest: digest(body), State: bad})
+	path := o.path + ".invalid-ready"
+	if err = os.WriteFile(path, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ReopenReferenceContext(context.Background(), path, deps); !errors.Is(err, ErrInvalid) {
+		t.Fatal("zero eligible ready snapshot admitted", err)
 	}
 }
 
 func TestGroupedNoEligibleDoesNotReady(t *testing.T) {
-	in, ex := preparationFixture()
-	p, err := preparePartition(context.Background(), in, ex, []byte("controlled"))
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{supportOnly: true})
+	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+	b, err := BatchFromCensus(context.Background(), ref, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := &SourceReference{}
-	if err = bindPartition(&p, ref); err != nil {
+	o, _, v := startGroupFixture(t, b, deps, nil)
+	if v.Status != "ready" {
+		t.Fatal(v.Failure)
+	}
+	reader, err := o.referenceReader(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Tasks) != 0 || len(p.Communities) == 0 {
-		t.Fatal("source-less communities invented tasks or vanished")
-	}
-	reader := &referenceReader{partition: &p}
 	view, err := reader.structure(&StructuralEvidence{})
-	if err != nil || len(view.Communities) != len(p.Communities) {
-		t.Fatal("excluded community coverage not visible", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	noTarget := false
 	for _, c := range view.Communities {
 		if c.Disposition == "NO_SELECTED_TARGET" {
 			noTarget = true
+			if c.Evidence != "" || len(c.Targets) != 0 {
+				t.Fatal("support-only community has phantom task")
+			}
 		}
-		if c.Evidence != "" {
-			t.Fatal("excluded community has phantom task")
-		}
 	}
-	if !noTarget {
-		t.Fatal("no-target community disposition missing")
-	}
-	bad := snapshot{Version: 5, Origin: referenceOrigin, Run: "00112233445566778899aabbccddeeff", Scope: Scope{Roots: []string{"."}}, Status: "ready", Batch: Batch{Reference: ref}, Partition: &p}
-	body, _ := json.Marshal(bad)
-	encoded, _ := json.Marshal(envelope{Digest: digest(body), State: bad})
-	path := filepath.Join(t.TempDir(), "invalid-ready.json")
-	if err := os.WriteFile(path, encoded, 0600); err != nil {
-		t.Fatal(err)
-	}
-	root, err := publication.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	objects, err := sourceobject.NewUnbounded(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReopenReferenceContext(context.Background(), path, ReferenceDependencies{Artifacts: root, Objects: objects}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("zero eligible ready snapshot admitted: %v", err)
-	}
-	s := snapshot{Version: 3, Partition: &p}
-	if len(initial(s)) != 0 {
-		t.Fatal("zero eligible fallback")
-	}
-	if !reflect.DeepEqual(p.Communities[0].Members, inSubset(p.Structure, 0)) {
-		t.Fatal("partition changed by eligibility")
+	if !noTarget || len(view.Communities) != len(o.state.Partition.Communities) {
+		t.Fatal("support-only community coverage vanished")
 	}
 }
 

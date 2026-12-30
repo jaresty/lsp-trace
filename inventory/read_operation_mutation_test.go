@@ -12,7 +12,7 @@ import (
 func checkReadOperationMutationBoundary(t *testing.T) {
 	for _, mode := range []string{"unchanged", "claim", "claim-retry", "existing-claim-retry", "description", "review", "release", "cancel", "waiting", "multiple-claims"} {
 		t.Run(mode, func(t *testing.T) {
-			b, deps, _ := sourceBatch(t)
+			b, deps, _ := captureLifecycleBatch(t)
 			original, run, index := startGroupFixture(t, b, deps, nil)
 			ctx := context.Background()
 			var existing Work

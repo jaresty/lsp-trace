@@ -6,6 +6,7 @@ import (
 	"lsp-trace/internal/publication"
 	"lsp-trace/internal/readablejson"
 	reflect "reflect"
+	"strings"
 )
 
 // PacketRequest selects a current task, never an inferred feature or file group.
@@ -139,7 +140,10 @@ func packetView(s snapshot, items []Item, q PacketRequest, reference *referenceR
 		}
 		p.Version = groupReferenceVersion
 		p.Roots = clone(selector.Roots)
-		p.Coverage = packetCoverage + " All community bodies and missing-source metadata remain accessible. Follow Page.Next with unchanged selections for remaining bodies and full metadata. Metadata uses reversible readable JSON; when a claim depends on it, inspect the relevant values with their dictionary/schema/occurrence context. AdditionalReading retrieves original request metadata; SourceReading retrieves paginated acquisition evidence. Shared run coverage and excluded/no-target communities use StructureRead/Coverage. ReferenceMembers declares extra claim-critical context for fresh submission/review validation."
+		if selector.SelectorKind == "subject" {
+			instructions = strings.Replace(instructions, "Describe the provisional community, not just its first root or an accepted atomic feature.", "Describe only the explicitly selected source-qualified subject and chosen occurrence extent; no numerical community or accepted feature is implied.", 1)
+		}
+		p.Coverage = packetCoverage + " All selected member bodies and missing-source metadata remain accessible. Follow Page.Next with unchanged selections for remaining bodies and full metadata. Metadata uses reversible readable JSON; when a claim depends on it, inspect the relevant values with their dictionary/schema/occurrence context. AdditionalReading retrieves original request metadata; SourceReading retrieves paginated acquisition evidence. Shared run coverage and excluded/no-target communities use StructureRead/Coverage. ReferenceMembers declares extra claim-critical context for fresh submission/review validation."
 	}
 	if explicit {
 		p.Presentation = "precise-selection-v1"

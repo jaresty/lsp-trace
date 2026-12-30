@@ -14,7 +14,7 @@ parents must include the core's explicit launch constraints, especially staged g
 and all-contributor independence. See the
 [rule-location checklist](qualification/parent-retained-work-rule-locations.md)
 for delivery gaps and unexecuted roles; this guidance does not establish native-only qualification.
-Only snapshot format 5 is supported. Format 4 is refused and remains untouched;
+Only snapshot format 6 is supported. Earlier snapshots are refused and remain untouched;
 conversion and automatic reacquisition are not implemented.
 
 **Packets and native selections ARE the sole code-evidence environment** for both
@@ -31,28 +31,31 @@ objects. It is an operating contract, not an agent security sandbox.
 Before starting savants, the authorized host captures and initializes separately:
 
 ```sh
-"$BIN" census "$SCOPE" "$CENSUS"
-"$BIN" structure derive "$CENSUS" "$STRUCTURE"
-"$BIN" inventory start "$CENSUS" "$DIR" --structure "$STRUCTURE"
+"$BIN" census capture "$SCOPE" "$CAPTURE" --queries queries.json
+"$BIN" inventory start "$CAPTURE" "$DIR"
+# Explicit selected-source subject mode, without numerical partitioning:
+"$BIN" inventory start "$CAPTURE" "$SUBJECT_DIR" --subject "$OCCURRENCE"
 ```
 
-For explicitly authorized dependency exploration, capture with
-`"$BIN" census --explore-root "$REPOSITORY" "$SCOPE" "$CENSUS"`.
-The canonical repository is the LSP workspace; the contained scope alone seeds
-discovery and inventory targets. Reached repository dependencies remain context,
-with execution bounded by `--down-depth`/`--up-depth` (defaults 1/0) and the same
-source policies. Without this flag, workspace=SCOPE and queries remain selected-only.
-Both inventory and refactor consume this same retained census without recapture.
+The query plan, not all symbols in selected files, defines the community root denominator.
+Actual numerical membership controls community tasks. Every seed has an accounting row;
+unresolved roots and support-only groups do not become descriptions. Insufficient grouping
+returns a precise failure with no synthetic singleton tasks. Subject mode accepts repeatable
+exact occurrence tokens, rejects duplicate canonical subjects, and permits an explicitly
+chosen readable conflicting extent. No standalone grouping command or `--structure`
+inventory adapter exists.
 
-Omit `--structure` to derive through the independent structure owner. Capture writes
-only `census.json`; structure writes `structure.json`; inventory writes `inventory.json`.
-Start/derive/read are offline and need only configured `artifact_store`. Failure or
-cancellation is immutably bound to census evidence and cannot authorize inventory
-startup. Zero Describe eligibility does not invalidate census or structure. Two
-inventories may independently consume one census. No existing directory is overwritten
-or migrated. This preparation is host authority, not implicit savant permission.
-See [retained owner contracts](retained-owners.md), including the separate read-only
-`refactor` report and its non-semantic, non-clique family qualifications.
+Startup reads `capture.json` once, then inventory retains the exact immutable reference
+and compact capture detail. Reopen freshly recomputes against that reference, independent
+of mutable manifests. Source files may be deleted while the retained Git repository and
+objects remain available; no source copies or workspace fallback are used. Separate Git
+directory layouts and complete workspace-directory deletion are not qualified by this
+integration. Start/read need configured `artifact_store` and local Git, not a provider.
+
+This is a working implementation candidate, not combined acceptance or full legacy-suite
+migration. Existing directories are never overwritten or migrated. Preparation is host
+authority, not implicit savant permission. See [retained owner contracts](retained-owners.md).
+The legacy refactoring/structure routes remain separate and unchanged.
 
 ## Minimal path: claim, read, respond, retain receipt
 

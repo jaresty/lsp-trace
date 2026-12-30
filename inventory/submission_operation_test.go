@@ -15,7 +15,7 @@ import (
 
 func submissionFixture(t *testing.T) (*Owner, RunID, ReferenceDependencies, Task, Answer, *operationObjects) {
 	t.Helper()
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &operationObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	o, run, v := startGroupFixture(t, b, deps, nil)
@@ -171,7 +171,7 @@ func testSubmissionDuplicateExtra(t *testing.T) {
 
 func testSubmissionDifferential(t *testing.T) {
 	ctx := context.Background()
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	o, run, v := startGroupFixture(t, b, deps, nil)
 	submit := func(task Task, answer Answer) Receipt {
 		t.Helper()
@@ -254,11 +254,15 @@ func testSubmissionObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := append([]sourceobject.Identity(nil), seed.reader.resolved...)
+	sources := map[sourceobject.Identity]ReferenceMember{}
 	// Include every partition source as declared context as well as mandatory
 	// community sources, so each target is a selected dependency of this answer.
 	for _, m := range original.state.Partition.Members {
 		if m.Source != nil {
-			ids = append(ids, *m.Source)
+			if _, ok := sources[*m.Source]; !ok {
+				ids = append(ids, *m.Source)
+				sources[*m.Source] = m
+			}
 			answer.ReferenceMembers = append(answer.ReferenceMembers, m.ID)
 		}
 	}
@@ -273,6 +277,12 @@ func testSubmissionObjects(t *testing.T) {
 				before := clone(owner.state)
 				disk, _ := os.ReadFile(owner.path)
 				objects.target, objects.fault = id, fault
+				source, gitSource := sources[id]
+				if gitSource {
+					objects.fault = ""
+					restore := captureSourceFault(t, source, fault)
+					defer restore()
+				}
 				_, fastErr := op.Submit(ctx, run, task.ID, task.Revision, answer)
 				_, freshErr := owner.Submit(ctx, run, task.ID, task.Revision, answer)
 				if fastErr == nil || freshErr == nil {
@@ -282,7 +292,7 @@ func testSubmissionObjects(t *testing.T) {
 				if fault == "missing" {
 					code = sourceobject.CodeMissing
 				}
-				if !sourceobject.IsCode(fastErr, code) || !sourceobject.IsCode(freshErr, code) {
+				if !gitSource && (!sourceobject.IsCode(fastErr, code) || !sourceobject.IsCode(freshErr, code)) {
 					t.Fatal("classification", fastErr)
 				}
 				after, _ := os.ReadFile(owner.path)

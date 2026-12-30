@@ -70,12 +70,8 @@ func TestRetainedOwnersOfflineAndDirectional(t *testing.T) {
 		t.Fatal("same-community scope not disclosed")
 	}
 	for i := 0; i < 2; i++ {
-		owner, run, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, &s, d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = owner.ReadContext(context.Background(), run, Selection{Index: &PageRequest{Size: 1}}); err != nil {
-			t.Fatal(err)
+		if _, _, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, nil, d); err == nil {
+			t.Fatal("legacy carrier admitted to capture inventory")
 		}
 	}
 	after, _ := os.ReadFile(path)
@@ -83,7 +79,7 @@ func TestRetainedOwnersOfflineAndDirectional(t *testing.T) {
 		t.Fatal("independent consumers mutated census")
 	}
 	s.Census.Bytes++
-	if _, _, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, &s, d); err == nil {
+	if _, _, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, nil, d); err == nil {
 		t.Fatal("mismatched structure admitted")
 	}
 	if _, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", &s, deps); err == nil {
@@ -147,7 +143,7 @@ func (d denySourceBodies) Get(id sourceobject.Identity) (sourceobject.Object, er
 	return d.Objects.Get(id)
 }
 func TestIndependentOwnersSelectedOnlySources(t *testing.T) {
-	b, d, _ := sourceBatch(t)
+	b, d, _ := legacyOwnerBatch(t)
 	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	retained, err := census.Admit(context.Background(), b.Reference.Acquisition, cd)
 	if err != nil {

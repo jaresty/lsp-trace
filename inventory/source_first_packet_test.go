@@ -23,8 +23,8 @@ func TestSourceFirstPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	const oldFormat = "sha256:6b4e032e1bb886bf70a898dcaf773a326e86a1750cd6852ccd31596b879fc413"
-	if groupFormatID() != oldFormat {
-		t.Fatal("pre-presentation acquisition formatter changed")
+	if groupFormatID() == oldFormat {
+		t.Fatal("capture format reused legacy acquisition formatter")
 	}
 	t.Logf("acquisition format pin: %s", groupFormatID())
 	t.Run("default-source-page", func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestSourceFirstPresentation(t *testing.T) {
 			t.Fatal("missing source became empty/available or lost its reason")
 		}
 	})
-	t.Run("format-five-reopens-unchanged", func(t *testing.T) {
+	t.Run("capture-format-six-reopens-unchanged", func(t *testing.T) {
 		before, err := os.ReadFile(o.path)
 		if err != nil {
 			t.Fatal(err)
@@ -140,8 +140,8 @@ func TestSourceFirstPresentation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if reopened.state.Version != 5 || effectiveReference(reopened.state).Format != oldFormat {
-			t.Fatal("pre-presentation format-5 binding changed")
+		if reopened.state.Version != 6 || effectiveReference(reopened.state).Format != groupFormatID() {
+			t.Fatal("capture format-6 binding changed")
 		}
 		if _, err = reopened.ReadContext(context.Background(), run, Selection{Packet: &PacketRequest{Task: task}}); err != nil {
 			t.Fatal(err)

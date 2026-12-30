@@ -210,10 +210,31 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 	if m.Evidence == nil {
 		return out, nil
 	}
+	verified, err := InspectCaptureReference(ctx, *m.Evidence, d)
+	if err != nil {
+		return out, err
+	}
+	if verified.Manifest.Version != m.Version || verified.Manifest.Status != m.Status || verified.Manifest.Failure != m.Failure || verified.Manifest.Qualification != m.Qualification {
+		return out, ErrInvalid
+	}
+	return verified, nil
+}
+
+// InspectCaptureReference reopens immutable capture evidence without trusting a
+// mutable manifest pathname. It retains the same global replay and original-byte
+// checks as InspectCapture; it grants no source or downstream readiness authority.
+func InspectCaptureReference(ctx context.Context, ref Reference, d Dependencies) (CaptureInspection, error) {
+	out := CaptureInspection{SourceVerification: "DEFERRED", ConsumerReadiness: "NOT_EVALUATED / NOT_ADMITTED"}
+	if ctx == nil || !ref.Valid() {
+		return out, ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	if err := d.Validate(); err != nil {
 		return out, err
 	}
-	raw, err = publication.ReadObjectExactContext(ctx, d.Artifacts, CaptureArtifactPrefix, *m.Evidence)
+	raw, err := publication.ReadObjectExactContext(ctx, d.Artifacts, CaptureArtifactPrefix, ref)
 	if err != nil {
 		return out, err
 	}
@@ -224,9 +245,20 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 	if carrier.Version != CaptureVersion {
 		return out, errors.New("capture: unsupported carrier version (v3 required)")
 	}
-	if carrier.Status != m.Status || carrier.Failure != m.Failure {
+	m := CaptureManifest{Version: CaptureVersion, Status: carrier.Status, Failure: carrier.Failure, Evidence: &ref, Qualification: CaptureQualification}
+	switch m.Status {
+	case "completed":
+		if m.Failure != "" {
+			return out, ErrInvalid
+		}
+	case "failed", "canceled":
+		if m.Failure == "" {
+			return out, ErrInvalid
+		}
+	default:
 		return out, ErrInvalid
 	}
+	out.Manifest = m
 	lookup := Lookup{ctx, d.Objects}
 	inv, err := lookup.Get(carrier.Invocation)
 	if err != nil {

@@ -176,8 +176,12 @@ func decodeCaptureRelationships(a provider.CaptureAttempt, loc CaptureSymbolLoca
 				c.URI = caller.URI
 			}
 			if e != nil {
+				// This range is one observation unit; its failure does not revoke
+				// otherwise valid siblings. Wrapper/endpoint diagnostics remain global.
 				c.Limitations = append(c.Limitations, fmt.Sprintf("invalid fromRanges[%d]: %v", j, e))
-				row.Diagnostics = append(row.Diagnostics, c.Limitations...)
+				if symbolDuplicateKey(e) {
+					row.Diagnostics = append(row.Diagnostics, c.Limitations...)
+				}
 			}
 			row.Components = append(row.Components, c)
 		}

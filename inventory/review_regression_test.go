@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"lsp-trace/census"
 	"lsp-trace/internal/readablejson"
 	"os"
 	"testing"
@@ -17,7 +18,7 @@ func checkReviewEvidencePages(t *testing.T, o *Owner, run RunID) {
 	if err != nil {
 		t.Fatal("retained correspondence control", err)
 	}
-	native, err := reader.evidence.View()
+	native, err := census.InspectCaptureReference(context.Background(), reader.capture.Capture, census.Dependencies{Artifacts: reader.deps.Artifacts, Objects: reader.deps.Objects})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func checkReviewEvidencePages(t *testing.T, o *Owner, run RunID) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := StructureRequest{Kind: "evidence", Page: PageRequest{Size: 2}}
+	q := StructureRequest{Kind: "evidence", Page: PageRequest{Size: 1}}
 	var raw []byte
 	count := 0
 	revision := ""

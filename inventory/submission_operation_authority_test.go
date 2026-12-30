@@ -52,12 +52,14 @@ func testSubmissionSelectedAuthority(t *testing.T) {
 			t.Run(role+"/"+fault, func(t *testing.T) {
 				original, run, deps, task, answer, objects := submissionFixture(t)
 				ctx := context.Background()
+				var selectedSource ReferenceMember
 				// Declare all available members as context on the candidate, including those
 				// outside this community. Review/group validation must inherit those inputs.
 				for _, m := range original.state.Partition.Members {
 					if m.Source != nil {
 						answer.ReferenceMembers = append(answer.ReferenceMembers, m.ID)
 						objects.target = *m.Source
+						selectedSource = m
 					}
 				}
 				if role != "describe" {
@@ -106,18 +108,16 @@ func testSubmissionSelectedAuthority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				restoreSource := func() {}
 				switch fault {
 				case "source":
 					// Poison both caches deliberately: refresh must discard them.
-					got, e := objects.ReferenceObjects.Get(objects.target)
-					if e != nil {
-						t.Fatal(e)
-					}
-					op.reader.objects[objects.target] = got.Bytes
+					op.reader.objects[objects.target] = []byte("poisoned cached source")
 					for _, m := range owner.state.Partition.Members {
 						op.reader.verified[m.URI] = true
 					}
-					objects.fault = "missing"
+					restoreSource = captureSourceFault(t, selectedSource, "missing")
+					defer restoreSource()
 				case "members":
 					answer.ReferenceMembers = []string{"unknown", "unknown"}
 				case "candidate":
@@ -146,6 +146,7 @@ func testSubmissionSelectedAuthority(t *testing.T) {
 				}
 				assertSubmissionConsumed(t, op, run, task, answer)
 				if fault == "source" {
+					restoreSource()
 					objects.fault = ""
 					_, retry, e := ReopenReferenceSubmissionContext(ctx, original.path, deps)
 					if e != nil {

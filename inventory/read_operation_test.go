@@ -10,7 +10,7 @@ import (
 // This guard starts on the ordinary reopen/read path. The optimized path must
 // preserve its output while performing full semantic/numerical admission once.
 func TestReadOperationSingleAdmission(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	original, run, index := startGroupFixture(t, b, deps, nil)
 	ctx := context.Background()
 	for _, mode := range []string{"read", "export", "claim"} {

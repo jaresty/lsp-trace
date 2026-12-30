@@ -11,7 +11,7 @@ import (
 )
 
 func TestReadOperationContinuation(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	original, run, index := startGroupFixture(t, b, deps, nil)
 	ctx := context.Background()
 	q := Selection{Packet: &PacketRequest{Task: index.Index[0].Task, Page: PageRequest{Size: 3}}}
@@ -50,7 +50,7 @@ func TestReadOperationAuthority(t *testing.T) {
 	t.Run("mutation-boundary", checkReadOperationMutationBoundary)
 	for _, mode := range []string{"task", "selector", "candidate", "current-candidate", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
-			b, deps, _ := sourceBatch(t)
+			b, deps, _ := captureLifecycleBatch(t)
 			original, run, index := startGroupFixture(t, b, deps, nil)
 			ctx := context.Background()
 			task := index.Index[0].Task
@@ -125,7 +125,7 @@ func TestReadOperationAuthority(t *testing.T) {
 }
 
 func TestReadOperationClaimBoundary(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	objects := &operationObjects{ReferenceObjects: deps.Objects}
 	deps.Objects = objects
 	original, run, _ := startGroupFixture(t, b, deps, nil)
@@ -173,9 +173,11 @@ func TestReadOperationClaimBoundary(t *testing.T) {
 		if _, err := operation.ReadContext(ctx, run, *retry.Selection); err != nil {
 			t.Fatal(err)
 		}
+		var selected ReferenceMember
 		for _, member := range owner.state.Partition.Members {
 			if member.Source != nil {
 				objects.target = *member.Source
+				selected = member
 				break
 			}
 		}
@@ -198,7 +200,8 @@ func TestReadOperationClaimBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		objects.fault = "missing"
+		restore := captureSourceFault(t, selected, "missing")
+		defer restore()
 		if _, err := owner.Submit(ctx, run, task.ID, task.Revision, answer); err == nil {
 			t.Fatalf("%s borrowed delivered source admission", role)
 		}
@@ -206,7 +209,7 @@ func TestReadOperationClaimBoundary(t *testing.T) {
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatal("refused submission mutated state", err)
 		}
-		objects.fault = ""
+		restore()
 		receipt, err := owner.Submit(ctx, run, task.ID, task.Revision, answer)
 		if err != nil {
 			t.Fatal(err)
@@ -221,7 +224,7 @@ func TestReadOperationClaimBoundary(t *testing.T) {
 }
 
 func TestReadOperationImmutableBinding(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	original, run, index := startGroupFixture(t, b, deps, nil)
 	ctx := context.Background()
 	for _, field := range []string{"scope", "batch", "partition", "range"} {

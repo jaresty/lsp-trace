@@ -81,7 +81,8 @@ func checkGroupingEnvelope(t *testing.T, raw []byte, nested bool, expected inv.V
 // snapshot or private state injection. Stop before acquiring grouping work.
 func groupingCLIFixture(t *testing.T) (string, inv.RunID) {
 	t.Helper()
-	dir, run := workCLIFixture(t)
+	// One actual positive component; grouping protocol does not require four descriptions.
+	dir, run := workCLISeedFixture(t, []int{0})
 	for n := 0; n < 20; n++ {
 		code, raw, stderr := invokeWorkCLI(t, []string{"read", dir}, "")
 		var view inv.View
@@ -121,10 +122,35 @@ func groupingCLIFixture(t *testing.T) (string, inv.RunID) {
 }
 
 func TestInventoryTargetedGroupingCLI(t *testing.T) {
-	dir, run := groupingCLIFixture(t)
-	snapshot := filepath.Join(dir, "inventory.json")
 	for _, kind := range []string{"group-propose", "group-review"} {
 		t.Run(kind, func(t *testing.T) {
+			// Each phase has its own real lifecycle so disjoint five-minute runs need no shared test state.
+			dir, run := groupingCLIFixture(t)
+			snapshot := filepath.Join(dir, "inventory.json")
+			advance := func(expected string) {
+				t.Helper()
+				worker := "setup-" + expected
+				code, raw, stderr := invokeWorkCLI(t, []string{"read", dir, "--worker", worker, "--request", worker}, "")
+				var w inventoryWorkResult
+				if code != 0 || json.Unmarshal(raw, &w) != nil || w.Assignment == nil || w.Assignment.Task.Kind != expected {
+					t.Fatal("controlled grouping transition", code, stderr)
+				}
+				answer := inv.Answer{Actor: worker, Assignment: w.Assignment.ID}
+				if expected == "group-propose" {
+					answer.Grouping = []byte(`{"Groups":[],"RejectionConditions":["controlled"],"Uncertainty":"unassigned controlled fixture"}`)
+				} else {
+					answer.Review = &inv.Decision{Candidate: w.View.Grouping.Candidate.ID, Approve: true, Reason: "controlled independent approval"}
+				}
+				input, _ := json.Marshal(answer)
+				task := w.Assignment.Task
+				code, _, stderr = invokeWorkCLI(t, []string{"submit", dir, string(run), string(task.ID), fmt.Sprint(task.Revision), worker, "-"}, string(input))
+				if code != 0 {
+					t.Fatal("controlled grouping response", code, stderr)
+				}
+			}
+			if kind == "group-review" {
+				advance("group-propose")
+			}
 			v, rawTarget := groupingCLIView(t, dir)
 			target := v.Grouping.Task
 			if target.Kind != kind {
@@ -223,12 +249,15 @@ func TestInventoryTargetedGroupingCLI(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(inactive, "grouping.json")); !os.IsNotExist(err) {
 				t.Fatal("invented inactive grouping", err)
 			}
+			if kind == "group-propose" {
+				advance("group-review")
+			}
+			code, raw, stderr = invokeWorkCLI(t, []string{"read", dir, "--worker", "poller", "--request", "done"}, "")
+			var done inventoryWorkResult
+			if code != 0 || json.Unmarshal(raw, &done) != nil || done.Disposition != "complete" {
+				t.Fatal("ordinary complete", code, stderr)
+			}
 		})
-	}
-	code, raw, stderr := invokeWorkCLI(t, []string{"read", dir, "--worker", "poller", "--request", "done"}, "")
-	var done inventoryWorkResult
-	if code != 0 || json.Unmarshal(raw, &done) != nil || done.Disposition != "complete" {
-		t.Fatal("ordinary complete", code, stderr)
 	}
 }
 

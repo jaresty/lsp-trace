@@ -12,7 +12,12 @@ import (
 func approvedAssignmentFixture(t *testing.T) (*Owner, RunID, ReferenceDependencies, Task) {
 	t.Helper()
 	ctx := context.Background()
-	b, deps, _ := sourceBatch(t)
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{})
+	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+	b, err := BatchFromCensus(ctx, ref, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
 	o, run, v := startGroupFixture(t, b, deps, nil)
 	var target Task
 	for _, it := range v.Index {

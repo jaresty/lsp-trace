@@ -173,8 +173,8 @@ func TestInventoryReadersWithWriterGuard(t *testing.T) {
 	t.Run("relationship", func(t *testing.T) {
 		var out, stderr bytes.Buffer
 		code := runInventoryWithQuestion(context.Background(), []string{"read", dir}, nil, &out, &stderr, &relationshipQuestion{Directory: dir, Verb: "callees", Name: "F0", Size: 1})
-		if code != 0 {
-			t.Errorf("relationship blocked by writer guard: %d %s", code, stderr.String())
+		if code != 1 || !strings.Contains(stderr.String(), "UNAVAILABLE:") || strings.Contains(stderr.String(), errInventoryBusy.Error()) {
+			t.Errorf("capture relationship disposition changed or was blocked by writer guard: %d %s", code, stderr.String())
 		}
 		unchanged(t)
 	})

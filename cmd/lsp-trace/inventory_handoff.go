@@ -136,7 +136,7 @@ func writeInventoryAssignment(ctx context.Context, directory, temporary, output 
 			fmt.Fprintf(&brief, "Candidate binding: ID=%s Revision=%d Bytes=%d SHA256=%s\n", packet.Candidate.ID, packet.Candidate.Revision, packet.Candidate.Bytes, packet.Candidate.SHA256)
 		}
 	} else {
-		fmt.Fprintln(&brief, "Read brief.md and packet.json. Describe the provisional community using code evidence only in packets, exported parts and native selections; disclose unread scope, narrow unsupported claims and report precise missing context. Write exact semantic JSON to response.json.")
+		fmt.Fprintln(&brief, "Read brief.md and packet.json. Describe the selected subject(s) using code evidence only in packets, exported parts and native selections; disclose unread scope, narrow unsupported claims and report precise missing context. Write exact semantic JSON to response.json.")
 	}
 	fmt.Fprintln(&brief, "\nPackets and native selections are the sole code-evidence environment; exported parts are permitted. URIs and source paths are locators, not permission to read the filesystem. No checkout, direct source-file access, raw artifact store or prior semantic conclusions may supply fallback evidence. Navigate missing context through existing native selections; if insufficient, narrow the claim or report precise missing context, never invent a full body from an identifier-only capture. Native CLI readers may internally read retained source objects; this is an agent evidence-use contract, not a security sandbox. Bundle export does not establish evidence sufficiency.")
 	fmt.Fprintf(&brief, "\n%s\n\n%s\n\n%s\n\n## Selected files\n", packet.Instructions, packet.Coverage, packet.Delivery)

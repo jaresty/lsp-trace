@@ -25,8 +25,8 @@ plan authorizes finite mixed-edge recursion; no plan means document-symbol captu
 Capture writes **capture.json**, not the legacy **census.json**. Its immutable schema
 is `lsp-trace.census-capture.v3`; the detached provider invocation/state use
 `lsp-trace.provider-capture.v3`. Incompatible experimental carriers are explicitly refused, not migrated. This carrier does not construct
-`MixedExecutionResult`, and is not admitted by old census/structure/inventory or
-refactoring consumers. The older commands below remain unchanged during migration.
+`MixedExecutionResult`. Inventory startup now consumes capture v3 directly; legacy
+census/structure and refactoring commands remain separate and are not migrated.
 
 Capture requires one existing Git repository with tracked files clean against exact
 HEAD before provider startup and after owned cleanup. All untracked and ignored
@@ -349,7 +349,7 @@ acquire no new evidence and grant no semantic acceptance or recursive graph scop
 | `census reading DIRECTORY --symbol TOKEN [--size N]` | Read the selected verified Git extent with occurrence/subject metadata and resumable symbol selection. |
 | `structure derive CENSUS_DIRECTORY STRUCTURE_DIRECTORY` | Require a ready bound census; retain provisional numerical structure and `structure.json`. |
 | `structure read STRUCTURE_DIRECTORY` | Verify exact census correspondence, policies, roots, source/member bindings, and deterministic numerical detail. |
-| `inventory start CENSUS_DIRECTORY INVENTORY_DIRECTORY [--structure STRUCTURE_DIRECTORY]` | Require ready retained inputs; create independent task/assignment/semantic state. Without a supplied structure, use the independent structure API. |
+| `inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...]` | Directly admit capture v3, derive actual rooted numerical communities or explicitly selected subjects, and create independent task/assignment/semantic state. `--structure` is rejected. |
 | `refactor CENSUS_DIRECTORY --direction outgoing\|incoming [--structure STRUCTURE_DIRECTORY]` | Read-only JSON comparison of observation-supported neighbor sets; no inventory required and no refactoring is performed. |
 
 Explicit `census read` includes `Native`, the freshly validated provider reference
@@ -404,8 +404,8 @@ returned evidence is retained with a non-cancelable cleanup context even if the 
 context ended. The immutable evidence artifact includes `ready`, `failed`, or
 `canceled` and its safe failure classification. Manifest fields must agree with that
 bound outcome. `census.Open` supports diagnostics; `census.OpenReady` additionally
-requires a ready outcome and no provider-record failure. Structure derivation and
-inventory startup use this library boundary, not merely a CLI readiness check.
+requires a ready outcome and no provider-record failure. Legacy structure derivation uses this library boundary. Inventory instead uses
+exact capture-v3 admission and freshly recomputed capture projection.
 There is no public outcome-less record-import function.
 
 A process interrupted while `acquiring` is read as `interrupted` without rewriting
@@ -415,7 +415,34 @@ Provider error strings are not copied into terminal metadata; original observati
 remain the diagnostic source. Zero discovered targets retain provider rejection
 semantics. Zero eligible inventory tasks is distinct from census/structure validity.
 
-## Structure and inventory
+## Capture inventory (combined 10+06 implementation candidate)
+
+Inventory snapshot format 6 retains the immutable capture reference and a digest-and-length
+bound compact capture detail object. Reopen does not consult mutable `capture.json`; it
+freshly calls `structure.RevalidateCapture` and compares selector/source metadata exactly.
+Older inventory snapshots are refused, not migrated. `Preparation` is selector metadata,
+not an assertion that a numerical partition exists.
+
+Default startup admits only actual kernel communities with `DescriptionEligible=true`.
+`StructureRead` kind `roots` returns `CaptureRoots`, one row per original seed, including
+duplicates and explicit unresolved/conflicting/unavailable reasons. Support-only groups
+remain inspectable but have no Describe task. Insufficient grouping produces a failed
+startup disposition and no synthetic singleton work.
+
+Repeatable `--subject` selects exact selected-source occurrence tokens without numerical
+partitioning. Duplicate canonical subjects and support-only selectors reject; an explicit
+occurrence can choose a readable conflicting extent. Packets retain source/extent
+provenance. Every selected body uses the shared exact-reference committed Git reader;
+submission freshly validates required members and declared context. Legacy discovery and
+relationship selectors disclose unavailable and point to capture detail/evidence.
+
+Native process tests cover startup, paging, retry, completed claims, next description and
+independent candidate reading. This is not semantic acceptance or full legacy-suite
+migration. Source-file deletion is covered while retained Git remains available; complete
+workspace-directory deletion was not qualified because separate Git directory admission
+is unsupported by the unchanged shared Git owner.
+
+## Legacy structure and independent inventory lifecycle
 
 Structure uses the existing directed occurrence-weight policies and default seed=1,
 resolution=1. Root joins require native identity plus the original execution witness;

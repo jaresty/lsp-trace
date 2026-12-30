@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	lsp "lsp-trace/internal/graph"
+	"lsp-trace/census"
 	reading "lsp-trace/internal/inventoryreading"
 	"lsp-trace/internal/sourceobject"
+	"lsp-trace/structure"
+	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func (s *preciseObjects) Get(id sourceobject.Identity) (sourceobject.Object, err
 
 func TestPreciseSelectionEvidence(t *testing.T) {
 	ctx := context.Background()
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	o, run, index := startGroupFixture(t, b, deps, nil)
 	r, e := o.referenceReader(ctx)
 	if e != nil {
@@ -78,7 +79,11 @@ func TestPreciseSelectionEvidence(t *testing.T) {
 		orientation := read(PacketRequest{Task: task, Page: PageRequest{Size: 1000}})
 		q := PacketRequest{Task: task, Members: []string{ids[1]}, Sections: []PacketSelection{{Section: "root", MemberID: "-"}, {Section: "manifest", MemberID: "-"}, {Section: "dependencies", MemberID: "-"}, {Section: "member-info", MemberID: ids[1]}}, Page: PageRequest{Size: 1000}}
 		v := read(q)
-		if len(v.Packet.Parts) != 5 || v.Packet.Instructions != "" {
+		sections := map[PacketSelection]bool{}
+		for _, p := range v.Packet.Parts {
+			sections[PacketSelection{Section: p.Section, MemberID: p.MemberID}] = true
+		}
+		if len(sections) != 5 || v.Packet.Instructions != "" {
 			t.Fatal("implicit content delivered")
 		}
 		for _, part := range v.Packet.Parts {
@@ -133,13 +138,57 @@ func TestPreciseSelectionEvidence(t *testing.T) {
 		if e != nil || m.Source == nil {
 			t.Fatal("missing fixture source", e)
 		}
-		objects.deny = m.Source
+		restore := captureSourceFault(t, m, "missing")
+		defer restore()
 		if _, e = owner.ReadContext(ctx, run, Selection{Packet: &q}); e == nil {
 			t.Fatal("missing selected source accepted")
 		}
 	})
 	t.Run("fragments-and-status", func(t *testing.T) {
-		// Presentation fixture over admitted bindings; no fabricated partition is admitted.
+		// Fragment delivery over actual committed capture bytes, not a replaced source store.
+		cd, refCapture, _, _ := projectionFixture(t, projectionOptions{largeBody: true, lifecycle: true, pairedRoots: true})
+		d := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+		batch, err := BatchFromCensus(ctx, refCapture, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, _, index := startGroupFixture(t, batch, d, nil)
+		r, err := o.referenceReader(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var task Task
+		ids := []string{"", ""}
+		for _, m := range o.state.Partition.Members {
+			if m.Provenance != nil {
+				if m.Provenance.Name == "a" {
+					ids[0] = m.ID
+				}
+				if m.Provenance.Name == "b" {
+					ids[1] = m.ID
+				}
+			}
+		}
+		for _, entry := range index.Index {
+			sel, _ := r.groupSelector(entry.Task.Evidence)
+			for _, id := range sel.Members {
+				if id == ids[0] {
+					task = entry.Task
+				}
+			}
+		}
+		source, err := r.member(ids[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		sourceBody, err := r.body(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		large := []byte(sourceBody)
+		if len(large) < 16000 {
+			t.Fatal("fixture does not require fragmentation")
+		}
 		rr := *r
 		ref := clone(*r.ref)
 		rr.ref = &ref
@@ -147,18 +196,8 @@ func TestPreciseSelectionEvidence(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		large := []byte(strings.Repeat("λ captured bytes\n", 1700))
-		obj, e := deps.Objects.Publish(large)
-		if e != nil {
-			t.Fatal(e)
-		}
 		for i := range ref.Members {
 			m := &ref.Members[i]
-			if m.ID == ids[0] {
-				m.Source = &obj
-				m.Range = lsp.Range{End: lsp.Position{Line: 1700}}
-				m.RangeSource = "CONTROLLED_EXACT_RANGE"
-			}
 			if m.ID == ids[1] {
 				m.Source = nil
 				m.Status = "UNAVAILABLE"
@@ -200,41 +239,42 @@ func TestPreciseSelectionEvidence(t *testing.T) {
 		if fragments < 2 || !bytes.Equal(body, large) || !missing || !gap {
 			t.Fatal("reassembly or status distinction lost")
 		}
-		ref = clone(*r.ref)
-		rr.ref = &ref
-		for i := range ref.Members {
-			m := &ref.Members[i]
-			if m.ID == ids[0] {
-				m.Range = m.SelectionRange
-				m.RangeSource = "SERVER_REPORTED_SELECTION_RANGE"
+		for _, empty := range []bool{false, true} {
+			cd, ref, _, _ := projectionFixture(t, projectionOptions{selectionOnly: true, emptyRange: empty, noPlan: true})
+			projected, e := census.ProjectCaptureReference(ctx, ref, cd)
+			if e != nil {
+				t.Fatal(e)
 			}
-		}
-		q = PacketRequest{Task: task, Members: []string{ids[0]}, Sections: []PacketSelection{{Section: "member-info", MemberID: ids[0]}}, Page: PageRequest{Size: 1000}}
-		p, _, e := packetView(o.state, clone(items), q, &rr)
-		if e != nil {
-			t.Fatal(e)
-		}
-		m, _ := rr.member(ids[0])
-		object, e := deps.Objects.Get(*m.Source)
-		if e != nil {
-			t.Fatal(e)
-		}
-		want, e := referenceRange(m, object.Bytes, rr.encoding)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if len(p.Parts) != 2 || string(p.Parts[0].Content) != want || !bytes.Contains(p.Parts[1].Content, []byte("SERVER_REPORTED_SELECTION_RANGE")) {
-			t.Fatal("identifier capture expanded or provenance lost")
-		}
-		for i := range ref.Members {
-			m := &ref.Members[i]
-			if m.ID == ids[0] {
-				m.Range.End = m.Range.Start
+			token := ""
+			id := ""
+			for _, s := range projected.Symbols.Occurrences {
+				if s.Name == "a" {
+					token = s.Occurrence
+					id = s.Subject
+					break
+				}
 			}
-		}
-		p, _, e = packetView(o.state, clone(items), q, &rr)
-		if e != nil || p.Parts[0].Status != "EMPTY" || len(p.Parts[0].Content) != 0 {
-			t.Fatal("available empty conflated", e)
+			request := structure.CaptureRequest{Mode: structure.CaptureSubjects, Occurrences: []string{token}}
+			exact, run, e := StartRetained(ctx, filepath.Join(t.TempDir(), "inventory.json"), ref, &request, ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects})
+			if e != nil {
+				t.Fatal(e)
+			}
+			task := initial(exact.state)[0].Task
+			view, e := exact.ReadContext(ctx, run, Selection{Packet: &PacketRequest{Task: task, Members: []string{id}, Sections: []PacketSelection{{Section: "member-info", MemberID: id}}, Page: PageRequest{Size: 1000}}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if len(view.Packet.Parts) != 2 {
+				t.Fatal("exact extent selection broadened")
+			}
+			part := view.Packet.Parts[0]
+			if empty {
+				if part.Status != "EMPTY" || len(part.Content) != 0 {
+					t.Fatal("available empty conflated")
+				}
+			} else if string(part.Content) != "a" || !bytes.Contains(view.Packet.Parts[1].Content, []byte("CAPTURE_EXACT_OCCURRENCE")) {
+				t.Fatal("identifier extent expanded or provenance lost")
+			}
 		}
 	})
 	t.Run("candidate-orientation", func(t *testing.T) {

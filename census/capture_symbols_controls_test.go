@@ -65,7 +65,7 @@ func TestCaptureSymbolsCallWrappers(t *testing.T) {
 			{"duplicate-ranges", strings.TrimSuffix(good, "}") + `,"fromRanges":[]}`, false},
 			{"both-directions", strings.TrimSuffix(good, "}") + `,"` + other + `":` + item + `}`, false},
 			{"item-wrapper-hybrid", strings.TrimSuffix(good, "}") + `,"name":"hybrid","kind":12,"uri":$URI,"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}`, false},
-			{"invalid-range", `{"` + key + `":` + item + `,"fromRanges":[{"start":{"line":-1,"character":0},"end":{"line":0,"character":0}}]}`, false},
+			{"invalid-range", `{"` + key + `":` + item + `,"fromRanges":[{"start":{"line":-1,"character":0},"end":{"line":0,"character":0}}]}`, true},
 			{"foreign-endpoint", strings.Replace(good, "$URI", `"file:///foreign.go"`, 1), false},
 			{"missing-endpoint", `{"fromRanges":[]}`, false},
 		}

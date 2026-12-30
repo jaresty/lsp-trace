@@ -5,14 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"lsp-trace/census"
 	"lsp-trace/internal/inventoryconsumer"
 	"lsp-trace/internal/readablejson"
+	"lsp-trace/structure"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
 
 func TestCurrentFormatOfflineConsumer(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{})
+	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
+	b, err := BatchFromCensus(context.Background(), ref, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
 	o, run, start := startGroupFixture(t, b, deps, nil)
 	if start.Status != "ready" {
 		t.Fatal(start.Failure)
@@ -40,12 +48,12 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvidence, err := reader.evidence.View()
+	wantEvidence, err := census.InspectCaptureReference(context.Background(), reader.capture.Capture, census.Dependencies{Artifacts: reader.deps.Artifacts, Objects: reader.deps.Objects})
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantRaw, _ := json.Marshal(wantEvidence)
-	gotRaw, _ := json.Marshal(native.ReferenceEvidence)
+	gotRaw, _ := json.Marshal(native.CaptureEvidence)
 	if !bytes.Equal(wantRaw, gotRaw) || !bytes.Equal(native.Structure.Proposal, o.state.Partition.Structure) {
 		t.Fatal("consumer lost exact native graph/input/math/evidence")
 	}
@@ -53,7 +61,7 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(native.Structure.Roots, wantStructure.Roots) || !reflect.DeepEqual(native.Structure.Communities, wantStructure.Communities) {
+	if !reflect.DeepEqual(native.Structure.CaptureRoots, wantStructure.CaptureRoots) || !reflect.DeepEqual(native.Structure.Communities, wantStructure.Communities) {
 		t.Fatal("consumer lost actual root/community correspondence")
 	}
 	task := start.Index[0].Task
@@ -162,23 +170,49 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 }
 
 func TestCurrentFormatConsumerRefusesBrokenPages(t *testing.T) {
-	b, deps, _ := sourceBatch(t)
+	b, deps, _ := captureLifecycleBatch(t)
 	o, run, v := startGroupFixture(t, b, deps, nil)
 	if v.Status != "ready" {
 		t.Fatal(v.Failure)
 	}
-	for _, mode := range []string{"truncated", "offset", "digest", "revision"} {
+	retainedPages := map[string][]byte{} // Immutable producer outputs; only transport copies are mutated below.
+	for _, mode := range []string{"truncated", "offset", "digest", "revision", "run", "reference", "detail", "membership", "implicit", "implicit-capture"} {
 		t.Run(mode, func(t *testing.T) {
 			_, err := inventoryconsumer.CollectStructure(context.Background(), func(raw []byte) ([]byte, error) {
 				var q Selection
 				if err := json.Unmarshal(raw, &q); err != nil {
 					return nil, err
 				}
-				v, err := o.ReadContext(context.Background(), run, q)
-				if err != nil {
-					return nil, err
+				saved, ok := retainedPages[string(raw)]
+				if !ok {
+					v, e := o.ReadContext(context.Background(), run, q)
+					if e != nil {
+						return nil, e
+					}
+					saved, _ = json.Marshal(v)
+					retainedPages[string(raw)] = saved
+				}
+				var v View
+				if e := json.Unmarshal(saved, &v); e != nil {
+					return nil, e
 				}
 				switch mode {
+				case "run":
+					if q.StructureRead.Page.After != "" {
+						v.Run = "other"
+					}
+				case "reference":
+					v.Structure.Capture.Bytes++
+				case "detail":
+					v.Structure.Detail.Bytes++
+				case "membership":
+					if len(v.Structure.Communities) > 0 {
+						v.Structure.Communities[0].Members = []string{"invented"}
+					}
+				case "implicit-capture":
+					v.CaptureEvidence = &census.CaptureInspection{}
+				case "implicit":
+					v.Structure.Proposal = json.RawMessage(`{}`)
 				case "truncated":
 					v.Page.Next = ""
 				case "offset":
@@ -200,6 +234,73 @@ func TestCurrentFormatConsumerRefusesBrokenPages(t *testing.T) {
 				t.Fatal("broken current pages accepted")
 			}
 		})
+	}
+}
+
+func TestCurrentFormatSubjectConsumer(t *testing.T) {
+	cd, ref, _, _ := projectionFixture(t, projectionOptions{noPlan: true})
+	ctx := context.Background()
+	projected, err := census.ProjectCaptureReference(ctx, ref, cd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := ""
+	for _, s := range projected.Symbols.Occurrences {
+		if s.Name == "a" && s.Readable {
+			token = s.Occurrence
+			break
+		}
+	}
+	request := structure.CaptureRequest{Mode: structure.CaptureSubjects, Occurrences: []string{token}}
+	o, run, err := StartRetained(ctx, filepath.Join(t.TempDir(), "inventory.json"), ref, &request, ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedPages := map[string][]byte{}
+	read := func(qraw []byte) ([]byte, error) {
+		if saved, ok := retainedPages[string(qraw)]; ok {
+			return saved, nil
+		}
+		var q Selection
+		if err := json.Unmarshal(qraw, &q); err != nil {
+			return nil, err
+		}
+		v, e := o.ReadContext(ctx, run, q)
+		if e != nil {
+			return nil, e
+		}
+		saved, e := json.Marshal(v)
+		if e == nil {
+			retainedPages[string(qraw)] = saved
+		}
+		return saved, e
+	}
+	raw, err := inventoryconsumer.CollectStructure(ctx, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = inventoryconsumer.CollectStructure(ctx, func(qraw []byte) ([]byte, error) {
+		saved, e := read(qraw)
+		if e != nil {
+			return nil, e
+		}
+		var v View
+		if e = json.Unmarshal(saved, &v); e != nil {
+			return nil, e
+		}
+		v.Structure.Partition = digest([]byte("fabricated subject partition"))
+		return json.Marshal(v)
+	})
+	if err == nil || err.Error() != "consumer: fabricated subject partition" {
+		t.Fatal("subject partition guard", err)
+	}
+	var v View
+	if json.Unmarshal(raw, &v) != nil || v.Structure.Partition != "" || len(v.Structure.Communities) != 0 || v.CaptureEvidence == nil {
+		t.Fatal("subject consumer fabricated partition or lost evidence")
+	}
+	var detail structure.CaptureResult
+	if json.Unmarshal(v.Structure.Proposal, &detail) != nil || detail.Numerical != nil || len(detail.Selections) != 1 || detail.Selections[0].Occurrence != token {
+		t.Fatal("subject detail binding")
 	}
 }
 

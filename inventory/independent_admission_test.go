@@ -41,7 +41,7 @@ func (d changedDependency) Get(id sourceobject.Identity) (sourceobject.Object, e
 	return o, nil
 }
 func TestIndependentDependencyFreshness(t *testing.T) {
-	b, d, _ := sourceBatch(t)
+	b, d, _ := legacyOwnerBatch(t)
 	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	ctx := context.Background()
 	retained, err := census.Admit(ctx, b.Reference.Acquisition, cd)
@@ -72,7 +72,7 @@ func TestIndependentDependencyFreshness(t *testing.T) {
 	}
 }
 func TestIndependentStructureCoherentCorrespondence(t *testing.T) {
-	b, d, _ := sourceBatch(t)
+	b, d, _ := legacyOwnerBatch(t)
 	cd := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	ctx := context.Background()
 	s, err := structure.Derive(ctx, b.Reference.Acquisition, cd)
@@ -107,7 +107,12 @@ func TestIndependentStructureCoherentCorrespondence(t *testing.T) {
 	for _, src := range b.Reference.Sources {
 		sources = append(sources, structure.Source{URI: src.URI, Object: src.Object})
 	}
-	s.Members = structure.BindMembers(doc, b.Reference.Context.PositionEncoding, sources, b.Reference.Members)
+	var legacyMembers []structure.Member
+	memberBytes, _ := json.Marshal(b.Reference.Members)
+	if err := json.Unmarshal(memberBytes, &legacyMembers); err != nil {
+		t.Fatal(err)
+	}
+	s.Members = structure.BindMembers(doc, b.Reference.Context.PositionEncoding, sources, legacyMembers)
 	s.StructureSHA256 = digest(computed.Bytes())
 	s.Detail, err = structure.RetainDetail(ctx, computed.Bytes(), d.Artifacts)
 	if err != nil {

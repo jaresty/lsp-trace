@@ -86,7 +86,7 @@ func TestEmbeddedSkillCommand(t *testing.T) {
 		require(t, parent, "Review the complete exact candidate independently", "never substitute author notes or inherited judgments",
 			"higher-revision describe task and rejection reading", "new candidate and fresh independent review", "ordinary pull does not reopen approval",
 			"Never automatically remove guards, edit snapshots, expire claims", "Triage completion is not refactoring permission, authentication, or inventory approval",
-			"optional; it does not prohibit required local nn/Bar procedures", "later04/06/12", "administratively clarified task-first pair triage")
+			"optional; it does not prohibit required local nn/Bar procedures", "capture-v3", "--subject", "Combined capture-inventory qualification remains pending parent acceptance", "administratively clarified task-first pair triage")
 	})
 	t.Run("saved-packet-example", func(t *testing.T) { testSkillSavedPacketExample(t, workflow) })
 }

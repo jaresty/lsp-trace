@@ -3,12 +3,24 @@ package census
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
 	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/sourceposition"
 )
+
+type symbolDuplicateKeyError struct{ key string }
+
+func (e *symbolDuplicateKeyError) Error() string {
+	return fmt.Sprintf("duplicate interpreted key %q", e.key)
+}
+
+func symbolDuplicateKey(err error) bool {
+	var duplicate *symbolDuplicateKeyError
+	return errors.As(err, &duplicate)
+}
 
 // This deliberately does not use acquisition projections. Unknown fields remain
 // opaque in the retained original; only fields interpreted here are duplicate checked.
@@ -50,7 +62,7 @@ func symbolObject(raw []byte, known ...string) (map[string]json.RawMessage, erro
 		return nil, fmt.Errorf("trailing object data")
 	}
 	if duplicate != "" {
-		return out, fmt.Errorf("duplicate interpreted key %q", duplicate)
+		return out, &symbolDuplicateKeyError{key: duplicate}
 	}
 	return out, nil
 }
@@ -67,15 +79,30 @@ func symbolRange(raw []byte) (*sourceposition.Range, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Inspect both interpreted positions before returning a local shape failure.
+	// Otherwise a malformed start masks a duplicate key in end. Unknown extension
+	// bodies are deliberately not traversed: only start/end and line/character count.
+	positions := map[string]map[string]json.RawMessage{}
+	var shapeErr error
+	for _, key := range []string{"start", "end"} {
+		p, e := symbolObject(m[key], "line", "character")
+		if symbolDuplicateKey(e) {
+			return nil, e
+		}
+		if e != nil && shapeErr == nil {
+			shapeErr = e
+		}
+		positions[key] = p
+	}
+	if shapeErr != nil {
+		return nil, shapeErr
+	}
 	out := new(sourceposition.Range)
 	for _, item := range []struct {
 		key string
 		p   *sourceposition.Position
 	}{{"start", &out.Start}, {"end", &out.End}} {
-		p, e := symbolObject(m[item.key], "line", "character")
-		if e != nil {
-			return nil, e
-		}
+		p := positions[item.key]
 		if !symbolValue(p["line"], &item.p.Line) || !symbolValue(p["character"], &item.p.Character) {
 			return nil, fmt.Errorf("invalid position coordinate")
 		}
@@ -234,10 +261,11 @@ func decodeCaptureSymbols(a provider.CaptureAttempt, base CaptureSymbolLocator) 
 			if !ok {
 				limitations = append(limitations, "missing or invalid fromRanges")
 			}
-			for _, r := range ranges {
-				if _, e := symbolRange(r); e != nil {
-					limitations = append(limitations, "invalid fromRanges: "+e.Error())
-					break
+			// Individual invalid ranges are local observations, but duplicate
+			// interpreted keys remain an integrity failure for the whole wrapper.
+			for _, rawRange := range ranges {
+				if _, err := symbolRange(rawRange); symbolDuplicateKey(err) {
+					limitations = append(limitations, "invalid fromRanges: "+err.Error())
 				}
 			}
 			loc.ResultPath = symbolStep(loc.ResultPath, key, -1)

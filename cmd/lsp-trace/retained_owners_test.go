@@ -53,9 +53,10 @@ func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(record.Scope.Workspace); !os.IsNotExist(err) {
-		t.Fatal("fixture workspace not removed")
+	if _, err := os.Stat(filepath.Join(record.Scope.Workspace, "selected.go")); !os.IsNotExist(err) {
+		t.Fatal("fixture selected source not removed")
 	}
+	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", "")
 	invoke := func(args ...string) []byte {
 		t.Helper()
@@ -95,8 +96,13 @@ func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
 		if i == 0 {
 			args = append(args, "--structure", sdir)
 		}
-		invoke(args...)
-		invoke("inventory", "read", dir)
+		var out, stderr bytes.Buffer
+		if runContext(context.Background(), args, &out, &stderr) == 0 {
+			t.Fatal("legacy carrier admitted to capture inventory")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal("legacy refusal created inventory")
+		}
 	}
 	after, _ := os.ReadFile(path)
 	if !bytes.Equal(before, after) {
@@ -109,7 +115,9 @@ func testIndependentOwnersCLIWithoutProvider(t *testing.T, explore bool) {
 		t.Fatal("census contains structure")
 	}
 	// A second valid census is not interchangeable with the selected census.
+	t.Setenv("PATH", originalPath)
 	_, _, otherRecord := assignmentCLIBatch(t)
+	t.Setenv("PATH", "")
 	other, err := census.Capture(context.Background(), filepath.Join(t.TempDir(), "census.json"), cd, func(context.Context) (provider.Record, error) { return otherRecord, nil })
 	if err != nil {
 		t.Fatal(err)
