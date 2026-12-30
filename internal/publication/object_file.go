@@ -156,7 +156,7 @@ func readObjectFileAdmitted(ctx context.Context, root *Root, name string, size, 
 		reader = testHookObjectReader(reader)
 	}
 	var b bytes.Buffer
-	buf := make([]byte, 32*1024)
+	buf := make([]byte, min(int64(32*1024), size+1))
 	remaining := size + 1
 	for remaining > 0 {
 		if err = objectBoundary(ctx, "read-chunk"); err != nil {

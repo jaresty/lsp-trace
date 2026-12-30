@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,6 +111,7 @@ func TestImmutableCleanupFailureNoReceipt(t *testing.T) {
 }
 
 func TestStoredMetadataMissingCorrupt(t *testing.T) {
+	t.Run("read-scratch", testObjectReadScratch)
 	root, err := OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -133,4 +136,144 @@ func TestStoredMetadataMissingCorrupt(t *testing.T) {
 	if _, err = ReadObjectExactContext(ctx, root, "inventory-provider-", id); err == nil {
 		t.Fatal("missing metadata admitted")
 	}
+}
+
+type scratchReadFunc func([]byte) (int, error)
+
+func (f scratchReadFunc) Read(p []byte) (int, error) { return f(p) }
+
+// Existing synchronous reader hook observes capacity, not only the request
+// length (which was already bounded before this allocation improvement).
+func testObjectReadScratch(t *testing.T) {
+	for _, size := range []int{0, 1, 17, 32767, 32768, 32769, 131072} {
+		t.Run(fmt.Sprintf("exact/%d", size), func(t *testing.T) {
+			root, err := OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			raw := bytes.Repeat([]byte("x"), size)
+			if err = os.WriteFile(filepath.Join(root.Path(), "object"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			calls, remaining := 0, size+1
+			testHookObjectReader = func(reader io.Reader) io.Reader {
+				return scratchReadFunc(func(p []byte) (int, error) {
+					calls++
+					if cap(p) != min(32768, size+1) {
+						t.Errorf("scratch capacity = %d, want %d", cap(p), min(32768, size+1))
+					}
+					if len(p) != min(32768, remaining) {
+						t.Errorf("request length = %d, remaining = %d", len(p), remaining)
+					}
+					n, e := reader.Read(p)
+					remaining -= n
+					return n, e
+				})
+			}
+			t.Cleanup(func() { testHookObjectReader = nil })
+			got, err := ReadObjectFileExactContext(context.Background(), root, "object", int64(size))
+			if err != nil || !bytes.Equal(got, raw) || calls == 0 {
+				t.Fatalf("exact read: calls=%d bytes=%d err=%v", calls, len(got), err)
+			}
+		})
+	}
+	for _, fault := range []string{"short", "extra", "no-progress", "read-error", "cancel", "cancel-error", "pre-cancel", "close", "joined", "descriptor-close"} {
+		t.Run(fault, func(t *testing.T) {
+			root, err := OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err = os.WriteFile(filepath.Join(root.Path(), "object"), []byte("abc"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			readErr, closeErr := errors.New("injected read"), errors.New("injected close")
+			var want, also error
+			switch fault {
+			case "short", "extra":
+				want = ErrBoundFileLength
+			case "no-progress":
+				want = io.ErrNoProgress
+			case "read-error":
+				want = readErr
+			case "cancel", "pre-cancel":
+				want = context.Canceled
+			case "cancel-error":
+				want, also = context.Canceled, readErr
+			case "close":
+				want = closeErr
+			case "joined":
+				want, also = readErr, closeErr
+			case "descriptor-close":
+				want = os.ErrClosed
+			}
+			wrapped, consumed := 0, 0
+			testHookObjectReader = func(reader io.Reader) io.Reader {
+				wrapped++
+				var injected io.Reader = reader
+				switch fault {
+				case "short":
+					injected = io.LimitReader(reader, 2)
+				case "extra":
+					injected = io.MultiReader(reader, bytes.NewReader([]byte("!!")))
+				case "no-progress":
+					injected = scratchReadFunc(func([]byte) (int, error) { return 0, nil })
+				case "read-error", "joined":
+					injected = scratchReadFunc(func(p []byte) (int, error) { return copy(p, "x"), readErr })
+				case "cancel", "cancel-error":
+					injected = scratchReadFunc(func(p []byte) (int, error) {
+						n, e := reader.Read(p)
+						cancel()
+						if fault == "cancel-error" {
+							e = readErr
+						}
+						return n, e
+					})
+				case "descriptor-close":
+					injected = scratchReadFunc(func(p []byte) (int, error) {
+						n, _ := reader.Read(p)
+						if e := reader.(*os.File).Close(); e != nil {
+							t.Fatal(e)
+						}
+						return n, io.EOF
+					})
+				}
+				return scratchReadFunc(func(p []byte) (int, error) { n, e := injected.Read(p); consumed += n; return n, e })
+			}
+			testHookObjectFile = func(stage string) error {
+				if stage == "read-close" && (fault == "close" || fault == "joined") {
+					return closeErr
+				}
+				return nil
+			}
+			t.Cleanup(func() { testHookObjectReader = nil; testHookObjectFile = nil })
+			if fault == "pre-cancel" {
+				cancel()
+			}
+			got, err := ReadObjectFileExactContext(ctx, root, "object", 3)
+			if got != nil || !errors.Is(err, want) || (also != nil && !errors.Is(err, also)) {
+				t.Fatalf("read fault: bytes=%v error=%v want=%v also=%v", got, err, want, also)
+			}
+			if fault == "extra" && consumed != 4 {
+				t.Fatalf("lookahead consumed %d bytes, want 4", consumed)
+			}
+			if fault == "pre-cancel" && wrapped != 0 {
+				t.Fatal("pre-cancel entered reader")
+			}
+		})
+	}
+	t.Run("representability", func(t *testing.T) {
+		maxInt := int64(^uint(0) >> 1)
+		if !validBoundPublicationSize(uint64(maxInt-1)) || validBoundPublicationSize(uint64(maxInt)) || validBoundPublicationSize(uint64(1<<63-1)) {
+			t.Fatal("size+1 representability guard changed")
+		}
+		for _, size := range []int64{-1, maxInt, 1<<63 - 1} {
+			if _, err := ReadObjectFileExactContext(context.Background(), nil, "object", size); !errors.Is(err, ErrBoundFilePolicy) {
+				t.Fatalf("invalid size %d: %v", size, err)
+			}
+		}
+	})
 }
