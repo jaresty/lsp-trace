@@ -127,7 +127,9 @@ func (r *referenceReader) captureBody(m ReferenceMember) (string, error) {
 	var symbol census.CaptureSymbol
 	var source census.CaptureSourceRange
 	var err error
-	if scope := inventoryReadScope(r.ctx); scope != nil {
+	if r.bodyScope != nil {
+		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRead(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, m.Occurrence, m.Support, r.bodyScope)
+	} else if scope := inventoryReadScope(r.ctx); scope != nil {
 		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRead(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, m.Occurrence, m.Support, scope)
 	} else {
 		symbol, source, err = census.ReadCaptureOccurrenceReference(r.ctx, r.capture.Capture, deps, m.Occurrence, m.Support)

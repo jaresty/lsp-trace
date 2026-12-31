@@ -23,6 +23,14 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Submission body verified-byte reuse — accepted bounded optimization
+
+On base `3072a052643f147cde8e9cabc00c49a36b141f60`, `inventory/reference.go` creates a fresh body-only ReadScope on a local reader copy for each validateSubmission invocation; `inventory/capture_preparation.go` passes it explicitly through the existing census bridge. Fresh admission remains separate. Deferred Close runs before apply/save on all validation returns; caller scopes and postcommit receipt semantics are unchanged. Every describe/review/group dependency closure, global replay and observation qualification remains. New tests: `inventory/submission_body_scope_test.go`.
+
+Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/body-scope-3072a052-20261231/REPORT.md`; independent review `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/independent-body-review-20261231-a91f/REPORT.md`. No blockers; six independent commands passed, including focused race, authority/lifetime/save/postcommit, ReadScope and read/tamper controls. Parent inspected actual diff, report and attributable evidence and verified exact three-file hashes and eleven protected hashes before staging. No full submission matrix or hosted qualification of this candidate is claimed.
+
+Identical instrumentation and all 44 variant/phase rows reconcile. Each submit-bearing phase falls from 252 to 28 Git commands: 14 fresh admission plus 14 body qualification, with zero final-extent subprocesses but unchanged extent checks. Object Gets/identities remain 97/23. All 22 phases fall from 1358 to 238 commands. These are controlled-fixture counts, not production-scale guarantees or a proven hosted-timeout fix. Eleven paused slice14 files remain excluded. Commit subject: `perf: reuse verified bytes during submission body validation`.
+
 ## Combined projection verified-byte reuse — accepted bounded optimization
 
 Following `73dec5104c5bc9c58ae10e477b07cc81123761e0`, eight production lines in `census/capture_reference.go` create and defer-close a local ReadScope after successful exact inspection when no caller-owned scope exists. Both symbol passes and every observation qualification remain. Full repository/source binding, digest and length checks, success-only cloned bytes, cancellation and cleanup use the existing resolver. Caller scopes remain caller-owned; no context carrier, persistent cache, lazy validation or cross-operation verdict reuse is introduced. Regression coverage is in `census/capture_projection_scope_test.go`.

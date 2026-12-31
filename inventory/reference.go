@@ -7,6 +7,7 @@ import (
 	fmt "fmt"
 	"lsp-trace/census"
 	acquisition "lsp-trace/internal/acquisition"
+	"lsp-trace/internal/capturegit"
 	graph "lsp-trace/internal/graph"
 	publication "lsp-trace/internal/publication"
 	sourceobject "lsp-trace/internal/sourceobject"
@@ -331,6 +332,8 @@ type referenceReader struct {
 	verified  map[string]bool
 	partition *preparationDocument
 	capture   *structure.CaptureResult
+	// Supplied only on the local copy used by one submission validation.
+	bodyScope *capturegit.ReadScope
 }
 
 func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
@@ -499,7 +502,12 @@ func validateReferenceSelection(s snapshot, items []Item, q Selection) error {
 // Source dependencies are selection intent, not persisted validation truth.
 // Every new answer/review rechecks global correspondence, root and declared context.
 func (r *referenceReader) validateSubmission(items []Item, groups GroupingView, id TaskID, answer Answer) error {
-	check := r.validateGroupSources
+	// Admission has already completed with its own fresh verification. Share only
+	// body-validation bytes, and release them before the caller applies or saves.
+	local := *r
+	local.bodyScope = capturegit.NewReadScope(withoutInventoryReadScope(r.ctx))
+	defer local.bodyScope.Close()
+	check := local.validateGroupSources
 	if id == groups.Task.ID {
 		if len(answer.ReferenceMembers) != 0 {
 			return ErrInvalid
