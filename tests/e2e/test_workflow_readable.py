@@ -60,7 +60,8 @@ class CurrentReadableConsumer(unittest.TestCase):
         encoded = codec_bytes(proposal, 'build')
         detail = b'{"Version":"lsp-trace.inventory-capture-detail.v1","Structure":' + encoded + b'}'
         evidence = codec_bytes(canonical(native['ReferenceEvidence']), 'build')
-        streams = {'communities': native['Structure']['Communities'], 'roots': native['Structure']['Roots']}
+        detail_object = {'ID': hashlib.sha256(detail).hexdigest(), 'Bytes': len(detail)}
+        streams = {'communities': native['Structure']['Communities'], 'roots': native['Structure']['CaptureRoots']}
         for kind, raw in (('detail', detail), ('evidence', evidence)):
             streams[kind] = [{'Section': kind, 'MemberID': '', 'Status': 'COMPLETE',
                               'SHA256': digest(raw), 'Offset': offset, 'Total': len(raw),
@@ -71,9 +72,10 @@ class CurrentReadableConsumer(unittest.TestCase):
             calls.append(selection)
             self.assertEqual(set(selection), {'StructureRead'})
             q = selection['StructureRead']; kind = q['Kind']; offset = int(q['Page']['After'] or 0)
-            field = {'communities': 'Communities', 'roots': 'Roots'}.get(kind, 'Parts')
+            field = {'communities': 'Communities', 'roots': 'CaptureRoots'}.get(kind, 'Parts')
             return {'Run': 'controlled-current', 'Status': 'ready', 'Coverage': native['Coverage'],
-                    'Structure': {'Kind': kind, 'Partition': digest(proposal), field: streams[kind][offset:offset + 1]},
+                    'Structure': {'Kind': kind, 'Capture': refs['Acquisition'], 'Detail': detail_object,
+                                  'Partition': digest(proposal), field: streams[kind][offset:offset + 1]},
                     'Page': {'Total': len(streams[kind]), 'Revision': 'bound-' + kind,
                              'Next': str(offset + 1) if offset + 1 < len(streams[kind]) else ''}}
         return read, calls, refs, rows, uri, source
@@ -85,16 +87,17 @@ class CurrentReadableConsumer(unittest.TestCase):
         self.assertEqual({c['StructureRead']['Kind'] for c in calls}, {'communities', 'roots', 'detail', 'evidence'})
         self.assertTrue(any(c['StructureRead']['Page']['After'] for c in calls))
         bad = copy.deepcopy(collected)
-        bad['ReferenceEvidence']['Discovery']['Targets'].pop()
+        bad['ReferenceEvidence']['Invocation']['Plan']['queries'].pop()
         with self.assertRaises(AssertionError):
             check_partition(bad, refs, rows, uri, source)
         bad = copy.deepcopy(collected)
-        bad['Structure']['Proposal']['Input']['Dispositions'].pop()
+        bad['Structure']['Proposal']['Occurrences'].pop()
         with self.assertRaises(AssertionError):
             check_partition(bad, refs, rows, uri, source)
 
     def test_current_collection_refuses_truncation(self):
-        read, *_ = self.current_pages()
+        read, _, refs, rows, uri, source = self.current_pages()
+        check_partition(collect_structure(read), refs, rows, uri, source)
         def broken(selection):
             view = read(selection)
             view['Page']['Next'] = ''
@@ -106,9 +109,13 @@ class CurrentReadableConsumer(unittest.TestCase):
         view, refs, rows, _, _ = fixture(context=True)
         binding = refs['Tasks'][0]; members = {m['ID']: m for m in refs['Members']}
         roots = [members[id] for id in binding['Roots']]
+        detail = view['Structure']['Proposal']
+        context = {'CaptureUnits': [u for u in detail['Units'] if u['From'] in binding['Members'] or u['To'] in binding['Members']],
+                   'CaptureRoots': detail['Roots'], 'RelationshipAvailability': detail['RelationshipAvailability'],
+                   'SymbolAvailability': []}
         native_sections = {('root', '-'): roots,
                            ('manifest', '-'): {'Selector': binding, 'Roots': roots, 'Members': [members[id] for id in binding['Members']]},
-                           ('dependencies', '-'): {'Endpoints': view['Structure']['Proposal']['Input']['Nodes']}}
+                           ('dependencies', '-'): context}
         for id in binding['Members']:
             native_sections['member-info', id] = members[id]
         sections = {key: codec_bytes(canonical(value), 'build') for key, value in native_sections.items()}

@@ -4,14 +4,14 @@ from pathlib import Path
 import json
 import base64
 import hashlib
-import shlex
 import sys
 import os
 import tempfile
+import shutil
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
-from workflow_partition import full_pages, collect_structure, collect_packet, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES
-from workflow_owners import initialize_owners
+from workflow_partition import full_pages, collect_structure, collect_packet, collect_capture_reading, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES
+from workflow_owners import initialize_owners, query_plan
 from workflow_readable import prepare_bridge, native_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +22,7 @@ env = os.environ.copy()
 env.pop('GORACE', None)
 env.update(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
            GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
-BINARY = resolve_binary(ROOT, env)  # Resolve once, before offline PATH removal.
+BINARY = resolve_binary(ROOT, env)  # Resolve once; all host/actor invocations use this exact executable.
 if not BINARY.is_file():
     raise SystemExit('build the selected executable first: ' + str(BINARY))
 evidence = evidence_directory(ROOT, env)
@@ -32,7 +32,7 @@ os.environ['MINIMAL_READABLE_BRIDGE'] = env['MINIMAL_READABLE_BRIDGE']
 recorder = ChildRecorder(evidence, 'cli')
 log = []
 try:
-    with tempfile.TemporaryDirectory(prefix='lsp-minimal-live-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='lsp-minimal-live-', dir=evidence) as temporary:
         base = Path(temporary).resolve()
         source, store, configdir = base / 'source', base / 'store', base / 'config' / 'lsp-trace'
         for path in (source, store, configdir):
@@ -43,10 +43,11 @@ try:
         config = configdir / 'config.toml'
         store_config = 'artifact_store = ' + json.dumps(str(store)) + '\n'
         config.write_text(store_config + 'default_profile = "go"\n[profiles.go]\ncommand = ' + json.dumps(GOPLS) + '\n')
-        census_directory, structure_directory, destination = base / 'census', base / 'structure', base / 'inventory'
+        census_directory, destination = base / 'census', base / 'inventory'
 
         def call(args, success=True, text=False, stdin=None):
-            snapshot = destination / 'inventory.json'
+            selected_directory = Path(args[2]) if len(args) > 2 and args[0] == 'inventory' else destination
+            snapshot = selected_directory / 'inventory.json'
             before = snapshot.read_bytes() if not success and snapshot.exists() else None
             result = recorder.run([str(BINARY), *map(str, args)], cwd=base, env=env, stdin=stdin)
             preserve_owner_fixture(evidence, args, store)
@@ -71,21 +72,40 @@ try:
             (ambiguous_source / package).mkdir()
             (ambiguous_source / package / 'shared.go').write_text('package ' + package + '\nfunc Shared() int { return 7 }\n')
         ambiguous_census = base / 'ambiguous-census'
-        ambiguous_structure = base / 'ambiguous-structure'
-        ambiguous_destination = base / 'ambiguous-inventory'
+        # These repositories are owned disposable fixtures, never the checkout.
+        git = shutil.which('git', path=env.get('PATH'))
+        assert git and Path(git).is_absolute(), 'installed Git is required'
+        for workspace in (source, ambiguous_source):
+            for args in (['init'], ['config', 'core.autocrlf', 'false'], ['add', '--all'],
+                         ['-c', 'user.name=Controlled Fixture', '-c', 'user.email=fixture@example.invalid',
+                          '-c', 'commit.gpgsign=false', 'commit', '-m', 'controlled capture fixture']):
+                recorder.run([git, '-C', str(workspace), *args], cwd=base, env=env, check=True)
+            clean = recorder.run([git, '-C', str(workspace), 'status', '--porcelain'], cwd=base, env=env, check=True)
+            assert not clean.stdout.strip()
+        primary_plan, ambiguous_plan = base / 'queries.json', base / 'ambiguous-queries.json'
+        primary_plan.write_text(json.dumps(query_plan(source, [('tiny.go', 1, 5), ('tiny.go', 2, 5)])))
+        ambiguous_plan.write_text(json.dumps(query_plan(ambiguous_source, [('a/shared.go', 1, 5), ('b/shared.go', 1, 5)])))
         primary, ambiguity = initialize_owners(call, [
-            (source, census_directory, structure_directory, destination),
-            (ambiguous_source, ambiguous_census, ambiguous_structure, ambiguous_destination),
+            (source, census_directory, primary_plan, destination),
+            (ambiguous_source, ambiguous_census, ambiguous_plan, None),
         ], config, store_config, env)
         captured, acquired = primary['census'], primary['inventory']
-        ambiguity_captured, ambiguity_acquired = ambiguity['census'], ambiguity['inventory']
-        assert ambiguity_acquired['Status'] == 'ready'
-        assert ambiguity['export']['References']['Acquisition'] == ambiguity_captured['Evidence']
+        ambiguity_captured = ambiguity['census']
+        assert (census_directory / 'capture.json').exists() and (ambiguous_census / 'capture.json').exists()
+        obsolete_destination = base / 'obsolete-start'
+        assert not obsolete_destination.exists()
+        inventory_before = (destination / 'inventory.json').read_bytes()
+        # call(..., False) explicitly requires nonzero exit; the parser returns
+        # current usage, not an echo of the retired flag.
+        refusal = call(['inventory', 'start', census_directory, obsolete_destination, '--structure', 'unused'], False)
+        assert 'inventory start CAPTURE_DIRECTORY INVENTORY_DIRECTORY [--subject OCCURRENCE_TOKEN ...]' in refusal
+        assert not obsolete_destination.exists(), 'refused start created output'
+        assert (destination / 'inventory.json').read_bytes() == inventory_before
         def read(selection=None):
             return call(['inventory', 'read', destination] + ([] if selection is None else [json.dumps(selection)]))
         def index():
             return full_pages(read, 'Index')
-        # Both workspaces and provider configuration are already unavailable.
+        # Working source/provider configuration are gone; pinned Git and capture manifests remain.
         # ChildRecorder persists exact Structure/native payloads, selected binding
         # export and every index/coverage page before fixture assertions.
         initial_structure = collect_structure(read)
@@ -104,25 +124,25 @@ try:
         export = call(['inventory', 'read', destination, '{"Export":{}}'])
         assert 'GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED' in export['ReferenceValidation']
         assert export['References']['ContentValidation'] == 'DEFERRED_NOT_READ'
-        log.append('PASS external CLI offline global replay; source unavailable, provider config removed, PATH empty')
+        log.append('PASS external CLI offline global replay; working files/provider config removed, pinned Git and capture manifests retained')
         # Expansion acceptance starts at the public boundary, before owner changes.
         selected = call(['inventory', 'read', destination,
                          json.dumps({'Discovery': {'Name': 'Caller', 'Page': {'Size': 1}}})])
-        assert selected['Discovery']['Matches'] == 1
-        assert selected['Discovery']['Availability'] == 'AVAILABLE'
-        log.append('PASS offline exact discovery')
+        assert selected['Discovery']['Availability'] == 'UNAVAILABLE'
+        assert not selected['Discovery']['Candidates'] and 'StructureRead' in selected['Discovery']['Reason']
+        log.append('PASS explicit unsupported legacy projection; positive capture APIs checked separately')
         # Exact public selections always reopen through a fresh CLI process.
         run = acquired['Run']
         def submit(task, answer, success=True):
             return call(['inventory', 'submit', destination, run, task['ID'], task['Revision'], answer['Actor'], '-'],
                         success, stdin=json.dumps(answer))
-        def actor(task, role, variant='valid'):
+        def actor(task, role, variant='valid', directory=None, actor_run=None, details=False):
             p = recorder.run([sys.executable, str(Path(__file__).with_name('workflow_actor.py')), str(BINARY),
-                              str(destination), run, json.dumps(task), role, variant],
+                              str(directory or destination), actor_run or run, json.dumps(task), role, variant],
                              env=env, cwd=base, check=True)
             value = json.loads(p.stdout)
             log.append('ACTOR EVIDENCE ' + json.dumps(value['Evidence'], sort_keys=True))
-            return value['Answer']
+            return value if details else value['Answer']
         def packet(task, members=None, sections=None):
             return collect_packet(read, task, members, sections)
         first = index()[0]['Task']
@@ -153,8 +173,9 @@ try:
         assert not context_packet.get('Instructions')
         assert member_bytes == body_sections['member', other]
         assert context_packet['RequestID'] != body_packet['RequestID']
-        endpoints = native_json(context_sections['dependencies', '-'])['Endpoints']
-        other_name = next(n['Node']['name'] for n in endpoints if n['ID'] == other)
+        context = native_json(context_sections['dependencies', '-'])
+        assert 'CaptureUnits' in context and 'Endpoints' not in context
+        other_name = next(m['Provenance']['Name'] for m in export['References']['Members'] if m['ID'] == other)
         assert member_bytes == EXPECTED_BODIES[other_name] and context_packet['RequestID'] != p['RequestID']
         assert native_json(context_sections['member-info', other]) == next(m for m in export['References']['Members'] if m['ID'] == other)
         log.append('PASS precise body-only selection and explicit dependencies/member-info union; no automatic metadata')
@@ -162,64 +183,158 @@ try:
         assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': [other], 'Page': {'After': cursor}}})], False)
         assert 'invalid' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Members': ['not-a-member']}})], False)
         selected_member = next(m for m in export['References']['Members'] if m['ID'] == p['Roots'][0])
-        source_object = store / selected_member['Source']['Digest'].removeprefix('sha256:')
+        provenance = selected_member['Provenance']
+        blob = provenance['Source']['Blob']
+        source_object = Path(provenance['Repository']['CommonDir']) / 'objects' / blob[:2] / blob[2:]
+        assert source_object.is_file(), 'fixture must retain its actual loose Git blob'
         source_raw = source_object.read_bytes()
         for corrupt in (False, True):
-            if corrupt:
-                source_object.write_bytes(b'x' * len(source_raw))
-            else:
-                source_object.unlink()
-            read()  # Metadata does not claim source-body validation.
-            q = json.dumps({'Packet': {'Task': first, 'Page': {'Size': 1}}})
-            refused = call(['inventory', 'read', destination, q], False)
-            assert ('CORRUPT' if corrupt else 'MISSING') in refused
-            source_object.write_bytes(source_raw)
+            try:
+                if corrupt:
+                    source_object.write_bytes(b'x' * len(source_raw))
+                else:
+                    source_object.unlink()
+                # Fresh admission may refuse before packet delivery; do not claim
+                # this reaches a later body or submit guard.
+                q = json.dumps({'Packet': {'Task': first, 'Page': {'Size': 1}}})
+                call(['inventory', 'read', destination, q], False)
+            finally:
+                source_object.write_bytes(source_raw)
         assert packet(first)['RequestID'] == p['RequestID']
         assignment = call(['inventory', 'assignment', destination, run, first['ID'], first['Revision'], first['Evidence'], first['Kind'], '--size', 1], text=True)
         assert 'Page.Next:' in assignment and 'Controlled' not in assignment
         log.append('PASS selected exact root bytes/digest, paged assignment, missing/corrupt selected source refused without fallback')
 
-        for verb, name in [('callees', 'Caller'), ('callers', 'Callee'), ('callees', 'Callee'), ('callers', 'Caller')]:
-            answer = call(['inspect', destination, verb, name, '--size', 1, '--json'])
-            assert answer['Graph']['Relations']['Kind'] == 'graph'
-            assert answer['Observations']['Relations']['Kind'] == 'observations'
-            summary = answer['Graph']['Relations']['Summary']['Directions']
-            log.append('RELATION ' + verb + ' ' + name + ' ' + json.dumps(summary))
-            if verb == 'callees' and name == 'Caller':
-                assert answer['Graph']['Page']['Total'] >= 2
-                assert answer['Observations']['Page']['Total'] >= 2
-                assert answer.get('Next')
-                # End cursors preserve independent section navigation.
-                while answer.get('Next'):
-                    answer = call(shlex.split(answer['Next'])[1:])
-            if verb == 'callees' and name == 'Callee':
-                assert any(s['SuccessfulEmptyUses'] > 0 for s in summary)
-            if verb == 'callers':
-                # Default census up=0: graph context is not a provider incoming query.
-                assert all(s['OperationUses'] == 0 and s['SuccessfulEmptyUses'] == 0 for s in summary)
-                assert all(s['State'] in ('FRONTIER', 'UNKNOWN') for s in summary)
-        ambiguous = call(['inspect', ambiguous_destination, 'callers', 'Shared', '--size', 1, '--json'], False)
-        assert 'Ambiguous retained name' in ambiguous
-        refined = call(['inspect', ambiguous_destination, 'callers', 'Shared', '--file', 'a/shared.go', '--json'])
-        assert refined['Discovery']['Discovery']['Matches'] == 1
-        assert 'Not found in retained capture' in call(['inspect', destination, 'callers', 'Missing', '--json'], False)
-        discovery = read({'Discovery': {'Page': {'Size': 1}}})
-        assert discovery['Discovery']['Ambiguous'] and discovery['Discovery']['Matches'] == 2
-        more = read({'Discovery': {'Page': {'Size': 1, 'After': discovery['Page']['Next']}}})
-        assert more['Page']['Next'] == ''
-        assert more['Discovery']['Candidates'][0]['NodeID'] != discovery['Discovery']['Candidates'][0]['NodeID']
-        assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Discovery': {'Name': 'Caller', 'Page': {'After': discovery['Page']['Next']}}})], False)
-        log.append('PASS offline incoming/outgoing, successful-empty, absent, ambiguous discovery and bound pagination; graph/observations remain separate')
+        for verb, name in [('callees', 'Caller'), ('callers', 'Callee')]:
+            refused = call(['inspect', destination, verb, name, '--json'], False)
+            assert 'UNAVAILABLE' in refused or 'unavailable' in refused
+        # Shared capture APIs own exact names/occurrences and the four independent
+        # relationship facets. These positive assertions are not legacy substitutes.
+        symbols = call(['census', 'symbols', census_directory, '--name', 'Caller'])
+        caller_subjects = {s['Subject'] for s in symbols['Occurrences']}
+        assert len(caller_subjects) == 1 and '' not in caller_subjects
+        assert symbols['Capture']['Evidence'] == captured['Evidence']
+        for symbol in symbols['Occurrences']:
+            inspected = call(['census', 'symbol', census_directory, '--occurrence', symbol['Occurrence']])
+            assert inspected['Symbol'] == symbol and symbol['Name'] == 'Caller'
+        ambiguous = call(['census', 'symbols', ambiguous_census, '--name', 'Shared'])
+        assert ambiguous['Capture']['Evidence'] == ambiguity_captured['Evidence']
+        assert len({s['Subject'] for s in ambiguous['Occurrences']}) == 2
+        assert len({s['Occurrence'] for s in ambiguous['Occurrences']}) == len(ambiguous['Occurrences'])
+        refined = call(['census', 'symbols', ambiguous_census, '--name', 'Shared', '--path', 'a/shared.go'])
+        assert refined['Occurrences'] and len({s['Subject'] for s in refined['Occurrences']}) == 1
+        assert all(s['Path'] == 'a/shared.go' for s in refined['Occurrences'])
+        missing = call(['census', 'symbols', census_directory, '--name', 'Missing'])
+        assert not missing['Occurrences'] and missing['Availability']
+        facets = {}
+        for method in ('definition', 'references', 'incoming', 'outgoing'):
+            facet = call(['census', 'relationships', census_directory, '--method', method])
+            assert facet['Capture']['Evidence'] == captured['Evidence']
+            facets[method] = facet
+            # Filtering rows must not silently remove availability of other facets.
+            assert len(facet['Availability']) == 4
+        detail = initial_structure['Structure']['Proposal']
+        assert facets['outgoing']['Occurrences'] == detail['Relationships']
+        for method in ('definition', 'references', 'incoming'):
+            assert not facets[method]['Occurrences'], 'disabled facet inferred from outgoing'
+        outgoing = next(a for a in facets['outgoing']['Availability'] if a['Method'] == 'callHierarchy/outgoingCalls')
+        assert any(a['Attempted'] and a['Outcome'] == 'empty' and a['RawResult'] == 'empty-array' for a in outgoing['Attempts'])
+        for method in ('textDocument/definition', 'textDocument/references', 'callHierarchy/incomingCalls'):
+            availability = next(a for a in facets['outgoing']['Availability'] if a['Method'] == method)
+            assert not any(a['Attempted'] for a in availability['Attempts'] or [])
+        # Host-supplied capture directory is explicit. It is NOT the global store
+        # and is NOT a claim of manifest-free or product-generated command handoff.
+        handed_reading = None
+        for relationship in facets['outgoing']['Occurrences']:
+            inspected = call(['census', 'relationship', census_directory, '--occurrence', relationship['Occurrence']])
+            assert inspected['Relationship'] == relationship
+            for component in relationship['Components']:
+                if not component['Readable']:
+                    continue
+                first_page, body = collect_capture_reading(call, census_directory,
+                                                          ['--relationship-source', component['Token']])
+                assert first_page['Relationship']['Component'] == component
+                assert first_page['Capture']['Evidence'] == captured['Evidence']
+                rng = component['Range']; start, end = rng['start'], rng['end']
+                assert start['line'] == end['line']
+                assert body == fixture_source.splitlines()[start['line']][start['character']:end['character']]
+                assert first_page['Source']['Source'] == component['Source']
+                assert first_page['Source']['Repository'] == component['Repository']
+                handed_reading = first_page
+        assert handed_reading is not None
+        call(['census', 'reading', ambiguous_census, '--after', handed_reading['Replay']], False)
+        call(['census', 'relationship', census_directory, '--occurrence', handed_reading['Relationship']['Component']['Token']], False)
+        call(['census', 'reading', census_directory, '--relationship-source', handed_reading['Relationship']['Component']['Token'],
+              '--after', handed_reading['Replay']], False)
+        old_path = env['PATH']
+        try:
+            env['PATH'] = ''
+            call(['census', 'reading', census_directory, '--after', handed_reading['Replay']], False)
+        finally:
+            env['PATH'] = old_path
+        collect_capture_reading(call, census_directory, ['--relationship-source', handed_reading['Relationship']['Component']['Token']])
+        log.append('PASS capture symbols, independent facets, original relationship/component reading and native replay; host-supplied capture directory retained')
+
+        # Dedicated passive pull: exact subjects guarantee two eligible tasks
+        # without changing or predicting numerical community membership.
+        pull_directory = base / 'pull-inventory'
+        subject_args = []
+        for member in export['References']['Members']:
+            subject_args += ['--subject', member['Occurrence']]
+        assert len(subject_args) == 4
+        pull_started = call(['inventory', 'start', census_directory, pull_directory, *subject_args])
+        pull_run = pull_started['Run']
+        def pull_read(q):
+            return call(['inventory', 'read', pull_directory, json.dumps(q)])
+        pull_export = pull_read({'Export': {}})['References']
+        assert pull_export['Acquisition'] == captured['Evidence'] and len(pull_export['Tasks']) == 2
+        assert all(t['SelectorKind'] == 'subject' for t in pull_export['Tasks'])
+        pull_structure = collect_structure(pull_read)
+        assert not pull_structure['Structure'].get('Partition')
+        assert pull_structure['Structure']['Proposal']['Request']['Mode'] == 'subjects'
+        assert pull_structure['Structure']['Proposal']['Numerical'] is None
+        pulled = actor(None, 'author', 'pull', directory=pull_directory, actor_run=pull_run, details=True)
+        answer, receipt = pulled['Answer'], pulled['Evidence']
+        assert receipt['PassivePull'] and receipt['Pages'] > 1 and receipt['MemberSHA256']
+        pull_task = receipt['Task']; payload = json.dumps(answer)
+        submit_args = ['inventory', 'submit', pull_directory, pull_run, pull_task['ID'], pull_task['Revision'], answer['Actor'], '-']
+        call(submit_args, text=True, stdin=payload)  # Lose acknowledgement deliberately; receipt remains on disk.
+        ack = call(submit_args, stdin=payload)
+        assert ack['Receipt']['Duplicate'] and ack['Receipt']['Current']['Task']['Kind'] == 'review'
+        changed_payload = dict(answer, Description=base64.b64encode(b'changed').decode())
+        call(submit_args, False, stdin=json.dumps(changed_payload))
+        call(submit_args, False, stdin=json.dumps(dict(answer, Assignment='foreign-assignment')))
+        request_args = ['inventory', 'read', pull_directory, '--worker', answer['Actor'], '--request', receipt['Request'], '--size', 1]
+        replayed = call(request_args)
+        assert replayed['Disposition'] == 'completed'
+        assert call(request_args) == replayed
+        next_claim = call(['inventory', 'read', pull_directory, '--worker', answer['Actor'], '--request', receipt['Request'] + '-next'])
+        next_assignment = next_claim['Assignment']; next_task = next_assignment['Task']
+        assert next_task['Kind'] == 'describe' and next_task['ID'] != pull_task['ID']
+        assert next_task['Evidence'] in {t['Ref'] for t in pull_export['Tasks']}
+        call(['inventory', 'read', pull_directory, '--worker', 'foreign-worker', '--request', receipt['Request'] + '-next'], False)
+        call(['inventory', 'release', pull_directory, pull_run, next_assignment['ID'], 'foreign-worker'], False)
+        call(['inventory', 'release', pull_directory, pull_run, next_assignment['ID'], answer['Actor']])
+        review_task = ack['Receipt']['Current']['Task']
+        reviewed = actor(review_task, 'reviewer', directory=pull_directory, actor_run=pull_run, details=True)
+        assert reviewed['Answer']['Actor'] != answer['Actor'] and reviewed['Answer']['Review']['Approve']
+        assert 'candidate' in reviewed['Evidence']['Sections']
+        call(['inventory', 'submit', pull_directory, pull_run, review_task['ID'], review_task['Revision'], reviewed['Answer']['Actor'], '-'],
+             stdin=json.dumps(reviewed['Answer']))
+        log.append('PASS passive pull/read/native resume/submit/lost-ack exact retry/completed-claim replay/claim-more/release/independent review on two explicit subjects')
 
         # Every author/reviewer reads its own packet in a separate process.
-        stale_index = 'index/' + read({'Index': {'Size': 1}})['Page']['Revision'] + '/0'
+        # Obtain a real cursor. Coverage rows may be a singleton; packet cursor
+        # always has another part and binds the actual task revision.
+        stale_packet = read({'Packet': {'Task': first, 'Page': {'Size': 1}}})['Page']['Next']
+        assert stale_packet
         first_answer = actor(first, 'author', 'wrong')
         submitted = submit(first, first_answer)
         assert not submitted['Receipt']['Duplicate']
         assert submit(first, first_answer)['Receipt']['Duplicate']
         changed = dict(first_answer, Actor='different-execution')
         assert 'stale' in submit(first, changed, False)
-        assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Index': {'After': stale_index}})], False)
+        assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Page': {'After': stale_packet}}})], False)
         assert 'stale' in call(['inventory', 'assignment', destination, run, first['ID'], first['Revision'], first['Evidence'], first['Kind']], False)
         review = next(row['Task'] for row in index() if row['Evidence'] == first['Evidence'])
         decision = actor(review, 'reviewer')
@@ -292,8 +407,8 @@ try:
             for member in bound:
                 sources = [source for source in refs['Sources'] if source['URI'] == member['URI']]
                 assert len(sources) == 1 and sources[0]['Object'] == member['Source']
-                assert member['PositionEncoding'] == refs['Context']['position_encoding']
-                assert member['NodeID'] and member['Source']['Digest'] != result['SHA256']
+                assert member['PositionEncoding'] == member['Provenance']['Encoding']
+                assert member['ID'] == member['Provenance']['Subject'] and member['Source']['Digest'] != result['SHA256']
             assert result['Candidate'] == selection['Candidate'] and result['Revision'] == selection['Revision']
             assert result['Task'] == row['Task'] and not result['Pending']
             assert result['AdditionalReading']['Evidence'] == [row['Evidence']]
@@ -303,8 +418,8 @@ try:
             assert all(not {'Body', 'Trace', 'Request'} & member.keys() for member in result['Sources'])
             # Current-format fresh reopen replays global admission even for
             # metadata-only Reviewed delivery. Missing dependencies must refuse it.
-            unavailable = {store / member['Source']['Digest'].removeprefix('sha256:') for member in bound}
-            unavailable.update(store / d['Digest'].removeprefix('sha256:') for d in export['ReferenceGlobalDependencies'])
+            unavailable = {store / d['Digest'].removeprefix('sha256:') for d in export['ReferenceGlobalDependencies']}
+            assert unavailable, 'must exercise actual declared global dependencies'
             retained = {path: path.read_bytes() for path in unavailable}
             snapshot_before = (destination / 'inventory.json').read_bytes()
             try:
@@ -350,25 +465,48 @@ try:
         assert len(read({'Grouping': True})['Grouping']['History']) == 2
         log.append('PASS targeted post-approval correction stales grouping; durable history preserved and regrouped')
         assert export['References']['Acquisition'] == captured['Evidence'], 'negative control must target captured census'
-        acquisition = store / ('census-native-' + captured['Evidence']['ID'] + '.json')
+        acquisition = store / ('census-capture-' + captured['Evidence']['ID'] + '.json')
         raw = acquisition.read_bytes()
         assert len(raw) == captured['Evidence']['Bytes']
         assert hashlib.sha256(raw).hexdigest() == captured['Evidence']['ID']
-        acquisition.unlink()
-        call(['inventory', 'read', destination], False)
-        acquisition.write_bytes(b'x' * len(raw))
-        call(['inventory', 'read', destination], False)
-        acquisition.write_bytes(raw)
+        try:
+            acquisition.unlink()
+            call(['inventory', 'read', destination], False)
+            acquisition.write_bytes(b'x' * len(raw))
+            call(['inventory', 'read', destination], False)
+        finally:
+            acquisition.write_bytes(raw)
+        assert read({'Export': {}})['References']['Acquisition'] == captured['Evidence']
         global_object = store / export['ReferenceGlobalDependencies'][0]['Digest'].removeprefix('sha256:')
         raw = global_object.read_bytes()
-        global_object.unlink()
-        call(['inventory', 'read', destination], False)  # fresh reopen requires global admission
-        call(['inventory', 'read', destination, '{"Export":{}}'], False)
-        global_object.write_bytes(b'x' * len(raw))
-        call(['inventory', 'read', destination, '{"Export":{}}'], False)
-        global_object.write_bytes(raw)
+        try:
+            global_object.unlink()
+            call(['inventory', 'read', destination], False)  # fresh reopen requires global admission
+            call(['inventory', 'read', destination, '{"Export":{}}'], False)
+            global_object.write_bytes(b'x' * len(raw))
+            call(['inventory', 'read', destination, '{"Export":{}}'], False)
+        finally:
+            global_object.write_bytes(raw)
         call(['inventory', 'read', destination, '{"Export":{}}'])
         log.append('PASS external CLI missing/corrupt metadata and global-object controls; restored replay passed')
+        # Separate owner contract: inventory retained-reference reads survive loss
+        # of the mutable capture manifest. Census directory commands are NOT run
+        # while it is absent and no cross-surface manifest-free claim is made.
+        manifest = census_directory / 'capture.json'; manifest_raw = manifest.read_bytes()
+        inventory_snapshot = (destination / 'inventory.json').read_bytes()
+        try:
+            manifest.unlink()
+            assert read({'Export': {}})['References']['Acquisition'] == captured['Evidence']
+            retained = collect_structure(read)
+            assert retained['ReferenceEvidence']['Manifest']['Evidence'] == captured['Evidence']
+            current = index()[0]['Task']
+            retained_packet = packet(current)
+            check_packet(retained_packet, refs, packet_sections(retained_packet['Parts']))
+            assert (destination / 'inventory.json').read_bytes() == inventory_snapshot
+        finally:
+            manifest.write_bytes(manifest_raw)
+        collect_capture_reading(call, census_directory, ['--relationship-source', handed_reading['Relationship']['Component']['Token']])
+        log.append('PASS separate inventory-native manifest-loss reading; capture manifest restored before census continuation')
 except BaseException as failure:
     log.append('FAIL ' + repr(failure))
     raise

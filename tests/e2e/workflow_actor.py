@@ -31,16 +31,22 @@ def digest(raw):
 def b64(raw):
     return base64.b64encode(raw).decode()
 actor = 'controlled-' + role + '-pid-' + str(os.getpid())
-acquire_args = [binary, 'inventory', 'read', directory, '--worker', actor, '--request', actor]
+pull = task is None
+assert not pull or (role == 'author' and variant == 'pull')
+acquire_args = [binary, 'inventory', 'read', directory, '--worker', actor, '--request', actor, '--size', '1']
 # Exact record targeting preserves deliberate post-approval corrections; grouping
 # still uses its existing global pending stage.
-if not task['Kind'].startswith('group-'):
+if task is not None and not task['Kind'].startswith('group-'):
     acquire_args += ['--task', json.dumps(task)]
 allocated = json.loads(recorder.run(acquire_args, check=True).stdout)
-assert allocated['Disposition'] == 'assignment' and allocated['Assignment']['Task'] == task
+assert allocated['Disposition'] == 'assignment'
+if pull:
+    task = allocated['Assignment']['Task']
+assert allocated['Assignment']['Task'] == task
 assignment = allocated['Assignment']['ID']
 receipt = {'Assignment': assignment, 'Actor': actor, 'Task': task, 'Qualification': 'Controlled acceptance example; not genuine semantic acceptance of arbitrary repository',
-           'RawReceipts': str(recorder.directory)}
+           'RawReceipts': str(recorder.directory), 'Request': actor,
+           'Selection': allocated.get('Selection'), 'PassivePull': pull}
 if task['Kind'].startswith('group-'):
     current = read({'Grouping': True})
     view = current['Grouping']
@@ -73,10 +79,13 @@ if task['Kind'].startswith('group-'):
         answer = {'Actor': actor, 'Review': {'Candidate': c['ID'], 'Approve': variant != 'reject',
                   'Reason': 'Controlled independent-process group check; reread exact reviewed candidate descriptions and membership. ' + ('Request a controlled correction cycle.' if variant == 'reject' else 'Fixture-only approval, not genuine semantic acceptance.')}}
 else:
-    selection = {'Packet': {'Task': task, 'Page': {'Size': 1}}}
-    sections, parts, pages = {}, [], 0
+    selection = json.loads(json.dumps(allocated['Selection'])) if pull else {'Packet': {'Task': task, 'Page': {'Size': 1}}}
+    assert selection['Packet']['Task'] == task
+    sections, parts, pages, seen = {}, [], 0, set()
     while True:
-        v = read(selection)
+        # Pull consumes the actually returned first page, then resumes its exact
+        # native selector in fresh CLI processes. Targeted corrections stay explicit.
+        v = allocated['View'] if pull and pages == 0 else read(selection)
         p = v['Packet']; assert p['Task'] == task
         pages += 1
         for part in p['Parts']:
@@ -88,6 +97,8 @@ else:
             parts.append(part)
         if not v['Page']['Next']:
             break
+        assert v['Page']['Next'] not in seen, 'repeated actor cursor'
+        seen.add(v['Page']['Next'])
         selection['Packet']['Page']['After'] = v['Page']['Next']
     for part in parts:
         raw = sections[(part['Section'], part['MemberID'])]
