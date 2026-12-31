@@ -9,6 +9,15 @@ from workflow_binary import fresh_build, resolve_binary
 FORMAT = 'lsp-trace.readable-json.v2'
 
 
+class CodecError(subprocess.CalledProcessError):
+    """Keep subprocess compatibility while surfacing captured native diagnostics."""
+
+    def __str__(self):
+        def text(value):
+            return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else (value or '')
+        return f'{super().__str__()}\nstdout:\n{text(self.stdout)}\nstderr:\n{text(self.stderr)}'
+
+
 def prepare_bridge(root, evidence, env):
     """Fresh qualification build before PATH removal; actors only call codec_bytes."""
     # Never admit an inherited test binary as evidence for this checkout. Clear
@@ -37,8 +46,12 @@ def codec_bytes(raw, operation='restore', env=None):
         input_path.write_bytes(raw)
         env.update(MINIMAL_CODEC_INPUT=str(input_path), MINIMAL_CODEC_OUTPUT=str(output_path),
                    MINIMAL_CODEC_OPERATION=operation)
-        subprocess.run([str(target), '-test.run=^TestConsumerCodecBridge$', '-test.count=1'],
-                       env=env, check=True, capture_output=True)
+        try:
+            subprocess.run([str(target), '-test.run=^TestConsumerCodecBridge$', '-test.count=1'],
+                           env=env, check=True, capture_output=True)
+        except subprocess.CalledProcessError as error:
+            raise CodecError(error.returncode, error.cmd, output=error.stdout,
+                             stderr=error.stderr) from error
         return output_path.read_bytes()
 
 
