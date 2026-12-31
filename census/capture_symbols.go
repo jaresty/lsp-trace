@@ -342,6 +342,9 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 	row.Readable = true
 }
 func correlateCaptureSymbols(rows []CaptureSymbol) {
+	// Classification is subject-wide; cache false as well as true so repeated
+	// equal/nested observations do not rerun the pairwise classifier per row.
+	conflicts := map[string]bool{}
 	for i := range rows {
 		row := &rows[i]
 		row.Correspondence = "unresolved"
@@ -350,17 +353,26 @@ func correlateCaptureSymbols(rows []CaptureSymbol) {
 		}
 		row.Correspondence = "exact-source-selection"
 		variants := map[string]int{}
+		conflicting, classified := conflicts[row.Subject]
+		var extents []sourceposition.Range
 		for j := range rows {
 			other := &rows[j]
 			if other.Subject == row.Subject {
 				row.Supporting = append(row.Supporting, other.Locator)
 				variants[other.Locator.Method]++
-				if row.Range != nil && other.Range != nil && *row.Range != *other.Range && len(row.Conflicts) == 0 {
-					row.Conflicts = append(row.Conflicts, "same subject has differing reported outer extents; no canonical extent")
+				if !classified && other.Range != nil {
+					extents = append(extents, *other.Range)
 				}
 			} else if other.Subject != "" && other.Path == row.Path && other.Name == row.Name && other.Kind == row.Kind {
 				row.Correspondence = "ambiguous-name-correspondence; exact-selection-subject-retained"
 			}
+		}
+		if !classified {
+			_, conflicting = sourceposition.NestedExtent(extents)
+			conflicts[row.Subject] = conflicting
+		}
+		if conflicting && len(row.Conflicts) == 0 {
+			row.Conflicts = append(row.Conflicts, "same subject has non-nested reported outer extents; no canonical extent")
 		}
 		for _, n := range variants {
 			if n > 1 {

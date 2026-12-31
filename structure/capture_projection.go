@@ -87,13 +87,17 @@ func projectCapture(ctx context.Context, ref census.Reference, p census.CaptureP
 		sort.Slice(s.Extents, func(i, j int) bool {
 			return string(canonical(s.Extents[i].Range)) < string(canonical(s.Extents[j].Range))
 		})
-		s.ExtentDisposition = "UNAVAILABLE"
-		if len(s.Extents) == 1 {
-			s.ExtentDisposition = "UNIQUE"
-			s.DefaultOccurrence = s.Extents[0].Occurrences[0]
+		ranges := make([]sourceposition.Range, len(s.Extents))
+		for j, extent := range s.Extents {
+			ranges[j] = extent.Range
 		}
-		if len(s.Extents) > 1 {
+		largest, conflicting := sourceposition.NestedExtent(ranges)
+		s.ExtentDisposition = "UNAVAILABLE"
+		if conflicting {
 			s.ExtentDisposition = "CONFLICTING_EXTENT"
+		} else if largest >= 0 {
+			s.ExtentDisposition = "UNIQUE"
+			s.DefaultOccurrence = s.Extents[largest].Occurrences[0]
 		}
 	}
 	// A root is a seed, not a document-symbol row. Use depth-zero operation uses

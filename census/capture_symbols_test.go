@@ -319,6 +319,9 @@ func TestCaptureSymbolsCorrespondence(t *testing.T) {
 			case "different-selection":
 				responses[symbolDoc] = "[" + main + "," + strings.Replace(main, `"character":5`, `"character":6`, 1) + "]"
 			case "conflict":
+				// Crossing valid extents share the complete selection; the incoming
+				// full extent must not hide this incompatible pair.
+				responses[symbolDoc] = "[" + strings.Replace(main, `"character":0`, `"character":4`, 1) + "]"
 				responses[symbolPrepare] = "[" + strings.Replace(symbolWire("main", 1, 5, 9, true), `"character":21`, `"character":11`, 1) + "]"
 			}
 			d, m, _ := captureSymbolFixture(t, symbolBody, `{"documentSymbolProvider":true,"callHierarchyProvider":true}`, true, responses)
@@ -354,7 +357,7 @@ func TestCaptureSymbolsEncoding(t *testing.T) {
 			raw := `[{"name":"face","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"selectionRange":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}]`
 			d, m, _ := captureSymbolFixture(t, "😀x\n", `{"documentSymbolProvider":true,"positionEncoding":"`+enc+`"}`, false, map[string]string{symbolDoc: raw})
 			got := symbolList(t, d, m, CaptureSymbolsRequest{})
-			if len(got.Occurrences) != 1 || got.Occurrences[0].Readable != (enc == "utf-32") {
+			if len(got.Occurrences) != 1 || got.Occurrences[0].Readable != (enc == "utf-32") || !got.Occurrences[0].Readable && got.Occurrences[0].Subject != "" {
 				t.Fatalf("P1 encoding boundaries %+v", got.Occurrences)
 			}
 		})

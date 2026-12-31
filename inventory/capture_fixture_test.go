@@ -28,7 +28,7 @@ import (
 const projectionBody = "package p\nfunc a() {}\nfunc b() {}\nfunc c() {}\nfunc extra() {}\n// unresolved\n"
 const projectionSupport = "package p\nfunc e() {}\nfunc f() {}\nfunc g() {}\n"
 
-type projectionOptions struct{ beforeExecution, selectionOnly, emptyRange, largeBody, lifecycle, pairedRoots, conflict, ambiguous, noUnits, flat, supportOnly, incoming, duplicateRows, hostile, link, noPlan, crossSelected, originConflict bool }
+type projectionOptions struct{ nested, beforeExecution, selectionOnly, emptyRange, largeBody, lifecycle, pairedRoots, conflict, ambiguous, noUnits, flat, supportOnly, incoming, duplicateRows, hostile, link, noPlan, crossSelected, originConflict bool }
 
 // Real retained capture, shared Git qualification, in-memory fake provider; never
 // feeds invented mixed carriers or a precomputed partition into the service.
@@ -92,6 +92,12 @@ func projectionFixture(t *testing.T, options projectionOptions) (census.Dependen
 			extra = `,"uri":` + strconv.Quote(u)
 		}
 		start, selectionEnd := 0, 5+len(name)
+		if options.conflict && call && (name == "a" || name == "c") {
+			start = 4
+		}
+		if options.nested && call {
+			start, end = 5, selectionEnd
+		}
 		if name == "a" && options.selectionOnly {
 			start, end = 5, 6
 			if options.emptyRange {

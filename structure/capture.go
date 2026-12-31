@@ -13,8 +13,11 @@ import (
 	"lsp-trace/internal/sourceposition"
 )
 
-const CaptureVersion = "lsp-trace.structure-capture.v1"
-const CapturePolicyID = "capture-exact-subject-directed-observation-units/v1"
+const CaptureVersion = "lsp-trace.structure-capture.v2"
+
+// CapturePolicyID v2 selects the largest observed extent only when all extents
+// of an independently qualified shared subject are pairwise equal or nested.
+const CapturePolicyID = "capture-exact-subject-directed-observation-units/v2"
 const CaptureCommunities = "communities"
 const CaptureSubjects = "subjects"
 
@@ -47,9 +50,12 @@ type CaptureExtent struct {
 }
 
 // CaptureSubject retains every qualified occurrence and every distinct extent.
-// DefaultOccurrence is a deterministic representative only when all reported
-// extents agree. Seeds are canonical bindings, including conflicting-extent roots;
-// only Roots with Disposition ELIGIBLE may authorize community descriptions.
+// UNIQUE means one selectable reading extent, not one distinct observed extent:
+// all extents must be pairwise equal or nested. DefaultOccurrence is the lexical
+// first original token within the largest actually observed extent bucket.
+// Any incomparable pair conflicts, even when another extent contains both.
+// Seeds are canonical bindings, including conflicting-extent roots; only Roots
+// with Disposition ELIGIBLE may authorize community descriptions.
 type CaptureSubject struct {
 	ID                                   string
 	Occurrences                          []string

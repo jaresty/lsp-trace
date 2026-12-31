@@ -33,6 +33,7 @@ const projectionSupport = "package p\nfunc e() {}\nfunc f() {}\nfunc g() {}\n"
 type projectionOptions struct {
 	conflict, ambiguous, noUnits, flat, supportOnly, incoming, duplicateRows, hostile, link, noPlan, crossSelected, originConflict bool
 	malformedSite, callFault                                                                                                       string
+	nested                                                                                                                         bool
 }
 
 // Real retained capture, shared Git qualification, in-memory fake provider; never
@@ -78,18 +79,24 @@ func projectionFixture(t *testing.T, options projectionOptions) (census.Dependen
 		return fmt.Sprintf(`{"start":{"line":%d,"character":%d},"end":{"line":%d,"character":%d}}`, line, start, line, end)
 	}
 	symbol := func(name, u string, line int, call, conflict bool) string {
-		end := 11
+		start, end := 0, 11
 		if name == "extra" {
 			end = 15
 		}
+		if options.conflict && call && (name == "a" || name == "c") {
+			start = 4
+		}
 		if conflict {
 			end = 10
+		}
+		if options.nested && call {
+			start, end = 5, 5+len(name)
 		}
 		extra := ""
 		if call {
 			extra = `,"uri":` + strconv.Quote(u)
 		}
-		return fmt.Sprintf(`{"name":%q,"kind":12%s,"range":%s,"selectionRange":%s}`, name, extra, rng(line, 0, end), rng(line, 5, 5+len(name)))
+		return fmt.Sprintf(`{"name":%q,"kind":12%s,"range":%s,"selectionRange":%s}`, name, extra, rng(line, start, end), rng(line, 5, 5+len(name)))
 	}
 	aItem, bItem, cItem, eItem := symbol("a", uri, 1, true, false), symbol("b", uri, 2, true, false), symbol("c", uri, 3, true, false), symbol("e", supportURI, 1, true, false)
 	fItem, gItem := symbol("f", supportURI, 2, true, false), symbol("g", supportURI, 3, true, false)
@@ -151,6 +158,9 @@ func projectionFixture(t *testing.T, options projectionOptions) (census.Dependen
 				result = `{"capabilities":{"documentSymbolProvider":true,"callHierarchyProvider":true,"definitionProvider":true,"referencesProvider":true}}`
 			case "textDocument/documentSymbol":
 				result = "[" + symbol("a", uri, 1, false, options.conflict) + "," + symbol("b", uri, 2, false, false) + "," + symbol("c", uri, 3, false, options.conflict) + "," + symbol("extra", uri, 4, false, false) + "]"
+				if options.nested {
+					result = strings.TrimSuffix(result, "]") + "," + symbol("a", uri, 1, false, false) + "]"
+				}
 				if options.crossSelected && msg.Params.TextDocument.URI == supportURI {
 					result = "[" + symbol("e", supportURI, 1, false, false) + "," + symbol("f", supportURI, 2, false, false) + "," + symbol("g", supportURI, 3, false, false) + "]"
 					if options.originConflict {
