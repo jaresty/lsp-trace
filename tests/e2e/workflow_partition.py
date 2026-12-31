@@ -184,6 +184,30 @@ def collect_structure(read, restore=None):
     return base
 
 
+def provider_position(value):
+    """Exact LSP/JSON-tagged graph position, not native sourceposition.Position."""
+    assert isinstance(value, dict) and set(value) == {'line', 'character'}, 'malformed provider position'
+    assert all(type(value[k]) is int and value[k] >= 0 for k in ('line', 'character')), 'malformed provider coordinates'
+    return value['line'], value['character']
+
+
+def native_position(value):
+    """Exact untagged Go Position JSON; no legacy lowercase acceptance."""
+    assert isinstance(value, dict) and set(value) == {'Line', 'Character'}, 'malformed native position'
+    assert all(type(value[k]) is int and value[k] >= 0 for k in ('Line', 'Character')), 'malformed native coordinates'
+    return value['Line'], value['Character']
+
+
+def provider_range(value):
+    assert isinstance(value, dict) and set(value) == {'start', 'end'}, 'malformed provider range'
+    return provider_position(value['start']), provider_position(value['end'])
+
+
+def native_range(value):
+    assert isinstance(value, dict) and set(value) == {'Start', 'End'}, 'malformed native range'
+    return native_position(value['Start']), native_position(value['End'])
+
+
 def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
                     root_names=('Caller', 'Callee'), edges=None):
     # Fixture expectations are independent of the kernel's actual community count.
@@ -219,8 +243,8 @@ def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
                 if step['Index'] >= 0:
                     assert isinstance(original, list) and step['Index'] < len(original)
                     original = original[step['Index']]
-            assert original['name'] == symbol['Name']
-            assert original['range'] == symbol['Range'] and original['selectionRange'] == symbol['SelectionRange'], 'rewritten original symbol extent'
+            assert isinstance(original, dict) and original.get('name') == symbol['Name'], 'wrong original symbol locator'
+            assert provider_range(original.get('range')) == native_range(symbol.get('Range')) and provider_range(original.get('selectionRange')) == native_range(symbol.get('SelectionRange')), 'rewritten original symbol extent'
             assert symbol['URI'] == uri and symbol['Encoding'] == 'utf-16'
             assert symbol['Source']['Digest'] == 'sha256:' + hashlib.sha256(source).hexdigest()
             assert symbol['Source']['ByteLength'] == len(source)
@@ -230,8 +254,9 @@ def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
         assert buckets == {(r, tuple(sorted(o['Occurrence'] for o in observed if json.dumps(o['Range'], sort_keys=True) == r))) for r in ranges}
 
         # Independent maximal-observed-range oracle: never union or pick first.
-        def point(p): return p['line'], p['character']
-        def contains(a, b): return point(a['start']) <= point(b['start']) and point(a['end']) >= point(b['end'])
+        def contains(a, b):
+            a_start, a_end = native_range(a); b_start, b_end = native_range(b)
+            return a_start <= b_start and a_end >= b_end
         assert all(contains(a['Range'], b['Range']) or contains(b['Range'], a['Range'])
                    for a in observed for b in observed), 'conflicting fixture extents'
         maximal = [o for o in observed if all(contains(o['Range'], x['Range']) for x in observed)]
@@ -240,10 +265,11 @@ def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
         m = members[id]
         assert m['Provenance'] == chosen and m['Occurrence'] == chosen['Occurrence']
         assert m['URI'] == chosen['URI'] == uri
-        assert m['Range'] == chosen['Range'] and m['SelectionRange'] == chosen['SelectionRange']
-        start, end = m['Range']['start'], m['Range']['end']
-        assert start['line'] == end['line']
-        assert source.splitlines()[start['line']][start['character']:end['character']] == EXPECTED_BODIES[chosen['Name']], 'wrong original fixture extent'
+        # ReferenceMember uses JSON-tagged graph.Range, unlike CaptureSymbol.
+        assert provider_range(m.get('Range')) == native_range(chosen.get('Range')) and provider_range(m.get('SelectionRange')) == native_range(chosen.get('SelectionRange'))
+        start, end = provider_range(m['Range'])
+        assert start[0] == end[0]
+        assert source.splitlines()[start[0]][start[1]:end[1]] == EXPECTED_BODIES[chosen['Name']], 'wrong original fixture extent'
         assert m['PositionEncoding'] == chosen['Encoding'] == 'utf-16'
         assert m['Source'] == {'Digest': 'sha256:' + hashlib.sha256(source).hexdigest(), 'ByteLength': len(source)}
         assert chosen['Source']['Digest'] == m['Source']['Digest'] and chosen['Source']['ByteLength'] == len(source)
@@ -277,11 +303,39 @@ def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
     queries = invocation['Plan']['queries']
     assert len(roots) == len(queries) == len(root_names)
     attempts = unique(state['Attempts'], 'ID')
+    traversal_operations = []
+    seen_operations = set()
+    for tr in state['Traversals']:
+        assert isinstance(tr, dict) and {'Operations', 'Reused'} <= tr.keys(), 'missing traversal Operations/Reused'
+        operations, reused = tr['Operations'], tr['Reused']
+        assert operations is None or isinstance(operations, list), 'malformed traversal Operations'
+        direction, depth = tr.get('Direction'), tr.get('Depth')
+        assert direction in ('down', 'up'), 'invalid traversal direction'
+        assert type(depth) is int and depth >= 0, 'invalid traversal depth'
+        limit = invocation['Plan'][direction + 'Depth']
+        if operations is None or tr.get('Reason') == 'depth-frontier':
+            # This fixture's pre-operation cutoff retains nil slices. Other native
+            # refusal/interruption cases need their own fixture qualification.
+            assert tr.get('Reason') == 'depth-frontier' and depth == limit, 'invalid fixture depth-frontier'
+            assert operations is None and reused is None, 'fixture frontier must retain null Operations/Reused'
+            traversal_operations.append(())  # local iteration only; never rewrite evidence
+            continue
+        assert depth < limit, 'operations beyond fixture depth limit'
+        # The native expanded path issues its positional operation unconditionally,
+        # even when that operation is unqueried. Do not invent a reason enum.
+        assert tr.get('Reason') != 'expanded' or operations, 'expanded traversal without operations'
+        assert isinstance(reused, list) and len(reused) == len(operations), 'malformed traversal Reused'
+        assert all(type(flag) is bool for flag in reused), 'non-boolean traversal Reused'
+        assert all(isinstance(op, str) and op and op in attempts for op in operations), 'invalid traversal operation ID'
+        for op, flag in zip(operations, reused):
+            assert flag == (op in seen_operations), 'traversal reuse correspondence'
+            seen_operations.add(op)
+        traversal_operations.append(operations)
     for seed, (root, query, name) in enumerate(zip(roots, queries, root_names)):
         assert root['Seed'] == seed and root['Query'] == query
         traversals = [i for i, tr in enumerate(state['Traversals']) if tr['Seed'] == seed and tr['Depth'] == 0]
         assert root['Traversals'] == traversals and traversals
-        operations = sorted({op for i in traversals for op in state['Traversals'][i]['Operations']})
+        operations = sorted({op for i in traversals for op in traversal_operations[i]})
         assert root['Operations'] == operations
         candidates = [occurrences[t] for t in root['Candidates'] or []]
         if name is None:
@@ -296,7 +350,7 @@ def check_partition(view, refs, rows, uri, source, names=('Caller', 'Callee'),
         assert root['Disposition'] == 'ELIGIBLE'
         assert root['ExtentOccurrence'] == subjects[byname[name]]['DefaultOccurrence']
         chosen = occurrences[root['ExtentOccurrence']]
-        assert chosen['Path'] == query['path'] and chosen['SelectionRange']['start'] == query['position']
+        assert chosen['Path'] == query['path'] and native_range(chosen.get('SelectionRange'))[0] == provider_position(query.get('position'))
     math_members = [c['Members'] for c in d['Numerical']['Partition']['Communities']]
     flattened = [id for group in math_members for id in group]
     assert all(math_members) and len(flattened) == len(set(flattened)) and set(flattened) == set(d['Nodes'])
@@ -354,14 +408,14 @@ def check_original_units(detail, state, expected_edges):
         components = relationship['Components']
         caller = next(c['Symbol'] for c in components if c['Role'] == 'caller')
         callee = next(c['Symbol'] for c in components if c['Role'] == 'callee')
-        assert callee['URI'] == original['to']['uri'] and callee['SelectionRange'] == original['to']['selectionRange']
+        assert callee['URI'] == original['to']['uri'] and native_range(callee.get('SelectionRange')) == provider_range(original['to'].get('selectionRange'))
         assert caller == relationship['Query']['Item']
         pair = caller['Subject'], callee['Subject']
         sites = [c for c in components if c['Role'] == 'call-site']
         assert len(sites) == len(original['fromRanges'])
         expected[token, '', 'call-entry', -1] = (pair, 0, loc)
         for ordinal, site in enumerate(sites):
-            assert site['Ordinal'] == ordinal and site['Range'] == original['fromRanges'][ordinal]
+            assert site['Ordinal'] == ordinal and native_range(site.get('Range')) == provider_range(original['fromRanges'][ordinal])
             expected[token, site['Token'], 'call-site', ordinal] = (pair, 1, loc)
             mass[pair] = mass.get(pair, 0) + 1
     actual = {}
@@ -414,7 +468,7 @@ def check_packet(p, refs, sections):
         bodies[id] = sections['member', id]
         provenance = members[id]['Provenance']
         assert provenance['Subject'] == id and provenance['Occurrence'] == members[id]['Occurrence']
-        assert members[id]['URI'] == provenance['URI'] and members[id]['Range'] == provenance['Range']
+        assert members[id]['URI'] == provenance['URI'] and provider_range(members[id].get('Range')) == native_range(provenance.get('Range'))
         assert members[id]['Source'] == {k: provenance['Source'][k] for k in ('Digest', 'ByteLength')}
         assert bodies[id] == EXPECTED_BODIES[provenance['Name']], 'wrong selected fixture body'
     # Context units retain their own endpoints; they never add root membership.

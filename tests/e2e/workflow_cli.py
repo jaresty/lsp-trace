@@ -10,7 +10,7 @@ import tempfile
 import shutil
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
-from workflow_partition import full_pages, collect_structure, collect_packet, collect_capture_reading, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES
+from workflow_partition import full_pages, collect_structure, collect_packet, collect_capture_reading, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES, native_range
 from workflow_owners import initialize_owners, query_plan
 from workflow_readable import prepare_bridge, native_json
 
@@ -122,9 +122,9 @@ try:
         metadata = call(['inventory', 'read', destination])
         assert metadata['Run'] == acquired['Run'] and 'DEFERRED' in metadata['ReferenceValidation']
         export = call(['inventory', 'read', destination, '{"Export":{}}'])
-        assert 'GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED' in export['ReferenceValidation']
+        assert export['ReferenceValidation'] == 'EXACT_CAPTURE_REPLAY_VALIDATED; SOURCE_CONTENT_VALIDATION_SELECTED_ONLY'
         assert export['References']['ContentValidation'] == 'DEFERRED_NOT_READ'
-        log.append('PASS external CLI offline global replay; working files/provider config removed, pinned Git and capture manifests retained')
+        log.append('PASS external CLI offline exact capture replay; source content validated only on selection; working files/provider config removed, pinned Git and capture manifests retained')
         # Expansion acceptance starts at the public boundary, before owner changes.
         selected = call(['inventory', 'read', destination,
                          json.dumps({'Discovery': {'Name': 'Caller', 'Page': {'Size': 1}}})])
@@ -255,9 +255,9 @@ try:
                                                           ['--relationship-source', component['Token']])
                 assert first_page['Relationship']['Component'] == component
                 assert first_page['Capture']['Evidence'] == captured['Evidence']
-                rng = component['Range']; start, end = rng['start'], rng['end']
-                assert start['line'] == end['line']
-                assert body == fixture_source.splitlines()[start['line']][start['character']:end['character']]
+                (startline, startchar), (endline, endchar) = native_range(component['Range'])
+                assert startline == endline
+                assert body == fixture_source.splitlines()[startline][startchar:endchar]
                 assert first_page['Source']['Source'] == component['Source']
                 assert first_page['Source']['Repository'] == component['Repository']
                 handed_reading = first_page

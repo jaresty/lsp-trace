@@ -1,6 +1,6 @@
 # Capture-native Python acceptance migration
 
-Status: implemented and accepted as a bounded Python acceptance-harness migration after independent review and parent helper verification; stronger integrated workflow and hosted qualification remain pending.
+Status: implemented and accepted after independent review, 57 helper passes and a complete local genuine-provider scripted lifecycle pass on base fc6107ac6 plus three exact reviewed Python files. Hosted exact-revision/all-platform qualification remains pending. See the ledger's native-oracle reconciliation entry for source identity, failed-run history, evidence and limits.
 Baseline: c010939a19acd64e330be3a7dab6a7385cdd83a1, branch experiment/minimal-inventory.
 Durable checkout: /Users/schwa/dev/lsp-trace-capability-redesign.
 

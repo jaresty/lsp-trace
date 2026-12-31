@@ -8,7 +8,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from workflow_partition import (check_partition, check_packet, full_pages, collect_packet,
-    collect_structure, collect_capture_reading, packet_sections, preserve_fixture, preserve_owner_fixture, BODIES)
+    collect_structure, collect_capture_reading, packet_sections, preserve_fixture, preserve_owner_fixture,
+    provider_position, native_position, provider_range, native_range, BODIES)
 
 
 def encoded(value):
@@ -25,8 +26,11 @@ def fixture(split=False, context=False, nested=False, duplicate_seed=False, unre
     capture = {'ID': 'a' * 64, 'Bytes': 100}
     symbols, subjects, members, attempts = [], [], [], []
     for i, (name, body) in enumerate(zip(('Caller', 'Callee'), BODIES), 1):
-        outer = {'start': {'line': i, 'character': 0}, 'end': {'line': i, 'character': len(body)}}
-        selection = {'start': {'line': i, 'character': 5}, 'end': {'line': i, 'character': 5 + len(name)}}
+        # Independently authored producer representations, never one shared schema.
+        outer = {'Start': {'Line': i, 'Character': 0}, 'End': {'Line': i, 'Character': len(body)}}
+        selection = {'Start': {'Line': i, 'Character': 5}, 'End': {'Line': i, 'Character': 5 + len(name)}}
+        raw_outer = {'start': {'line': i, 'character': 0}, 'end': {'line': i, 'character': len(body)}}
+        raw_selection = {'start': {'line': i, 'character': 5}, 'end': {'line': i, 'character': 5 + len(name)}}
         token = 'observed-' + str(i); subject = 'q' + str(i); aid = 'prepare-' + str(i)
         loc = dict(Attempt=len(attempts), ID=aid, Method='textDocument/prepareCallHierarchy',
                    ResultPath=[{'Kind': 'result', 'Index': 0}])
@@ -46,17 +50,18 @@ def fixture(split=False, context=False, nested=False, duplicate_seed=False, unre
         subjects.append(dict(ID=subject, Occurrences=tokens, Extents=extents,
                              DefaultOccurrence=token, ExtentDisposition='UNIQUE', SelectedFile=True))
         members.append(dict(ID=subject, NodeID=subject, Occurrence=token, URI=uri,
-                            PositionEncoding='utf-16', Range=outer, SelectionRange=selection,
+                            PositionEncoding='utf-16', Range=raw_outer, SelectionRange=raw_selection,
                             Source={'Digest': digest, 'ByteLength': len(source)}, Status='CONTENT_DEFERRED',
                             Gap='', Provenance=copy.deepcopy(sym)))
         attempts.append(dict(ID=aid, Method=loc['Method'], Attempted=True, Error='', Outcome='nonempty',
-                             Result=encoded([{'name': name, 'uri': uri, 'range': outer, 'selectionRange': selection}] +
-                                            ([{'name': name, 'uri': uri, 'range': selection, 'selectionRange': selection}] if nested else []))))
+                             Result=encoded([{'name': name, 'uri': uri, 'range': raw_outer, 'selectionRange': raw_selection}] +
+                                            ([{'name': name, 'uri': uri, 'range': raw_selection, 'selectionRange': raw_selection}] if nested else []))))
     caller, callee = [m['Provenance'] for m in members]
     # Two Callee sites and a self-call; duplicate observations have original ordinals.
-    ranges = [dict(start=dict(line=1, character=n), end=dict(line=1, character=n+6)) for n in (55, 66, 37)]
-    original = [dict(to={'uri': uri, 'selectionRange': callee['SelectionRange']}, fromRanges=ranges[:2]),
-                dict(to={'uri': uri, 'selectionRange': caller['SelectionRange']}, fromRanges=ranges[2:])]
+    ranges = [dict(start=dict(line=1, character=n), end=dict(line=1, character=n+6)) for n in (57, 68, 38)]
+    original = [dict(to={'uri': uri, 'selectionRange': {'start': {'line': 2, 'character': 5}, 'end': {'line': 2, 'character': 11}}}, fromRanges=ranges[:2]),
+                dict(to={'uri': uri, 'selectionRange': {'start': {'line': 1, 'character': 5}, 'end': {'line': 1, 'character': 11}}}, fromRanges=ranges[2:])]
+    native_sites = [dict(Start=dict(Line=1, Character=n), End=dict(Line=1, Character=n+6)) for n in (57, 68, 38)]
     call_attempt = len(attempts)
     attempts.append(dict(ID='outgoing', Method='callHierarchy/outgoingCalls', Attempted=True, Error='', Outcome='nonempty', Result=encoded(original)))
     attempts.append(dict(ID='empty', Method='callHierarchy/outgoingCalls', Attempted=True, Error='', Outcome='empty', Result=encoded([]), Params=encoded({'item':{'name':'Callee'}})))
@@ -68,9 +73,9 @@ def fixture(split=False, context=False, nested=False, duplicate_seed=False, unre
         pair = dict(From=caller['Subject'], To=target['Subject'])
         units.append(dict(ID=token+'-entry', Relationship=token, Component='', Kind='call-entry', Ordinal=-1,
                           Mass=0, Disposition='CALL_ENTRY_ZERO', Locator=loc, **pair))
-        for j, rng in enumerate(original[i]['fromRanges']):
+        for j in range(len(original[i]['fromRanges'])):
             component = token + '-site-' + str(j)
-            components.append(dict(Token=component, Role='call-site', Ordinal=j, Range=rng))
+            components.append(dict(Token=component, Role='call-site', Ordinal=j, Range=native_sites[j if i == 0 else 2]))
             units.append(dict(ID=component, Relationship=token, Component=component, Kind='call-site', Ordinal=j,
                               Mass=1, Disposition='INCLUDED', Locator=loc, **pair))
         relationships.append(dict(Occurrence=token, Locator=loc, Query={'Item': caller}, Components=components))
@@ -81,10 +86,15 @@ def fixture(split=False, context=False, nested=False, duplicate_seed=False, unre
     for seed, name in enumerate(root_names):
         m = next((m for m in members if m['Provenance']['Name'] == name), None)
         query = dict(path='tiny.go', digest=digest, byteLength=len(source), encoding='utf-16',
-                     position=m['SelectionRange']['start'] if m else dict(line=0, character=0),
+                     position=dict(line=1 if name == 'Caller' else 2, character=5) if m else dict(line=0, character=0),
                      prepare=True, outgoing=True, incoming=False, definition=False, references=False)
-        operations = [m['Provenance']['Locator']['ID']] if m else []
-        traversals.append(dict(Seed=seed, Depth=0, Operations=operations))
+        operations = [m['Provenance']['Locator']['ID']] if m else ['unqueried-seed-' + str(seed)]
+        if not m:
+            attempts.append(dict(ID=operations[0], Method='textDocument/definition', Attempted=False,
+                                 Error='', Outcome='unqueried', Result=''))
+        seen = {op for tr in traversals for op in tr['Operations']}
+        traversals.append(dict(Seed=seed, Direction='down', Depth=0, Reason='expanded',
+                               Operations=operations, Reused=[op in seen for op in operations]))
         roots.append(dict(Seed=seed, Query=query, Traversals=[seed], Operations=operations,
                           Candidates=[m['Occurrence']] if m else [], Subjects=[m['ID']] if m else [],
                           Subject=m['ID'] if m else '', ExtentOccurrence=m['Occurrence'] if m else '',
@@ -125,7 +135,325 @@ def fixture(split=False, context=False, nested=False, duplicate_seed=False, unre
     return view, refs, rows, uri, source
 
 
+def retained_shape_fixture():
+    """Six extent/locator shapes from genuine-python-20261231T123019Z.
+
+    Coordinates and result paths match all six proof.json records; identities and
+    repository paths remain controlled values, not a claimed native execution.
+    Document bodies are larger than prepare/outgoing name extents. Outgoing row
+    zero is Caller and row one is Callee, exactly as in the retained gopls result.
+    """
+    args = fixture()
+    view, refs, _, uri, _ = args
+    d = view['Structure']['Proposal']; state = view['ReferenceEvidence']['State']
+    documents = [o['Symbol'] for o in d['Occurrences']]
+    raw_documents = [json.loads(base64.b64decode(a['Result']))[0] for a in state['Attempts'][:2]]
+    raw_items = [dict(row, range=copy.deepcopy(row['selectionRange'])) for row in raw_documents]
+    raw_calls = [dict(to=raw_items[0], fromRanges=[{'start': {'line': 1, 'character': 38}, 'end': {'line': 1, 'character': 44}}]),
+                 dict(to=raw_items[1], fromRanges=[{'start': {'line': 1, 'character': 57}, 'end': {'line': 1, 'character': 63}},
+                                                  {'start': {'line': 1, 'character': 68}, 'end': {'line': 1, 'character': 74}}])]
+    attempts = [dict(ID='capture-'+str(i), Method='disabled', Attempted=False, Error='', Result='') for i in range(8)]
+    for index, method, result in ((1, 'textDocument/documentSymbol', raw_documents),
+                                  (3, 'textDocument/prepareCallHierarchy', [raw_items[0]]),
+                                  (4, 'callHierarchy/outgoingCalls', raw_calls),
+                                  (6, 'textDocument/prepareCallHierarchy', [raw_items[1]]),
+                                  (7, 'callHierarchy/outgoingCalls', [])):
+        attempts[index].update(Method=method, Attempted=True, Outcome='nonempty' if result else 'empty', Result=encoded(result))
+    attempts[7]['Params'] = encoded({'item': raw_items[1]})
+    state['Attempts'] = attempts
+    for i, document in enumerate(documents):
+        document['Locator'] = dict(Attempt=1, ID='capture-1', Method='textDocument/documentSymbol', ResultPath=[dict(Kind='result', Index=i)])
+        prepare = copy.deepcopy(document)
+        prepare['Occurrence'] = 'prepare-'+document['Name']
+        prepare['Range'] = copy.deepcopy(document['SelectionRange'])
+        index = 3 if i == 0 else 6
+        prepare['Locator'] = dict(Attempt=index, ID='capture-'+str(index), Method='textDocument/prepareCallHierarchy', ResultPath=[dict(Kind='result', Index=0)])
+        outgoing = copy.deepcopy(prepare)
+        outgoing['Occurrence'] = 'outgoing-'+document['Name']
+        outgoing['Locator'] = dict(Attempt=4, ID='capture-4', Method='callHierarchy/outgoingCalls', ResultPath=[dict(Kind='result', Index=i), dict(Kind='to', Index=-1)])
+        for symbol in (prepare, outgoing):
+            d['Occurrences'].append(dict(Symbol=symbol, Disposition='QUALIFIED', SelectedFile=True, SupportSource=False))
+        subject = d['Subjects'][i]
+        subject['Occurrences'] = [outgoing['Occurrence'], prepare['Occurrence'], document['Occurrence']]
+        subject['Extents'].append(dict(Range=copy.deepcopy(prepare['Range']), Occurrences=[prepare['Occurrence'], outgoing['Occurrence']]))
+        refs['Members'][i]['Provenance'] = copy.deepcopy(document)
+        d['Roots'][i]['Candidates'] = [prepare['Occurrence']]
+        d['Roots'][i]['Operations'] = ['capture-'+str(index)]
+        state['Traversals'][i]['Operations'] = ['capture-'+str(index)]
+    # Preserve actual retained subject/occurrence traversal order.
+    d['Subjects'].reverse()
+    caller_subject = d['Subjects'][1]
+    caller_subject['Occurrences'] = ['outgoing-Caller', 'observed-1', 'prepare-Caller']
+    for relationship in d['Relationships']:
+        callee = next(c['Symbol'] for c in relationship['Components'] if c['Role'] == 'callee')
+        i = 0 if callee['Name'] == 'Caller' else 1
+        relationship['Locator'].update(Attempt=4, ID='capture-4', ResultPath=[dict(Kind='result', Index=i)])
+        starts = (38,) if i == 0 else (57, 68)
+        for site, start in zip((c for c in relationship['Components'] if c['Role'] == 'call-site'), starts):
+            site['Range'] = {'Start': {'Line': 1, 'Character': start}, 'End': {'Line': 1, 'Character': start+6}}
+    d['RelationshipAvailability'][0]['Attempts'][0]['Locator']['ID'] = 'capture-7'
+    # Exact six traversal contributions from the retained primary capture. These
+    # controlled records do not substitute for native codec/replay validation.
+    traversals = [
+        dict(Seed=0, Direction='down', Depth=0, Reason='expanded',
+             Operations=['capture-2', 'capture-3', 'capture-4'], Reused=[False]*3),
+        dict(Seed=0, Direction='down', Depth=1, Reason='depth-frontier', Operations=None, Reused=None),
+        dict(Seed=0, Direction='down', Depth=1, Reason='depth-frontier', Operations=None, Reused=None),
+        dict(Seed=0, Direction='up', Depth=0, Reason='depth-frontier', Operations=None, Reused=None),
+        dict(Seed=1, Direction='down', Depth=0, Reason='expanded',
+             Operations=['capture-5', 'capture-6', 'capture-7'], Reused=[False]*3),
+        dict(Seed=1, Direction='up', Depth=0, Reason='depth-frontier', Operations=None, Reused=None),
+    ]
+    for index in (2, 5):
+        attempts[index].update(Method='textDocument/definition', Outcome='unqueried', Reason='not-requested')
+    state['Traversals'] = d['Traversals'] = traversals
+    for root, indices in zip(d['Roots'], ([0, 3], [4, 5])):
+        root['Traversals'] = indices
+        root['Operations'] = list(traversals[indices[0]]['Operations'])
+    return args
+
+
 class PartitionExpectations(unittest.TestCase):
+    def test_retained_traversal_frontiers_and_operation_distinctions(self):
+        args = retained_shape_fixture(); before = copy.deepcopy(args)
+        check_partition(*args)
+        self.assertEqual(args, before)
+        view = args[0]; d = view['Structure']['Proposal']; state = view['ReferenceEvidence']['State']
+        self.assertEqual([r['Traversals'] for r in d['Roots']], [[0, 3], [4, 5]])
+        self.assertEqual([r['Operations'] for r in d['Roots']],
+                         [['capture-2', 'capture-3', 'capture-4'], ['capture-5', 'capture-6', 'capture-7']])
+        self.assertEqual([i for i, tr in enumerate(state['Traversals']) if tr['Operations'] is None], [1, 2, 3, 5])
+        for index in (2, 5):
+            self.assertFalse(state['Attempts'][index]['Attempted'])
+            self.assertEqual(state['Attempts'][index]['Outcome'], 'unqueried')
+        empty = state['Attempts'][7]
+        self.assertTrue(empty['Attempted'])
+        self.assertEqual(empty['Outcome'], 'empty')
+        self.assertEqual(json.loads(base64.b64decode(empty['Result'])), [])
+
+    def test_all_traversal_operation_and_reuse_shapes(self):
+        missing = object()
+        cases = [('Operations', value) for value in (missing, {}, 'capture-2', True, 3, 1.5,
+                                                     [None], [True], [3], [[]], [{}], [''], ['unknown'])]
+        cases += [('Reused', value) for value in (missing, None, {}, 'false', False, 0, [],
+                                                [False], [False]*4, [0]*3, ['false']*3)]
+        for index in range(6):
+            for field, value in cases:
+                with self.subTest(index=index, field=field, value=value):
+                    args = retained_shape_fixture(); check_partition(*args)
+                    tr = args[0]['ReferenceEvidence']['State']['Traversals'][index]
+                    # null Reused is the positive representation for frontiers.
+                    if field == 'Reused' and value is None and index in (1, 2, 3, 5):
+                        continue
+                    if value is missing: tr.pop(field)
+                    else: tr[field] = copy.deepcopy(value)
+                    with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_frontier_qualification_and_null_serialization(self):
+        for index in (1, 2, 3, 5):
+            for change in (dict(Reason='expanded'), dict(Reason='interrupted'), dict(Direction='sideways'),
+                           dict(Direction=None), dict(Depth=-1), dict(Depth=True), dict(Depth='0'),
+                           dict(Depth=99), dict(Operations=[]), dict(Operations=[], Reused=[]),
+                           dict(Operations=['capture-2'], Reused=[False])):
+                with self.subTest(index=index, change=change):
+                    args = retained_shape_fixture(); check_partition(*args)
+                    tr = args[0]['ReferenceEvidence']['State']['Traversals'][index]
+                    tr.update(change)
+                    with self.assertRaises(AssertionError): check_partition(*args)
+            args = retained_shape_fixture(); check_partition(*args)
+            tr = args[0]['ReferenceEvidence']['State']['Traversals'][index]
+            tr['Direction'] = 'up' if tr['Direction'] == 'down' else 'down'
+            with self.assertRaises(AssertionError): check_partition(*args)
+        # Null and [] have equal local cardinality, but are not interchangeable
+        # retained serialization: the oracle rejects an allocated frontier list.
+        args = retained_shape_fixture(); check_partition(*args)
+        args[0]['ReferenceEvidence']['State']['Traversals'][0].update(Operations=None, Reused=None)
+        with self.assertRaises(AssertionError): check_partition(*args)
+        for index in (0, 4):
+            args = retained_shape_fixture(); check_partition(*args)
+            args[0]['ReferenceEvidence']['State']['Traversals'][index].update(Operations=[], Reused=[])
+            with self.assertRaisesRegex(AssertionError, 'expanded traversal without operations'):
+                check_partition(*args)
+
+    def test_root_union_keeps_every_depth_zero_use_and_unqueried_id(self):
+        for seed in (0, 1):
+            for case in ('drop-unqueried', 'replace', 'frontier-index', 'duplicate-operation', 'unsorted'):
+                with self.subTest(seed=seed, case=case):
+                    args = retained_shape_fixture(); check_partition(*args)
+                    root = args[0]['Structure']['Proposal']['Roots'][seed]
+                    if case == 'drop-unqueried': root['Operations'].pop(0)
+                    elif case == 'replace': root['Operations'][0] = 'capture-1'
+                    elif case == 'frontier-index': root['Traversals'].pop()
+                    elif case == 'duplicate-operation': root['Operations'].append(root['Operations'][0])
+                    else: root['Operations'].reverse()
+                    with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_duplicate_seed_reuse_and_unique_union(self):
+        args = fixture(duplicate_seed=True)
+        check_partition(*args, root_names=('Caller', 'Callee', 'Caller'))
+        view = args[0]; d = view['Structure']['Proposal']; tr = d['Traversals'][2]
+        self.assertEqual(tr['Reused'], [True])
+        # A second depth-zero use contributes the same ID, not a second root ID.
+        d['Traversals'].append(copy.deepcopy(tr)); d['Roots'][2]['Traversals'].append(3)
+        before = copy.deepcopy(args)
+        check_partition(*args, root_names=('Caller', 'Callee', 'Caller'))
+        self.assertEqual(args, before)
+        for index, flag in ((0, True), (2, False), (3, False)):
+            bad = copy.deepcopy(args)
+            bad[0]['Structure']['Proposal']['Traversals'][index]['Reused'] = [flag]
+            with self.assertRaisesRegex(AssertionError, 'reuse correspondence'):
+                check_partition(*bad, root_names=('Caller', 'Callee', 'Caller'))
+
+    def test_successful_empty_and_prepare_checks_remain_separate(self):
+        for case in ('empty-raw', 'empty-unqueried', 'prepare-unqueried'):
+            with self.subTest(case=case):
+                args = retained_shape_fixture(); check_partition(*args)
+                state = args[0]['ReferenceEvidence']['State']
+                if case == 'empty-raw': state['Attempts'][7]['Result'] = encoded(None)
+                elif case == 'empty-unqueried': state['Attempts'][7]['Attempted'] = False
+                else: state['Attempts'][3]['Attempted'] = False
+                with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_retained_six_occurrence_coordinates_and_custody(self):
+        args = retained_shape_fixture()
+        before = copy.deepcopy(args)
+        check_partition(*args)
+        self.assertEqual(args, before, 'oracle must not mutate original bytes or records')
+        d = args[0]['Structure']['Proposal']
+        symbols = {o['Symbol']['Occurrence']: o['Symbol'] for o in d['Occurrences']}
+        # Exact twelve coordinate pairs from diagnosis proof.json, in retained order.
+        expected = [(2, 5, 2, 11), (2, 5, 2, 11), (2, 0, 2, 30),
+                    (1, 5, 1, 11), (1, 0, 1, 78), (1, 5, 1, 11)]
+        observed = [symbols[token] for subject in d['Subjects'] for token in subject['Occurrences']]
+        self.assertEqual(len(observed), 6)
+        for symbol, coordinates in zip(observed, expected):
+            loc = symbol['Locator']
+            raw = json.loads(base64.b64decode(args[0]['ReferenceEvidence']['State']['Attempts'][loc['Attempt']]['Result']))
+            for step in loc['ResultPath']:
+                if step['Kind'] != 'result': raw = raw[step['Kind']]
+                if step['Index'] >= 0: raw = raw[step['Index']]
+            for lower, upper, want in (('range', 'Range', coordinates),
+                                       ('selectionRange', 'SelectionRange', (coordinates[0], 5, coordinates[0], 11))):
+                self.assertNotEqual(raw[lower], symbol[upper])
+                self.assertEqual(provider_range(raw[lower]), native_range(symbol[upper]))
+                self.assertEqual(tuple(n for point in native_range(symbol[upper]) for n in point), want)
+
+    def test_every_original_extent_coordinate_is_exact(self):
+        for representation in ('provider', 'native'):
+            for field in ('Range', 'SelectionRange'):
+                for endpoint in ('Start', 'End'):
+                    for coordinate in ('Line', 'Character'):
+                        with self.subTest(representation=representation, field=field, endpoint=endpoint, coordinate=coordinate):
+                            args = retained_shape_fixture(); check_partition(*args)
+                            symbol = args[0]['Structure']['Proposal']['Occurrences'][0]['Symbol']
+                            if representation == 'native':
+                                symbol[field][endpoint][coordinate] += 1
+                            else:
+                                attempt = args[0]['ReferenceEvidence']['State']['Attempts'][1]
+                                raw = json.loads(base64.b64decode(attempt['Result']))
+                                raw[0][field[0].lower()+field[1:]][endpoint.lower()][coordinate.lower()] += 1
+                                attempt['Result'] = encoded(raw)
+                            with self.assertRaisesRegex(AssertionError, 'rewritten original symbol extent'):
+                                check_partition(*args)
+
+    def test_wrong_locator_and_maximal_default_rejected(self):
+        for case in ('result-index', 'wrapper', 'missing-wrapper', 'out-of-bounds', 'attempt', 'default'):
+            with self.subTest(case=case):
+                args = retained_shape_fixture(); check_partition(*args)
+                d = args[0]['Structure']['Proposal']
+                outgoing = next(o['Symbol'] for o in d['Occurrences'] if o['Symbol']['Occurrence'] == 'outgoing-Callee')
+                if case == 'result-index': outgoing['Locator']['ResultPath'][0]['Index'] = 0
+                elif case == 'wrapper': outgoing['Locator']['ResultPath'][1]['Kind'] = 'from'
+                elif case == 'missing-wrapper': outgoing['Locator']['ResultPath'].pop()
+                elif case == 'out-of-bounds': outgoing['Locator']['ResultPath'][0]['Index'] = 99
+                elif case == 'attempt': outgoing['Locator']['Attempt'] = 3
+                else: d['Subjects'][0]['DefaultOccurrence'] = 'prepare-Callee'
+                with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_strict_coordinate_schemas(self):
+        for reader, good, wrong in (
+                (provider_position, {'line': 2, 'character': 5}, {'Line': 2, 'Character': 5}),
+                (native_position, {'Line': 2, 'Character': 5}, {'line': 2, 'character': 5}),
+                (provider_range, {'start': {'line': 2, 'character': 5}, 'end': {'line': 2, 'character': 11}},
+                 {'Start': {'Line': 2, 'Character': 5}, 'End': {'Line': 2, 'Character': 11}}),
+                (native_range, {'Start': {'Line': 2, 'Character': 5}, 'End': {'Line': 2, 'Character': 11}},
+                 {'start': {'line': 2, 'character': 5}, 'end': {'line': 2, 'character': 11}})):
+            malformed = [None, [], {}, wrong, dict(good, unexpected=0)]
+            for key in good:
+                missing = copy.deepcopy(good); missing.pop(key); malformed.append(missing)
+                for value in (None, True, -1, 2.0, '2', []):
+                    bad = copy.deepcopy(good)
+                    if isinstance(bad[key], dict):
+                        for coordinate in bad[key]:
+                            changed = copy.deepcopy(bad); changed[key][coordinate] = value; malformed.append(changed)
+                        bad[key] = value
+                    else: bad[key] = value
+                    malformed.append(bad)
+            for bad in malformed:
+                with self.subTest(reader=reader.__name__, bad=bad):
+                    reader(good)
+                    with self.assertRaises(AssertionError): reader(bad)
+
+    def test_malformed_symbol_extents_fail_as_assertions(self):
+        for field in ('Range', 'SelectionRange'):
+            for malformed in (None, {}, {'start': {'line': 1, 'character': 0}, 'end': {'line': 1, 'character': 78}},
+                              {'Start': {'line': 1, 'character': 0}, 'End': {'Line': 1, 'Character': 78}}):
+                args = retained_shape_fixture(); check_partition(*args)
+                args[0]['Structure']['Proposal']['Occurrences'][0]['Symbol'][field] = malformed
+                with self.assertRaises(AssertionError): check_partition(*args)
+            args = retained_shape_fixture(); check_partition(*args)
+            args[0]['Structure']['Proposal']['Occurrences'][0]['Symbol'].pop(field)
+            with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_downstream_coordinate_boundaries_remain_exact(self):
+        for case in ('member-range', 'member-selection', 'member-native-schema', 'query-position',
+                     'query-native-schema', 'callee-selection', 'native-site', 'provider-site',
+                     'site-lowercase-schema', 'missing-site-range'):
+            with self.subTest(case=case):
+                args = retained_shape_fixture(); check_partition(*args)
+                view, refs = args[:2]; d = view['Structure']['Proposal']
+                relationship = d['Relationships'][0]
+                if case == 'member-range': refs['Members'][0]['Range']['end']['line'] += 1
+                elif case == 'member-selection': refs['Members'][0]['SelectionRange']['start']['character'] += 1
+                elif case == 'member-native-schema': refs['Members'][0]['Range'] = copy.deepcopy(refs['Members'][0]['Provenance']['Range'])
+                elif case == 'query-position': d['Roots'][0]['Query']['position']['character'] += 1
+                elif case == 'query-native-schema': d['Roots'][0]['Query']['position'] = {'Line': 1, 'Character': 5}
+                elif case == 'callee-selection':
+                    component = next(c for c in relationship['Components'] if c['Role'] == 'callee')
+                    component['Symbol'] = copy.deepcopy(component['Symbol'])
+                    component['Symbol']['SelectionRange']['End']['Character'] += 1
+                elif case == 'provider-site':
+                    attempt = view['ReferenceEvidence']['State']['Attempts'][4]
+                    raw = json.loads(base64.b64decode(attempt['Result']))
+                    raw[1]['fromRanges'][0]['start']['character'] += 1
+                    attempt['Result'] = encoded(raw)
+                else:
+                    site = next(c for c in relationship['Components'] if c['Role'] == 'call-site')
+                    if case == 'native-site': site['Range']['End']['Line'] += 1
+                    elif case == 'missing-site-range': site.pop('Range')
+                    else: site['Range'] = {'start': {'line': 1, 'character': 57}, 'end': {'line': 1, 'character': 63}}
+                with self.assertRaises(AssertionError): check_partition(*args)
+
+    def test_equal_maximal_extents_use_lexicographic_occurrence(self):
+        args = fixture(nested=True); check_partition(*args)
+        view, refs = args[:2]; d = view['Structure']['Proposal']
+        original = d['Occurrences'][0]['Symbol']; duplicate = copy.deepcopy(original)
+        duplicate['Occurrence'] = 'a-maximal'
+        state = view['ReferenceEvidence']['State']
+        attempt = copy.deepcopy(state['Attempts'][0]); attempt['ID'] = 'another-prepare'
+        duplicate['Locator'].update(Attempt=len(state['Attempts']), ID=attempt['ID'])
+        state['Attempts'].append(attempt)
+        d['Occurrences'].append(dict(Symbol=duplicate, Disposition='QUALIFIED', SelectedFile=True, SupportSource=False))
+        subject = d['Subjects'][0]
+        subject['Occurrences'].append(duplicate['Occurrence'])
+        subject['Extents'][0]['Occurrences'].append(duplicate['Occurrence'])
+        subject['DefaultOccurrence'] = duplicate['Occurrence']
+        refs['Members'][0].update(Occurrence=duplicate['Occurrence'], Provenance=copy.deepcopy(duplicate))
+        d['Roots'][0]['ExtentOccurrence'] = duplicate['Occurrence']
+        check_partition(*args)
+        subject['DefaultOccurrence'] = original['Occurrence']
+        with self.assertRaises(AssertionError): check_partition(*args)
+
     def test_historical_v2_recording_bytes_are_immutable(self):
         # Immutable historical recording remains provenance-only. It is not the
         # current CaptureResult acceptance fixture and is never adapted/rewritten.
@@ -423,6 +751,110 @@ class PartitionExpectations(unittest.TestCase):
             preserve_owner_fixture(evidence,['census','capture',root/'source',root/'failed-capture','--queries',root/'q.json'],store)
             self.assertFalse((evidence/'failed-capture-capture-snapshot.json').exists())
             self.assertEqual(json.loads((evidence/'failed-capture-capture-store-metadata.json').read_text()),[])
+
+    def run_export_validation_block(self, export):
+        # Execute the actual uniquely anchored owner block, without importing the
+        # live workflow or copying its validation predicates into this regression.
+        source = Path(__file__).with_name('workflow_cli.py').read_text()
+        tree = ast.parse(source)
+        owners = [node for node in ast.walk(tree) if isinstance(node, ast.With)
+                  and any(isinstance(child, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == 'fixture_tasks'
+                                  for target in child.targets) for child in node.body)]
+        self.assertEqual(len(owners), 1)
+        body = owners[0].body
+        starts = [i for i, node in enumerate(body) if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == 'export' for target in node.targets)]
+        ends = [i for i, node in enumerate(body) if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == 'selected' for target in node.targets)]
+        self.assertEqual(len(starts), 1)
+        self.assertEqual(len(ends), 1)
+        self.assertLess(starts[0], ends[0])
+        block = compile(ast.Module(body=body[starts[0]:ends[0]], type_ignores=[]), '<export-validation-block>', 'exec')
+        calls, log = [], []
+        destination = Path('/controlled-inventory')
+        def call(args):
+            self.assertEqual(args, ['inventory', 'read', destination, '{"Export":{}}'])
+            calls.append(args)
+            return copy.deepcopy(export)
+        exec(block, dict(call=call, destination=destination, log=log))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(log, ['PASS external CLI offline exact capture replay; source content validated only on selection; working files/provider config removed, pinned Git and capture manifests retained'])
+
+    def test_current_export_validation_block(self):
+        # Minimal projection of native receipt 028 from genuine-candidate-fc6107;
+        # the retained full receipt is replayed separately, not vendored here.
+        export = dict(ReferenceValidation='EXACT_CAPTURE_REPLAY_VALIDATED; SOURCE_CONTENT_VALIDATION_SELECTED_ONLY',
+                      References=dict(ContentValidation='DEFERRED_NOT_READ'))
+        self.run_export_validation_block(export)
+        for case in ('legacy-label', 'missing-selected-qualification', 'wrong-content-validation'):
+            with self.subTest(case=case):
+                bad = copy.deepcopy(export)
+                if case == 'legacy-label':
+                    bad['ReferenceValidation'] = 'GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED'
+                elif case == 'missing-selected-qualification':
+                    bad['ReferenceValidation'] = 'EXACT_CAPTURE_REPLAY_VALIDATED'
+                else:
+                    bad['References']['ContentValidation'] = 'VALIDATED'
+                with self.assertRaises(AssertionError):
+                    self.run_export_validation_block(bad)
+
+    def run_component_coordinate_block(self, component, fixture_source, body):
+        # Select the actual coordinate checks between unique neighboring owner
+        # assertions; do not import the live workflow or duplicate its oracle.
+        tree = ast.parse(Path(__file__).with_name('workflow_cli.py').read_text())
+        owners = [node for node in ast.walk(tree) if isinstance(node, ast.For)
+                  and isinstance(node.target, ast.Name) and node.target.id == 'component'
+                  and isinstance(node.iter, ast.Subscript)
+                  and isinstance(node.iter.slice, ast.Constant) and node.iter.slice.value == 'Components']
+        self.assertEqual(len(owners), 1)
+        statements = owners[0].body
+        def anchors(expression):
+            return [i for i, node in enumerate(statements) if isinstance(node, ast.Assert)
+                    and ast.unparse(node.test) == expression]
+        starts = anchors("first_page['Capture']['Evidence'] == captured['Evidence']")
+        ends = anchors("first_page['Source']['Source'] == component['Source']")
+        self.assertEqual(len(starts), 1)
+        self.assertEqual(len(ends), 1)
+        self.assertLess(starts[0] + 1, ends[0])
+        block = compile(ast.Module(body=statements[starts[0]+1:ends[0]], type_ignores=[]),
+                        '<component-coordinate-block>', 'exec')
+        exec(block, dict(component=component, fixture_source=fixture_source, body=body, native_range=native_range))
+
+    def test_current_component_coordinate_block(self):
+        # Seven readable component ranges from retained genuine-candidate-fc6107
+        # detail, in original relationship/component order. Controlled projection
+        # only; the full retained native components are replayed separately.
+        source = (b'package tiny\n'
+                  b'func Caller() int { if false { return Caller() }; return Callee() + Callee() }\n'
+                  b'func Callee() int { return 7 }\n')
+        shapes = [('caller', 1, 5, 11, b'Caller'), ('callee', 1, 5, 11, b'Caller'),
+                  ('call-site', 1, 38, 44, b'Caller'), ('caller', 1, 5, 11, b'Caller'),
+                  ('callee', 2, 5, 11, b'Callee'), ('call-site', 1, 57, 63, b'Callee'),
+                  ('call-site', 1, 68, 74, b'Callee')]
+        for role, line, start, end, body in shapes:
+            with self.subTest(role=role, line=line, start=start):
+                component = dict(Role=role, Range=dict(Start=dict(Line=line, Character=start),
+                                                       End=dict(Line=line, Character=end)))
+                self.run_component_coordinate_block(component, source, body)
+                malformed = [None, {},
+                             dict(start=dict(line=line, character=start), end=dict(line=line, character=end))]
+                for endpoint in ('Start', 'End'):
+                    for coordinate in ('Line', 'Character'):
+                        for value in (None, True, -1, 1.5, '1'):
+                            changed = copy.deepcopy(component['Range'])
+                            changed[endpoint][coordinate] = value
+                            malformed.append(changed)
+                for value in malformed:
+                    with self.subTest(malformed=value):
+                        with self.assertRaises(AssertionError):
+                            self.run_component_coordinate_block(dict(component, Range=value), source, body)
+                different_line = copy.deepcopy(component)
+                different_line['Range']['End']['Line'] += 1
+                with self.assertRaises(AssertionError):
+                    self.run_component_coordinate_block(different_line, source, body)
+                with self.assertRaises(AssertionError):
+                    self.run_component_coordinate_block(component, source, body + b'!')
 
 
 if __name__ == '__main__':
