@@ -110,7 +110,14 @@ func readCaptureOccurrenceReference(ctx context.Context, ref Reference, d Depend
 	if err != nil {
 		return CaptureSymbol{}, source, err
 	}
-	symbol, err := inspectCaptureSymbolView(ctx, view, token, scope)
+	// Reuse only verified Git bytes within this exact read; every same-binding
+	// observation still receives qualification. Never retain a scope across ordinary
+	// operations, pass it through ctx, or close a caller-owned scope.
+	if scope == nil {
+		scope = capturegit.NewReadScope(ctx)
+		defer scope.Close()
+	}
+	symbol, err := inspectCaptureOccurrenceView(ctx, view, token, scope)
 	if err != nil {
 		return symbol, source, err
 	}

@@ -141,6 +141,80 @@ func inspectCaptureSymbolView(ctx context.Context, view CaptureInspection, token
 	return CaptureSymbol{}, errors.New("capture symbol: occurrence not observed")
 }
 
+// inspectCaptureOccurrenceView is only for exact-reference body reads. Global
+// replay/original integrity is the caller's prerequisite; full raw decoding and
+// metadata binding still precede selection here. Listing/inspection stay eager.
+func inspectCaptureOccurrenceView(ctx context.Context, view CaptureInspection, token string, scopes ...*capturegit.ReadScope) (CaptureSymbol, error) {
+	if err := captureReadScope(scopes).Err(); err != nil {
+		return CaptureSymbol{}, err
+	}
+	c, err := decodeCaptureOccurrence(token)
+	if err != nil {
+		return CaptureSymbol{}, err
+	}
+	if view.Manifest.Evidence == nil || c.Evidence != *view.Manifest.Evidence {
+		return CaptureSymbol{}, errors.New("capture symbol: stale or foreign capture occurrence")
+	}
+	all, err := decodeCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{})
+	if err != nil {
+		return CaptureSymbol{}, err
+	}
+	type binding struct {
+		Repository capturegit.Repository
+		Source     capturegit.Source
+	}
+	bindings := make([]binding, len(all.Occurrences))
+	bound := make([]bool, len(all.Occurrences))
+	selected := -1
+	for i, row := range all.Occurrences {
+		if err := ctx.Err(); err != nil {
+			return CaptureSymbol{}, err
+		}
+		if row.Occurrence == token {
+			selected = i
+		}
+		// Bind a copy so qualification starts with the original decoded
+		// limitations and retains nil/empty distinctions without duplicate diagnostics.
+		if bindCaptureSymbol(view, &row) && row.Repository != nil && row.Source != nil {
+			bindings[i] = binding{*row.Repository, *row.Source}
+			bound[i] = true
+		}
+	}
+	if selected < 0 {
+		return CaptureSymbol{}, errors.New("capture symbol: occurrence not observed")
+	}
+	closure := make([]CaptureSymbol, 0, len(all.Occurrences))
+	selectedInClosure := -1
+	for i, row := range all.Occurrences {
+		if i != selected && !(bound[selected] && bound[i] && bindings[i] == bindings[selected]) {
+			continue
+		}
+		qualifyCaptureSymbol(ctx, view, &row, scopes...)
+		if err := captureReadScope(scopes).Err(); err != nil {
+			return CaptureSymbol{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return CaptureSymbol{}, err
+		}
+		if i == selected {
+			selectedInClosure = len(closure)
+		}
+		closure = append(closure, row)
+	}
+	// Complete binding equality includes every retained Repository/Source field,
+	// not just path, URI, digest or Subject. Same-path/name/kind correspondence is
+	// included: within this view the common repository and path-to-source loop
+	// assign the same binding to all uniquely resolved rows with that path.
+	correlateCaptureSymbols(closure)
+	if err := captureReadScope(scopes).Err(); err != nil {
+		return CaptureSymbol{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return CaptureSymbol{}, err
+	}
+	return closure[selectedInClosure], nil
+}
+
 var captureSymbolMethods = []struct{ method, capability string }{
 	{"textDocument/documentSymbol", "documentSymbolProvider"},
 	{"textDocument/prepareCallHierarchy", "callHierarchyProvider"},
@@ -152,6 +226,41 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 	if err := captureReadScope(scopes).Err(); err != nil {
 		return CaptureSymbols{}, err
 	}
+	out, err := decodeCaptureSymbolsView(ctx, view, request)
+	if err != nil {
+		return CaptureSymbols{}, err
+	}
+	for i := range out.Occurrences {
+		qualifyCaptureSymbol(ctx, view, &out.Occurrences[i], scopes...)
+		if err := captureReadScope(scopes).Err(); err != nil {
+			return CaptureSymbols{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return CaptureSymbols{}, err
+		}
+	}
+	// Correspondence is computed before user filters. No first-match extent wins.
+	correlateCaptureSymbols(out.Occurrences)
+	filtered := make([]CaptureSymbol, 0, len(out.Occurrences))
+	for _, row := range out.Occurrences {
+		if request.Path != "" && row.Path != request.Path {
+			continue
+		}
+		if request.Name != "" && row.Name != request.Name {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	out.Occurrences = filtered
+	if err := ctx.Err(); err != nil {
+		return CaptureSymbols{}, err
+	}
+	return out, nil
+}
+
+// decodeCaptureSymbolsView retains full result/ancestor/wrapper context. Its raw
+// rows are private intermediate state, never a source-qualified public result.
+func decodeCaptureSymbolsView(ctx context.Context, view CaptureInspection, request CaptureSymbolsRequest) (CaptureSymbols, error) {
 	out := CaptureSymbols{Version: CaptureSymbolsVersion, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: "VERIFIED_READABLE_OCCURRENCES_ONLY; OTHERWISE_UNAVAILABLE", ConsumerReadiness: view.ConsumerReadiness, Occurrences: []CaptureSymbol{}}
 	if request.Path != "" {
 		selected := false
@@ -210,10 +319,6 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 						if view.Manifest.Evidence != nil {
 							row.Occurrence = encodeCaptureOccurrence(captureOccurrence{captureOccurrenceVersion, *view.Manifest.Evidence, a.ID, a.Method, row.Locator.ResultPath})
 						}
-						qualifyCaptureSymbol(ctx, view, row, scopes...)
-						if err := captureReadScope(scopes).Err(); err != nil {
-							return CaptureSymbols{}, err
-						}
 						if err := ctx.Err(); err != nil {
 							return CaptureSymbols{}, err
 						}
@@ -234,30 +339,20 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 		}
 		out.Availability = append(out.Availability, av)
 	}
-	// Correspondence is computed before user filters. No first-match extent wins.
-	correlateCaptureSymbols(out.Occurrences)
-	filtered := make([]CaptureSymbol, 0, len(out.Occurrences))
-	for _, row := range out.Occurrences {
-		if request.Path != "" && row.Path != request.Path {
-			continue
-		}
-		if request.Name != "" && row.Name != request.Name {
-			continue
-		}
-		filtered = append(filtered, row)
-	}
-	out.Occurrences = filtered
 	if err := ctx.Err(); err != nil {
 		return CaptureSymbols{}, err
 	}
 	return out, nil
 }
-func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *CaptureSymbol, scopes ...*capturegit.ReadScope) {
+
+// bindCaptureSymbol preserves the eager URI/candidate/path lookup exactly. It
+// only attaches retained metadata; it never grants verified source authority.
+func bindCaptureSymbol(view CaptureInspection, row *CaptureSymbol) bool {
 	row.SourceResolution = "unresolved"
 	row.Candidates = []string{}
 	if view.Invocation == nil || view.State == nil {
 		row.Limitations = append(row.Limitations, "capture invocation/state unavailable")
-		return
+		return false
 	}
 	for _, src := range provider.CaptureSources(*view.Invocation, *view.State) {
 		if src.File.URI == row.URI && row.URI != "" {
@@ -271,7 +366,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 			row.SourceResolution = "foreign-or-unselected"
 		}
 		row.Limitations = append(row.Limitations, "explicit URI does not resolve to exactly one selected source")
-		return
+		return false
 	}
 	row.Path = row.Candidates[0]
 	// Retained identity is evidence even when the local bytes are unavailable.
@@ -289,6 +384,13 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 	row.SourceResolution = "selected-unverified"
 	if captureSupportPath(view, row.Path) {
 		row.SourceResolution = "support-unverified"
+	}
+	return true
+}
+
+func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *CaptureSymbol, scopes ...*capturegit.ReadScope) {
+	if !bindCaptureSymbol(view, row) {
+		return
 	}
 	if len(row.Limitations) > 0 {
 		return
