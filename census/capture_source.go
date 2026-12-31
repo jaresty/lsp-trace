@@ -50,10 +50,21 @@ func ReadCaptureSource(ctx context.Context, manifest string, d Dependencies, req
 func readCaptureSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest) (CaptureSourceRange, error) {
 	return readCaptureSourceScopeView(ctx, view, request, false)
 }
-func readCaptureAdmittedSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest) (CaptureSourceRange, error) {
-	return readCaptureSourceScopeView(ctx, view, request, true)
+func readCaptureAdmittedSourceView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest, scopes ...*capturegit.ReadScope) (CaptureSourceRange, error) {
+	return readCaptureSourceScopeView(ctx, view, request, true, scopes...)
 }
-func readCaptureSourceScopeView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest, support bool) (CaptureSourceRange, error) {
+
+// Only explicit internal-use bridges supply a scope. No context value is read.
+func captureReadScope(scopes []*capturegit.ReadScope) *capturegit.ReadScope {
+	if len(scopes) > 1 {
+		panic("census: ambiguous inventory read scope")
+	}
+	if len(scopes) == 1 {
+		return scopes[0]
+	}
+	return nil
+}
+func readCaptureSourceScopeView(ctx context.Context, view CaptureInspection, request CaptureSourceRequest, support bool, scopes ...*capturegit.ReadScope) (CaptureSourceRange, error) {
 	out := CaptureSourceRange{Path: request.Path, Encoding: request.Encoding, Range: request.Range, Qualification: CaptureQualification, ConsumerReadiness: "NOT_EVALUATED / NOT_ADMITTED"}
 	if view.Invocation == nil || view.State == nil || view.Invocation.GitBefore.Status != "clean" || view.State.GitAfter.Status != "clean" || view.Invocation.GitBefore.Repository == nil {
 		return out, errors.New("capture source: Git admission/postcheck unavailable or failed")
@@ -72,7 +83,9 @@ func readCaptureSourceScopeView(ctx context.Context, view CaptureInspection, req
 			return out, errors.New("capture source: source identity unavailable")
 		}
 		out.Source = *src.Git
-		raw, e := capturegit.Resolve(ctx, out.Repository, out.Source)
+		scope := captureReadScope(scopes)
+		// Membership above is deliberately checked on hits as well as misses.
+		raw, e := scope.Resolve(ctx, out.Repository, out.Source)
 		if e != nil {
 			return out, e
 		}
@@ -86,6 +99,9 @@ func readCaptureSourceScopeView(ctx context.Context, view CaptureInspection, req
 		out.StartByte, out.EndByte = start, end
 		out.ByteLength = uint64(end - start)
 		out.Text = string(raw[start:end])
+		if err := scope.Err(); err != nil {
+			return CaptureSourceRange{}, err
+		}
 		return out, ctx.Err()
 	}
 	return out, errors.New("capture source: path is not selected")

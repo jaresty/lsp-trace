@@ -22,6 +22,26 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Inventory read lifetime — accepted offline, no new quotas
+
+Commit subject: `perf: reuse verified Git bytes within inventory reads`. Accepted successor to baseline `1724c3a6e9b301cf0d7f075be6a3e1fe903939b7`; independent review found no blocking correctness defects. One inventory read owns first-successfully-verified Git bytes across reopen admission and delivery. Complete repository/source bindings remain distinct; fresh authority, artifact, selected/support, provenance, encoding and range validation remain. Retry and continuation start fresh. Already-verified bytes survive mid-operation repository mutation; this is not an atomic snapshot. Ordinary acquisition/start/submission/review/standalone census/structure/refactoring paths do not inherit reuse.
+
+The owner explicitly rejected the initially proposed numeric resource policy. No new source-size, retained-byte, request-count, metadata-output or cumulative-work quota is accepted. Original `internal/capturegit/git.go` and `read.go` are unchanged. No eviction/reload, spill, persistent cache or fallback is introduced. Memory grows with retained complete bindings and source allocations until operation cleanup; logical accounting is not total heap/RSS and zero references does not prove immediate GC reclamation. Further resource policy and any Git-library/batch-backend change are deferred.
+
+Evidence: `/private/tmp/lsp-inventory-lifetime-3_wyukre/uncapped-delivery/REPORT.md` (20-file candidate, seven focused qualification groups, native binary/source manifests); `/private/tmp/lsp-inventory-uncapped-independent-review.md` (full-file independent review and race rerun); `/private/tmp/lsp-inventory-followup/REPORT.md` (three-file successor: deterministic Close/origin active-child cancellation, exact raw first-claim normalization controls, Value comment correction). Superseded capped candidate remains historical at `policy-pause-mm5_1lss/`; its tests do not qualify this decision. Follow-up native binaries differ from final production source only by the documented comment, not byte-identical build inputs.
+
+Controlled native observations: first claim/retry/continuation 1,785 to 14 Git commands; explicit selection 1,596 to 14. Initial paired wall observations were 17.94/17.61/17.91/15.75 seconds versus 0.50/0.19/0.19/0.18 seconds. First claim raw equality normalizes only Assignment.ID and Nonce value spans; later responses match exactly. A separate inventory fixture reported two misses, 177 hits, 3,976 bytes peak logical resolver retention and zero retained references after delivery. These are local controlled observations, not distributions, production capacity or platform qualification.
+
+Parent inspected the follow-up patch and attributable review/follow-up evidence, then independently passed under the established offline environment:
+
+```sh
+go test -overlay /private/tmp/lsp-inventory-lifetime-3_wyukre/uncapped-native/candidate-overlay.json ./internal/capturegit ./inventory ./cmd/lsp-trace -race -run '^Test(ReadScopeActiveCancellation|ReadLifetimeOwnership|ReadLifetimeContextBoundary|InventoryClaimRawNormalization)$' -count=1 -timeout=5m
+```
+
+Parent durations: capturegit 2.699s, inventory 17.736s, CLI 1.362s. The overlays exclude all ten paused slice-14 Go paths consistently; eleven protected paths remain excluded from this commit. No exhaustive suite or mutation campaign is required or claimed for this bounded acceptance. Older redundant admission-state scaffolding and its misleading single-admission counter remain a documented cleanup follow-up, not cached-authority permission.
+
+Hosted run `52889379144` at the preceding revision remains failed: eight workers passed; three live workers failed at the stale census/inventory handoff and ten non-live workers timed out. This optimization does not repair the live handoff or qualify non-read slow paths. Automatic CI at the new commit must be assessed separately; no manual rerun or live acquisition was performed for this acceptance. Slice 14 remains paused, unaccepted and uncommitted.
+
 ## Obsolete skill compatibility cleanup — accepted offline
 
 Following the owner's simplification request, the remaining bespoke legacy-skill diagnostic was removed, so the former skill name now receives the ordinary unknown-skill response; current guidance no longer describes a migration or alias path, while historical records retain their original observations. Focused parent/embedded/help/selection checks passed after a baseline RED witness, with L1–L4, parent/worker responsibilities and native-gap qualification limits preserved; this cleanup does not establish native-only or all-role qualification.

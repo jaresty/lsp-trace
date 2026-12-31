@@ -121,7 +121,7 @@ func decodeCaptureOccurrence(token string) (captureOccurrence, error) {
 	}
 	return c, nil
 }
-func inspectCaptureSymbolView(ctx context.Context, view CaptureInspection, token string) (CaptureSymbol, error) {
+func inspectCaptureSymbolView(ctx context.Context, view CaptureInspection, token string, scopes ...*capturegit.ReadScope) (CaptureSymbol, error) {
 	c, err := decodeCaptureOccurrence(token)
 	if err != nil {
 		return CaptureSymbol{}, err
@@ -129,7 +129,7 @@ func inspectCaptureSymbolView(ctx context.Context, view CaptureInspection, token
 	if view.Manifest.Evidence == nil || c.Evidence != *view.Manifest.Evidence {
 		return CaptureSymbol{}, errors.New("capture symbol: stale or foreign capture occurrence")
 	}
-	all, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{})
+	all, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{}, scopes...)
 	if err != nil {
 		return CaptureSymbol{}, err
 	}
@@ -148,7 +148,10 @@ var captureSymbolMethods = []struct{ method, capability string }{
 	{"callHierarchy/outgoingCalls", "callHierarchyProvider"},
 }
 
-func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request CaptureSymbolsRequest) (CaptureSymbols, error) {
+func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request CaptureSymbolsRequest, scopes ...*capturegit.ReadScope) (CaptureSymbols, error) {
+	if err := captureReadScope(scopes).Err(); err != nil {
+		return CaptureSymbols{}, err
+	}
 	out := CaptureSymbols{Version: CaptureSymbolsVersion, Capture: view.Manifest, Qualification: CaptureQualification, SourceVerification: "VERIFIED_READABLE_OCCURRENCES_ONLY; OTHERWISE_UNAVAILABLE", ConsumerReadiness: view.ConsumerReadiness, Occurrences: []CaptureSymbol{}}
 	if request.Path != "" {
 		selected := false
@@ -207,7 +210,10 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 						if view.Manifest.Evidence != nil {
 							row.Occurrence = encodeCaptureOccurrence(captureOccurrence{captureOccurrenceVersion, *view.Manifest.Evidence, a.ID, a.Method, row.Locator.ResultPath})
 						}
-						qualifyCaptureSymbol(ctx, view, row)
+						qualifyCaptureSymbol(ctx, view, row, scopes...)
+						if err := captureReadScope(scopes).Err(); err != nil {
+							return CaptureSymbols{}, err
+						}
 						if err := ctx.Err(); err != nil {
 							return CaptureSymbols{}, err
 						}
@@ -246,7 +252,7 @@ func listCaptureSymbolsView(ctx context.Context, view CaptureInspection, request
 	}
 	return out, nil
 }
-func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *CaptureSymbol) {
+func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *CaptureSymbol, scopes ...*capturegit.ReadScope) {
 	row.SourceResolution = "unresolved"
 	row.Candidates = []string{}
 	if view.Invocation == nil || view.State == nil {
@@ -295,7 +301,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 		row.Limitations = append(row.Limitations, "reported extent unavailable")
 		return
 	}
-	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range})
+	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.Range}, scopes...)
 	if err != nil {
 		row.SourceResolution = "unavailable"
 		row.Limitations = append(row.Limitations, err.Error())
@@ -304,7 +310,7 @@ func qualifyCaptureSymbol(ctx context.Context, view CaptureInspection, row *Capt
 	row.Repository = &extent.Repository
 	row.Source = &extent.Source
 	if row.SelectionRange != nil {
-		selection, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.SelectionRange})
+		selection, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: row.Path, Encoding: row.Encoding, Range: *row.SelectionRange}, scopes...)
 		if e != nil {
 			row.Limitations = append(row.Limitations, e.Error())
 			return

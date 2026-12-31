@@ -170,7 +170,10 @@ func inspectCaptureRelationshipView(ctx context.Context, view CaptureInspection,
 	}
 	return CaptureRelationship{}, nil, errors.New("capture relationship: selection not observed")
 }
-func listCaptureRelationshipsView(ctx context.Context, view CaptureInspection, request CaptureRelationshipsRequest) (CaptureRelationships, error) {
+func listCaptureRelationshipsView(ctx context.Context, view CaptureInspection, request CaptureRelationshipsRequest, scopes ...*capturegit.ReadScope) (CaptureRelationships, error) {
+	if err := captureReadScope(scopes).Err(); err != nil {
+		return CaptureRelationships{}, err
+	}
 	if ctx == nil {
 		return CaptureRelationships{}, ErrInvalid
 	}
@@ -206,7 +209,7 @@ func listCaptureRelationshipsView(ctx context.Context, view CaptureInspection, r
 		out.Phase, out.ContextStop, out.ContextBoundary, out.FinalContextStops = view.State.Phase, view.State.ContextStop, view.State.ContextBoundary, view.State.FinalContextStops
 	}
 	// Exact locators, not names or containment, select existing symbol observations.
-	symbols, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{})
+	symbols, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{}, scopes...)
 	if err != nil {
 		return CaptureRelationships{}, err
 	}
@@ -239,7 +242,10 @@ func listCaptureRelationshipsView(ctx context.Context, view CaptureInspection, r
 							c := &row.Components[k]
 							c.Encoding, c.EncodingBasis = symbols.Encoding, symbols.EncodingBasis
 							c.Limitations = append(c.Limitations, row.Diagnostics...)
-							qualifyCaptureRelationshipComponent(ctx, view, c)
+							qualifyCaptureRelationshipComponent(ctx, view, c, scopes...)
+							if err := captureReadScope(scopes).Err(); err != nil {
+								return CaptureRelationships{}, err
+							}
 							if view.Manifest.Evidence != nil {
 								c.Token = encodeCaptureRelationshipToken(captureRelationshipToken{captureRelationshipTokenVersion, *view.Manifest.Evidence, a.ID, a.Method, row.Locator.ResultPath, c.Role, c.Ordinal})
 							}
@@ -281,7 +287,7 @@ func relationshipRawShape(raw []byte) string {
 	}
 	return "malformed"
 }
-func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspection, c *CaptureRelationshipComponent) {
+func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspection, c *CaptureRelationshipComponent, scopes ...*capturegit.ReadScope) {
 	c.SourceResolution = "unresolved"
 	c.Candidates = []string{}
 	if view.Invocation == nil || view.State == nil {
@@ -330,7 +336,7 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		c.Limitations = append(c.Limitations, "reported range unavailable")
 		return
 	}
-	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range})
+	extent, err := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *c.Range}, scopes...)
 	if err != nil {
 		c.SourceResolution = "unavailable"
 		c.Limitations = append(c.Limitations, err.Error())
@@ -344,7 +350,7 @@ func qualifyCaptureRelationshipComponent(ctx context.Context, view CaptureInspec
 		if constraint.r == nil {
 			continue
 		}
-		other, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *constraint.r})
+		other, e := readCaptureAdmittedSourceView(ctx, view, CaptureSourceRequest{Path: c.Path, Encoding: c.Encoding, Range: *constraint.r}, scopes...)
 		if e != nil {
 			c.Limitations = append(c.Limitations, e.Error())
 			return

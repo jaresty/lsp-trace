@@ -3,6 +3,8 @@ package census
 import (
 	"context"
 	"errors"
+
+	"lsp-trace/internal/capturegit"
 )
 
 // CaptureProjection is a freshly validated shared observation view. Its exported
@@ -24,16 +26,31 @@ type CaptureCallObservation struct {
 }
 
 func ProjectCaptureReference(ctx context.Context, ref Reference, d Dependencies) (CaptureProjection, error) {
+	return projectCaptureReference(ctx, ref, d, nil)
+}
+
+// ProjectCaptureReferenceForInventoryRead is an internal-use bridge. The internal
+// capability is never returned in evidence; ordinary public reads omit it.
+func ProjectCaptureReferenceForInventoryRead(ctx context.Context, ref Reference, d Dependencies, scope *capturegit.ReadScope) (CaptureProjection, error) {
+	if scope == nil {
+		return CaptureProjection{}, ErrInvalid
+	}
+	return projectCaptureReference(ctx, ref, d, scope)
+}
+func projectCaptureReference(ctx context.Context, ref Reference, d Dependencies, scope *capturegit.ReadScope) (CaptureProjection, error) {
+	if err := scope.Err(); err != nil {
+		return CaptureProjection{}, err
+	}
 	var out CaptureProjection
 	view, err := InspectCaptureReference(ctx, ref, d)
 	if err != nil {
 		return out, err
 	}
-	symbols, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{})
+	symbols, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{}, scope)
 	if err != nil {
 		return out, err
 	}
-	relationships, err := listCaptureRelationshipsView(ctx, view, CaptureRelationshipsRequest{})
+	relationships, err := listCaptureRelationshipsView(ctx, view, CaptureRelationshipsRequest{}, scope)
 	if err != nil {
 		return out, err
 	}
@@ -65,12 +82,27 @@ func ProjectCaptureReference(ctx context.Context, ref Reference, d Dependencies)
 // ReadCaptureOccurrenceReference binds an exact observed extent to freshly checked
 // committed source. Support is explicit; callers cannot turn support into selection.
 func ReadCaptureOccurrenceReference(ctx context.Context, ref Reference, d Dependencies, token string, support bool) (CaptureSymbol, CaptureSourceRange, error) {
+	return readCaptureOccurrenceReference(ctx, ref, d, token, support, nil)
+}
+
+// ReadCaptureOccurrenceReferenceForInventoryRead shares the ordinary validation
+// algorithm, with only Git byte resolution scoped by the inventory owner.
+func ReadCaptureOccurrenceReferenceForInventoryRead(ctx context.Context, ref Reference, d Dependencies, token string, support bool, scope *capturegit.ReadScope) (CaptureSymbol, CaptureSourceRange, error) {
+	if scope == nil {
+		return CaptureSymbol{}, CaptureSourceRange{}, ErrInvalid
+	}
+	return readCaptureOccurrenceReference(ctx, ref, d, token, support, scope)
+}
+func readCaptureOccurrenceReference(ctx context.Context, ref Reference, d Dependencies, token string, support bool, scope *capturegit.ReadScope) (CaptureSymbol, CaptureSourceRange, error) {
+	if err := scope.Err(); err != nil {
+		return CaptureSymbol{}, CaptureSourceRange{}, err
+	}
 	var source CaptureSourceRange
 	view, err := InspectCaptureReference(ctx, ref, d)
 	if err != nil {
 		return CaptureSymbol{}, source, err
 	}
-	symbol, err := inspectCaptureSymbolView(ctx, view, token)
+	symbol, err := inspectCaptureSymbolView(ctx, view, token, scope)
 	if err != nil {
 		return symbol, source, err
 	}
@@ -78,6 +110,6 @@ func ReadCaptureOccurrenceReference(ctx context.Context, ref Reference, d Depend
 		return symbol, source, errors.New("capture source: occurrence extent unavailable")
 	}
 	request := CaptureSourceRequest{Path: symbol.Path, Encoding: symbol.Encoding, Range: *symbol.Range}
-	source, err = readCaptureSourceScopeView(ctx, view, request, support)
+	source, err = readCaptureSourceScopeView(ctx, view, request, support, scope)
 	return symbol, source, err
 }

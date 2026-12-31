@@ -123,7 +123,15 @@ func (r *referenceReader) captureBody(m ReferenceMember) (string, error) {
 	if m.Occurrence == "" || m.Provenance == nil || m.Source == nil {
 		return "", ErrInvalid
 	}
-	symbol, source, err := census.ReadCaptureOccurrenceReference(r.ctx, r.capture.Capture, census.Dependencies{Artifacts: r.deps.Artifacts, Objects: r.deps.Objects}, m.Occurrence, m.Support)
+	deps := census.Dependencies{Artifacts: r.deps.Artifacts, Objects: r.deps.Objects}
+	var symbol census.CaptureSymbol
+	var source census.CaptureSourceRange
+	var err error
+	if scope := inventoryReadScope(r.ctx); scope != nil {
+		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRead(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, m.Occurrence, m.Support, scope)
+	} else {
+		symbol, source, err = census.ReadCaptureOccurrenceReference(r.ctx, r.capture.Capture, deps, m.Occurrence, m.Support)
+	}
 	if err != nil {
 		return "", err
 	}

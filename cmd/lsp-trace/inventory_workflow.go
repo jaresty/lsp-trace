@@ -248,6 +248,7 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 		}
 	}
 	var owner *inv.Owner
+	var readOperation *inv.ReadOperation
 	var submitter inventorySubmissionOwner
 	var reader interface {
 		ReadContext(context.Context, inv.RunID, inv.Selection) (inv.View, error)
@@ -256,7 +257,11 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 	if question == nil && (args[0] == "read" || args[0] == "assignment" || args[0] == "browse" || args[0] == "export-references") {
 		// One explicit delivery, possibly after committing a claim. The handle
 		// rechecks dependencies and replays current state; it is not Owner cache.
-		owner, reader, err = inv.ReopenReferenceReadContext(ctx, path, dependencies)
+		owner, readOperation, err = inv.ReopenReferenceReadContext(ctx, path, dependencies)
+		reader = readOperation
+		if readOperation != nil {
+			defer readOperation.Close()
+		}
 	} else if args[0] == "submit" || args[0] == "respond" {
 		owner, submitter, err = inv.ReopenReferenceSubmissionContext(ctx, path, dependencies)
 	} else {
@@ -278,7 +283,11 @@ func runInventoryWithQuestion(ctx context.Context, args []string, in io.Reader, 
 			work, e = owner.AcquireWork(ctx, run, worker, request)
 		}
 		if e != nil {
+			readOperation.Close()
 			return fail(e)
+		}
+		if work.Selection == nil {
+			readOperation.Close()
 		}
 		return renderInventoryWorkBundleSize(ctx, reader, layout.Directory, run, work, bundle, worker, request, target, claimSize, out, stderr)
 	}

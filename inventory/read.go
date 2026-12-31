@@ -6,6 +6,7 @@ import (
 	errors "errors"
 	"lsp-trace/census"
 	provider "lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/capturegit"
 	pa "lsp-trace/internal/partitionaccounting"
 	sourceobject "lsp-trace/internal/sourceobject"
 	sort "sort"
@@ -179,7 +180,13 @@ func pageWindow(p PageRequest, kind, revision string, total int) (int, int, *Pag
 }
 
 func (o *Owner) ReadContext(ctx context.Context, run RunID, selection Selection) (View, error) {
-	return o.readContext(ctx, run, selection, nil)
+	if ctx == nil {
+		return View{}, ErrInvalid
+	}
+	ctx = withoutInventoryReadScope(ctx)
+	scope := capturegit.NewReadScope(ctx)
+	defer scope.Close()
+	return o.readContext(inventoryReadContext{Context: ctx, scope: scope}, run, selection, nil)
 }
 
 func (o *Owner) readContext(ctx context.Context, run RunID, selection Selection, operation *ReadOperation) (out View, err error) {
@@ -265,7 +272,7 @@ func (o *Owner) readContext(ctx context.Context, run RunID, selection Selection,
 				return View{}, err
 			}
 			if operation == nil {
-				reference, err = o.referenceReader(ctx)
+				reference, err = o.referenceReaderForRead(ctx, o.state)
 			} else {
 				reference, err = operation.referenceReader(ctx, o.state)
 			}

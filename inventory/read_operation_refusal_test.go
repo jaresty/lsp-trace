@@ -93,7 +93,13 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 				}
 				got, fastErr := operation.ReadContext(ctx, run, selection)
 				_, freshErr := owner.ReadContext(ctx, run, selection)
-				if fastErr == nil || freshErr == nil || fastErr.Error() != freshErr.Error() || !reflect.DeepEqual(got, View{}) {
+				if target == "source" {
+					// Git bytes already verified by this operation survive a later
+					// source mutation. A distinct operation still refuses it.
+					if fastErr != nil || freshErr == nil || reflect.DeepEqual(got, View{}) {
+						t.Fatalf("source lifetime: operation=%v fresh=%v", fastErr, freshErr)
+					}
+				} else if fastErr == nil || freshErr == nil || fastErr.Error() != freshErr.Error() || !reflect.DeepEqual(got, View{}) {
 					t.Fatalf("dependency refusal differs: fast=%v ordinary=%v", fastErr, freshErr)
 				}
 				code := sourceobject.CodeCorrupt
@@ -109,8 +115,12 @@ func TestReadOperationDependencyFreshness(t *testing.T) {
 				}
 				objects.fault = ""
 				restoreSource()
-				if _, err := owner.ReadContext(ctx, run, selection); err != nil {
+				restored, err := owner.ReadContext(ctx, run, selection)
+				if err != nil {
 					t.Fatal("public read stayed poisoned", err)
+				}
+				if target == "source" && !reflect.DeepEqual(got, restored) {
+					t.Fatal("first-byte lifetime changed delivered evidence")
 				}
 				objects.fault = fault
 				if target == "source" {

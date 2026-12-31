@@ -71,6 +71,7 @@ type ReferenceObjects interface {
 // getReferenceObject cannot preempt a synchronous legacy callback. It checks
 // cancellation before and after that callback; production Store uses GetContext.
 func getReferenceObject(ctx context.Context, objects ReferenceObjects, id sourceobject.Identity) (sourceobject.Object, error) {
+	ctx = withoutInventoryReadScope(ctx)
 	if ctx == nil {
 		return sourceobject.Object{}, ErrInvalid
 	}
@@ -214,7 +215,14 @@ func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquis
 		if s.Status != "failed" && s.Status != "canceled" {
 			return zero, ErrInvalid
 		}
-		result, err := structure.DeriveCapture(ctx, s.Batch.Reference.Acquisition, census.Dependencies{Artifacts: o.references.Artifacts, Objects: o.references.Objects}, structure.CaptureRequest{})
+		deps := census.Dependencies{Artifacts: o.references.Artifacts, Objects: o.references.Objects}
+		var result structure.CaptureResult
+		var err error
+		if scope := inventoryReadScope(ctx); scope != nil {
+			result, err = structure.DeriveCaptureForInventoryRead(withoutInventoryReadScope(ctx), s.Batch.Reference.Acquisition, deps, structure.CaptureRequest{}, scope)
+		} else {
+			result, err = structure.DeriveCapture(ctx, s.Batch.Reference.Acquisition, deps, structure.CaptureRequest{})
+		}
 		if err != nil {
 			return zero, err
 		}
@@ -238,7 +246,13 @@ func (o *Owner) admitReference(ctx context.Context, s snapshot) (referenceAcquis
 	if result.Capture != s.Batch.Reference.Acquisition {
 		return zero, ErrInvalid
 	}
-	if err = structure.RevalidateCapture(ctx, result, census.Dependencies{Artifacts: o.references.Artifacts, Objects: o.references.Objects}); err != nil {
+	deps := census.Dependencies{Artifacts: o.references.Artifacts, Objects: o.references.Objects}
+	if scope := inventoryReadScope(ctx); scope != nil {
+		err = structure.RevalidateCaptureForInventoryRead(withoutInventoryReadScope(ctx), result, deps, scope)
+	} else {
+		err = structure.RevalidateCapture(ctx, result, deps)
+	}
+	if err != nil {
 		return zero, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	b, p, err := capturePreparation(result)
@@ -296,6 +310,12 @@ func (o *Owner) referenceReader(ctx context.Context) (*referenceReader, error) {
 var testHookReferenceReaderFor func()
 
 func (o *Owner) referenceReaderFor(ctx context.Context, state snapshot) (*referenceReader, error) {
+	return o.referenceReaderForRead(withoutInventoryReadScope(ctx), state)
+}
+
+// Only inventory read admission/delivery may retain the private carrier. All
+// ordinary readers (including submission) enter through referenceReaderFor.
+func (o *Owner) referenceReaderForRead(ctx context.Context, state snapshot) (*referenceReader, error) {
 	if testHookReferenceReaderFor != nil {
 		testHookReferenceReaderFor()
 	}
@@ -340,7 +360,7 @@ func (r *referenceReader) Get(id sourceobject.Identity) (sourceobject.Object, er
 	if err != nil {
 		return sourceobject.Object{}, err
 	}
-	got, err := getReferenceObject(r.ctx, r.deps.Objects, id)
+	got, err := getReferenceObject(withoutInventoryReadScope(r.ctx), r.deps.Objects, id)
 	if err != nil {
 		return sourceobject.Object{}, err
 	}

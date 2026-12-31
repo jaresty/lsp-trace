@@ -482,6 +482,9 @@ func reopen(ctx context.Context, path string, dependencies *ReferenceDependencie
 }
 
 func reopenWithOperations(ctx context.Context, path string, dependencies *ReferenceDependencies, operation **ReadOperation, submissionOperation **SubmissionOperation) (out *Owner, err error) {
+	if operation == nil {
+		ctx = withoutInventoryReadScope(ctx)
+	}
 	if ctx == nil {
 		return nil, ErrInvalid
 	}
@@ -567,7 +570,12 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 	// deterministic numerical replay, not an integrity-only cached verdict.
 	var reader *referenceReader
 	if s.Partition != nil {
-		if reader, err = o.referenceReaderFor(ctx, s); err != nil {
+		if operation != nil {
+			reader, err = o.referenceReaderForRead(ctx, s)
+		} else {
+			reader, err = o.referenceReaderFor(ctx, s)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

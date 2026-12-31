@@ -7,6 +7,7 @@ import (
 
 	"lsp-trace/census"
 	"lsp-trace/internal/acquisition/provider"
+	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/programc"
 	"lsp-trace/internal/sourceobject"
 	"lsp-trace/internal/sourceposition"
@@ -141,6 +142,18 @@ type CaptureResult struct {
 // DeriveCapture has no publication side effect. The caller may persist the exact
 // result, but must freshly revalidate it before use. No legacy adapter is used.
 func DeriveCapture(ctx context.Context, ref census.Reference, deps census.Dependencies, request CaptureRequest) (CaptureResult, error) {
+	return deriveCapture(ctx, ref, deps, request, nil)
+}
+
+// DeriveCaptureForInventoryRead is an internal-use bridge, not standalone read
+// authority. Ordinary DeriveCapture never discovers a scope from context.
+func DeriveCaptureForInventoryRead(ctx context.Context, ref census.Reference, deps census.Dependencies, request CaptureRequest, scope *capturegit.ReadScope) (CaptureResult, error) {
+	if scope == nil {
+		return CaptureResult{}, ErrInvalid
+	}
+	return deriveCapture(ctx, ref, deps, request, scope)
+}
+func deriveCapture(ctx context.Context, ref census.Reference, deps census.Dependencies, request CaptureRequest, scope *capturegit.ReadScope) (CaptureResult, error) {
 	if ctx == nil {
 		return CaptureResult{}, ErrInvalid
 	}
@@ -150,7 +163,13 @@ func DeriveCapture(ctx context.Context, ref census.Reference, deps census.Depend
 	if request.Mode != CaptureCommunities && request.Mode != CaptureSubjects || request.Mode == CaptureCommunities && len(request.Occurrences) != 0 || request.Mode == CaptureSubjects && len(request.Occurrences) == 0 {
 		return CaptureResult{}, errors.New("structure capture: incompatible selector mode")
 	}
-	p, err := census.ProjectCaptureReference(ctx, ref, deps)
+	var p census.CaptureProjection
+	var err error
+	if scope == nil {
+		p, err = census.ProjectCaptureReference(ctx, ref, deps)
+	} else {
+		p, err = census.ProjectCaptureReferenceForInventoryRead(ctx, ref, deps, scope)
+	}
 	if err != nil {
 		return CaptureResult{}, err
 	}
@@ -170,7 +189,19 @@ func DeriveCapture(ctx context.Context, ref census.Reference, deps census.Depend
 // RevalidateCapture detects changes to policy, selectors, roots, qualification,
 // units, partition and exact retained reference, not just a recomputed checksum.
 func RevalidateCapture(ctx context.Context, expected CaptureResult, deps census.Dependencies) error {
-	actual, err := DeriveCapture(ctx, expected.Capture, deps, expected.Request)
+	return revalidateCapture(ctx, expected, deps, nil)
+}
+
+// RevalidateCaptureForInventoryRead shares the exact comparison and replay with
+// ordinary revalidation. Only the explicit inventory Git resolver is reused.
+func RevalidateCaptureForInventoryRead(ctx context.Context, expected CaptureResult, deps census.Dependencies, scope *capturegit.ReadScope) error {
+	if scope == nil {
+		return ErrInvalid
+	}
+	return revalidateCapture(ctx, expected, deps, scope)
+}
+func revalidateCapture(ctx context.Context, expected CaptureResult, deps census.Dependencies, scope *capturegit.ReadScope) error {
+	actual, err := deriveCapture(ctx, expected.Capture, deps, expected.Request, scope)
 	if err != nil {
 		return err
 	}
