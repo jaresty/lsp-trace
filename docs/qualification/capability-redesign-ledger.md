@@ -23,6 +23,14 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Submission reuse fixture — accepted test-only repair
+
+Hosted run 53053445402 at `8ce5901420c351e0c1360925bf4e6c0715ff93c3` ran all 726 selected roots: 725 passed, Ubuntu TestSubmissionBodyScope/reuse failed with occurrence extent unavailable. No missing runners, skipped roots or timeouts; all thirty new-test/OS combinations, three Go live runs and three fourteen-milestone Python lifecycles passed. Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/hosted-8ce590142-53053445402-qualification-20261231/`.
+
+Diagnosis reproduced the exact failure 2/12 times on macOS. The fixture selected by two-member count and could choose cross-source occurrences; deletion before the second body could remove a never-verified binding. Refusal is then correct. Controlled order witnesses distinguish this from genuine same-binding reuse; hosted ordering was not recorded. Earlier eager qualification accidentally warmed unrelated sources. Diagnosis evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/submission-order-diagnosis-c6l6h5dc/`.
+
+Accepted repair changes only the selection block in inventory/submission_body_scope_test.go: require distinct nonempty actual occurrences with complete equal nonnil Repository and Source provenance. Fault timing, fresh-next refusal and all subsequent assertions remain unchanged. Parent inspected the complete diff and attributable test results. Exact one-file clean-archive candidate passed count-three normal and race runs (36 leaf subcases each); prior diagnostic scope-bypass controls failed as intended. Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/submission-repair-20261231-f4b29c/`. No production change or exhaustive mutation claim. Eleven paused files remain protected. Hosted qualification of the repaired revision is pending. Commit subject: `test: require same binding in submission reuse fixture`.
+
 ## Exact-read regression selection — accepted additive CI coverage
 
 After combined-reader commit `8bc90234ecd963c5ef36bfae68de79e31a310a2a`, select six TestCaptureExactOccurrence roots and four TestCaptureExactReadScope roots by exact census package/name bindings. Existing twenty-nine portable roots remain; total is thirty-nine. Preserve all existing lane memberships and timeouts, with guard coverage for both 19->29 and 29->39 additions. Actual discovery: 234 names, 241 non-live package-qualified roots, 242 including live per OS (726 across three OSes).

@@ -81,14 +81,26 @@ func TestSubmissionBodyScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Choose by closure size, not community/map order. The default fixture has
-	// two distinct occurrences in each task, with repeated exact source bindings.
+	// Choose distinct occurrences sharing the full source binding so either map
+	// order verifies the faulted binding before the second global replay.
 	var item Item
+	lookup := &referenceReader{ref: effectiveReference(owner.state)}
 	for _, candidate := range items {
 		for _, task := range owner.state.Partition.Tasks {
 			if task.Ref == candidate.Evidence.Ref && len(task.Members) == 2 {
-				item = candidate
-				break
+				a, ea := lookup.member(task.Members[0])
+				b, eb := lookup.member(task.Members[1])
+				if ea != nil || eb != nil || a.ID == b.ID ||
+					a.Occurrence == "" || b.Occurrence == "" || a.Occurrence == b.Occurrence ||
+					a.Provenance == nil || b.Provenance == nil ||
+					a.Provenance.Repository == nil || b.Provenance.Repository == nil ||
+					a.Provenance.Source == nil || b.Provenance.Source == nil {
+					continue
+				}
+				if *a.Provenance.Repository == *b.Provenance.Repository && *a.Provenance.Source == *b.Provenance.Source {
+					item = candidate
+					break
+				}
 			}
 		}
 		if item.Task.ID != "" {
@@ -96,7 +108,7 @@ func TestSubmissionBodyScope(t *testing.T) {
 		}
 	}
 	if item.Task.ID == "" {
-		t.Fatal("fixture lacks two-member task")
+		t.Fatal("fixture lacks two distinct occurrences sharing the full source binding")
 	}
 	for _, mode := range []string{"reuse", "before-first", "bad-observation", "global-corruption", "cancel", "invalid-extra"} {
 		t.Run(mode, func(t *testing.T) {
