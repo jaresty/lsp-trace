@@ -7,10 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
+
+	"lsp-trace/internal/testgit"
 )
 
 // This bounded native proof is opt-in and requires the exact externally built
@@ -19,9 +19,6 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 	candidate, baseline := os.Getenv("INVENTORY_LIFETIME_CANDIDATE"), os.Getenv("INVENTORY_LIFETIME_BASELINE")
 	if candidate == "" || baseline == "" {
 		t.Skip("exact candidate and baseline binaries required")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture Git counter")
 	}
 	dir, _ := workCLIFixture(t)
 	snapshotPath := filepath.Join(dir, "inventory.json")
@@ -33,14 +30,8 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper := t.TempDir()
-	counter := filepath.Join(wrapper, "calls")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	script := "#!/bin/sh\nprintf 'git\\n' >> " + quote(counter) + "\nexec " + quote(realGit) + " \"$@\"\n"
-	if err = os.WriteFile(filepath.Join(wrapper, "git"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
+	counter := filepath.Join(t.TempDir(), "calls")
+	testgit.Install(t, testgit.Config{Git: realGit, Counter: counter})
 	artifacts := os.Getenv("INVENTORY_LIFETIME_ARTIFACTS")
 	run := func(binary, label string, args []string) ([]byte, time.Duration, int) {
 		t.Helper()

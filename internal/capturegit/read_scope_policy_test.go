@@ -5,15 +5,13 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
+
+	"lsp-trace/internal/testgit"
 )
 
 // These are compatibility examples beyond the superseded proposal, not new
@@ -121,21 +119,6 @@ func TestReadScopeConcurrent(t *testing.T) {
 	}
 }
 
-func TestReadScopeCancelChild(t *testing.T) {
-	if os.Getenv("LSP_READ_SCOPE_CHILD") == "" {
-		return
-	}
-	ready := os.Getenv("LSP_READ_SCOPE_READY")
-	if err := os.WriteFile(ready+".tmp", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
-		os.Exit(2)
-	}
-	// Publish the complete PID atomically; polling must not observe a partial file.
-	if err := os.Rename(ready+".tmp", ready); err != nil {
-		os.Exit(2)
-	}
-	time.Sleep(10 * time.Second)
-	os.Exit(0)
-}
 func TestReadScopeActiveCancellation(t *testing.T) {
 	for _, mode := range []string{"lookup", "close", "origin"} {
 		t.Run(mode, func(t *testing.T) { testReadScopeActiveCancellation(t, mode) })
@@ -143,9 +126,6 @@ func TestReadScopeActiveCancellation(t *testing.T) {
 }
 
 func testReadScopeActiveCancellation(t *testing.T, mode string) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX temporary process fixture")
-	}
 	_, r, source := fixture(t)
 	origin, cancelOrigin := context.WithCancel(context.Background())
 	defer cancelOrigin()
@@ -160,43 +140,15 @@ func testReadScopeActiveCancellation(t *testing.T, mode string) {
 	}
 	// A different complete binding must miss and enter the controlled Git child.
 	source.ByteLength++
-	dir := t.TempDir()
-	ready := filepath.Join(dir, "ready")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	script := "#!/bin/sh\nexec " + quote(os.Args[0]) + " -test.run='^TestReadScopeCancelChild$'\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("LSP_READ_SCOPE_CHILD", "1")
-	t.Setenv("LSP_READ_SCOPE_READY", ready)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Fatal(err)
-	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	testgit.Install(t, testgit.Config{Ready: ready})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { _, err := scope.Resolve(ctx, r, source); result <- err }()
-	deadline := time.After(3 * time.Second)
+	pid := testgit.Ready(t, ready)
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
-	var pid int
-wait:
-	for {
-		select {
-		case <-deadline:
-			t.Fatal("controlled child did not start")
-		case <-ticker.C:
-			raw, err := os.ReadFile(ready)
-			if err == nil {
-				pid, err = strconv.Atoi(string(raw))
-				if err != nil {
-					t.Fatal(err)
-				}
-				break wait
-			}
-		}
-	}
 	closed := make(chan struct{})
 	switch mode {
 	case "lookup":
@@ -246,14 +198,9 @@ wait:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close did not return promptly")
 	}
-	// The original exec.Cmd path must already have waited/reaped the direct child.
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = process.Wait(); !errors.Is(err, syscall.ECHILD) {
-		t.Fatal("resolver did not reap its child", err)
-	}
+	// The original exec.Cmd path must already have finished its owned wait.
+	// Compare against a truly waited control, not merely a terminated process.
+	testgit.AssertWaited(t, pid)
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 	if scope.stats.Retained != 0 || scope.entries != nil || scope.payloads != nil || !scope.closed {

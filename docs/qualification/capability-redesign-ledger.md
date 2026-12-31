@@ -22,6 +22,24 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Portable inventory-read test fixtures — accepted offline
+
+Commit subject: `test: make inventory read fixtures platform independent`. Separate six-file test-only repair following `e4870519597a3fe05565de37e92193e96302470e`. Hosted run `52904319361` stopped all 21 lanes at platformguard: three runtime.GOOS Windows-skip branches in the newly added lifetime tests. The earlier Python support stages passed (76 guard-support and 27 e2e-support tests per lane), but zero qualification roots/shards ran and live was NOT RUN. This is neither a measured performance regression nor reproduction of the preceding timeouts/live handoff failure. The parent missed this static repository gate before the performance commit.
+
+Three shell/process fixtures now use shared test-only `internal/testgit` support: compiled standalone Go forwarding/counting and a direct blocking child, emitted as both git and git.exe. No guard exemption, runtime OS branch, skip substitution, production change, new quota, or policy change. Exact output/ID-Nonce normalization remains unchanged. Only test files import the helper. Ordinary argument/IO/environment/cwd/exit-code forwarding and actual below-cache Git counts are covered; signal encoding and process-group forwarding are not claimed.
+
+Writer: `/private/tmp/lsp-portable-fixtures-20261230/HANDOFF.md`, sealed six-file snapshots/custody and 73 artifacts. Independent review: `/private/tmp/lsp-portable-independent-review-20261230/REVIEW.md`, no blocking defect found; explicit scans of new helper/testdata files and tracked platformguard clean, independent non-race controls and dependency listing passed. Parent inspected the review and attributable evidence and independently ran under the established offline environment:
+
+```sh
+go test -overlay=/private/tmp/lsp-portable-fixtures-20261230/standalone-overlay.json -race ./internal/capturegit ./internal/testgit -run 'TestReadScopeActiveCancellation|TestReadScopeConcurrent|TestWaitOwnershipObservation|TestForwarding' -count=1 -timeout=5m
+```
+
+Parent results: capturegit 4.714s, testgit 3.295s. The fourteen-file overlay excludes the ten paused slice-14 Go files and four pending native-workflow test changes; the repair stands independently of both. Parent platformguard includes newly tracked helper files before commit. Writer paired/native output comparisons and existing 76+27 Python support tests passed. Go-shim wall times are not comparable to earlier shell-wrapper measurements. Dedicated new helper roots remain outside the fixed hosted selector; local execution is not hosted coverage.
+
+Wait observations are qualified: the controlled killed/unwaited versus waited comparison checks POSIX wait-status consumption or Windows handle-release behavior under the fixture arrangement, not universal proof of which caller historically waited. Existing exec.Cmd Output/Run/Wait source supplies owner-Wait evidence; PID reuse/external handles remain limitations. Native Windows/Linux and new-revision hosted execution remain unqualified at acceptance. No exhaustive suite or mutation campaign was required or claimed.
+
+All eleven paused paths and four blocked native-workflow candidate files remain byte-identical and excluded. The latter is not accepted: review found fake whole-declaration ranges incompatible with inspected gopls call-hierarchy identifier ranges and a race-instrumented peer shutdown failure. Downstream Python structure/relationship coverage gaps also remain unresolved. No live acquisition or manual hosted dispatch/rerun occurred.
+
 ## Inventory read lifetime — accepted offline, no new quotas
 
 Commit subject: `perf: reuse verified Git bytes within inventory reads`. Accepted successor to baseline `1724c3a6e9b301cf0d7f075be6a3e1fe903939b7`; independent review found no blocking correctness defects. One inventory read owns first-successfully-verified Git bytes across reopen admission and delivery. Complete repository/source bindings remain distinct; fresh authority, artifact, selected/support, provenance, encoding and range validation remain. Retry and continuation start fresh. Already-verified bytes survive mid-operation repository mutation; this is not an atomic snapshot. Ordinary acquisition/start/submission/review/standalone census/structure/refactoring paths do not inherit reuse.

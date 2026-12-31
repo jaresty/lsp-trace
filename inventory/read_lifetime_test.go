@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
 	"lsp-trace/internal/capturegit"
 	"lsp-trace/internal/sourceobject"
+	"lsp-trace/internal/testgit"
 )
 
 func TestReadLifetimeOwnership(t *testing.T) {
@@ -135,9 +135,6 @@ func TestReadLifetimeContextBoundary(t *testing.T) {
 }
 
 func TestReadLifetimePairedMetrics(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("temporary POSIX Git counting wrapper")
-	}
 	b, deps, _ := captureLifecycleBatch(t)
 	original, run, index := startGroupFixture(t, b, deps, nil)
 	ctx := context.Background()
@@ -145,14 +142,8 @@ func TestReadLifetimePairedMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper := t.TempDir()
-	countPath := filepath.Join(wrapper, "calls")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	script := "#!/bin/sh\nprintf 'git\\n' >> " + quote(countPath) + "\nexec " + quote(realGit) + " \"$@\"\n"
-	if err = os.WriteFile(filepath.Join(wrapper, "git"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
+	countPath := filepath.Join(t.TempDir(), "calls")
+	testgit.Install(t, testgit.Config{Git: realGit, Counter: countPath})
 	reset := func() {
 		if e := os.WriteFile(countPath, nil, 0600); e != nil {
 			t.Fatal(e)
