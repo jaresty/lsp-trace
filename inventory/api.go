@@ -17,7 +17,6 @@ import (
 	"lsp-trace/structure"
 	os "os"
 	filepath "path/filepath"
-	reflect "reflect"
 	strings "strings"
 	sync "sync"
 	utf8 "unicode/utf8"
@@ -549,35 +548,9 @@ func reopenWithOperations(ctx context.Context, path string, dependencies *Refere
 		s.Partition.Structure = structure
 	}
 	o := &Owner{path: path, state: s, references: dependencies}
-	switch s.Status {
-	case "ready":
-		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" {
-			return nil, ErrInvalid
-		}
-		if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
-			return nil, err
-		}
-	case "failed", "canceled":
-		if !reflect.DeepEqual(s.Batch, Batch{}) {
-			if err := o.validateSnapshotBatch(ctx, s, s.Batch); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		return nil, ErrInvalid
-	}
-	// Full admission once in this reopen operation: retained correspondence and
-	// deterministic numerical replay, not an integrity-only cached verdict.
-	var reader *referenceReader
-	if s.Partition != nil {
-		if operation != nil {
-			reader, err = o.referenceReaderForRead(ctx, s)
-		} else {
-			reader, err = o.referenceReaderFor(ctx, s)
-		}
-		if err != nil {
-			return nil, err
-		}
+	reader, err := o.admitReopenReference(ctx, s, operation != nil)
+	if err != nil {
+		return nil, err
 	}
 	if _, err = replay(s); err != nil {
 		return nil, ErrInvalid

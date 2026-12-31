@@ -286,6 +286,36 @@ func (o *Owner) validateSnapshotBatch(ctx context.Context, s snapshot, b Batch) 
 	return ErrUnsupported
 }
 
+// admitReopenReference performs one complete admission for this reopen. With a
+// partition, reader construction already validates the batch, partition, roots
+// and fresh capture replay through its operation-local object store. Keep that
+// reader only for the existing explicit handoffs; ordinary reopen discards it.
+func (o *Owner) admitReopenReference(ctx context.Context, s snapshot, forRead bool) (*referenceReader, error) {
+	switch s.Status {
+	case "ready":
+		if s.Failure != "" || s.Batch.Source != nil && s.Batch.Source.Failure != "" {
+			return nil, ErrInvalid
+		}
+	case "failed", "canceled":
+	default:
+		return nil, ErrInvalid
+	}
+	if s.Partition == nil {
+		// Failed/canceled preparation can retain a nonempty batch without a
+		// partition. It still requires fresh derivation and exact projection
+		// correspondence, but has no reader to hand off. Empty batches retain
+		// their existing diagnostic-only admission behavior.
+		if s.Status == "ready" || !reflect.DeepEqual(s.Batch, Batch{}) {
+			return nil, o.validateSnapshotBatch(ctx, s, s.Batch)
+		}
+		return nil, nil
+	}
+	if forRead {
+		return o.referenceReaderForRead(ctx, s)
+	}
+	return o.referenceReaderFor(ctx, s)
+}
+
 // referenceReader owns temporary resolution for one read operation, never
 // persisted. An explicit ReadOperation may hand off reopen admission to its one
 // delivery after freshly checking dependencies. Ordinary reads construct anew.
