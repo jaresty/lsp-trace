@@ -182,8 +182,9 @@ class NativeContracts(unittest.TestCase):
                 'TestComparisonCancellationProgress', 'TestFamilyAccountingContent',
                 'TestFamilyAccountingSinglePairPass', 'TestJaccardChainIsolateAndGaps',
                 'TestUnknownNotEmptyAndSameCommunity', 'TestSharedNeighborMinimum',
-                'TestObservationStatesAndDirection', 'TestDuplicateEntriesAndContradictoryObservations',
-                'TestMissingReturnedSourceIsPartial'},
+                'TestCaptureObservationStatesAndDirection', 'TestCaptureAbsentAttempts',
+                'TestCaptureCandidatesAndDuplicateSets', 'TestCaptureContradictorySets',
+                'TestCaptureTerminalUnscored'},
             './internal/acquisition/provider': {
                 'TestExplorationQueriesInternalOnly', 'TestExplorationAdmissionGuards',
                 'TestExplorationSupplyCustody', 'TestExplorationRetainedPolicyIntegrity',
@@ -200,6 +201,10 @@ class NativeContracts(unittest.TestCase):
                 for name in names:
                     self.assertIsNotNone(re.fullmatch(check.TEST_PATTERN, name))
                     self.assertIsNone(re.fullmatch(check.TEST_PATTERN, name + 'NotSelected'))
+        retired = {'TestObservationStatesAndDirection',
+                   'TestDuplicateEntriesAndContradictoryObservations',
+                   'TestMissingReturnedSourceIsPartial'}
+        self.assertTrue(retired.isdisjoint(check.TEST_NAMES))
         self.assertEqual(check.LIVE_TEST, 'TestLiveCensusRetainedWorkflow')
         self.assertEqual(check.GOPLS_VERSION, 'golang.org/x/tools/gopls v0.23.0')
 
@@ -490,7 +495,7 @@ class PreflightContracts(unittest.TestCase):
 
 class CaptureSelectorContracts(unittest.TestCase):
     def test_capture_selector_count(self):
-        self.assertEqual(len(check.TEST_NAMES), 193, 'P6 exact selector cardinality')
+        self.assertEqual(len(check.TEST_NAMES), 195, 'P6 exact selector cardinality')
 
     def test_capture_git_package(self):
         self.assertIn('./internal/capturegit', check.PACKAGES, 'P7 Git capture package')
