@@ -23,16 +23,31 @@ python scripts/check_native_contracts.py
 
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
-owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 195
-non-live test names in seventeen packages, with `LIVE_TEST` separate. Names shared
+owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, `PORTABLE_REGRESSION_ROOTS`,
+and `LIVE_TEST`; it does not parse another runner's source. The 19 added
+package/test tuples are declared once in `PORTABLE_REGRESSION_ROOTS`, from which
+their selected names are derived. The current explicit selection is 214 non-live
+test names and 221 package-qualified non-live roots in nineteen packages, with
+`LIVE_TEST` separate: 222 roots per OS, 666 across three OS worker sets. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
-The six non-live process shards are:
+The previous selection was 195 names, 202 qualified non-live roots in seventeen
+packages, or 203 including live per OS and 609 across three OS worker sets.
+These are selection counts, not observed native passes.
+
+The six existing non-live process shards retain their prior memberships; the added
+tuples are removed **before** applying these rules:
 
 - `core`: all packages except `inventory` and `cmd/lsp-trace`, preserving package order;
 - `cli-a`, `cli-b`: sorted CLI package-qualified roots, alternating even/odd positions;
 - `inventory-submission`: exactly inventory's `TestSubmissionOperation`;
 - `inventory-a`, `inventory-b`: remaining sorted inventory roots, alternating positions.
+
+The appended `portable-regressions` shard runs exactly the 19 added tuples in seven
+packages. `internal/testgit` and `internal/sourceposition` are appended to the global
+package list; the original seventeen keep their order. Every lane, including `live`,
+requires the discovered tuples bearing an added name to equal the explicit manifest:
+missing roots, a name moved to another package, and an extra same-name package binding
+fail before test execution. The existing nonempty-package and global name checks remain.
 
 The partition must be disjoint and cover global discovery exactly, including
 same-named roots in different packages. Each shard uses its exact escaped, anchored
@@ -40,21 +55,59 @@ root selector, `-count=1`, and explicit `-timeout=10m`, with unchanged
 run/pass/package/no-skip validation. Empty groups are omitted for `all`; explicitly
 requesting an empty shard fails. This is process partitioning, not faster assertions.
 
-`--lane` accepts only `all` (default), those six shard names, or `live`. Unknown lanes
+`--lane` accepts only `all` (default), those six shard names, `portable-regressions`,
+or `live`. Unknown lanes
 and `--lane live --offline-only` fail before evidence creation or subprocess launch.
 Every lane retains global native-target, dependency, source custody, pinned provider,
 platformguard, fresh-build and all-package discovery checks (the explicit local
 offline exception still omits provider/live requirements). Non-live lanes run only
 their selected shard; `live` runs the existing live Go root followed by the Python
-e2e workflow. Local `all` runs the six nonempty shards sequentially, then that same
-live sequence; `all --offline-only` retains the existing partial local semantics.
+e2e workflow. The regression lane runs neither the live Go root nor the Python
+workflow. Local `all` runs the six existing nonempty shards and the regression shard
+once each sequentially, then that same live sequence; `all --offline-only` retains
+the existing partial local semantics.
 
-CI runs the three OS values crossed with seven lanes: 21 independent workers, each
+CI runs the three OS values crossed with eight lanes: 24 independent workers, each
 with the existing 20-minute job budget and `fail-fast: false`. Automatic push and PR
 triggers, manual dispatch, both Python preflight stages and always-upload evidence
-remain. Artifact names include OS and lane. The aggregate depends on all 21 workers,
-not a single lane or only the live workers. No product-fixture, process-manager or
-thread-pool change is made.
+remain. The actual workflow owner is `.github/workflows/minimal-contracts.yml`.
+The original 21 workers remain; the parent-approved addition appends one regression
+worker per OS. Artifact names include OS and lane. The aggregate depends on all 24
+workers, not a single lane or only the live workers. No product-fixture,
+process-manager or thread-pool change is made.
+
+### Added portable and range coverage
+
+Nine runnable portable roots are selected: `internal/testgit`'s `TestForwarding`
+and `TestWaitOwnershipObservation`; `internal/capturegit`'s
+`TestReadScopePriorPolicyCompatibility`, `TestReadScopeConcurrent`, and
+`TestReadScopeActiveCancellation`; inventory's `TestReadLifetimeOwnership`,
+`TestReadLifetimeContextBoundary`, and `TestReadLifetimePairedMetrics`; and
+`cmd/lsp-trace`'s `TestInventoryClaimRawNormalization`.
+
+Ten range roots are selected: `internal/sourceposition`'s `TestNestedExtent`;
+census's `TestCaptureSymbolsNestedIdentity`, `TestCaptureSymbolsCorrelationRepeatedGroups`,
+and `TestCaptureSymbolsEncoding`; structure's `TestCaptureNestedObservedExtents`,
+`TestCaptureNestedProjectionPermutations`, `TestCaptureCrossingObservedExtents`, and
+`TestCaptureNestedVersionRevalidation`; and inventory's
+`TestCaptureNestedInventoryReading` and `TestCaptureNestedOldPolicyCursor`.
+All package identities use the `lsp-trace/` module prefix in the manifest.
+
+**Held comparison: one of ten portable roots remains uncovered.**
+`TestInventoryReadLifetimeNative` is deliberately not selected. It is opt-in and
+needs `INVENTORY_LIFETIME_CANDIDATE` and `INVENTORY_LIFETIME_BASELINE` with an exact
+native-binary provenance contract that is not established here. Missing inputs
+cause a skip, which this runner rejects; supplying the candidate as both inputs
+cannot establish the required strict Git-cost reduction. No arbitrary ancestor
+binary, baseline build, test weakening, or substitution is introduced. Thus this
+increment selects nine of ten portable roots plus all ten range roots, not the
+held native comparison.
+
+Python support tests use mocked discovery/execution to check each added tuple's
+missing/misplaced/duplicate discovery, execution failures, receipt boundaries,
+unchanged old partitioning and the 24-worker aggregate. They do not execute these
+native roots and are not native or hosted qualification. Timing sufficiency and
+three-OS runtime behavior remain unqualified until the exact revision runs in CI.
 
 Splitting work does not prove the budgets sufficient and does not increase any
 non-live process timeout. In historical Windows run `52638072698`, the inventory

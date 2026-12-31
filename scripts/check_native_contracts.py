@@ -117,15 +117,41 @@ TEST_NAMES = (
     'TestCoordination', 'TestPairTriageRecovery', 'TestPairTriageAdmission',
     'TestPairTriageFreshEvidence', 'TestPairTriageCLI', 'TestInventoryCoordinationProcesses',
 )
-TEST_PATTERN = '^(' + '|'.join(TEST_NAMES) + ')$'
+# Package identity is part of this additive coverage contract. Derive its name
+# selector here rather than maintaining a second independent name list.
+PORTABLE_REGRESSION_ROOTS = (
+    ('lsp-trace/internal/testgit', 'TestForwarding'),
+    ('lsp-trace/internal/testgit', 'TestWaitOwnershipObservation'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopePriorPolicyCompatibility'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopeConcurrent'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopeActiveCancellation'),
+    ('lsp-trace/inventory', 'TestReadLifetimeOwnership'),
+    ('lsp-trace/inventory', 'TestReadLifetimeContextBoundary'),
+    ('lsp-trace/inventory', 'TestReadLifetimePairedMetrics'),
+    ('lsp-trace/cmd/lsp-trace', 'TestInventoryClaimRawNormalization'),
+    ('lsp-trace/internal/sourceposition', 'TestNestedExtent'),
+    ('lsp-trace/census', 'TestCaptureSymbolsNestedIdentity'),
+    ('lsp-trace/census', 'TestCaptureSymbolsCorrelationRepeatedGroups'),
+    ('lsp-trace/census', 'TestCaptureSymbolsEncoding'),
+    ('lsp-trace/structure', 'TestCaptureNestedObservedExtents'),
+    ('lsp-trace/structure', 'TestCaptureNestedProjectionPermutations'),
+    ('lsp-trace/structure', 'TestCaptureCrossingObservedExtents'),
+    ('lsp-trace/structure', 'TestCaptureNestedVersionRevalidation'),
+    ('lsp-trace/inventory', 'TestCaptureNestedInventoryReading'),
+    ('lsp-trace/inventory', 'TestCaptureNestedOldPolicyCursor'),
+)
+TEST_NAMES += tuple(name for _, name in PORTABLE_REGRESSION_ROOTS)
+TEST_PATTERN = '^(' + '|'.join(re.escape(name) for name in TEST_NAMES) + ')$'
 LIVE_TEST = 'TestLiveCensusRetainedWorkflow'
 GOPLS_VERSION = 'golang.org/x/tools/gopls v0.23.0'
 PACKAGES = ['./cmd/lsp-trace', './internal/server', './scripts/platformguard',
             './internal/publication', './internal/sourceobject', './inventory',
             './internal/acquisition/provider', './internal/readablejson',
             './internal/inventoryreading', './internal/retainedpath', './internal/acquisition',
-            './census', './structure', './refactoring', './internal/lsp', './internal/capturegit', './internal/workcoordination']
-SHARD_NAMES = ('core', 'cli-a', 'cli-b', 'inventory-submission', 'inventory-a', 'inventory-b')
+            './census', './structure', './refactoring', './internal/lsp', './internal/capturegit', './internal/workcoordination',
+            './internal/testgit', './internal/sourceposition']
+SHARD_NAMES = ('core', 'cli-a', 'cli-b', 'inventory-submission', 'inventory-a', 'inventory-b',
+               'portable-regressions')
 LANES = ('all', *SHARD_NAMES, 'live')
 OFFLINE = dict(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
                GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
@@ -227,14 +253,19 @@ def selected_shards(expected):
     """Partition package-qualified roots; process budgets, not faster assertions."""
     expected = set(expected)
     require(bool(expected), 'no selected roots')
+    # Subtract before alternating: adding a CLI/inventory root must not reshuffle
+    # any of the six existing process memberships.
+    regressions = expected & set(PORTABLE_REGRESSION_ROOTS)
+    existing = expected - regressions
     inventory, cli = 'lsp-trace/inventory', 'lsp-trace/cmd/lsp-trace'
     heavy = (inventory, 'TestSubmissionOperation')
-    remaining = sorted(root for root in expected if root[0] == inventory and root != heavy)
-    cli_roots = sorted(root for root in expected if root[0] == cli)
-    groups = [('core', sorted(root for root in expected if root[0] not in (inventory, cli))),
+    remaining = sorted(root for root in existing if root[0] == inventory and root != heavy)
+    cli_roots = sorted(root for root in existing if root[0] == cli)
+    groups = [('core', sorted(root for root in existing if root[0] not in (inventory, cli))),
               ('cli-a', cli_roots[::2]), ('cli-b', cli_roots[1::2]),
-              ('inventory-submission', sorted(expected & {heavy})),
-              ('inventory-a', remaining[::2]), ('inventory-b', remaining[1::2])]
+              ('inventory-submission', sorted(existing & {heavy})),
+              ('inventory-a', remaining[::2]), ('inventory-b', remaining[1::2]),
+              ('portable-regressions', sorted(regressions))]
     shards = []
     for name, roots in groups:
         if not roots:
@@ -437,6 +468,9 @@ def main(argv=None):
             require(bool(roots), 'no selected roots for ' + package)
             expected.update(('lsp-trace/' + package[2:], name) for name in roots)
         require({name for _, name in expected} == names, 'named checkpoint selection lost roots')
+        added_names = {name for _, name in PORTABLE_REGRESSION_ROOTS}
+        require({root for root in expected if root[1] in added_names} == set(PORTABLE_REGRESSION_ROOTS),
+                'portable regression discovery has missing or unexpected package bindings')
         status['discovered_roots'] = sorted(expected)
         shards = lane_shards(expected, args.lane)
         run_live = not args.offline_only and args.lane in ('all', 'live')

@@ -201,7 +201,7 @@ class NativeContracts(unittest.TestCase):
             'TestAssignmentTargetedGroupingArbitration', 'TestAssignmentTargetedGroupingHistory',
             'TestInventoryTargetedGroupingCLI', 'TestInventoryTargetedGroupingGuard',
         }.issubset(check.TEST_NAMES))
-        self.assertEqual(len(check.PACKAGES), 17)
+        self.assertEqual(len(check.PACKAGES), 19)
         self.assertEqual(len(check.TEST_NAMES), len(set(check.TEST_NAMES)))
         import check_checkpoint
         self.assertIs(check_checkpoint.main, check.main)
@@ -341,7 +341,8 @@ class ShardContracts(unittest.TestCase):
         for name in ('TestAxx', 'TestBExtra', 'OtherTestB'):
             self.assertIsNone(check.re.fullmatch(shard['pattern'], name))
 
-    def fake_main(self, fault=None, live=True, lane='all', untracked=False):
+    def fake_main(self, fault=None, live=True, lane='all', untracked=False,
+                  discovery_transform=None, event_transform=None):
         # Exercise the real main success/failure boundary with no Go/provider process.
         calls, selected, live_calls, workflow_calls = [], [], [], []
         with tempfile.TemporaryDirectory() as tmp:
@@ -380,6 +381,8 @@ class ShardContracts(unittest.TestCase):
                     names = self.ROOTS[argv[2]]
                     if fault == 'discovery' and argv[2] == './b':
                         names = set()
+                    if discovery_transform:
+                        names = discovery_transform(argv[2], set(names))
                     return '\n'.join(sorted(names)) + '\nok fixture'
                 if argv[:3] == ['go', 'test', '-json']:
                     pattern = argv[argv.index('-run') + 1]
@@ -413,6 +416,8 @@ class ShardContracts(unittest.TestCase):
                             events = [e for e in events if 'Test' in e]
                         elif fault == 'run':
                             events = [e for e in events if e['Action'] != 'run']
+                    if event_transform:
+                        events = event_transform(events)
                     return '\n'.join(map(json.dumps, events))
                 if argv[0] == check.sys.executable:
                     self.assertEqual(retained['live'], 'Go root passed; Python workflow pending')
@@ -439,18 +444,19 @@ class ShardContracts(unittest.TestCase):
                     raise RuntimeError('controlled build failure')
             with patch.object(check, 'ROOT', root), patch.object(check, 'E2E', root / 'e2e'), \
                     patch.object(check, 'PACKAGES', self.PACKAGES), patch.object(check, 'TEST_NAMES', names), \
+                    patch.object(check, 'PORTABLE_REGRESSION_ROOTS', getattr(self, 'REGRESSION_ROOTS', ())), \
                     patch.object(check, 'TEST_PATTERN', pattern), patch.object(check, 'new_evidence', return_value=root), \
                     patch.object(check, 'resolve_binary', return_value=root / 'binary'), \
                     patch.object(check, 'fresh_build', side_effect=build), patch.object(check.Recorder, 'command', side_effect=command), \
                     patch.dict(check.os.environ, {'MINIMAL_LIVE_GOPLS': str(root / 'gopls')}, clear=True), \
                     contextlib.redirect_stdout(io.StringIO()):
-                if fault:
+                if fault or discovery_transform or event_transform:
                     with self.assertRaises(RuntimeError):
                         check.main(argv)
                 else:
                     check.main(argv)
             status = json.loads((root / 'status.json').read_text())
-        if not fault:
+        if not (fault or discovery_transform or event_transform):
             self.assertIn(['go', 'list', '-deps', '-test', '-json', *self.PACKAGES], calls)
             self.assertEqual([c[2] for c in calls if c[:2] == ['go', 'test'] and '-list' in c], self.PACKAGES)
             for prefix in (['git', 'ls-files'], ['go', 'env'], ['go', 'run'], ['go', 'build']):
@@ -578,6 +584,241 @@ class LaneContracts(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'empty.*cli-b'):
                     check.run_selected_tests(recorder, {('lsp-trace/a', 'TestSame')},
                                              {'lane': 'cli-b', 'validated_roots': [], 'completed_shards': []})
+                command.assert_not_called()
+
+
+# Independent expected bindings: do not derive the oracle from the runner manifest.
+PORTABLE_REGRESSION_ROOTS = (
+    ('lsp-trace/internal/testgit', 'TestForwarding'),
+    ('lsp-trace/internal/testgit', 'TestWaitOwnershipObservation'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopePriorPolicyCompatibility'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopeConcurrent'),
+    ('lsp-trace/internal/capturegit', 'TestReadScopeActiveCancellation'),
+    ('lsp-trace/inventory', 'TestReadLifetimeOwnership'),
+    ('lsp-trace/inventory', 'TestReadLifetimeContextBoundary'),
+    ('lsp-trace/inventory', 'TestReadLifetimePairedMetrics'),
+    ('lsp-trace/cmd/lsp-trace', 'TestInventoryClaimRawNormalization'),
+    ('lsp-trace/internal/sourceposition', 'TestNestedExtent'),
+    ('lsp-trace/census', 'TestCaptureSymbolsNestedIdentity'),
+    ('lsp-trace/census', 'TestCaptureSymbolsCorrelationRepeatedGroups'),
+    ('lsp-trace/census', 'TestCaptureSymbolsEncoding'),
+    ('lsp-trace/structure', 'TestCaptureNestedObservedExtents'),
+    ('lsp-trace/structure', 'TestCaptureNestedProjectionPermutations'),
+    ('lsp-trace/structure', 'TestCaptureCrossingObservedExtents'),
+    ('lsp-trace/structure', 'TestCaptureNestedVersionRevalidation'),
+    ('lsp-trace/inventory', 'TestCaptureNestedInventoryReading'),
+    ('lsp-trace/inventory', 'TestCaptureNestedOldPolicyCursor'),
+)
+
+
+class PortableRegressionContracts(unittest.TestCase):
+    REGRESSION_ROOTS = PORTABLE_REGRESSION_ROOTS
+    PACKAGES = [*ShardContracts.PACKAGES, './internal/capturegit', './census',
+                './structure', './internal/testgit', './internal/sourceposition']
+    ROOTS = {p: set(names) for p, names in ShardContracts.ROOTS.items()}
+    for _package, _name in REGRESSION_ROOTS:
+        # A surviving root prevents the package-nonempty guard from concealing a
+        # missing/misplaced required tuple, including the single-root package.
+        ROOTS.setdefault('./' + _package.removeprefix('lsp-trace/'), {'TestSame'}).add(_name)
+    expected, fake_main = ShardContracts.expected, ShardContracts.fake_main
+
+    def test_literal_manifest_names_packages_and_anchors(self):
+        self.assertEqual(tuple(check.PORTABLE_REGRESSION_ROOTS), self.REGRESSION_ROOTS)
+        self.assertEqual(len(self.REGRESSION_ROOTS), 19)
+        self.assertEqual(len(set(self.REGRESSION_ROOTS)), 19)
+        self.assertEqual(len({p for p, _ in self.REGRESSION_ROOTS}), 7)
+        self.assertEqual(len(check.TEST_NAMES), 214)
+        self.assertEqual(len(set(check.TEST_NAMES)), 214)
+        self.assertEqual(check.PACKAGES, [
+            './cmd/lsp-trace', './internal/server', './scripts/platformguard',
+            './internal/publication', './internal/sourceobject', './inventory',
+            './internal/acquisition/provider', './internal/readablejson',
+            './internal/inventoryreading', './internal/retainedpath', './internal/acquisition',
+            './census', './structure', './refactoring', './internal/lsp',
+            './internal/capturegit', './internal/workcoordination',
+            './internal/testgit', './internal/sourceposition'])
+        self.assertNotIn('TestInventoryReadLifetimeNative', check.TEST_NAMES)
+        self.assertIsNone(check.re.fullmatch(check.TEST_PATTERN, 'TestInventoryReadLifetimeNative'))
+        for _, name in self.REGRESSION_ROOTS:
+            self.assertIn(name, check.TEST_NAMES)
+            self.assertIsNotNone(check.re.fullmatch(check.TEST_PATTERN, name))
+            for extension in (name + 'Extra', 'Prefix' + name, name + '/child'):
+                self.assertIsNone(check.re.fullmatch(check.TEST_PATTERN, extension))
+
+    def test_static_original_membership_fingerprints_and_production_command(self):
+        # Static declaration accounting, not native discovery/qualification. The
+        # hashes pin all 202 old tuples, independently of current shard routing.
+        found = set()
+        for package in check.PACKAGES:
+            for path in (check.ROOT / package[2:]).glob('*_test.go'):
+                names = check.re.findall(r'^func (Test\w+)\(', path.read_text(encoding='utf-8'), check.re.MULTILINE)
+                found.update(('lsp-trace/' + package[2:], n) for n in names if n in check.TEST_NAMES)
+        old = found - set(self.REGRESSION_ROOTS)
+        def digest(roots):
+            return check.hashlib.sha256(json.dumps(sorted(roots), separators=(',', ':')).encode()).hexdigest()
+        self.assertEqual(len(found), 221)
+        self.assertEqual(len(old), 202)
+        self.assertEqual(digest(old), '6c01374edbe00968ff5f08c19c247b6483ab5e43fcffcdf5bd25d25f866f6a67')
+        shards = check.selected_shards(found)
+        self.assertEqual([(s['name'], len(s['roots']), digest(s['roots'])) for s in shards[:-1]], [
+            ('core', 102, 'e8c7a1e691437fcf991343b030ba65ecf9a6fbd6ea077e43224c6a2114b31ad8'),
+            ('cli-a', 24, 'a1d771481005090c0ce7ce37f14b9ce40d221274e6be15d2b49c819f8ecf4f38'),
+            ('cli-b', 23, 'f0708af4171d06ed4615404176fc2f43521cb903f2ff71eecf8c946f54929825'),
+            ('inventory-submission', 1, '5e98a014e4b6943311351c711685896dee193e729df61b4e8a401a8bc242db92'),
+            ('inventory-a', 26, 'bd40a0489c8898c98f59f7f6462e631d74548016b064abf128ffc53f89ca20e2'),
+            ('inventory-b', 26, '08698d30556a5485c53144880dcfce000677cdbdce4a92a3873bc7a5b1206d08'),
+        ])
+        pattern = '^(' + '|'.join(check.re.escape(n) for n in sorted(n for _, n in self.REGRESSION_ROOTS)) + ')$'
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), {})
+            events = [{'Action': a, 'Package': p, 'Test': n}
+                      for p, n in self.REGRESSION_ROOTS for a in ('run', 'pass')]
+            events += [{'Action': 'pass', 'Package': p} for p in {p for p, _ in self.REGRESSION_ROOTS}]
+            status = {'lane': 'portable-regressions', 'validated_roots': [], 'completed_shards': []}
+            with patch.object(recorder, 'command', return_value='\n'.join(map(json.dumps, events))) as command:
+                check.run_selected_tests(recorder, found, status)
+            command.assert_called_once_with([
+                'go', 'test', '-json', './cmd/lsp-trace', './inventory', './census', './structure',
+                './internal/capturegit', './internal/testgit', './internal/sourceposition',
+                '-run', pattern, '-count=1', '-timeout=10m'])
+        self.assertEqual(status['validated_roots'], sorted(self.REGRESSION_ROOTS))
+
+    def test_regression_pattern_escapes_names(self):
+        roots = {('lsp-trace/internal/testgit', 'TestLiteral.+')}
+        with patch.object(check, 'PORTABLE_REGRESSION_ROOTS', roots):
+            shard, = check.lane_shards(roots, 'portable-regressions')
+        self.assertEqual(shard['pattern'], r'^(TestLiteral\.\+)$')
+        self.assertIsNotNone(check.re.fullmatch(shard['pattern'], 'TestLiteral.+'))
+        for name in ('TestLiteralZZ', 'TestLiteral.+Extra', 'PrefixTestLiteral.+'):
+            self.assertIsNone(check.re.fullmatch(shard['pattern'], name))
+
+    def test_old_fixture_partitions_unchanged_with_additions(self):
+        old = ShardContracts.expected(self)
+        # Remove only the literal additions, not all roots sharing their packages.
+        old -= set(self.REGRESSION_ROOTS)
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            before = check.selected_shards(old)
+            after = check.selected_shards(self.expected())
+        self.assertEqual(before, after[:-1])
+        self.assertEqual([s['name'] for s in before], list(LaneContracts.LANES[:-1]))
+        self.assertEqual(after[-1]['name'], 'portable-regressions')
+        self.assertEqual(set(after[-1]['roots']), set(self.REGRESSION_ROOTS))
+        flattened = [r for s in after for r in s['roots']]
+        self.assertEqual(set(flattened), self.expected())
+        self.assertEqual(len(flattened), len(set(flattened)))
+        # Keep the existing fixture's independently pinned parity expectations.
+        for name, roots in (
+            ('cli-a', [('lsp-trace/cmd/lsp-trace', 'TestA'), ('lsp-trace/cmd/lsp-trace', 'TestSame')]),
+            ('cli-b', [('lsp-trace/cmd/lsp-trace', 'TestB'), ('lsp-trace/cmd/lsp-trace', 'TestSubmissionOperation')]),
+            ('inventory-a', [('lsp-trace/inventory', 'TestA'), ('lsp-trace/inventory', 'TestC')]),
+            ('inventory-b', [('lsp-trace/inventory', 'TestB'), ('lsp-trace/inventory', 'TestSame')]),
+        ):
+            self.assertEqual(next(s['roots'] for s in after if s['name'] == name), roots)
+
+    def test_exact_regression_command_receipts_and_isolation(self):
+        status, commands, live, workflow = self.fake_main(lane='portable-regressions')
+        pattern = '^(' + '|'.join(check.re.escape(n) for n in sorted(n for _, n in self.REGRESSION_ROOTS)) + ')$'
+        packages = ['./inventory', './cmd/lsp-trace', './internal/capturegit', './census',
+                    './structure', './internal/testgit', './internal/sourceposition']
+        self.assertEqual(commands, [['go', 'test', '-json', *packages, '-run', pattern,
+                                     '-count=1', '-timeout=10m']])
+        self.assertEqual((live, workflow), ([], []))
+        self.assertEqual(status['status'], 'lane-passed-NOT-FULL-QUALIFICATION')
+        self.assertEqual(status['completed_shards'], ['portable-regressions'])
+        self.assertEqual(status['planned_roots'], [list(r) for r in sorted(self.REGRESSION_ROOTS)])
+        self.assertEqual(status['validated_roots'], status['planned_roots'])
+        self.assertEqual(status['selected_roots'], status['validated_roots'])
+        self.assertEqual(status['discovered_roots'], [list(r) for r in sorted(self.expected())])
+        all_status, all_commands, live, workflow = self.fake_main()
+        self.assertEqual(len(all_commands), 7)
+        self.assertEqual(all_commands[-1], commands[0])
+        self.assertEqual(all_status['completed_shards'], [*LaneContracts.LANES[:-1], 'portable-regressions'])
+        self.assertEqual((live, workflow), ([7], [7]))
+        self.assertEqual(all_status['status'], 'passed')
+        live_status, selected, live, workflow = self.fake_main(lane='live')
+        self.assertEqual(selected, [])
+        self.assertEqual((live, workflow), ([0], [0]))
+        self.assertEqual(live_status['validated_roots'], [['lsp-trace/cmd/lsp-trace', check.LIVE_TEST]])
+
+    def test_each_discovery_binding_required_before_every_lane_dispatch(self):
+        for package, name in self.REGRESSION_ROOTS:
+            local = './' + package.removeprefix('lsp-trace/')
+            for mutation in ('missing', 'wrong-package', 'duplicate-binding'):
+                def transform(p, names):
+                    if p == local and mutation != 'duplicate-binding':
+                        names.remove(name)
+                    if p == './b' and mutation != 'missing':
+                        names.add(name)
+                    self.assertTrue(names, 'package stays nonempty')
+                    return names
+                for lane in ('all', *LaneContracts.LANES, 'portable-regressions'):
+                    with self.subTest(root=(package, name), mutation=mutation, lane=lane):
+                        status, selected, live, workflow = self.fake_main(
+                            lane=lane, discovery_transform=transform)
+                        self.assertEqual(status['status'], 'failed')
+                        self.assertEqual(status['planned_roots'], [])
+                        self.assertEqual(status['validated_roots'], [])
+                        self.assertEqual(status['completed_shards'], [])
+                        self.assertEqual((selected, live, workflow), ([], [], []))
+
+    def test_each_regression_event_failure_never_claims_validation(self):
+        for package, name in self.REGRESSION_ROOTS:
+            for mutation in ('missing-run', 'missing-pass', 'wrong-package', 'skip', 'fail', 'package-pass'):
+                def transform(events):
+                    result = []
+                    for event in events:
+                        same = (event.get('Package'), event.get('Test')) == (package, name)
+                        if same and mutation == 'missing-' + event['Action']:
+                            continue
+                        if mutation == 'package-pass' and event == {'Action': 'pass', 'Package': package}:
+                            continue
+                        if same and mutation == 'wrong-package':
+                            event = dict(event, Package='lsp-trace/elsewhere')
+                        result.append(event)
+                    if mutation in ('skip', 'fail'):
+                        result.append({'Action': mutation, 'Package': package, 'Test': name + '/child'})
+                    return result
+                with self.subTest(root=(package, name), mutation=mutation):
+                    status, selected, live, workflow = self.fake_main(
+                        lane='portable-regressions', event_transform=transform)
+                    self.assertEqual(len(selected), 1)
+                    self.assertEqual(status['status'], 'failed')
+                    self.assertEqual(status['planned_roots'], [list(r) for r in sorted(self.REGRESSION_ROOTS)])
+                    self.assertEqual(status['validated_roots'], [])
+                    self.assertEqual(status['selected_roots'], [])
+                    self.assertEqual(status['completed_shards'], [])
+                    self.assertEqual((live, workflow), ([], []))
+
+    def test_malformed_and_unexpected_regression_events(self):
+        for extra in (None, {}, {'Action': 'mystery', 'Package': 'lsp-trace/inventory'},
+                      {'Action': 'run', 'Package': 'lsp-trace/inventory', 'Test': 'TestUnexpected'}):
+            with self.subTest(extra=extra):
+                status, _, live, workflow = self.fake_main(
+                    lane='portable-regressions', event_transform=lambda events: events + [extra])
+                self.assertEqual(status['status'], 'failed')
+                self.assertEqual(status['validated_roots'], [])
+                self.assertEqual((live, workflow), ([], []))
+
+    def test_new_lane_retains_global_preflight_checks(self):
+        for fault in ('provider', 'native', 'dependency', 'tracking', 'custody', 'build', 'discovery'):
+            with self.subTest(fault=fault):
+                status, selected, live, workflow = self.fake_main(fault=fault, lane='portable-regressions')
+                self.assertEqual(status['status'], 'failed')
+                self.assertEqual(status['validated_roots'], [])
+                self.assertEqual((selected, live, workflow), ([], [], []))
+        with patch.dict(check.os.environ, {'GITHUB_ACTIONS': 'true'}):
+            for flag in ('--offline-only', '--include-untracked-go'):
+                with self.assertRaises(RuntimeError):
+                    check.options(['--lane', 'portable-regressions', flag])
+
+    def test_empty_regression_lane_refused_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'PACKAGES', self.PACKAGES):
+            recorder = check.Recorder(Path(tmp), {})
+            with patch.object(recorder, 'command') as command:
+                with self.assertRaisesRegex(RuntimeError, 'empty.*portable-regressions'):
+                    check.run_selected_tests(recorder, {('lsp-trace/b', 'TestSame')},
+                                             {'lane': 'portable-regressions', 'validated_roots': [],
+                                              'completed_shards': []})
                 command.assert_not_called()
 
 
@@ -812,7 +1053,12 @@ class PreflightContracts(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/minimal-contracts.yml').read_text()
         self.assertIn('  push:\n  pull_request:\n  workflow_dispatch:\n', workflow)
         self.assertIn('        os: [ubuntu-latest, macos-latest, windows-latest]', workflow)
-        self.assertIn('        lane: [core, cli-a, cli-b, inventory-submission, inventory-a, inventory-b, live]', workflow)
+        self.assertIn('        lane: [core, cli-a, cli-b, inventory-submission, inventory-a, inventory-b, live, portable-regressions]', workflow)
+        axes = {key: [v.strip() for v in
+                workflow.split('        ' + key + ': [', 1)[1].split(']', 1)[0].split(',')]
+                for key in ('os', 'lane')}
+        self.assertEqual(len(axes['os']) * len(axes['lane']), 24)
+        self.assertEqual(axes['lane'][:-1], list(LaneContracts.LANES))
         self.assertIn('    name: native (${{ matrix.os }}, ${{ matrix.lane }})', workflow)
         self.assertIn('      fail-fast: false', workflow)
         self.assertEqual(workflow.count('    timeout-minutes: 20'), 1)
@@ -896,7 +1142,7 @@ class PreflightContracts(unittest.TestCase):
 
 class CaptureSelectorContracts(unittest.TestCase):
     def test_capture_selector_count(self):
-        self.assertEqual(len(check.TEST_NAMES), 195, 'P6 exact selector cardinality')
+        self.assertEqual(len(check.TEST_NAMES), 214, 'P6 exact selector cardinality')
 
     def test_capture_git_package(self):
         self.assertIn('./internal/capturegit', check.PACKAGES, 'P7 Git capture package')
