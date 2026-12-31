@@ -23,6 +23,12 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Exact-read regression selection — accepted additive CI coverage
+
+After combined-reader commit `8bc90234ecd963c5ef36bfae68de79e31a310a2a`, select six TestCaptureExactOccurrence roots and four TestCaptureExactReadScope roots by exact census package/name bindings. Existing twenty-nine portable roots remain; total is thirty-nine. Preserve all existing lane memberships and timeouts, with guard coverage for both 19->29 and 29->39 additions. Actual discovery: 234 names, 241 non-live package-qualified roots, 242 including live per OS (726 across three OSes).
+
+Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/ci-exact-selection-20261231-a9f3/`. Writer passed 87 native guards, 63 support tests and all ten actual new Go roots from a clean HEAD archive. Parent reviewed the full two-script diff and independently passed all 87 native guards (3.781s), checked exact target/protected hashes, and accepted only the selection scripts plus this ledger. Hosted qualification remains pending. Commit subject: `ci: select exact occurrence read regression roots`.
+
 ## Exact-occurrence lazy qualification and owned read scope — accepted bounded integration
 
 Base `33485d0eaf47b0a65367fe08f37277fdef663b72` completed all 696 selected OS/root obligations across same-revision hosted attempts (644 + 23 + 29); later attempts filled macOS runner-capacity gaps. Python fourteen-milestone lifecycle and Go-live passed on all three OSes in attempt one. Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/hosted-33485d0-52994907747-attempt3-observer/REPORT.md` and its referenced prior-attempt reports. This bounded baseline does not qualify subsequent changes.
