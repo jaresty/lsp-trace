@@ -23,6 +23,14 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Portable loose-object fault fixture — accepted test-only repair
+
+After reopen optimization commit `462e283247690f090f05e5d056b124aea4cdc9a2`, repaired the Python lifecycle's owned loose-Git-object mutation fixture. `workflow_git_fixture.py` temporarily adds owner-write permission to only the selected disposable object, injects actual missing or same-length-corrupt content, then restores original compressed bytes and mode in nested finally blocks. `workflow_cli.py` checks exact restoration and successful fresh reading after each fault. Six helper tests cover normal, assertion-error and partially completed mutation paths for both faults, with Windows writable-bit versus POSIX mode assertions. Production validation is unchanged.
+
+Writer evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/readonly-repair-20261231T-fixture/REPORT.md`; independent review: its `independent-review-20261231/REPORT.md`. Writer passed 63 helpers, offline native build and complete genuine macOS lifecycle (exit 0, 158.27 seconds); independent reviewer passed all 63 helpers in a clean HEAD archive plus exactly three candidate files, inspected attributable lifecycle evidence, and found no blockers. Parent inspected actual helper and CLI diff, attributable reviewer test results, and exact candidate/protected hashes before staging. Eleven paused slice14 files remain excluded. Commit subject: `test: restore read-only Git objects after fault injection`.
+
+This addresses the known Windows WinError 5 fixture failure by design; actual hosted Windows lifecycle qualification remains pending. Local macOS execution does not establish Windows success or resolve remaining package timeouts. No manual CI actions are authorized by this acceptance.
+
 ## Single reopen admission — accepted bounded optimization
 
 Consolidated reopen admission in `inventory/api.go` and `inventory/reference.go`, with regression coverage in `inventory/reopen_admission_test.go`. The existing reader constructor performs complete admission once; ready failure fields, failed/canceled partitionless batches, canonical replay, root/membership correspondence, assignments, cancellation and read-scope ownership remain enforced. Ordinary reopen discards the reader; submission validates freshly. No persistent verdict cache, startup change, quota or timeout change.

@@ -8,6 +8,8 @@ import sys
 import os
 import tempfile
 import shutil
+import stat
+from workflow_git_fixture import damaged_loose_object
 from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
 from workflow_partition import full_pages, collect_structure, collect_packet, collect_capture_reading, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES, native_range
@@ -188,19 +190,20 @@ try:
         source_object = Path(provenance['Repository']['CommonDir']) / 'objects' / blob[:2] / blob[2:]
         assert source_object.is_file(), 'fixture must retain its actual loose Git blob'
         source_raw = source_object.read_bytes()
+        source_mode = stat.S_IMODE(source_object.stat().st_mode)
         for corrupt in (False, True):
-            try:
-                if corrupt:
-                    source_object.write_bytes(b'x' * len(source_raw))
-                else:
-                    source_object.unlink()
+            with damaged_loose_object(source_object, corrupt=corrupt):
                 # Fresh admission may refuse before packet delivery; do not claim
                 # this reaches a later body or submit guard.
                 q = json.dumps({'Packet': {'Task': first, 'Page': {'Size': 1}}})
                 call(['inventory', 'read', destination, q], False)
-            finally:
-                source_object.write_bytes(source_raw)
-        assert packet(first)['RequestID'] == p['RequestID']
+            assert source_object.read_bytes() == source_raw
+            restored_mode = stat.S_IMODE(source_object.stat().st_mode)
+            if os.name == 'nt':
+                assert restored_mode & stat.S_IWRITE == source_mode & stat.S_IWRITE
+            else:
+                assert restored_mode == source_mode
+            assert packet(first)['RequestID'] == p['RequestID']
         assignment = call(['inventory', 'assignment', destination, run, first['ID'], first['Revision'], first['Evidence'], first['Kind'], '--size', 1], text=True)
         assert 'Page.Next:' in assignment and 'Controlled' not in assignment
         log.append('PASS selected exact root bytes/digest, paged assignment, missing/corrupt selected source refused without fallback')
