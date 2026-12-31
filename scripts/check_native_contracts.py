@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import io
 import json
 import os
 import platform
@@ -124,6 +125,8 @@ PACKAGES = ['./cmd/lsp-trace', './internal/server', './scripts/platformguard',
             './internal/acquisition/provider', './internal/readablejson',
             './internal/inventoryreading', './internal/retainedpath', './internal/acquisition',
             './census', './structure', './refactoring', './internal/lsp', './internal/capturegit', './internal/workcoordination']
+SHARD_NAMES = ('core', 'cli-a', 'cli-b', 'inventory-submission', 'inventory-a', 'inventory-b')
+LANES = ('all', *SHARD_NAMES, 'live')
 OFFLINE = dict(GOPROXY='off', GOSUMDB='off', GOTOOLCHAIN='local', GOWORK='off',
                GOTELEMETRY='off', GOPACKAGESDRIVER='off', GOFLAGS='-mod=readonly', GOENV='off')
 
@@ -139,7 +142,11 @@ def options(argv=None):
                         help='local checks only; NOT full qualification')
     parser.add_argument('--include-untracked-go', action='store_true',
                         help='local development: guard every Go file, including ignored files')
+    parser.add_argument('--lane', choices=LANES, default='all',
+                        help='one CI lane, or all lanes sequentially (default); one lane is NOT full qualification')
     args = parser.parse_args(argv)
+    require(not (args.lane == 'live' and args.offline_only),
+            '--lane live is incompatible with --offline-only')
     require(not os.environ.get('GITHUB_ACTIONS') or not
             (args.offline_only or args.include_untracked_go),
             'CI requires live workflow and the default tracked guard')
@@ -220,10 +227,12 @@ def selected_shards(expected):
     """Partition package-qualified roots; process budgets, not faster assertions."""
     expected = set(expected)
     require(bool(expected), 'no selected roots')
-    inventory = 'lsp-trace/inventory'
+    inventory, cli = 'lsp-trace/inventory', 'lsp-trace/cmd/lsp-trace'
     heavy = (inventory, 'TestSubmissionOperation')
     remaining = sorted(root for root in expected if root[0] == inventory and root != heavy)
-    groups = [('noninventory', sorted(root for root in expected if root[0] != inventory)),
+    cli_roots = sorted(root for root in expected if root[0] == cli)
+    groups = [('core', sorted(root for root in expected if root[0] not in (inventory, cli))),
+              ('cli-a', cli_roots[::2]), ('cli-b', cli_roots[1::2]),
               ('inventory-submission', sorted(expected & {heavy})),
               ('inventory-a', remaining[::2]), ('inventory-b', remaining[1::2])]
     shards = []
@@ -242,14 +251,46 @@ def selected_shards(expected):
     return shards
 
 
-def run_selected_tests(recorder, expected, status):
+def lane_shards(expected, lane):
+    require(lane in LANES, 'unknown lane: ' + lane)
     shards = selected_shards(expected)
+    if lane in SHARD_NAMES:
+        shards = [shard for shard in shards if shard['name'] == lane]
+        require(bool(shards), 'requested empty shard: ' + lane)
+    return [] if lane == 'live' else shards
+
+
+def atomic_json(path, value):
+    """Same-directory replacement leaves either the old or complete new receipt."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix=path.name + '-', suffix='.tmp', delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(value, output, indent=2)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def persist_status(recorder, status):
+    atomic_json(recorder.directory / 'status.json', status)
+
+
+def run_selected_tests(recorder, expected, status):
+    shards = lane_shards(expected, status['lane'])
     status['test_shards'] = shards
+    persist_status(recorder, status)
     for shard in shards:
         output = recorder.command(['go', 'test', '-json', *shard['packages'],
                                    '-run', shard['pattern'], '-count=1',
                                    '-timeout=' + shard['timeout']])
         validate_tests(output, set(shard['roots']))
+        status['validated_roots'] = sorted(set(map(tuple, status['validated_roots'])) | set(shard['roots']))
+        status['selected_roots'] = status['validated_roots']
+        status['completed_shards'].append(shard['name'])
+        persist_status(recorder, status)
 
 
 class Recorder:
@@ -258,25 +299,67 @@ class Recorder:
         self.real_run = subprocess.run
 
     def capture(self, args, **kwargs):
+        # This recorder requires separate capture of both streams. Reject redirection,
+        # merging or inheritance rather than silently changing subprocess semantics.
+        capture_output = kwargs.pop('capture_output', False)
+        if capture_output:
+            if kwargs.get('stdout') is not None or kwargs.get('stderr') is not None:
+                raise ValueError('stdout and stderr arguments may not be used with capture_output')
+            kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if any(kwargs.get(label) != subprocess.PIPE for label in ('stdout', 'stderr')):
+            raise ValueError('recorder requires separate stdout/stderr PIPE or capture_output=True')
+        if (kwargs.get('text') is not None and kwargs.get('universal_newlines') is not None
+                and bool(kwargs['text']) != bool(kwargs['universal_newlines'])):
+            raise ValueError('text and universal_newlines disagree')
+        text_mode = bool(kwargs.get('text') or kwargs.get('universal_newlines')
+                         or kwargs.get('encoding') or kwargs.get('errors'))
+        checked = kwargs.pop('check', False)
         self.sequence += 1
         stem = self.directory / ('%03d' % self.sequence)
-        record = {'argv': list(map(str, args)), 'cwd': str(kwargs.get('cwd', ROOT))}
-        checked = kwargs.pop('check', False)
+        receipt = stem.with_suffix('.json')
+        record = {'argv': list(map(str, args)), 'cwd': str(kwargs.get('cwd') or Path.cwd()),
+                  'status': 'started', 'returncode': None}
+        primary = None
         try:
-            result = self.real_run(args, **kwargs)
-            record['returncode'] = result.returncode
+            # Unbuffered binary handles go directly to the child. A runner kill can
+            # leave started/unknown status, but cannot discard bytes already written.
+            with stem.with_suffix('.stdout').open('wb', buffering=0) as stdout, \
+                    stem.with_suffix('.stderr').open('wb', buffering=0) as stderr:
+                atomic_json(receipt, record)
+                result = self.real_run(args, **dict(kwargs, stdout=stdout, stderr=stderr))
+                record['returncode'] = result.returncode
             for label in ('stdout', 'stderr'):
-                value = getattr(result, label)
-                if value is not None:
-                    (stem.with_suffix('.' + label)).write_bytes(value.encode('utf-8') if isinstance(value, str) else value)
+                raw = stem.with_suffix('.' + label).read_bytes()
+                if text_mode:
+                    # TextIOWrapper matches subprocess default encoding, errors and
+                    # universal-newline translation without rewriting the raw file.
+                    with io.TextIOWrapper(io.BytesIO(raw), encoding=kwargs.get('encoding'),
+                                          errors=kwargs.get('errors')) as stream:
+                        value = stream.read()
+                else:
+                    value = raw
+                setattr(result, label, value)
+            record['status'] = 'completed'
             if checked:
                 result.check_returncode()
             return result
         except BaseException as exc:
-            record['error'] = repr(exc)
+            primary = exc
+            record.update(status='error', error=repr(exc))
+            if isinstance(exc, subprocess.TimeoutExpired):
+                # subprocess timeout exceptions expose bytes even in text mode.
+                for label in ('stdout', 'stderr'):
+                    path = stem.with_suffix('.' + label)
+                    if path.exists():
+                        setattr(exc, label, path.read_bytes())
             raise
         finally:
-            stem.with_suffix('.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
+            try:
+                atomic_json(receipt, record)
+            except BaseException as persistence_error:
+                if primary is None:
+                    raise
+                primary.add_note('receipt persistence failed: ' + repr(persistence_error))
 
     def command(self, args):
         result = self.capture(args, cwd=ROOT, env=self.env, text=True, encoding='utf-8',
@@ -294,11 +377,15 @@ def main(argv=None):
     env.update(OFFLINE)
     env['MINIMAL_EVIDENCE_DIR'] = str(evidence / 'workflow')
     recorder = Recorder(evidence, env)
-    status = {'status': 'failed', 'host': platform.platform(), 'python': sys.version,
+    status = {'status': 'started', 'host': platform.platform(), 'python': sys.version,
               'offline': OFFLINE, 'hosted': bool(env.get('GITHUB_ACTIONS')),
               'mode': 'offline-only' if args.offline_only else 'required-live',
-              'include_untracked_go': args.include_untracked_go,
-              'evidence': str(evidence)}
+              'include_untracked_go': args.include_untracked_go, 'lane': args.lane,
+              'evidence': str(evidence), 'planned_roots': [], 'validated_roots': [],
+              'selected_roots': [], 'completed_shards': [], 'test_shards': [],
+              'live': 'NOT RUN'}
+    primary = None
+    persist_status(recorder, status)
     try:
         status['revision'] = recorder.command(['git', 'rev-parse', 'HEAD']).strip()
         status['worktree_status'] = recorder.command(['git', 'status', '--porcelain=v1', '--untracked-files=all'])
@@ -350,26 +437,45 @@ def main(argv=None):
             require(bool(roots), 'no selected roots for ' + package)
             expected.update(('lsp-trace/' + package[2:], name) for name in roots)
         require({name for _, name in expected} == names, 'named checkpoint selection lost roots')
+        status['discovered_roots'] = sorted(expected)
+        shards = lane_shards(expected, args.lane)
+        run_live = not args.offline_only and args.lane in ('all', 'live')
+        live = {('lsp-trace/cmd/lsp-trace', LIVE_TEST)} if run_live else set()
+        status['planned_roots'] = sorted({root for shard in shards for root in shard['roots']} | live)
         run_selected_tests(recorder, expected, status)
-        status['selected_roots'] = sorted(expected)
         if args.offline_only:
             status['status'] = 'offline-only-passed-NOT-FULL-QUALIFICATION'
             status['live'] = 'NOT RUN (explicit local mode)'
-        else:
-            live = {('lsp-trace/cmd/lsp-trace', LIVE_TEST)}
+        elif run_live:
+            status['live'] = 'started'
+            persist_status(recorder, status)
             validate_tests(recorder.command(['go', 'test', '-json', './cmd/lsp-trace', '-run',
                                             '^' + LIVE_TEST + '$', '-count=1']), live)
+            status['validated_roots'] = sorted(set(map(tuple, status['validated_roots'])) | live)
+            status['selected_roots'] = status['validated_roots']
+            status['live'] = 'Go root passed; Python workflow pending'
+            persist_status(recorder, status)
             # The harness and each actor record their own child boundaries.
             # This parent captures the Python process, not unobserved grandchildren.
             recorder.command([sys.executable, str(E2E / 'workflow_cli.py')])
-            status['selected_roots'] = sorted(expected | live)
-            status['status'] = 'development-live-passed-NOT-TRACKED-QUALIFICATION' if args.include_untracked_go else 'passed'
+            status['live'] = 'passed'
+            status['status'] = ('lane-passed-NOT-FULL-QUALIFICATION' if args.lane != 'all' else
+                                'development-live-passed-NOT-TRACKED-QUALIFICATION' if args.include_untracked_go else 'passed')
+        else:
+            status['live'] = 'NOT RUN (selected lane)'
+            status['status'] = 'lane-passed-NOT-FULL-QUALIFICATION'
     except BaseException as exc:
-        status['error'] = repr(exc)
+        primary = exc
+        status.update(status='failed', error=repr(exc))
         raise
     finally:
-        (evidence / 'status.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
-        print(json.dumps(status, indent=2))
+        try:
+            persist_status(recorder, status)
+            print(json.dumps(status, indent=2))
+        except BaseException as persistence_error:
+            if primary is None:
+                raise
+            primary.add_note('status persistence failed: ' + repr(persistence_error))
 
 
 if __name__ == '__main__':

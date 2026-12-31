@@ -3,8 +3,11 @@
 This is qualification wiring, not a claim that hosted Linux, macOS, or Windows
 has passed. Hosted status must be checked against the exact pushed revision; it is
 not established by local support tests or this document. MCP is excluded. Require
-all three `minimal-contracts / native (...)` results through repository policy;
-this change does not configure branch protection.
+the stable `minimal-contracts / native-qualified` aggregate through repository
+policy. It depends on the entire native matrix and fails unless that matrix's
+result is `success`; failed, cancelled, skipped and unknown results cannot qualify.
+A lane's success is never full qualification. This change does not configure
+branch protection; the parent/repository owner must require the aggregate.
 
 ## Same local and CI commands
 
@@ -21,25 +24,44 @@ python scripts/check_native_contracts.py
 The compatibility command `python scripts/check_checkpoint.py` calls the same
 owner with the same arguments; it is not another test implementation. The main
 owner holds `PACKAGES`, `TEST_NAMES`, `TEST_PATTERN`, and `LIVE_TEST` explicitly;
-it does not parse another runner's source. The current explicit selection is 193
+it does not parse another runner's source. The current explicit selection is 195
 non-live test names in seventeen packages, with `LIVE_TEST` separate. Names shared
 by packages (capture lifecycle and replay) produce distinct package-qualified roots.
-Selected roots run in sequential process shards within each existing platform job:
-all non-inventory packages together in the existing package order, inventory's
-`TestSubmissionOperation` alone, then the remaining inventory roots sorted and
-alternated into two groups. Empty groups are omitted; the package-qualified union
-must exactly equal discovery with no duplicate coverage. Each shard uses its exact
-escaped, anchored root selector, `-count=1`, and explicit `-timeout=10m`, with the
-existing run/pass/package/no-skip validation applied to that shard alone. Status
-records retain aggregate roots plus shard membership, selectors, and timeouts.
-The live workflow still runs once, only after every selected shard passes.
+The six non-live process shards are:
 
-This resets the per-package aggregate test-process budget; it does not accelerate
-assertions or increase a process's timeout to twenty minutes. In historical Windows
-run `52638072698`, the inventory package reached 600.048 seconds while the latest
-reported subtest took about one second; that observation did not establish an
-assertion failure. Windows requalification remains pending. Shards initially run
-sequentially, without a CI matrix change, thread pool, or product-fixture refactor.
+- `core`: all packages except `inventory` and `cmd/lsp-trace`, preserving package order;
+- `cli-a`, `cli-b`: sorted CLI package-qualified roots, alternating even/odd positions;
+- `inventory-submission`: exactly inventory's `TestSubmissionOperation`;
+- `inventory-a`, `inventory-b`: remaining sorted inventory roots, alternating positions.
+
+The partition must be disjoint and cover global discovery exactly, including
+same-named roots in different packages. Each shard uses its exact escaped, anchored
+root selector, `-count=1`, and explicit `-timeout=10m`, with unchanged
+run/pass/package/no-skip validation. Empty groups are omitted for `all`; explicitly
+requesting an empty shard fails. This is process partitioning, not faster assertions.
+
+`--lane` accepts only `all` (default), those six shard names, or `live`. Unknown lanes
+and `--lane live --offline-only` fail before evidence creation or subprocess launch.
+Every lane retains global native-target, dependency, source custody, pinned provider,
+platformguard, fresh-build and all-package discovery checks (the explicit local
+offline exception still omits provider/live requirements). Non-live lanes run only
+their selected shard; `live` runs the existing live Go root followed by the Python
+e2e workflow. Local `all` runs the six nonempty shards sequentially, then that same
+live sequence; `all --offline-only` retains the existing partial local semantics.
+
+CI runs the three OS values crossed with seven lanes: 21 independent workers, each
+with the existing 20-minute job budget and `fail-fast: false`. Automatic push and PR
+triggers, manual dispatch, both Python preflight stages and always-upload evidence
+remain. Artifact names include OS and lane. The aggregate depends on all 21 workers,
+not a single lane or only the live workers. No product-fixture, process-manager or
+thread-pool change is made.
+
+Splitting work does not prove the budgets sufficient and does not increase any
+non-live process timeout. In historical Windows run `52638072698`, the inventory
+package reached 600.048 seconds while the latest reported subtest took about one
+second; that observation did not establish an assertion failure. The parent also
+reported a Windows single describe taking 9m26s; product performance investigation
+is separate. Current hosted qualification and timing sufficiency remain unknown.
 
 The independent capture additions are `TestCaptureCapabilityMatrix`,
 `TestCaptureMethodOutcomes`, `TestCaptureExplicitPositions`, `TestCaptureStrictReplay`,
@@ -173,8 +195,9 @@ real bridge. These are not hosted or live-provider qualification claims.
 Hosted prerequisite setup explicitly installs the pinned toolchain/provider and
 module dependencies before crossing the offline qualification boundary.
 
-Default mode requires the exact `golang.org/x/tools/gopls v0.23.0` version output,
-the instrumented live Go test, and the external CLI workflow. Missing providers,
+Default `all` mode requires the exact `golang.org/x/tools/gopls v0.23.0` version
+output, the instrumented live Go test, and the external CLI workflow. Each CI lane
+also requires that provider/version check, even when it runs only non-live roots. Missing providers,
 nonzero exits, absent/extra selected test roots, zero roots, missing package passes,
 malformed JSON/events, and any skipped or failed test/subtest fail qualification.
 
@@ -183,7 +206,10 @@ named non-live tests run, but neither live workflow runs. Its status is
 `offline-only-passed-NOT-FULL-QUALIFICATION`, never a full pass. An optional local
 `--include-untracked-go` flag passes every on-disk Go file to the guard, including
 ignored Go; a live result with this flag is labeled development-only, not tracked
-qualification. GitHub Actions rejects either flag. No CI case becomes compile-only.
+qualification. GitHub Actions rejects either flag for every lane. A successful
+single lane is labeled `lane-passed-NOT-FULL-QUALIFICATION` (or the offline-only
+partial label), never `passed`; only tracked `all` with live completion retains the
+local `passed` status. No CI case becomes compile-only.
 
 The snapshot open-reader tests assert portable publication behavior rather than
 branching on runtime OS: either replacement succeeds with the old descriptor coherent,
@@ -263,12 +289,38 @@ file creation, a prefix, or measured display fit as a reading/semantic receipt.
 
 ## Raw evidence and fixture limits
 
-Every runner attempt creates a unique `evidence/native/run-*` directory, including
-failed attempts; repeated invocations do not require deleting old evidence. Status
-records revision, dirty diff/status, qualification-file hashes, native toolchain,
-provider identity, mode, binary digest and selected roots. Numbered command
-receipts retain argv, cwd, status, stdout and stderr. CI always uploads
-`evidence/native/`, even after failure; the built executable is not uploaded.
+Every admitted runner attempt creates a unique `evidence/native/run-*` directory,
+including failed attempts; repeated invocations do not require deleting old evidence.
+Invalid options have no evidence directory. Initial `status.json` is persisted before
+the first command, with `started`, lane, mode and empty planned/validated roots.
+Later status retains revision, dirty diff/status, qualification-file hashes, native
+toolchain, provider identity and binary digest. Global `discovered_roots` are distinct
+from lane `planned_roots`, `validated_roots` and `completed_shards`. The compatibility
+`selected_roots` field contains only validated roots, never a planned success claim.
+Shard completions and live-Go completion are persisted before proceeding; a passed
+Go root with a failed/pending Python workflow is not a successful live lane.
+
+Before each launch, numbered receipts record argv, cwd, `status: started` and
+`returncode: null`, and both raw `.stdout`/`.stderr` files exist. Binary file handles
+are passed directly to the child, rather than PIPEs buffered until return. Receipt
+updates use same-directory atomic replacement. Already-written raw bytes remain
+available during a blocked command or runner kill; a `started` receipt or null return
+code means completion is unknown, never success. An ordinary launch/timeout/capture
+error is recorded explicitly. Returned nonzero codes survive checked exceptions;
+decoding errors retain the actual code and raw output. Final persistence failures
+must not replace an earlier command exception.
+
+The recorder supports separate PIPE capture and `capture_output=True`, binary and
+text results, encoding/error/newline semantics, input and checked exits; incompatible
+stream destinations or conflicting capture/text options are rejected, not silently
+rewritten. Raw evidence is not clipped or decoded/re-encoded. Returning full
+CompletedProcess streams still requires memory proportional to output after exit;
+there is no output quota, streaming framework or assertion that arbitrary output
+fits disk/memory. This protects emitted bytes, not data buffered inside a child,
+power-loss durability, unobserved grandchildren, or delivery after runner/disk loss.
+CI always uploads `evidence/native/` when Actions can execute the upload step, even
+after failure, using distinct OS+lane names; a hard runner loss can prevent upload.
+The built executable is not uploaded.
 
 The owner launches the real `tests/e2e/workflow_cli.py` with `sys.executable` as a
 subprocess. No runpy or subprocess monkeypatch is used. The harness and each actor

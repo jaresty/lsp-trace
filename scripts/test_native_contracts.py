@@ -4,6 +4,8 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import time
+import threading
 import unittest
 from unittest.mock import patch
 import check_native_contracts as check
@@ -34,6 +36,29 @@ class NativeContracts(unittest.TestCase):
             self.assertEqual(status['mode'], 'required-live')
             self.assertEqual(status['status'], 'failed')
             self.assertIn('live is required', status['error'])
+
+    def test_main_status_persistence_keeps_primary_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            primary = RuntimeError('controlled first command failure')
+            real_persist = check.persist_status
+            attempts = []
+            def persist(recorder, status):
+                attempts.append(status['status'])
+                if len(attempts) > 1:
+                    raise OSError('controlled status persistence failure')
+                real_persist(recorder, status)
+            with patch.dict(check.os.environ, {}, clear=True), \
+                    patch.object(check, 'new_evidence', return_value=directory), \
+                    patch.object(check, 'persist_status', side_effect=persist), \
+                    patch.object(check.Recorder, 'command', side_effect=primary), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError) as caught:
+                    check.main([])
+            self.assertIs(caught.exception, primary)
+            self.assertIn('controlled status persistence failure', str(primary.__notes__))
+            self.assertEqual(attempts, ['started', 'failed'])
+            self.assertEqual(json.loads((directory / 'status.json').read_text())['status'], 'started')
 
     def test_untracked_including_ignored_go(self):
         check.validate_tracking({'a.go'}, {'a.go'})
@@ -83,12 +108,19 @@ class NativeContracts(unittest.TestCase):
     def test_nonzero_and_raw_capture(self):
         with tempfile.TemporaryDirectory() as tmp:
             recorder = check.Recorder(Path(tmp), {})
-            recorder.real_run = lambda *a, **k: check.subprocess.CompletedProcess(a[0], 7, '{"raw":true}', 'diagnostic')
+            def launch(args, **kwargs):
+                kwargs['stdout'].write(b'{"raw":true}')
+                kwargs['stderr'].write(b'diagnostic')
+                return check.subprocess.CompletedProcess(args, 7)
+            recorder.real_run = launch
             with self.assertRaisesRegex(RuntimeError, 'command failed'):
                 recorder.command(['controlled'])
             self.assertEqual((Path(tmp) / '001.stdout').read_text(), '{"raw":true}')
             self.assertEqual(json.loads((Path(tmp) / '001.json').read_text())['returncode'], 7)
-            recorder.real_run = lambda *a, **k: check.subprocess.CompletedProcess(a[0], 0, 'ok', '')
+            def success(args, **kwargs):
+                kwargs['stdout'].write(b'ok')
+                return check.subprocess.CompletedProcess(args, 0)
+            recorder.real_run = success
             self.assertEqual(recorder.command(['controlled']), 'ok')
 
     def test_single_selection_owner(self):
@@ -259,10 +291,11 @@ class NativeContracts(unittest.TestCase):
 
 
 class ShardContracts(unittest.TestCase):
-    PACKAGES = ['./b', './inventory', './a']
+    PACKAGES = ['./b', './inventory', './a', './cmd/lsp-trace']
     ROOTS = {'./b': {'TestSame', 'TestSubmissionOperation'},
              './inventory': {'TestSubmissionOperation', 'TestA', 'TestB', 'TestC', 'TestSame'},
-             './a': {'TestSame', 'TestOnlyA'}}
+             './a': {'TestSame', 'TestOnlyA'},
+             './cmd/lsp-trace': {'TestA', 'TestB', 'TestSame', 'TestSubmissionOperation'}}
 
     def expected(self):
         return {('lsp-trace/' + p[2:], n) for p, names in self.ROOTS.items() for n in names}
@@ -277,11 +310,15 @@ class ShardContracts(unittest.TestCase):
         self.assertEqual(len(flat), len(expected))
         self.assertTrue(all(shard['roots'] and shard['packages'] for shard in shards))
         self.assertEqual(shards[0]['packages'], ['./b', './a'])
-        self.assertEqual(shards[1]['roots'], [('lsp-trace/inventory', 'TestSubmissionOperation')])
+        self.assertEqual([s['name'] for s in shards],
+                         ['core', 'cli-a', 'cli-b', 'inventory-submission', 'inventory-a', 'inventory-b'])
+        self.assertEqual(shards[3]['roots'], [('lsp-trace/inventory', 'TestSubmissionOperation')])
         self.assertIn(('lsp-trace/b', 'TestSubmissionOperation'), shards[0]['roots'])
-        self.assertEqual([n for _, n in shards[2]['roots']], ['TestA', 'TestC'])
-        self.assertEqual([n for _, n in shards[3]['roots']], ['TestB', 'TestSame'])
-        self.assertEqual(sum(n == 'TestSame' for _, n in flat), 3)
+        self.assertEqual([n for _, n in shards[1]['roots']], ['TestA', 'TestSame'])
+        self.assertEqual([n for _, n in shards[2]['roots']], ['TestB', 'TestSubmissionOperation'])
+        self.assertEqual([n for _, n in shards[4]['roots']], ['TestA', 'TestC'])
+        self.assertEqual([n for _, n in shards[5]['roots']], ['TestB', 'TestSame'])
+        self.assertEqual(sum(n == 'TestSame' for _, n in flat), 4)
 
     def test_partition_empty_groups_and_unknown_package(self):
         with patch.object(check, 'PACKAGES', self.PACKAGES):
@@ -304,7 +341,7 @@ class ShardContracts(unittest.TestCase):
         for name in ('TestAxx', 'TestBExtra', 'OtherTestB'):
             self.assertIsNone(check.re.fullmatch(shard['pattern'], name))
 
-    def fake_main(self, fault=None, live=True):
+    def fake_main(self, fault=None, live=True, lane='all', untracked=False):
         # Exercise the real main success/failure boundary with no Go/provider process.
         calls, selected, live_calls, workflow_calls = [], [], [], []
         with tempfile.TemporaryDirectory() as tmp:
@@ -317,29 +354,43 @@ class ShardContracts(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding='utf-8')
             def command(argv):
+                retained = json.loads((root / 'status.json').read_text())
+                self.assertEqual(retained['status'], 'started')
+                self.assertEqual(retained['lane'], lane)
+                if not calls:
+                    self.assertEqual(retained['validated_roots'], [])
+                    self.assertEqual(retained['planned_roots'], [])
                 calls.append(argv)
                 if argv[:3] == ['git', 'ls-files', '-z']:
                     return 'fixture.go\0'
                 if argv[0] == 'git':
                     return 'fixture' if argv[1] == 'rev-parse' else ''
                 if argv == [str(root / 'gopls'), 'version']:
-                    return check.GOPLS_VERSION
+                    return 'wrong provider' if fault == 'provider' else check.GOPLS_VERSION
                 if argv[:2] == ['go', 'env']:
                     return json.dumps({'GOMOD': str(root / 'go.mod'), 'GOOS': 'fixture',
-                                       'GOHOSTOS': 'fixture', 'GOARCH': 'fixture', 'GOHOSTARCH': 'fixture'})
+                                       'GOHOSTOS': 'other' if fault == 'native' else 'fixture',
+                                       'GOARCH': 'fixture', 'GOHOSTARCH': 'fixture'})
                 if argv[:2] == ['go', 'list']:
                     return json.dumps({'ImportPath': 'lsp-trace/fixture', 'Dir': str(root),
-                                       'Module': {'Main': True, 'Dir': str(root)}})
+                                       'Module': {'Main': fault != 'dependency', 'Dir': str(root)}})
                 if argv[:2] in (['go', 'run'], ['go', 'build']):
                     return ''
                 if argv[:2] == ['go', 'test'] and '-list' in argv:
-                    return '\n'.join(sorted(self.ROOTS[argv[2]])) + '\nok fixture'
+                    names = self.ROOTS[argv[2]]
+                    if fault == 'discovery' and argv[2] == './b':
+                        names = set()
+                    return '\n'.join(sorted(names)) + '\nok fixture'
                 if argv[:3] == ['go', 'test', '-json']:
                     pattern = argv[argv.index('-run') + 1]
                     if pattern == '^' + check.LIVE_TEST + '$':
+                        self.assertEqual(retained['live'], 'started')
                         live_calls.append(len(selected))
                         roots = {('lsp-trace/cmd/lsp-trace', check.LIVE_TEST)}
                     else:
+                        self.assertEqual(len(retained['completed_shards']), len(selected))
+                        self.assertTrue(retained['planned_roots'])
+                        self.assertEqual(retained['selected_roots'], retained['validated_roots'])
                         selected.append(argv)
                         packages = argv[3:argv.index('-run')]
                         roots = {('lsp-trace/' + p[2:], n) for p in packages
@@ -347,6 +398,8 @@ class ShardContracts(unittest.TestCase):
                     events = [{'Action': action, 'Package': p, 'Test': n}
                               for p, n in sorted(roots) for action in ('run', 'pass')]
                     events += [{'Action': 'pass', 'Package': p} for p in sorted({p for p, _ in roots})]
+                    if fault == 'live-root' and pattern == '^' + check.LIVE_TEST + '$':
+                        events.append({'Action': 'skip', 'Package': 'lsp-trace/cmd/lsp-trace', 'Test': check.LIVE_TEST})
                     if fault and len(selected) == 2:
                         if fault == 'command':
                             raise RuntimeError('controlled command failed')
@@ -362,43 +415,68 @@ class ShardContracts(unittest.TestCase):
                             events = [e for e in events if e['Action'] != 'run']
                     return '\n'.join(map(json.dumps, events))
                 if argv[0] == check.sys.executable:
+                    self.assertEqual(retained['live'], 'Go root passed; Python workflow pending')
+                    self.assertIn(['lsp-trace/cmd/lsp-trace', check.LIVE_TEST], retained['validated_roots'])
                     workflow_calls.append(len(selected))
+                    if fault == 'workflow':
+                        raise RuntimeError('controlled workflow failure')
                     return ''
                 raise AssertionError('unexpected fake command: ' + repr(argv))
             names = sorted({n for names in self.ROOTS.values() for n in names})
             pattern = '^(' + '|'.join(names) + ')$'
+            if fault == 'tracking':
+                (root / 'untracked.go').write_text('package fixture\n')
+            if fault == 'custody':
+                (root / 'go.mod').write_text('module lsp-trace\nreplace other => ../other\n')
+            argv = ['--lane', lane]
+            if not live:
+                argv.append('--offline-only')
+            if untracked:
+                argv.append('--include-untracked-go')
+            def build(binary, action):
+                action(binary)
+                if fault == 'build':
+                    raise RuntimeError('controlled build failure')
             with patch.object(check, 'ROOT', root), patch.object(check, 'E2E', root / 'e2e'), \
                     patch.object(check, 'PACKAGES', self.PACKAGES), patch.object(check, 'TEST_NAMES', names), \
                     patch.object(check, 'TEST_PATTERN', pattern), patch.object(check, 'new_evidence', return_value=root), \
                     patch.object(check, 'resolve_binary', return_value=root / 'binary'), \
-                    patch.object(check, 'fresh_build'), patch.object(check.Recorder, 'command', side_effect=command), \
+                    patch.object(check, 'fresh_build', side_effect=build), patch.object(check.Recorder, 'command', side_effect=command), \
                     patch.dict(check.os.environ, {'MINIMAL_LIVE_GOPLS': str(root / 'gopls')}, clear=True), \
                     contextlib.redirect_stdout(io.StringIO()):
                 if fault:
                     with self.assertRaises(RuntimeError):
-                        check.main([] if live else ['--offline-only'])
+                        check.main(argv)
                 else:
-                    check.main([] if live else ['--offline-only'])
+                    check.main(argv)
             status = json.loads((root / 'status.json').read_text())
+        if not fault:
+            self.assertIn(['go', 'list', '-deps', '-test', '-json', *self.PACKAGES], calls)
+            self.assertEqual([c[2] for c in calls if c[:2] == ['go', 'test'] and '-list' in c], self.PACKAGES)
+            for prefix in (['git', 'ls-files'], ['go', 'env'], ['go', 'run'], ['go', 'build']):
+                self.assertTrue(any(c[:2] == prefix for c in calls), prefix)
+            self.assertEqual(any(c[-1] == 'version' for c in calls), live)
         return status, selected, live_calls, workflow_calls
 
     def test_main_process_sharding(self):
         status, commands, live, workflow = self.fake_main()
-        self.assertEqual(len(commands), 4, 'P1 selected execution must use four nonempty processes')
-        expected_members = [self.expected() - {r for r in self.expected() if r[0] == 'lsp-trace/inventory'},
+        self.assertEqual(len(commands), 6, 'P1 selected execution must use six nonempty processes')
+        expected_members = [{r for r in self.expected() if r[0] not in ('lsp-trace/inventory', 'lsp-trace/cmd/lsp-trace')},
+                            {('lsp-trace/cmd/lsp-trace', n) for n in ('TestA', 'TestSame')},
+                            {('lsp-trace/cmd/lsp-trace', n) for n in ('TestB', 'TestSubmissionOperation')},
                             {('lsp-trace/inventory', 'TestSubmissionOperation')},
                             {('lsp-trace/inventory', n) for n in ('TestA', 'TestC')},
                             {('lsp-trace/inventory', n) for n in ('TestB', 'TestSame')}]
         for i, (argv, members) in enumerate(zip(commands, expected_members)):
-            packages = ['./b', './a'] if i == 0 else ['./inventory']
+            packages = ['./b', './a'] if i == 0 else (['./cmd/lsp-trace'] if i in (1, 2) else ['./inventory'])
             pattern = '^(' + '|'.join(check.re.escape(n) for n in sorted({n for _, n in members})) + ')$'
             self.assertEqual(argv, ['go', 'test', '-json', *packages, '-run', pattern, '-count=1', '-timeout=10m'])
             self.assertEqual(status['test_shards'][i]['roots'], [list(r) for r in sorted(members)])
             self.assertEqual(status['test_shards'][i]['timeout'], '10m')
         self.assertEqual(status['status'], 'passed')
         self.assertEqual(status['selected_roots'], [list(r) for r in sorted(self.expected() | {('lsp-trace/cmd/lsp-trace', check.LIVE_TEST)})])
-        self.assertEqual(live, [4])
-        self.assertEqual(workflow, [4])
+        self.assertEqual(live, [6])
+        self.assertEqual(workflow, [6])
         offline, _, live, workflow = self.fake_main(live=False)
         self.assertEqual(offline['status'], 'offline-only-passed-NOT-FULL-QUALIFICATION')
         self.assertEqual(offline['selected_roots'], [list(r) for r in sorted(self.expected())])
@@ -409,10 +487,303 @@ class ShardContracts(unittest.TestCase):
             with self.subTest(fault=fault):
                 status, commands, live, workflow = self.fake_main(fault)
                 self.assertEqual(status['status'], 'failed')
-                self.assertNotIn('selected_roots', status)
+                self.assertEqual(status['selected_roots'], status['validated_roots'])
+                self.assertEqual(status['completed_shards'], ['core'])
+                self.assertNotEqual(status['planned_roots'], status['validated_roots'])
                 self.assertIn('error', status)
                 self.assertEqual(len(commands), 2)
                 self.assertEqual((live, workflow), ([], []))
+
+
+class LaneContracts(unittest.TestCase):
+    PACKAGES, ROOTS = ShardContracts.PACKAGES, ShardContracts.ROOTS
+    expected, fake_main = ShardContracts.expected, ShardContracts.fake_main
+    LANES = ('core', 'cli-a', 'cli-b', 'inventory-submission', 'inventory-a', 'inventory-b', 'live')
+
+    def test_all_lane_dispatch_and_status(self):
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            partitions = {s['name']: s['roots'] for s in check.selected_shards(self.expected())}
+        for lane in self.LANES:
+            with self.subTest(lane=lane):
+                status, commands, live, workflow = self.fake_main(lane=lane)
+                roots = ({('lsp-trace/cmd/lsp-trace', check.LIVE_TEST)} if lane == 'live'
+                         else set(partitions[lane]))
+                self.assertEqual(status['status'], 'lane-passed-NOT-FULL-QUALIFICATION')
+                self.assertEqual(status['lane'], lane)
+                self.assertEqual(status['planned_roots'], [list(r) for r in sorted(roots)])
+                self.assertEqual(status['validated_roots'], status['planned_roots'])
+                self.assertEqual(status['selected_roots'], status['validated_roots'])
+                self.assertEqual(status['discovered_roots'], [list(r) for r in sorted(self.expected())])
+                self.assertEqual(len(commands), 0 if lane == 'live' else 1)
+                self.assertEqual(live, [0] if lane == 'live' else [])
+                self.assertEqual(workflow, live)
+                self.assertEqual(status['live'], 'passed' if lane == 'live' else 'NOT RUN (selected lane)')
+                self.assertEqual(status['completed_shards'], [] if lane == 'live' else [lane])
+
+    def test_every_lane_global_failures(self):
+        for lane in self.LANES:
+            for fault in ('provider', 'native', 'dependency', 'tracking', 'custody', 'build', 'discovery'):
+                with self.subTest(lane=lane, fault=fault):
+                    status, commands, live, workflow = self.fake_main(fault=fault, lane=lane)
+                    self.assertEqual(status['status'], 'failed')
+                    self.assertEqual(status['validated_roots'], [])
+                    self.assertEqual((commands, live, workflow), ([], [], []))
+
+    def test_local_lane_and_all_modes(self):
+        status, _, live, workflow = self.fake_main(lane='cli-a', live=False)
+        self.assertEqual(status['status'], 'offline-only-passed-NOT-FULL-QUALIFICATION')
+        self.assertEqual((live, workflow), ([], []))
+        status, _, _, _ = self.fake_main(untracked=True)
+        self.assertEqual(status['status'], 'development-live-passed-NOT-TRACKED-QUALIFICATION')
+        status, _, _, _ = self.fake_main(lane='cli-b', untracked=True)
+        self.assertEqual(status['status'], 'lane-passed-NOT-FULL-QUALIFICATION')
+        self.assertTrue(status['include_untracked_go'])
+
+    def test_live_failure_preserves_only_validated_roots(self):
+        for lane in ('all', 'live'):
+            for fault in ('live-root', 'workflow'):
+                with self.subTest(lane=lane, fault=fault):
+                    status, _, live, workflow = self.fake_main(fault=fault, lane=lane)
+                    self.assertEqual(status['status'], 'failed')
+                    self.assertEqual(len(live), 1)
+                    self.assertEqual(len(workflow), int(fault == 'workflow'))
+                    root = ['lsp-trace/cmd/lsp-trace', check.LIVE_TEST]
+                    self.assertIn(root, status['planned_roots'])
+                    self.assertEqual(root in status['validated_roots'], fault == 'workflow')
+                    self.assertNotEqual(status['live'], 'passed')
+
+    def test_invalid_lanes_before_effects(self):
+        for argv in (['--lane', 'unknown'], ['--lane', 'live', '--offline-only']):
+            with self.subTest(argv=argv), patch.dict(check.os.environ, {}, clear=True), \
+                    patch.object(check, 'new_evidence') as evidence, \
+                    patch.object(check.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises((SystemExit, RuntimeError)):
+                    check.main(argv)
+                evidence.assert_not_called()
+                run.assert_not_called()
+        with patch.dict(check.os.environ, {}, clear=True):
+            self.assertEqual(check.options([]).lane, 'all')
+            for lane in ('all', *self.LANES):
+                self.assertEqual(check.options(['--lane', lane]).lane, lane)
+        with patch.dict(check.os.environ, {'GITHUB_ACTIONS': 'true'}):
+            for lane in ('all', *self.LANES):
+                for flag in ('--offline-only', '--include-untracked-go'):
+                    with self.assertRaises(RuntimeError):
+                        check.options(['--lane', lane, flag])
+
+    def test_requested_empty_shard_refused(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'PACKAGES', self.PACKAGES):
+            recorder = check.Recorder(Path(tmp), {})
+            with patch.object(recorder, 'command') as command:
+                with self.assertRaisesRegex(RuntimeError, 'empty.*cli-b'):
+                    check.run_selected_tests(recorder, {('lsp-trace/a', 'TestSame')},
+                                             {'lane': 'cli-b', 'validated_roots': [], 'completed_shards': []})
+                command.assert_not_called()
+
+
+class DurableRecorderContracts(unittest.TestCase):
+    def test_started_receipt_and_raw_bytes_visible_before_return(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recorder = check.Recorder(root, {})
+            def launch(args, **kwargs):
+                self.assertTrue((root / '001.json').is_file(), 'started receipt must precede launch')
+                receipt = json.loads((root / '001.json').read_text())
+                self.assertEqual(receipt['status'], 'started')
+                self.assertIsNone(receipt['returncode'])
+                self.assertEqual(receipt['argv'], ['controlled'])
+                self.assertEqual(receipt['cwd'], str(Path.cwd()))
+                self.assertTrue((root / '001.stdout').is_file())
+                self.assertTrue((root / '001.stderr').is_file())
+                self.assertNotIn('capture_output', kwargs)
+                self.assertFalse(kwargs.get('check', False))
+                for label in ('stdout', 'stderr'):
+                    self.assertNotEqual(kwargs[label], check.subprocess.PIPE)
+                    kwargs[label].write(b'partial\xff\r\n')
+                    self.assertEqual((root / ('001.' + label)).read_bytes(), b'partial\xff\r\n')
+                return check.subprocess.CompletedProcess(args, 0)
+            recorder.real_run = launch
+            result = recorder.capture(['controlled'], capture_output=True)
+            self.assertEqual(result.stdout, b'partial\xff\r\n')
+            self.assertEqual(result.stderr, result.stdout)
+            self.assertEqual(json.loads((root / '001.json').read_text())['status'], 'completed')
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['001.json', '001.stderr', '001.stdout'])
+
+    def test_text_binary_encoding_and_newlines(self):
+        script = 'import os; os.write(1, b"a\\r\\nb\\rc\\n\\xff"); os.write(2, b"err\\r\\n")'
+        for kwargs in ({}, {'text': True, 'encoding': 'latin-1'},
+                       {'universal_newlines': True, 'encoding': 'utf-8', 'errors': 'replace'},
+                       {'encoding': 'latin-1'}, {'text': True}):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmp:
+                recorder = check.Recorder(Path(tmp), {})
+                command = [check.sys.executable, '-c', script if kwargs != {'text': True} else 'print("ok")']
+                expected = check.subprocess.run(command, capture_output=True, **kwargs)
+                actual = recorder.capture(command, capture_output=True, check=True, **kwargs)
+                self.assertEqual((actual.args, actual.returncode, actual.stdout, actual.stderr),
+                                 (expected.args, expected.returncode, expected.stdout, expected.stderr))
+                if kwargs != {'text': True}:
+                    self.assertEqual((Path(tmp) / '001.stdout').read_bytes(), b'a\r\nb\rc\n\xff')
+
+    def test_input_compatibility(self):
+        for payload, kwargs in ((b'\xff\r\n', {}), ('hello\n', {'text': True, 'encoding': 'utf-8'})):
+            with tempfile.TemporaryDirectory() as tmp:
+                recorder = check.Recorder(Path(tmp), {})
+                result = recorder.capture([check.sys.executable, '-c',
+                                           'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())'],
+                                          input=payload, capture_output=True, **kwargs)
+                self.assertEqual(result.stdout, payload)
+
+    def test_checked_failure_has_actual_returncode_and_streams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), {})
+            with self.assertRaises(check.subprocess.CalledProcessError) as caught:
+                recorder.capture([check.sys.executable, '-c',
+                                  'import sys; sys.stdout.buffer.write(b"failure\\n"); sys.stderr.buffer.write(b"diagnostic\\n"); sys.exit(7)'],
+                                 capture_output=True, text=True, check=True)
+            self.assertEqual((caught.exception.returncode, caught.exception.stdout, caught.exception.stderr),
+                             (7, 'failure\n', 'diagnostic\n'))
+            receipt = json.loads((Path(tmp) / '001.json').read_text())
+            self.assertEqual(receipt['returncode'], 7)
+            self.assertIn('CalledProcessError', receipt['error'])
+            self.assertEqual((Path(tmp) / '001.stdout').read_bytes(), b'failure\n')
+
+    def test_errors_unknown_returncode_and_partial_output(self):
+        for failure in (FileNotFoundError('missing executable'), KeyboardInterrupt(),
+                        check.subprocess.TimeoutExpired(['controlled'], 1)):
+            with self.subTest(failure=type(failure)), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                recorder = check.Recorder(root, {})
+                def launch(*args, **kwargs):
+                    kwargs['stdout'].write(b'partial')
+                    raise failure
+                recorder.real_run = launch
+                with self.assertRaises(type(failure)) as caught:
+                    recorder.capture(['controlled'], capture_output=True)
+                self.assertIs(caught.exception, failure)
+                receipt = json.loads((root / '001.json').read_text())
+                self.assertIsNone(receipt['returncode'])
+                self.assertEqual(receipt['status'], 'error')
+                self.assertEqual((root / '001.stdout').read_bytes(), b'partial')
+                if isinstance(failure, check.subprocess.TimeoutExpired):
+                    self.assertEqual(failure.output, b'partial')
+                    self.assertEqual(failure.stderr, b'')
+
+    def test_real_launch_and_decode_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recorder = check.Recorder(root, {})
+            with self.assertRaises(OSError):
+                recorder.capture([str(root / 'missing-executable')], capture_output=True)
+            self.assertIsNone(json.loads((root / '001.json').read_text())['returncode'])
+            with self.assertRaises(UnicodeDecodeError):
+                recorder.capture([check.sys.executable, '-c', 'import os; os.write(1, b"\\xff")'],
+                                 capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(json.loads((root / '002.json').read_text())['returncode'], 0)
+            self.assertEqual((root / '002.stdout').read_bytes(), b'\xff')
+
+    def test_incompatible_kwargs_rejected_without_launch(self):
+        for kwargs in ({}, {'stdout': check.subprocess.PIPE}, {'capture_output': True, 'stdout': check.subprocess.PIPE},
+                       {'stdout': check.subprocess.PIPE, 'stderr': check.subprocess.STDOUT},
+                       {'capture_output': True, 'text': False, 'universal_newlines': True}):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmp:
+                recorder = check.Recorder(Path(tmp), {})
+                with patch.object(recorder, 'real_run') as run:
+                    with self.assertRaises((ValueError, TypeError)):
+                        recorder.capture(['controlled'], **kwargs)
+                    run.assert_not_called()
+
+    def test_final_persistence_does_not_mask_primary(self):
+        for primary in (RuntimeError('primary'), None):
+            with self.subTest(primary=primary), tempfile.TemporaryDirectory() as tmp:
+                recorder = check.Recorder(Path(tmp), {})
+                def launch(*args, **kwargs):
+                    if primary:
+                        raise primary
+                    return check.subprocess.CompletedProcess(args[0], 0)
+                recorder.real_run = launch
+                real_replace = check.os.replace
+                count = 0
+                def replace(source, target):
+                    nonlocal count
+                    count += 1
+                    if count == 2:
+                        raise OSError('receipt persistence failure')
+                    real_replace(source, target)
+                with patch.object(check.os, 'replace', side_effect=replace):
+                    with self.assertRaises(RuntimeError if primary else OSError) as caught:
+                        recorder.capture(['controlled'], capture_output=True)
+                if primary:
+                    self.assertIs(caught.exception, primary)
+                    self.assertIn('receipt persistence failure', str(caught.exception.__notes__))
+                receipt = json.loads((Path(tmp) / '001.json').read_text())
+                self.assertEqual(receipt['status'], 'started')
+                self.assertIsNone(receipt['returncode'])
+
+    def test_large_raw_output_is_not_truncated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = check.Recorder(Path(tmp), {})
+            size = 1024 * 1024 + 31
+            result = recorder.capture([check.sys.executable, '-c',
+                                       'import sys; n=int(sys.argv[1]); '
+                                       'sys.stdout.buffer.write(b"x"*n); sys.stderr.buffer.write(b"y"*n)', str(size)],
+                                      capture_output=True, check=True)
+            self.assertEqual(result.stdout, b'x' * size)
+            self.assertEqual(result.stderr, b'y' * size)
+            self.assertEqual((Path(tmp) / '001.stdout').read_bytes(), result.stdout)
+            self.assertEqual((Path(tmp) / '001.stderr').read_bytes(), result.stderr)
+
+    def test_resolver_uses_real_capture_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recorder = check.Recorder(root, {})
+            def launch(args, **kwargs):
+                self.assertEqual(args[:3], ['go', 'env', '-json'])
+                self.assertTrue(kwargs['text'])
+                kwargs['stdout'].write(json.dumps(dict(GOEXE='.suffix', GOOS='host', GOARCH='arch',
+                                                       GOHOSTOS='host', GOHOSTARCH='arch')).encode())
+                return check.subprocess.CompletedProcess(args, 0)
+            recorder.real_run = launch
+            self.assertEqual(check.resolve_binary(root, {}, allow_override=False, query=recorder.capture),
+                             root.resolve() / 'evidence/lsp-trace.suffix')
+            self.assertEqual(json.loads((root / '001.json').read_text())['returncode'], 0)
+
+    def test_real_child_partial_evidence_while_blocked(self):
+        # The helper is our immediate Python child; release/timeout/join own its lifetime.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            release = root / 'release'
+            script = ('import os,pathlib,sys,time; '
+                      'os.write(1,b"partial stdout\\n"); os.write(2,b"partial stderr\\n"); '
+                      'release=pathlib.Path(sys.argv[1]); deadline=time.monotonic()+8\n'
+                      'while not release.exists() and time.monotonic()<deadline: time.sleep(.01)\n'
+                      'sys.exit(0 if release.exists() else 9)')
+            recorder = check.Recorder(root, {})
+            results, failures = [], []
+            def execute():
+                try:
+                    results.append(recorder.capture([check.sys.executable, '-c', script, str(release)],
+                                                     capture_output=True, timeout=10))
+                except BaseException as exc:
+                    failures.append(exc)
+            worker = threading.Thread(target=execute)
+            worker.start()
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if all((root / ('001.' + label)).exists() and (root / ('001.' + label)).stat().st_size
+                           for label in ('stdout', 'stderr')):
+                        break
+                    time.sleep(.01)
+                self.assertTrue(worker.is_alive(), 'child must still be blocked')
+                self.assertEqual((root / '001.stdout').read_bytes(), b'partial stdout\n')
+                self.assertEqual((root / '001.stderr').read_bytes(), b'partial stderr\n')
+                self.assertEqual(json.loads((root / '001.json').read_text())['status'], 'started')
+            finally:
+                release.touch()
+                worker.join(timeout=12)
+            self.assertFalse(worker.is_alive(), 'owned child cleanup must complete')
+            self.assertEqual(failures, [])
+            self.assertEqual(results[0].returncode, 0)
 
 
 class PreflightContracts(unittest.TestCase):
@@ -428,13 +799,43 @@ class PreflightContracts(unittest.TestCase):
         workflow = Path(__file__).resolve().parents[1] / '.github/workflows/minimal-contracts.yml'
         lines = workflow.read_text(encoding='utf-8').splitlines()
         start = lines.index('      - name: ' + name) + 1
-        self.assertEqual(lines[start:start + 2], ['        shell: python {0}', '        run: |'])
+        self.assertEqual(lines[start], '        shell: python {0}')
+        run = lines.index('        run: |', start)
         body = []
-        for line in lines[start + 2:]:
+        for line in lines[run + 1:]:
             if line and not line.startswith('          '):
                 break
             body.append(line[10:])
         return compile('\n'.join(body), str(workflow) + ':' + name, 'exec')
+
+    def test_workflow_matrix_and_aggregate(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/minimal-contracts.yml').read_text()
+        self.assertIn('  push:\n  pull_request:\n  workflow_dispatch:\n', workflow)
+        self.assertIn('        os: [ubuntu-latest, macos-latest, windows-latest]', workflow)
+        self.assertIn('        lane: [core, cli-a, cli-b, inventory-submission, inventory-a, inventory-b, live]', workflow)
+        self.assertIn('    name: native (${{ matrix.os }}, ${{ matrix.lane }})', workflow)
+        self.assertIn('      fail-fast: false', workflow)
+        self.assertEqual(workflow.count('    timeout-minutes: 20'), 1)
+        self.assertIn('run: python scripts/check_native_contracts.py --lane ${{ matrix.lane }}', workflow)
+        self.assertIn('name: minimal-contracts-${{ matrix.os }}-${{ matrix.lane }}', workflow)
+        self.assertIn('      - name: Retain raw native qualification evidence\n        if: always()', workflow)
+        self.assertIn('          if-no-files-found: error', workflow)
+        aggregate = workflow.split('  native-qualified:\n', 1)[1]
+        self.assertIn('    name: native-qualified', aggregate)
+        self.assertIn('    needs: native', aggregate)
+        self.assertIn('    if: always()', aggregate)
+        self.assertIn('NATIVE_RESULT: ${{ needs.native.result }}', aggregate)
+        self.assertNotIn('--offline-only', workflow)
+        self.assertNotIn('--include-untracked-go', workflow)
+        code = self.wrapper('Require entire native matrix')
+        for result in ('success', 'failure', 'cancelled', 'skipped', '', 'unknown'):
+            with self.subTest(result=result), patch.dict(check.os.environ, {'NATIVE_RESULT': result}, clear=True):
+                if result == 'success':
+                    exec(code, {})
+                else:
+                    with self.assertRaises(SystemExit) as caught:
+                        exec(code, {})
+                    self.assertNotEqual(caught.exception.code, 0)
 
     def test_workflow_preflight_evidence_and_propagation(self):
         payload = b'child stdout\nchild stderr\nnon-UTF8: \xff\n'

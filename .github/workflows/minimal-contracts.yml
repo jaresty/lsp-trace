@@ -7,11 +7,12 @@ permissions:
   contents: read
 jobs:
   native:
-    name: native (${{ matrix.os }})
+    name: native (${{ matrix.os }}, ${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        lane: [core, cli-a, cli-b, inventory-submission, inventory-a, inventory-b, live]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -99,12 +100,27 @@ jobs:
               else:
                   sys.stdout.write(raw.decode('utf-8', errors='replace'))
           raise SystemExit(result.returncode)
-      - name: Run native contracts and required live workflow
-        run: python scripts/check_native_contracts.py
+      - name: Run native qualification lane
+        run: python scripts/check_native_contracts.py --lane ${{ matrix.lane }}
       - name: Retain raw native qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minimal-contracts-${{ matrix.os }}
+          name: minimal-contracts-${{ matrix.os }}-${{ matrix.lane }}
           path: evidence/native/
           if-no-files-found: error
+  native-qualified:
+    name: native-qualified
+    needs: native
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require entire native matrix
+        shell: python {0}
+        env:
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          import os
+          result = os.environ.get('NATIVE_RESULT', '')
+          if result != 'success':
+              raise SystemExit('native matrix did not succeed: ' + result)
