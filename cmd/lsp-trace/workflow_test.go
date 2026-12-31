@@ -3,18 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"lsp-trace/census"
+	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/fileuri"
 	"lsp-trace/internal/jsonrpc"
+	"lsp-trace/internal/lsp"
 	"lsp-trace/internal/server"
 	inv "lsp-trace/inventory"
 )
@@ -29,6 +33,11 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if !filepath.IsAbs(gopls) {
 		t.Fatal("absolute installed gopls required")
 	}
+	runCaptureRetainedWorkflow(t, gopls, "")
+}
+
+// Both the opt-in provider and controlled subprocess exercise this exact path.
+func runCaptureRetainedWorkflow(t *testing.T, providerCommand, providerArgs string) {
 	base := t.TempDir()
 	t.Chdir(base)
 	fixture, store, configRoot := filepath.Join(base, "source"), filepath.Join(base, "store"), filepath.Join(base, "config")
@@ -52,14 +61,23 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture, "tiny.go"), []byte("package tiny\nfunc Caller() int { return Callee() }\nfunc Callee() int { return 7 }\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	captureCommitFixture(t, fixture)
+	gitExecutable, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitExecutable, err = filepath.Abs(gitExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
 	config := filepath.Join(configRoot, "lsp-trace", "config.toml")
 	storeOnly := "artifact_store = " + strconv.Quote(store) + "\n"
-	if err := os.WriteFile(config, []byte(storeOnly+"default_profile = \"go\"\n[profiles.go]\ncommand = "+strconv.Quote(gopls)+"\n"), 0600); err != nil {
+	if err := os.WriteFile(config, []byte(storeOnly+"default_profile = \"go\"\n[profiles.go]\ncommand = "+strconv.Quote(providerCommand)+"\n"+providerArgs), 0600); err != nil {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(base, "inventory")
 	censusDirectory := filepath.Join(base, "census")
-	statePath := filepath.Join(censusDirectory, "census.json")
+	statePath := filepath.Join(censusDirectory, "capture.json")
 	evidenceDir := liveFixtureEvidence(t)
 	t.Cleanup(func() {
 		finalDir := filepath.Join(evidenceDir, "final")
@@ -74,6 +92,19 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveLiveEvidence(t, evidenceDir, "tiny.go", fixtureSource)
+	plan := provider.CapturePlan{Version: provider.CapturePlanVersion, DownDepth: 1, UpDepth: 0}
+	for _, line := range []uint32{1, 2} {
+		plan.Queries = append(plan.Queries, provider.CaptureQuery{Path: "tiny.go", Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(fixtureSource)), ByteLength: uint64(len(fixtureSource)), Encoding: "utf-16", Position: lsp.Position{Line: line, Character: 5}, Prepare: true, Outgoing: true})
+	}
+	planRaw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(base, "queries.json") // outside the clean Git workspace
+	if err := os.WriteFile(planPath, planRaw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	saveLiveEvidence(t, evidenceDir, "queries.json", planRaw)
 	closed := 0
 	testHookOwnedTransportClosed = func(p *server.Process, conn *jsonrpc.Conn) error {
 		if p.Cmd.ProcessState == nil || !p.Cmd.ProcessState.Success() {
@@ -88,7 +119,7 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		var e struct{ Status string }
+		var e census.CaptureManifest
 		if err = json.Unmarshal(raw, &e); err != nil {
 			return err
 		}
@@ -101,19 +132,19 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	}
 	defer func() { testHookOwnedTransportClosed = nil }()
 	var output, diagnostic bytes.Buffer
-	code := runContext(context.Background(), []string{"census", fixture, censusDirectory}, &output, &diagnostic)
+	code := runContext(context.Background(), []string{"census", "capture", fixture, censusDirectory, "--queries", planPath}, &output, &diagnostic)
 	saveLiveEvidence(t, evidenceDir, "census.stdout", output.Bytes())
 	saveLiveEvidence(t, evidenceDir, "census.stderr", diagnostic.Bytes())
 	saveLiveStore(t, evidenceDir, statePath, store)
 	if code != 0 {
-		t.Fatalf("REAL CENSUS FAILED code=%d stderr=%s stdout=%s", code, diagnostic.String(), output.String())
+		t.Fatalf("CAPTURE FAILED code=%d stderr=%s stdout=%s", code, diagnostic.String(), output.String())
 	}
-	var captured censusInventoryView
+	var captured census.CaptureManifest
 	if err := json.Unmarshal(output.Bytes(), &captured); err != nil {
 		t.Fatal(err)
 	}
-	if captured.Status != "ready" || captured.Evidence == nil {
-		t.Fatal("census not ready")
+	if captured.Version != census.CaptureVersion || captured.Status != "completed" || captured.Evidence == nil {
+		t.Fatal("capture not completed")
 	}
 	if _, err := os.Stat(filepath.Join(censusDirectory, "inventory.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("census wrote inventory state")
@@ -165,57 +196,89 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = checkLivePartition(structure, exported.References, rows, fileuri.FromPath(filepath.Join(canonicalFixture, "tiny.go")), fixtureSource); err != nil {
+	for name, value := range map[string]any{"structure-collected.json": structure, "references.json": exported, "index-collected.json": rows} {
+		raw, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		saveLiveEvidence(t, evidenceDir, name, raw)
+	}
+	if err = checkCaptureNativePartition(structure, exported.References, rows, fileuri.FromPath(filepath.Join(canonicalFixture, "tiny.go")), fixtureSource); err != nil {
 		t.Fatal(err)
 	}
-	if acquired.Status != "ready" || closed != 1 || acquired.Coverage != structure.Coverage {
+	checkCaptureNativeOracleMutations(t, structure, exported.References, rows, fileuri.FromPath(filepath.Join(canonicalFixture, "tiny.go")), fixtureSource)
+	if acquired.Status != "ready" || acquired.Run == "" || closed != 1 || acquired.Coverage != structure.Coverage {
 		t.Fatalf("not ready with partition-corresponding coverage after cleanup: %+v closed=%d", acquired, closed)
 	}
 	if _, err := os.Stat(statePath + ".inventory-writer"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("guard not released: %v", err)
 	}
-	t.Logf("real census ready: run=%s evidence=%d", acquired.Run, acquired.Coverage.EvidenceRecords)
+	t.Logf("capture inventory ready: run=%s evidence=%d", acquired.Run, acquired.Coverage.EvidenceRecords)
 	// Exercise a cleanup failure through the SAME actual acquisition/owner path.
 	failedDir := filepath.Join(base, "cleanup-failure")
 	cleanupSentinel := errors.New("controlled owned cleanup failure")
 	testHookOwnedTransportClosed = func(p *server.Process, conn *jsonrpc.Conn) error {
-		if p.Cmd.ProcessState == nil {
-			return errors.New("missing Wait")
+		if p.Cmd.ProcessState == nil || !p.Cmd.ProcessState.Success() {
+			return errors.New("missing successful Wait")
 		}
 		select {
 		case <-conn.Done():
 		default:
 			return errors.New("missing reader join")
 		}
+		raw, err := os.ReadFile(filepath.Join(failedDir, "capture.json"))
+		if err != nil {
+			return err
+		}
+		var manifest census.CaptureManifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return err
+		}
+		if manifest.Status != "acquiring" {
+			return errors.New("failure terminal published before cleanup")
+		}
+		closed++
 		return cleanupSentinel
 	}
 	output.Reset()
 	diagnostic.Reset()
-	code = runContext(context.Background(), []string{"census", fixture, failedDir}, &output, &diagnostic)
+	code = runContext(context.Background(), []string{"census", "capture", fixture, failedDir, "--queries", planPath}, &output, &diagnostic)
 	saveLiveEvidence(t, evidenceDir, "cleanup-failure.stdout", output.Bytes())
 	saveLiveEvidence(t, evidenceDir, "cleanup-failure.stderr", diagnostic.Bytes())
-	if code == 0 {
-		t.Fatal("cleanup failure returned success")
+	if code == 0 || !strings.Contains(diagnostic.String(), cleanupSentinel.Error()) {
+		t.Fatal("cleanup failure did not return the injected failure", diagnostic.String())
 	}
-	raw, err := os.ReadFile(filepath.Join(failedDir, "census.json"))
+	raw, err := os.ReadFile(filepath.Join(failedDir, "capture.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	saveLiveEvidence(t, evidenceDir, "cleanup-failure-snapshot.json", raw)
-	var failed struct{ Status string }
-	if err = json.Unmarshal(raw, &failed); err != nil || failed.Status != "failed" {
+	var failed census.CaptureManifest
+	if err = json.Unmarshal(raw, &failed); err != nil || failed.Status != "failed" || failed.Evidence == nil || closed != 2 {
 		t.Fatalf("cleanup failure state: %s %v", raw, err)
 	}
 	t.Log("actual acquisition with injected cleanup failure persisted failed, never ready")
 	testHookOwnedTransportClosed = nil
-	// Provider configuration is removed, source URI becomes unavailable. No fallback.
+	if _, err := os.Stat(filepath.Join(failedDir, "inventory.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed capture wrote inventory state")
+	}
+	// Only committed Git remains after BOTH acquisitions. No provider or workspace fallback.
 	if err = os.WriteFile(config, []byte(storeOnly), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Rename(fixture, fixture+"-unavailable"); err != nil {
+	for _, name := range []string{"tiny.go", "go.mod"} {
+		if err = os.Remove(filepath.Join(fixture, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitOnly := nativeWorkflowGitOnly(t, gitExecutable)
+	t.Setenv("PATH", gitOnly)
+	if _, err := exec.LookPath("gopls"); err == nil {
+		t.Fatal("real provider remains available")
+	}
+	if _, err := os.Stat(filepath.Join(fixture, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", "")
 	read := func(selection string) (inv.View, int, string) {
 		output.Reset()
 		diagnostic.Reset()
@@ -237,11 +300,12 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		t.Fatalf("offline metadata: %+v %d %s", view, code, diag)
 	}
 	view, code, diag = read(`{"Export":{}}`)
-	if code != 0 || view.References == nil || !strings.Contains(view.ReferenceValidation, "GLOBAL_SEMANTIC_CORRESPONDENCE_VALIDATED") || len(view.ReferenceGlobalDependencies) == 0 {
+	if code != 0 || view.References == nil || !strings.Contains(view.ReferenceValidation, "EXACT_CAPTURE_REPLAY_VALIDATED") || len(view.ReferenceGlobalDependencies) == 0 {
 		t.Fatalf("offline replay: %+v %d %s", view, code, diag)
 	}
-	t.Log("provider-free metadata AND global retained replay passed with source unavailable and empty PATH")
-	acquisition := filepath.Join(store, census.ArtifactPrefix+view.References.Acquisition.ID+".json")
+	t.Log("provider-free metadata AND exact retained replay passed with working-tree source absent and Git-only PATH")
+	nativeWorkflowOfflineControls(t, read, fixture, gitOnly, view.References)
+	acquisition := filepath.Join(store, census.CaptureArtifactPrefix+view.References.Acquisition.ID+".json")
 	original, err := os.ReadFile(acquisition)
 	if err != nil {
 		t.Fatal(err)
@@ -289,7 +353,7 @@ func TestLiveCensusRetainedWorkflow(t *testing.T) {
 		t.Fatalf("restored replay: %s", diag)
 	}
 	t.Log("missing/corrupt acquisition metadata and explicit global-read dependencies failed closed; restored replay passed")
-	for _, dir := range []string{store, destination, failedDir} {
+	for _, dir := range []string{store, destination, censusDirectory, failedDir} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)

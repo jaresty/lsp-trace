@@ -284,7 +284,7 @@ func saveLiveEvidence(t *testing.T, dir, name string, raw []byte) {
 func saveLiveStore(t *testing.T, dir, state, store string) {
 	t.Helper()
 	if raw, err := os.ReadFile(state); err == nil {
-		saveLiveEvidence(t, dir, "inventory.json", raw)
+		saveLiveEvidence(t, dir, filepath.Base(state), raw)
 	}
 	entries, err := os.ReadDir(store)
 	if err != nil {
@@ -503,7 +503,7 @@ func TestLiveFixturePaginationAndEvidence(t *testing.T) {
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
 		t.Fatal("fixture not cleaned", err)
 	}
-	for _, name := range []string{"inventory.json", "store-metadata.json"} {
+	for _, name := range []string{"snapshot", "store-metadata.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
