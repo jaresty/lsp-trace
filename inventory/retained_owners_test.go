@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"lsp-trace/census"
@@ -17,7 +16,7 @@ import (
 	"lsp-trace/structure"
 )
 
-func TestRetainedOwnersOfflineAndDirectional(t *testing.T) {
+func TestRetainedOwnersLegacyBoundary(t *testing.T) {
 	_, d, record := sourceBatch(t)
 	deps := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	path := filepath.Join(t.TempDir(), "census.json")
@@ -38,36 +37,15 @@ func TestRetainedOwnersOfflineAndDirectional(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "")
-	s, err := structure.Derive(context.Background(), *m.Evidence, deps)
-	if err != nil {
+	if _, err := structure.Derive(context.Background(), *m.Evidence, deps); err != nil {
 		t.Fatal(err)
 	}
-	outgoing, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", nil, deps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	incoming, err := refactoring.Analyze(context.Background(), *m.Evidence, "incoming", nil, deps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if outgoing.Scope != "ALL_ELIGIBLE_PAIRS" || len(outgoing.Pairs) == 0 || reflect.DeepEqual(outgoing.Pairs, incoming.Pairs) {
-		t.Fatal("directional native observations not distinguished")
-	}
-	cross, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", &s, deps)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, p := range cross.Pairs {
-		if p.State == "NOT_COMPARED" {
-			found = true
-			if p.Score != nil {
-				t.Fatal("same community scored")
-			}
+	// Legacy census evidence remains readable by its legacy structure owner,
+	// but cannot be admitted to the capture-backed refactoring owner.
+	for _, direction := range []string{"outgoing", "incoming"} {
+		if _, err := refactoring.Analyze(context.Background(), *m.Evidence, direction, nil, deps); err == nil {
+			t.Fatal("refactoring admitted legacy census", direction)
 		}
-	}
-	if !found {
-		t.Fatal("same-community scope not disclosed")
 	}
 	for i := 0; i < 2; i++ {
 		if _, _, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, nil, d); err == nil {
@@ -77,13 +55,6 @@ func TestRetainedOwnersOfflineAndDirectional(t *testing.T) {
 	after, _ := os.ReadFile(path)
 	if string(before) != string(after) {
 		t.Fatal("independent consumers mutated census")
-	}
-	s.Census.Bytes++
-	if _, _, err := StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, nil, d); err == nil {
-		t.Fatal("mismatched structure admitted")
-	}
-	if _, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", &s, deps); err == nil {
-		t.Fatal("refactoring accepted mismatched structure")
 	}
 }
 func TestCensusPartialDiagnosticRetention(t *testing.T) {
@@ -119,9 +90,8 @@ func TestCensusPartialDiagnosticRetention(t *testing.T) {
 		if _, _, err = StartRetained(context.Background(), filepath.Join(t.TempDir(), "inventory.json"), *m.Evidence, nil, d); err == nil {
 			t.Fatal("partial census started inventory")
 		}
-		report, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", nil, deps)
-		if err != nil || report.Availability != "PARTIAL" || len(report.Pairs) != 0 {
-			t.Fatal("partial similarity qualification", report, err)
+		if _, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", nil, deps); err == nil {
+			t.Fatal("refactoring admitted partial legacy census")
 		}
 	}
 }
@@ -174,7 +144,7 @@ func TestIndependentOwnersSelectedOnlySources(t *testing.T) {
 	if _, err = structure.Open(context.Background(), s, cd); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = refactoring.Analyze(context.Background(), b.Reference.Acquisition, "outgoing", &s, cd); err != nil {
-		t.Fatal(err)
+	if _, err = refactoring.Analyze(context.Background(), b.Reference.Acquisition, "outgoing", nil, cd); err == nil {
+		t.Fatal("refactoring admitted legacy source evidence")
 	}
 }
