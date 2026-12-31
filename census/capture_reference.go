@@ -46,6 +46,14 @@ func projectCaptureReference(ctx context.Context, ref Reference, d Dependencies,
 	if err != nil {
 		return out, err
 	}
+	// A combined projection may reuse exact, successfully verified Git bytes,
+	// but every observation still runs its own qualification against those bytes.
+	// Keep this lifetime explicit and local: never pass it through ctx to external
+	// dependencies, retain it across ordinary operations, or close a caller's scope.
+	if scope == nil {
+		scope = capturegit.NewReadScope(ctx)
+		defer scope.Close()
+	}
 	symbols, err := listCaptureSymbolsView(ctx, view, CaptureSymbolsRequest{}, scope)
 	if err != nil {
 		return out, err
