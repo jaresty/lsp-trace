@@ -23,6 +23,12 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Optimization regression selection — accepted additive CI coverage
+
+Following submission reuse commit `5f42818de1e06908777ecc06af77d872b4478e74`, add ten exact package/name bindings to the existing portable-regressions lane: six census TestCaptureProjectionScope roots, three inventory TestReopenAdmission roots and TestSubmissionBodyScope. Previous nineteen bindings and all previous lane memberships remain unchanged. No workflow, production-test, package timeout (10m) or job timeout (20m) changes. Actual discovery is 224 distinct names, 231 non-live package-qualified roots, 29 portable regressions; including live yields 232 obligations per OS, 696 across three OSes.
+
+Writer evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/verifyfull-selection-20261231/REPORT.md`, with exact-manifest RED/GREEN, clean-snapshot discovery, all ten new Go roots passing locally, 87 native and 63 e2e guards passing. Parent independently reviewed the complete two-script diff and reran all 87 native guards (PASS, 2.898s), then checked candidate/protected hashes before staging. Existing literal manifest, package-binding and event guards apply to all 29 roots; new guard proves unchanged prior lane assignments. Hosted execution of the added selections remains pending. Commit subject: `ci: select operation-local reuse regression roots`.
+
 ## Submission body verified-byte reuse — accepted bounded optimization
 
 On base `3072a052643f147cde8e9cabc00c49a36b141f60`, `inventory/reference.go` creates a fresh body-only ReadScope on a local reader copy for each validateSubmission invocation; `inventory/capture_preparation.go` passes it explicitly through the existing census bridge. Fresh admission remains separate. Deferred Close runs before apply/save on all validation returns; caller scopes and postcommit receipt semantics are unchanged. Every describe/review/group dependency closure, global replay and observation qualification remains. New tests: `inventory/submission_body_scope_test.go`.

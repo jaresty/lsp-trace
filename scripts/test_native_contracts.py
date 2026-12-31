@@ -608,6 +608,16 @@ PORTABLE_REGRESSION_ROOTS = (
     ('lsp-trace/structure', 'TestCaptureNestedVersionRevalidation'),
     ('lsp-trace/inventory', 'TestCaptureNestedInventoryReading'),
     ('lsp-trace/inventory', 'TestCaptureNestedOldPolicyCursor'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeReuse'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeFailureRepair'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeQualification'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeFirstUse'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeOwnership'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeDependencies'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionOnce'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionFreshDependencies'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionSnapshotBranches'),
+    ('lsp-trace/inventory', 'TestSubmissionBodyScope'),
 )
 
 
@@ -624,11 +634,11 @@ class PortableRegressionContracts(unittest.TestCase):
 
     def test_literal_manifest_names_packages_and_anchors(self):
         self.assertEqual(tuple(check.PORTABLE_REGRESSION_ROOTS), self.REGRESSION_ROOTS)
-        self.assertEqual(len(self.REGRESSION_ROOTS), 19)
-        self.assertEqual(len(set(self.REGRESSION_ROOTS)), 19)
+        self.assertEqual(len(self.REGRESSION_ROOTS), 29)
+        self.assertEqual(len(set(self.REGRESSION_ROOTS)), 29)
         self.assertEqual(len({p for p, _ in self.REGRESSION_ROOTS}), 7)
-        self.assertEqual(len(check.TEST_NAMES), 214)
-        self.assertEqual(len(set(check.TEST_NAMES)), 214)
+        self.assertEqual(len(check.TEST_NAMES), 224)
+        self.assertEqual(len(set(check.TEST_NAMES)), 224)
         self.assertEqual(check.PACKAGES, [
             './cmd/lsp-trace', './internal/server', './scripts/platformguard',
             './internal/publication', './internal/sourceobject', './inventory',
@@ -656,7 +666,7 @@ class PortableRegressionContracts(unittest.TestCase):
         old = found - set(self.REGRESSION_ROOTS)
         def digest(roots):
             return check.hashlib.sha256(json.dumps(sorted(roots), separators=(',', ':')).encode()).hexdigest()
-        self.assertEqual(len(found), 221)
+        self.assertEqual(len(found), 231)
         self.assertEqual(len(old), 202)
         self.assertEqual(digest(old), '6c01374edbe00968ff5f08c19c247b6483ab5e43fcffcdf5bd25d25f866f6a67')
         shards = check.selected_shards(found)
@@ -714,6 +724,21 @@ class PortableRegressionContracts(unittest.TestCase):
             ('inventory-b', [('lsp-trace/inventory', 'TestB'), ('lsp-trace/inventory', 'TestSame')]),
         ):
             self.assertEqual(next(s['roots'] for s in after if s['name'] == name), roots)
+
+    def test_ten_new_regressions_preserve_all_previous_lane_memberships(self):
+        previous = self.REGRESSION_ROOTS[:19]
+        additions = set(self.REGRESSION_ROOTS[19:])
+        self.assertEqual(len(additions), 10)
+        old = self.expected() - additions
+        with patch.object(check, 'PACKAGES', self.PACKAGES):
+            with patch.object(check, 'PORTABLE_REGRESSION_ROOTS', previous):
+                before = check.selected_shards(old)
+            after = check.selected_shards(self.expected())
+        self.assertEqual(before[:-1], after[:-1])
+        self.assertEqual(set(before[-1]['roots']), set(previous))
+        self.assertEqual(set(after[-1]['roots']) - additions, set(before[-1]['roots']))
+        self.assertEqual([s['name'] for s in before], [s['name'] for s in after])
+        self.assertTrue(all(s['timeout'] == '10m' for s in after))
 
     def test_exact_regression_command_receipts_and_isolation(self):
         status, commands, live, workflow = self.fake_main(lane='portable-regressions')
@@ -1142,7 +1167,7 @@ class PreflightContracts(unittest.TestCase):
 
 class CaptureSelectorContracts(unittest.TestCase):
     def test_capture_selector_count(self):
-        self.assertEqual(len(check.TEST_NAMES), 214, 'P6 exact selector cardinality')
+        self.assertEqual(len(check.TEST_NAMES), 224, 'P6 exact selector cardinality')
 
     def test_capture_git_package(self):
         self.assertIn('./internal/capturegit', check.PACKAGES, 'P7 Git capture package')

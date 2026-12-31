@@ -139,6 +139,16 @@ PORTABLE_REGRESSION_ROOTS = (
     ('lsp-trace/structure', 'TestCaptureNestedVersionRevalidation'),
     ('lsp-trace/inventory', 'TestCaptureNestedInventoryReading'),
     ('lsp-trace/inventory', 'TestCaptureNestedOldPolicyCursor'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeReuse'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeFailureRepair'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeQualification'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeFirstUse'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeOwnership'),
+    ('lsp-trace/census', 'TestCaptureProjectionScopeDependencies'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionOnce'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionFreshDependencies'),
+    ('lsp-trace/inventory', 'TestReopenAdmissionSnapshotBranches'),
+    ('lsp-trace/inventory', 'TestSubmissionBodyScope'),
 )
 TEST_NAMES += tuple(name for _, name in PORTABLE_REGRESSION_ROOTS)
 TEST_PATTERN = '^(' + '|'.join(re.escape(name) for name in TEST_NAMES) + ')$'
