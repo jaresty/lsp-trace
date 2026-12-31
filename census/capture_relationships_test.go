@@ -388,25 +388,82 @@ func TestCaptureRelationshipsSourceBoundaries(t *testing.T) {
 }
 
 func TestCaptureRelationshipsSelfCallAndConflicts(t *testing.T) {
-	responses := symbolResponses()
-	responses[symbolIncoming] = "[]"
-	responses[symbolOutgoing] = `[{"to":` + symbolWire("main", 1, 5, 9, true) + `,"fromRanges":[]},{"to":` + symbolWire("main", 1, 5, 9, true) + `,"fromRanges":[]}]`
-	// Same exact selection, differing document extent: no canonical extent wins.
-	responses[symbolDoc] = strings.Replace(responses[symbolDoc], `"character":21}`, `"character":20}`, 1)
-	d, m, _ := captureSymbolFixture(t, symbolBody, relationCaps, true, responses)
-	out := relationshipList(t, d, m, CaptureRelationshipsRequest{})
-	if len(out.Occurrences) != 2 || out.Occurrences[0].Occurrence == out.Occurrences[1].Occurrence {
-		t.Fatal("P2 duplicated selfcall lost")
-	}
-	for _, row := range out.Occurrences {
-		if row.Locator.Method != symbolOutgoing {
-			t.Fatal("P2 manufactured reverse observation")
-		}
-		caller := relationshipComponent(t, row, "caller", 0)
-		callee := relationshipComponent(t, row, "callee", 0)
-		if caller.Symbol.Subject == "" || caller.Symbol.Subject != callee.Symbol.Subject || len(caller.Symbol.Conflicts) == 0 || !caller.Readable {
-			t.Fatalf("P2 exact subject/conflict lost: %+v", caller)
-		}
+	for _, tc := range []struct {
+		name      string
+		callStart uint32
+		conflict  bool
+	}{
+		{"nested-compatible", 0, false},
+		{"crossing-conflict", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := symbolResponses()
+			mainCall := symbolWire("main", 1, 5, 9, true)
+			if tc.callStart == 1 {
+				// Change only the outer range; keep the exact selection at [1:5,1:9].
+				mainCall = strings.Replace(mainCall, `"range":{"start":{"line":1,"character":0}`, `"range":{"start":{"line":1,"character":1}`, 1)
+			}
+			responses[symbolPrepare] = "[" + mainCall + "]"
+			responses[symbolIncoming] = "[]"
+			responses[symbolOutgoing] = `[{"to":` + mainCall + `,"fromRanges":[]},{"to":` + mainCall + `,"fromRanges":[]}]`
+			// [1:0,1:20] is nested in [1:0,1:21], but crosses [1:1,1:21].
+			// All extents are source-valid and contain the same exact selection.
+			responses[symbolDoc] = strings.Replace(responses[symbolDoc], `"character":21}`, `"character":20}`, 1)
+			d, m, _ := captureSymbolFixture(t, symbolBody, relationCaps, true, responses)
+			out := relationshipList(t, d, m, CaptureRelationshipsRequest{})
+			if len(out.Occurrences) != 2 || out.Occurrences[0].Occurrence == out.Occurrences[1].Occurrence {
+				t.Fatal("P2 duplicated selfcall lost")
+			}
+			callRange := sourceposition.Range{Start: sourceposition.Position{Line: 1, Character: tc.callStart}, End: sourceposition.Position{Line: 1, Character: 21}}
+			docRange := sourceposition.Range{Start: sourceposition.Position{Line: 1}, End: sourceposition.Position{Line: 1, Character: 20}}
+			selection := sourceposition.Range{Start: sourceposition.Position{Line: 1, Character: 5}, End: sourceposition.Position{Line: 1, Character: 9}}
+			subject := ""
+			for _, row := range out.Occurrences {
+				if row.Locator.Method != symbolOutgoing {
+					t.Fatal("P2 manufactured reverse observation")
+				}
+				for _, role := range []string{"caller", "callee"} {
+					c := relationshipComponent(t, row, role, 0)
+					if c.Symbol == nil || c.Symbol.Subject == "" {
+						t.Fatalf("P2 missing exact subject: %+v", c)
+					}
+					if subject == "" {
+						subject = c.Symbol.Subject
+					}
+					if c.Symbol.Subject != subject || (len(c.Symbol.Conflicts) != 0) != tc.conflict {
+						t.Fatalf("P2 exact subject/conflict lost for %s: %+v", role, c.Symbol)
+					}
+					if tc.conflict && !reflect.DeepEqual(c.Symbol.Conflicts, []string{"same subject has non-nested reported outer extents; no canonical extent"}) {
+						t.Fatalf("P2 wrong conflict kind for %s: %v", role, c.Symbol.Conflicts)
+					}
+					if !c.Readable || !c.Symbol.Readable || c.Range == nil || *c.Range != callRange || c.SelectionRange == nil || *c.SelectionRange != selection {
+						t.Fatalf("P4 original component range/readability lost for %s: %+v", role, c)
+					}
+					page, err := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{Selection: &CaptureReadingSelection{Mode: "relationship", Relationship: c.Token}})
+					if err != nil || len(page.Parts) != 1 || page.Parts[0].Text != "func main() { run() }"[tc.callStart:] {
+						t.Fatalf("P4 original component reading lost for %s: %+v, %v", role, page, err)
+					}
+				}
+			}
+			// Inspect the original observations, not a manufactured canonical extent.
+			counts := map[string]int{}
+			for _, s := range symbolList(t, d, m, CaptureSymbolsRequest{}).Occurrences {
+				if s.Name != "main" {
+					continue
+				}
+				want := callRange
+				if s.Locator.Method == symbolDoc {
+					want = docRange
+				}
+				if s.Subject != subject || !s.Readable || s.Range == nil || *s.Range != want || s.SelectionRange == nil || *s.SelectionRange != selection || (len(s.Conflicts) != 0) != tc.conflict {
+					t.Fatalf("P2 original symbol extent/selection/conflict lost: %+v", s)
+				}
+				counts[s.Locator.Method]++
+			}
+			if !reflect.DeepEqual(counts, map[string]int{symbolDoc: 1, symbolPrepare: 1, symbolOutgoing: 2}) {
+				t.Fatalf("P2 original main observations lost: %v", counts)
+			}
+		})
 	}
 }
 

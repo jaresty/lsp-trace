@@ -23,6 +23,12 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Relationship self-call extent assertion — accepted test-only correction
+
+Reconciled `TestCaptureRelationshipsSelfCallAndConflicts` with the already accepted equal/nested policy. Nested document [1:0,1:20] and call [1:0,1:21] require no conflict; genuinely crossing document [1:0,1:20] and call [1:1,1:21] require the existing non-nested conflict diagnostic. Both preserve [1:5,1:9] selection, shared subject identity, distinct duplicate outgoing occurrences, no manufactured reverse observation, original ranges/readability and exact component source reads. The CI-selected test root is unchanged. No production policy or code changed.
+
+Writer `c2c4036e-5167-44d` retained pre-edit failure, normal/race passes (11.875s/13.727s), four related roots passing, and targeted counterfactual failures. Independent reviewer `b9ea6832-26ad-4b8` inspected actual code and attributable results and independently passed both cases (11.271s), with no blockers. Reports: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/selfcall-repair-20261231-c47d/HANDOFF.md` and `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/selfcall-review-20261231-7b21/REVIEW.md`. Parent checked the reviewed target digest before committing. All eleven paused slice14 files remain frozen. This closes the previously recorded standalone Go assertion issue only; it does not qualify the stronger Python lifecycle or whole suite.
+
 ## Capture-native Python acceptance migration — bounded acceptance
 
 Accepted seven-file test-harness migration, not full lifecycle qualification. Uses fresh capture-v3/query-v2, direct inventory startup, supported host-supplied capture directories, current source/provenance/root/unit/member bindings and actual directed Graph plus rational Pairs. Retains two Callee sites and a self-call, passive claim/read/resume/lost-ack/retry/claim-more, separate review/correction/grouping, corruption controls and inventory-only manifest-loss coverage. Ordinary census reading retains the generated capture manifest. No production, numerical-policy, quota, timeout or selector changes.
