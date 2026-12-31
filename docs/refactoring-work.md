@@ -1,109 +1,129 @@
-# Retained-report pair triage
+# Retained-report investigation, review and correction
 
-`refactor work` is a passive CLI pull loop over explicitly selected zero-based
-pairs from one supplied self-bound v2 refactoring report from a completed capture. It neither starts a provider nor
-fetches referenced census, structure, or source objects. Existing `refactor`
-analysis and inventory interfaces remain separate. Incompatible old reports/jobs are
-refused, not migrated or rewritten. For fresh source verification, use the separate
-`refactor read REPORT_JSON --occurrence TOKEN [--after TOKEN] [--size N]` surface;
-report-content triage does not claim that verification.
+`refactor work` is a passive worker-driven CLI loop over selected zero-based pairs
+from one immutable **report v2**. **Triage v3** owns `triage.json`; older jobs are
+refused before mutation, not migrated or rewritten. There is no second task store,
+inventory dependency, daemon, provider fallback or parent-per-assignment dispatcher.
 
-Optional parent preparation/supervision: `lsp-trace skills show lsp-trace-retained-work`
-([parent core](../cmd/lsp-trace/embedded-skills/lsp-trace-retained-work/SKILL.md)).
-Workers use `refactor work --help` and returned native Guidance/Actions, with explicit
-bounded launch constraints.
-This entry point preserves accepted08 coordination; slice12 changes report admission
-and supplies separate fresh source reading, not independent semantic review or
-qualification of unexecuted inventory review/correction/grouping roles.
+Approval means approval of an exact investigation record against retained report
+content. It is **not** code-change permission, semantic equivalence, authenticated
+independence, source correspondence, source-reading credit, or an upgrade to the
+report's authority. The qualification ceiling remains present throughout.
+
+## Native loop
 
 ```text
-lsp-trace refactor work start REPORT_JSON DIRECTORY --pair 88297 --pair 97675
-lsp-trace refactor work claim DIRECTORY --worker worker-a --request request-1
-lsp-trace refactor work read DIRECTORY --task TASK_ID --after TOKEN --size 1
-lsp-trace refactor work submit DIRECTORY ANSWER_JSON
-lsp-trace refactor work release DIRECTORY --assignment ASSIGNMENT_ID --worker worker-a
+lsp-trace refactor work start REPORT_JSON DIRECTORY --pair 0
+lsp-trace refactor work claim DIRECTORY --worker author --request author-1
+lsp-trace refactor work read DIRECTORY --task ID --revision REV --kind pair-triage --after TOKEN --size 1
+lsp-trace refactor work submit DIRECTORY SAVED_ANSWER_JSON
+lsp-trace refactor work claim DIRECTORY --worker reviewer --request review-1
+lsp-trace refactor work release DIRECTORY --assignment ID --worker reviewer
 ```
 
-Start refuses an existing directory. It retains the original report once through
-the immutable publisher, using digest and exact byte length. Failed publication
-may leave an incomplete job directory or immutable orphan; it is not a successful
-job and is not automatically overwritten. Original report paths are not future
-read authority. Keep the retained object available; there is no fallback/recapture.
+Use returned `SubmissionExample` for an editable JSON answer. Author examples have
+exactly one `Contribution` object with `Disposition` (`investigate-further` or
+`insufficient-evidence`) and nonblank `Rationale`. Review examples instead have one
+`Decision` object with exact `Candidate`, `Disposition` (`approve` or `revise`) and
+nonblank `Rationale`. Preserve Actor, Assignment and the complete Task. The separate
+machine `Example` field retains base64 payload bytes; it is not the editable wire
+submission. Placeholders intentionally are not valid answers.
 
-Claim returns exact assignment/task/revision/report/pair bindings, a response
-example, and the first reading page (or a postassignment presentation error).
-Ordinary `lsp-trace --help` lists `refactor work --help`, which explains the loop
-without requiring a skill. CLI claim/release and read output add `Guidance` and
-`Actions`: argument arrays, not shell commands. Pass each element as one argv
-value, including directory/worker/request values containing spaces. Replace
-`<ANSWER_JSON_PATH>` with your saved answer path and `<NEW_REQUEST_ID>` with a
-new request identifier; never execute placeholders literally.
+Save the complete answer before sending. Unknown, duplicate, case-folded, missing
+and null binding/payload fields and invalid UTF-8 reject. The exact nested payload
+JSON span is identity-bearing: whitespace and escaping changes conflict on retry.
+Outer envelope formatting does not change identity. Snapshots retain payloads as
+byte arrays (base64 JSON strings), never compacting embedded JSON. Candidate ID
+binds run, full author task, actor, assignment, content digest and length; it is
+not the content digest. Tasks bind stage, generation, candidate, report ID **and
+byte length**, pair index and ordered endpoints. Revision is opaque.
 
-Read the plain `Reading.Parts[].Text` (or `Parts[].Text` for read). Read enough
-selected pair and endpoint evidence before choosing a supported disposition.
-Unread pages are not missing or insufficient evidence in the full report.
-Use `ReadNext` to continue; consult later Header/provenance as needed. If you
-cannot finish, explicitly release rather than guess a disposition. These are
-guidance, not new admission or reading-credit rules.
+A contribution creates one pending exact review. The review actor must differ
+from that candidate's author. Actor strings enforce procedural separation only;
+they do not authenticate people or establish independent reasoning. `revise`
+returns the pair to ordinary authoring with a new generation and retained feedback.
+`approve` advances generation and updates latest-approved, but ordinary claims do
+not reopen it. The original author or another actor can correct; the previous
+reviewer may review a new candidate unless that reviewer authored it. Pending
+candidates cannot be replaced or reviewed in parallel.
 
-Replace both example disposition and rationale; the disposition is deliberately
-an invalid placeholder, not a recommendation. Preserve the exact bindings and
-write your own nonblank UTF-8 evidence-grounded rationale. The only
-response dispositions are `investigate-further` and `insufficient-evidence`.
-Neither approves code changes, equivalence, a semantic abstraction, source
-validity, or the producer's Score/Admitted assertions. The qualification ceiling
-is repeated in job, reading, work and submission receipt data.
+## Deliberate corrections
 
-Preserve the exact answer before submitting. If acknowledgement is lost, retry
-that answer. `Accepted=true, Duplicate=true` recovers the accepted response, not
-original acknowledgement bytes. Changing actor, assignment, task/revision,
-report/pair, disposition or rationale is not an exact retry. Response and claim
-completion replace one domain snapshot together. No separate coordination store
-exists. Reading grants neither ownership nor completion credit.
+Use `Current.Task` from a receipt/read and a NEW request:
 
-Repeat the same worker/request to recover its disposition, including completed,
-released, waiting or no-work outcomes; use a NEW request to obtain more work.
-`ReplayClaim` supplies the original worker/request. Active handoffs offer
-`Release` and reading actions; `Submit` is offered only when the claim's reading
-presentation succeeded, and remains conditional on sufficient reading and a
-completed answer. A postassignment error still means the assignment committed:
-use `ReplayClaim` or `ReadStart` to retry presentation, or `Release`; do not make
-another claim to recover it. Nonactive handoffs offer `MoreWork` with the explicit
-new-request placeholder, not submit/release. Read output has only navigation
-actions because reading itself grants no assignment ownership. `ReplayRead`
-repeats the page; `ReadNext` is absent at the end.
+```text
+lsp-trace refactor work claim DIRECTORY --worker corrector --request correction-1 --task ID --revision REV --kind pair-triage
+```
 
-Presentation size is not request identity. Release is explicit and requires the
-active assignment's worker. A repeated release is stale; replay the original
-claim request to recover its released disposition. Inventory retains its own
-richer review/correction semantics and current-state duplicate receipts.
+All three target flags are required together; read always requires all three.
+The CLI resolves selectors to a complete current or retained task, not a fabricated
+partial binding. An active correction claim is outstanding work. Releasing it
+before contribution returns the approved pair to settled status. Latest-approved
+remains visible during pending or rejected correction. Only replacement approval
+supersedes it; ordered contribution/decision history is preserved. A new report
+requires a new job, never changing an existing pair's frozen evidence.
 
-Reading derives only the selected pair, endpoint candidates and qualified report
-metadata. Qualification and report identity come first, then the selected pair
-and endpoint candidates, followed by Header and omissions. A large pair or
-candidate can still span pages; this ordering does not promise a one-page task.
-JSON locations identify selected records; omitted collections are
-listed explicitly. Numerical structure contributes only its header/provenance,
-not unrelated roots, communities or members. The reversible formatter preserves
-selected null/missing values, and the splitter preserves exact UTF-8 text with
-16,384-byte/1,000-LF content limits. Digests, lengths, offsets, producer spans,
-replay and next tokens bind the presentation. Page headers, total decode memory,
-and runtime are not bounded by content-part limits. Each read freshly checks the
-original object; the entire report is decoded for strict admission, but unrelated
-pairs are never formatted into pages. There is no persisted reader session.
-Unsigned cursors are navigation data, not authorization. Presentation revisions
-remain bound to exact content. Old Header-first cursors are rejected, never
-silently rebound; restart with `read DIRECTORY --task TASK_ID` to obtain the new
-presentation and its cursors. Task/assignment identity is unchanged.
+## Reading and evidence
 
-Mutating CLI operations hold the existing exclusive snapshot guard BEFORE open
-and through commit/delivery. The guard suffix remains `.inventory-writer` for the
-shared admission implementation, including `triage.json.inventory-writer`.
-There is no age/PID takeover or automatic expiry. After a crash, an operator must
-establish quiescence before removing a guard. This is cooperating-CLI exclusion,
-not authentication, hostile-path protection or a new power-loss guarantee.
+Read `Reading.Parts[].Text` (or `Parts[].Text` on read), following `ReadNext` for
+necessary evidence. Unread pages are not insufficient evidence in the full report.
+Review the exact candidate independently; disclose unread scope and limitations.
+If unable to finish, explicitly release rather than guess a disposition.
 
-The pure `internal/workcoordination` helpers are used by both inventory and
-triage for request replay, active fences, release and accepted-response retry.
-Domains still own identity, eligibility, evidence validation, presentation and
-one-snapshot persistence. This is not a general workflow engine.
+The existing reversible readable-JSON pager delivers selected pair/endpoints,
+qualified report metadata, current candidate, latest approval, feedback and history.
+Each payload is a lossless JSON **string** with digest and byte length. Presentation
+bytes are not the original payload bytes. Page metadata returns current selectors;
+full history/content travels through the pager. Content parts retain the existing
+16,384-byte/1,000-LF limits; those limits do not bound total decode memory or all
+page metadata. Omitted report collections remain explicit. No reader session is
+persisted. Cursors bind run, exact task/stage/candidate and projected history;
+relevant submissions stale prior cursors, while unrelated claims do not. Restart
+using current selectors when stale; retained tasks remain readable with fresh cursors.
+
+`ReportLocator`, full `Task.Report`, occurrence tokens and `ReadSource:*` argv
+provide the existing slice12 source-reading route:
+
+```text
+lsp-trace refactor read FROZEN_REPORT_LOCATOR --occurrence TOKEN --size 1
+```
+
+Every new contribution or decision freshly verifies the frozen report object and
+selected pair. Source unavailability can prevent source reading without preventing
+report-content review. Do not interpret review as successful source verification.
+
+## Recovery and ownership
+
+Returned `Actions` are argv arrays with the actual absolute executable resolved
+before mutation, not shell strings. Preserve each argument including spaces. Replace
+`<ANSWER_JSON_PATH>` and `<NEW_REQUEST_ID>`; never execute placeholders literally.
+`ReplayClaim` includes the original worker/request and full target selectors when
+applicable. `ReplayRead`, `ReadNext`, `ReadStart` and `Release` retain their native
+bindings. Workers independently request further work with new request identifiers.
+
+Waiting, blocked and complete requests are persisted outcomes, not polls. A new
+request is required to reconsider them; self-review is blocked, not complete.
+Release requires the active assignment's actor and is not repeatable; recover its
+outcome with ReplayClaim. Replaying a closed claim never allocates new work.
+
+An exact accepted answer retry precedes stage/fence/report checks, so recovery works
+after later corrections and even if the report disappears. `Receipt.Current` is the
+current state **now**, not the original transition; `Duplicate=true` does not imply
+that answer remains approved. A conflicting retry fails; a never-accepted stale
+answer fails. Cancellation is checked before work/publication. Output failure after
+commit does not undo history: retry the exact saved answer. PostAssignmentError
+also means the claim committed; recover its presentation or release, not a new claim.
+
+The existing exclusive `.inventory-writer` guard spans reopen, mutation, save and
+output. There is no age/PID takeover, automatic expiry or second guard implementation.
+After a crash, establish quiescence before manual guard removal. Cooperating CLI
+exclusion is not hostile-path protection, authentication or a power-loss guarantee.
+
+The single owner replays immutable initial pair bindings and submissions. Historical
+assignment eligibility is rechecked at its submission prefix, with original outcome,
+full target and explicit release boundary retained separately from current disposition.
+Snapshot digests detect inconsistencies, not wholesale authenticated history replacement.
+
+Optional parent guidance: `lsp-trace skills show lsp-trace-retained-work`. Controlled
+native tests qualify mechanics only; they do not prove comprehension, fully read source,
+model restart, semantic equivalence or external acceptance.

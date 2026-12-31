@@ -23,9 +23,8 @@ import (
 	"lsp-trace/internal/workcoordination"
 )
 
-// The v2 marker admits only v2 report jobs. Existing v1 jobs fail the existing
-// OpenTriage version gate before Claim/Submit can mutate their history.
-const TriageVersion = "lsp-trace.pair-triage.v2"
+// v3 admits only the replayed review/correction history; older jobs are not migrated.
+const TriageVersion = "lsp-trace.pair-triage.v3"
 const TriageCeiling = "Report-content triage only; authority=0; accepted=false; completeness=UNKNOWN; absence=PROHIBITED; ANALYZED_VERSION_UNVERIFIED. No independent validation of producer observations, source correspondence, Score or Admitted; no equivalence, refactoring approval, code-change authority or reading credit."
 const triagePrefix = "triage-report-"
 
@@ -36,20 +35,31 @@ type TriageTask struct {
 	Report             publication.StoredObject
 	Pair               int
 	Left, Right        string
+	Generation         int
+	Candidate          string
 }
 type TriageAssignment struct {
 	ID, Worker, Request, Disposition string
 	Task                             TriageTask
+	Target                           *TriageTask
+	At                               int
+	Outcome                          string
+	// ReleasedAfter records the assignment-history boundary of an explicit release.
+	// It is mutable disposition metadata, not part of acquisition identity.
+	ReleasedAfter int
 }
+
+// Payloads are exact nested JSON spans. []byte preserves whitespace through persistence.
 type TriageAnswer struct {
 	Actor, Assignment      string
 	Task                   TriageTask
-	Disposition, Rationale string
+	Contribution, Decision []byte
 }
 type TriageReceipt struct {
 	Version, Qualification, Run string
 	Accepted, Duplicate         bool
 	Response                    TriageAnswer
+	Current                     TriageState
 }
 type TriageWork struct {
 	Version, Qualification, Run, Disposition string
@@ -181,7 +191,13 @@ func triageCandidateConsistent(c Candidate) bool {
 }
 
 func triageTask(report publication.StoredObject, index int, pair Pair) TriageTask {
-	t := TriageTask{Kind: "pair-triage", Report: report, Pair: index, Left: pair.Left.ID, Right: pair.Right.ID}
+	t := TriageTask{Kind: "pair-triage", Report: report, Pair: index, Left: pair.Left.ID, Right: pair.Right.ID, Generation: 1}
+	return triageStage(t, "pair-triage", 1, "")
+}
+
+func triageStage(t TriageTask, kind string, generation int, candidate string) TriageTask {
+	t.ID, t.Revision = "", ""
+	t.Kind, t.Generation, t.Candidate = kind, generation, candidate
 	t.ID = triageIdentity(struct {
 		Version string
 		Task    TriageTask
@@ -360,6 +376,9 @@ func StartTriage(ctx context.Context, reportPath, directory string, indices []in
 	if ctx == nil || len(indices) == 0 {
 		return nil, ErrTriage
 	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	raw, e := os.ReadFile(reportPath)
 	if e != nil {
 		return nil, e
@@ -420,7 +439,7 @@ func triageBindingObject(raw []byte, required ...string) (map[string]json.RawMes
 }
 
 func triageTaskBindings(raw []byte) error {
-	fields, e := triageBindingObject(raw, "ID", "Revision", "Kind", "Report", "Pair", "Left", "Right")
+	fields, e := triageBindingObject(raw, "ID", "Revision", "Kind", "Report", "Pair", "Left", "Right", "Generation", "Candidate")
 	if e != nil {
 		return e
 	}
@@ -455,13 +474,20 @@ func triageSnapshotBindings(raw []byte) error {
 			task := row
 			switch collection {
 			case "Assignments":
-				fields, e := triageBindingObject(row, "ID", "Worker", "Request", "Disposition", "Task")
+				fields, e := triageBindingObject(row, "ID", "Worker", "Request", "Disposition", "Task", "At", "Outcome", "ReleasedAfter")
 				if e != nil {
 					return e
 				}
+				if target, ok := fields["Target"]; !ok {
+					return ErrTriage
+				} else if !bytes.Equal(bytes.TrimSpace(target), []byte("null")) {
+					if e := triageTaskBindings(target); e != nil {
+						return e
+					}
+				}
 				task = fields["Task"]
 			case "Answers":
-				fields, e := triageBindingObject(row, "Actor", "Assignment", "Task", "Disposition", "Rationale")
+				fields, e := triageBindingObject(row, "Actor", "Assignment", "Task")
 				if e != nil {
 					return e
 				}
@@ -500,8 +526,9 @@ func OpenTriage(directory string) (*TriageJob, error) {
 		return nil, ErrTriage
 	}
 	tasks := map[TriageTask]bool{}
+	pairs := map[int]bool{}
 	for _, t := range s.Tasks {
-		if tasks[t] || t.Report != s.Report || t.Kind != "pair-triage" || t.Pair < 0 || !triageText(t.Left) || !triageText(t.Right) {
+		if tasks[t] || pairs[t.Pair] || !validTriageTask(t) || t.Report != s.Report || t.Kind != "pair-triage" || t.Pair < 0 || !triageText(t.Left) || !triageText(t.Right) {
 			return nil, ErrTriage
 		}
 		want := triageTask(s.Report, t.Pair, Pair{Left: Symbol{ID: t.Left}, Right: Symbol{ID: t.Right}})
@@ -509,53 +536,10 @@ func OpenTriage(directory string) (*TriageJob, error) {
 			return nil, ErrTriage
 		}
 		tasks[t] = true
+		pairs[t.Pair] = true
 	}
-	ids, requests, active, completed := map[string]bool{}, map[string]bool{}, map[TriageTask]bool{}, map[string]bool{}
-	for _, a := range s.Assignments {
-		if !triageText(a.Worker) || !triageText(a.Request) || ids[a.ID] || requests[a.Request] || a.ID != triageAssignmentID(s.Run, a) {
-			return nil, ErrTriage
-		}
-		ids[a.ID], requests[a.Request] = true, true
-		switch a.Disposition {
-		case "active", "released", "completed":
-			if !tasks[a.Task] {
-				return nil, ErrTriage
-			}
-		case "waiting", "complete":
-			if a.Task != (TriageTask{}) {
-				return nil, ErrTriage
-			}
-		default:
-			return nil, ErrTriage
-		}
-		if a.Disposition == "active" {
-			if active[a.Task] {
-				return nil, ErrTriage
-			}
-			active[a.Task] = true
-		}
-	}
-	answered := map[TriageTask]bool{}
-	for _, answer := range s.Answers {
-		if !validTriageAnswer(answer) || answered[answer.Task] {
-			return nil, ErrTriage
-		}
-		found := false
-		for _, a := range s.Assignments {
-			if a.ID == answer.Assignment && a.Worker == answer.Actor && a.Task == answer.Task && a.Disposition == "completed" {
-				found = true
-			}
-		}
-		if !found {
-			return nil, ErrTriage
-		}
-		answered[answer.Task] = true
-		completed[answer.Assignment] = true
-	}
-	for _, a := range s.Assignments {
-		if (a.Disposition == "completed") != completed[a.ID] || a.Disposition == "active" && answered[a.Task] {
-			return nil, ErrTriage
-		}
+	if e := validateTriageHistory(s); e != nil {
+		return nil, e
 	}
 	return &TriageJob{directory: directory, state: s}, nil
 }
@@ -593,6 +577,7 @@ func (j *TriageJob) save(ctx context.Context, s triageSnapshot) (err error) {
 func triageAssignmentID(run string, a TriageAssignment) string {
 	a.ID = ""
 	a.Disposition = ""
+	a.ReleasedAfter = 0
 	return triageIdentity(struct {
 		Run        string
 		Assignment TriageAssignment
@@ -601,141 +586,9 @@ func triageAssignmentID(run string, a TriageAssignment) string {
 func (j *TriageJob) claims() []workcoordination.Claim[TriageTask] {
 	out := make([]workcoordination.Claim[TriageTask], len(j.state.Assignments))
 	for i, a := range j.state.Assignments {
-		out[i] = workcoordination.Claim[TriageTask]{ID: a.ID, Worker: a.Worker, Request: a.Request, Task: a.Task, Disposition: a.Disposition}
+		out[i] = workcoordination.Claim[TriageTask]{ID: a.ID, Worker: a.Worker, Request: a.Request, Task: a.Task, Disposition: a.Disposition, Target: a.Target}
 	}
 	return out
-}
-func (j *TriageJob) work(a TriageAssignment) TriageWork {
-	w := TriageWork{Version: TriageVersion, Qualification: TriageCeiling, Run: j.state.Run, Disposition: a.Disposition, Assignment: a}
-	if a.Disposition == "active" {
-		w.Example = &TriageAnswer{Actor: a.Worker, Assignment: a.ID, Task: a.Task, Disposition: "REPLACE with investigate-further or insufficient-evidence after reading", Rationale: "REPLACE with your nonblank evidence-grounded rationale"}
-	}
-	return w
-}
-func (j *TriageJob) Claim(ctx context.Context, worker, request string) (TriageWork, error) {
-	if ctx == nil || !triageText(worker) || !triageText(request) {
-		return TriageWork{}, ErrTriage
-	}
-	if e := ctx.Err(); e != nil {
-		return TriageWork{}, e
-	}
-	claims := j.claims()
-	if i, e := workcoordination.Replay(claims, worker, request, nil); e != nil {
-		return TriageWork{}, e
-	} else if i >= 0 {
-		return j.work(j.state.Assignments[i]), nil
-	}
-	a := TriageAssignment{Worker: worker, Request: request, Disposition: "complete"}
-	for _, task := range j.state.Tasks {
-		answered := false
-		for _, answer := range j.state.Answers {
-			if answer.Task == task {
-				answered = true
-				break
-			}
-		}
-		if answered {
-			continue
-		}
-		if workcoordination.Claimed(claims, task) {
-			a.Disposition = "waiting"
-			continue
-		}
-		a.Task = task
-		a.Disposition = "active"
-		break
-	}
-	a.ID = triageAssignmentID(j.state.Run, a)
-	s := j.state
-	s.Assignments = append(append([]TriageAssignment(nil), s.Assignments...), a)
-	if e := j.save(ctx, s); e != nil {
-		return TriageWork{}, e
-	}
-	j.state = s
-	return j.work(a), nil
-}
-func (j *TriageJob) Release(ctx context.Context, id, worker string) (TriageWork, error) {
-	if ctx == nil {
-		return TriageWork{}, ErrTriage
-	}
-	i, e := workcoordination.Release(j.claims(), id, worker)
-	if e != nil {
-		return TriageWork{}, e
-	}
-	s := j.state
-	s.Assignments = append([]TriageAssignment(nil), s.Assignments...)
-	s.Assignments[i].Disposition = "released"
-	if e = j.save(ctx, s); e != nil {
-		return TriageWork{}, e
-	}
-	j.state = s
-	return j.work(s.Assignments[i]), nil
-}
-func validTriageAnswer(a TriageAnswer) bool {
-	return triageText(a.Actor) && triageText(a.Assignment) && triageText(a.Rationale) && (a.Disposition == "investigate-further" || a.Disposition == "insufficient-evidence")
-}
-func DecodeTriageAnswer(raw []byte) (TriageAnswer, error) {
-	var fields map[string]json.RawMessage
-	if e := json.Unmarshal(raw, &fields); e != nil {
-		return TriageAnswer{}, e
-	}
-	for _, key := range []string{"Actor", "Assignment", "Task", "Disposition", "Rationale"} {
-		if v, ok := fields[key]; !ok || bytes.Equal(v, []byte("null")) {
-			return TriageAnswer{}, ErrTriage
-		}
-	}
-	var taskFields map[string]json.RawMessage
-	if e := json.Unmarshal(fields["Task"], &taskFields); e != nil {
-		return TriageAnswer{}, e
-	}
-	for _, key := range []string{"ID", "Revision", "Kind", "Report", "Pair", "Left", "Right"} {
-		if v, ok := taskFields[key]; !ok || bytes.Equal(v, []byte("null")) {
-			return TriageAnswer{}, ErrTriage
-		}
-	}
-	var a TriageAnswer
-	if e := triageStrict(raw, &a); e != nil {
-		return a, e
-	}
-	if !validTriageAnswer(a) {
-		return a, ErrTriage
-	}
-	return a, nil
-}
-func (j *TriageJob) Submit(ctx context.Context, a TriageAnswer) (TriageReceipt, error) {
-	receipt := TriageReceipt{Version: TriageVersion, Qualification: TriageCeiling, Run: j.state.Run, Response: a}
-	if ctx == nil || !validTriageAnswer(a) {
-		return receipt, ErrTriage
-	}
-	if e := ctx.Err(); e != nil {
-		return receipt, e
-	}
-	duplicate, e := workcoordination.Retry(j.state.Answers, a, func(a, b TriageAnswer) bool { return a.Task.ID == b.Task.ID })
-	if e != nil {
-		return receipt, e
-	}
-	if duplicate {
-		receipt.Accepted = true
-		receipt.Duplicate = true
-		return receipt, nil
-	}
-	i, e := workcoordination.Fence(j.claims(), a.Assignment, a.Actor, a.Task)
-	if e != nil {
-		return receipt, e
-	}
-	if _, e = j.Read(ctx, a.Task.ID, "", 1); e != nil {
-		return receipt, e
-	}
-	s := j.state
-	s.Answers = append(append([]TriageAnswer(nil), s.Answers...), a)
-	s.Assignments = append([]TriageAssignment(nil), s.Assignments...)
-	s.Assignments[i].Disposition = "completed"
-	if e = j.save(ctx, s); e != nil {
-		return receipt, e
-	}
-	j.state = s
-	receipt.Accepted = true
-	return receipt, nil
 }
 
 type TriagePart struct {
@@ -745,6 +598,9 @@ type TriagePart struct {
 type TriagePage struct {
 	Version, Qualification, Run       string
 	Task                              TriageTask
+	Current                           TriageSelectors
+	ReportLocator                     string
+	Occurrences                       []string
 	Format, Grammar, Revision, Digest string
 	Bytes, Total, Offset              int
 	Parts                             []TriagePart
@@ -770,9 +626,18 @@ func (j *TriageJob) Read(ctx context.Context, id, after string, size int) (Triag
 		return page, e
 	}
 	var task TriageTask
-	for _, t := range j.state.Tasks {
-		if t.ID == id {
-			task = t
+	states, e := replayTriage(j.state)
+	if e != nil {
+		return page, e
+	}
+	for _, st := range states {
+		if st.Task.ID == id {
+			task = st.Task
+		}
+		for _, h := range st.History {
+			if h.Task.ID == id {
+				task = h.Task
+			}
 		}
 	}
 	if task.ID == "" {
@@ -791,21 +656,27 @@ func (j *TriageJob) Read(ctx context.Context, id, after string, size int) (Triag
 	if e != nil {
 		return page, e
 	}
-	if triageTask(j.state.Report, task.Pair, report.Pairs[task.Pair]) != task {
+	if !triageSamePair(triageTask(j.state.Report, task.Pair, report.Pairs[task.Pair]), task) {
 		return page, ErrTriage
 	}
 	type record struct {
 		Path  string
 		Value json.RawMessage
 	}
+	current, e := j.Current(task)
+	if e != nil {
+		return page, e
+	}
 	projection := struct {
+		Current            TriageState
+		ReportLocator      string
 		Qualification      string
 		Report             publication.StoredObject
 		Pair               record
 		Candidates         []record
 		Header             map[string]json.RawMessage
 		OmittedCollections []string
-	}{Qualification: TriageCeiling, Report: j.state.Report, Header: header, Pair: record{fmt.Sprintf("/Pairs/%d", task.Pair), pairs[task.Pair]}}
+	}{Current: current, ReportLocator: j.reportLocator(), Qualification: TriageCeiling, Report: j.state.Report, Header: header, Pair: record{fmt.Sprintf("/Pairs/%d", task.Pair), pairs[task.Pair]}}
 	projection.OmittedCollections = []string{"/Pairs except selected index", "/Candidates except selected endpoints", "/Families", "/Excluded", "/Structure/Roots", "/Structure/Communities", "/Structure/Members"}
 	for i, c := range report.Candidates {
 		if c.Symbol.ID == task.Left || c.Symbol.ID == task.Right {
@@ -849,7 +720,21 @@ func (j *TriageJob) Read(ctx context.Context, id, after string, size int) (Triag
 		offset = cursor.Offset
 	}
 	end := offset + min(size, len(parts)-offset)
-	page = TriagePage{Version: TriageVersion, Qualification: TriageCeiling, Run: j.state.Run, Task: task, Format: readablejson.ReadingFormat, Grammar: readablejson.Grammar, Revision: revision, Digest: triageDigest(content), Bytes: len(content), Total: len(parts), Offset: offset, End: end == len(parts)}
+	page = TriagePage{Version: TriageVersion, Qualification: TriageCeiling, Run: j.state.Run, Task: task, Current: triageSelectors(current), ReportLocator: j.reportLocator(), Format: readablejson.ReadingFormat, Grammar: readablejson.Grammar, Revision: revision, Digest: triageDigest(content), Bytes: len(content), Total: len(parts), Offset: offset, End: end == len(parts)}
+	seenOccurrences := map[string]bool{}
+	for _, c := range report.Candidates {
+		if c.Symbol.ID != task.Left && c.Symbol.ID != task.Right {
+			continue
+		}
+		for _, symbol := range append([]Symbol{c.Symbol}, c.Neighbors...) {
+			for _, occurrence := range symbol.Occurrences {
+				if occurrence.Occurrence != "" && !seenOccurrences[occurrence.Occurrence] {
+					page.Occurrences = append(page.Occurrences, occurrence.Occurrence)
+					seenOccurrences[occurrence.Occurrence] = true
+				}
+			}
+		}
+	}
 	cursor := triageCursor{TriageVersion, j.state.Run, id, revision, offset}
 	page.Replay = triageToken(cursor)
 	byteOffset := 0

@@ -210,8 +210,7 @@ func checkTriageRepairCandidates(t *testing.T) {
 				t.Fatal("optional null score was lost")
 			}
 			answer := *work.Example
-			answer.Disposition = "insufficient-evidence"
-			answer.Rationale = "Structural repair control only."
+			answer.Contribution = []byte(`{"Disposition":"insufficient-evidence","Rationale":"Structural repair control only."}`)
 			if _, e = job.Submit(context.Background(), answer); e != nil {
 				t.Fatal(e)
 			}
@@ -357,11 +356,19 @@ func checkTriageRepairBindings(t *testing.T) {
 		t.Fatal("waiting control", e)
 	}
 	answer := *work.Example
-	answer.Disposition = "insufficient-evidence"
-	answer.Rationale = "Lost acknowledgement repair control."
+	answer.Contribution = []byte(`{"Disposition":"insufficient-evidence","Rationale":"Lost acknowledgement repair control."}`)
 	if _, e = job.Submit(ctx, answer); e != nil {
 		t.Fatal(e)
 	} // Deliberately discard acknowledgement.
+	review, e := job.Claim(ctx, "other", "review")
+	if e != nil {
+		t.Fatal(e)
+	}
+	decision := *review.Example
+	decision.Decision, _ = json.Marshal(TriageDecision{review.Assignment.Task.Candidate, "approve", "Report-content review only."})
+	if _, e = job.Submit(ctx, decision); e != nil {
+		t.Fatal(e)
+	}
 	complete, e := job.Claim(ctx, "other", "complete")
 	if e != nil || complete.Disposition != "complete" {
 		t.Fatal("complete control", e)
@@ -412,14 +419,56 @@ func checkTriageRepairBindings(t *testing.T) {
 			t.Run(collection+"/Pair/"+value, func(t *testing.T) { reject(t, repairSnapshotField(t, original, collection, 0, "Pair", value)) })
 		}
 	}
-	// No-work records intentionally contain a complete zero-valued Task. Missing
-	// or null fields must not masquerade as those explicit serialized zero values.
-	for _, index := range []int{1, 2} {
-		for _, field := range []string{"ID", "Revision", "Kind", "Report", "Pair", "Left", "Right", "Report.ID", "Report.Bytes"} {
-			for _, value := range []string{"missing", "null"} {
-				t.Run([]string{"", "waiting/", "complete/"}[index]+field+"/"+value, func(t *testing.T) { reject(t, repairSnapshotField(t, original, "Assignments", index, field, value)) })
+	// Resolve the actual persisted no-work records by their returned identities.
+	// Review assignments may be inserted between waiting and complete outcomes.
+	var persisted triageEnvelope
+	if e := json.Unmarshal(original, &persisted); e != nil {
+		t.Fatal(e)
+	}
+	if persisted.Digest != triageIdentity(persisted.State) {
+		t.Fatal("control snapshot has an invalid state digest")
+	}
+	for _, control := range []struct {
+		outcome string
+		work    TriageWork
+	}{{"waiting", waiting}, {"complete", complete}} {
+		t.Run(control.outcome, func(t *testing.T) {
+			index, matches := -1, 0
+			for i, assignment := range persisted.State.Assignments {
+				if assignment.ID == control.work.Assignment.ID {
+					index, matches = i, matches+1
+				}
 			}
-		}
+			if matches != 1 {
+				t.Fatalf("expected one persisted %s assignment %q, got %d", control.outcome, control.work.Assignment.ID, matches)
+			}
+			assignment := persisted.State.Assignments[index]
+			if assignment.Outcome != control.outcome || assignment.Disposition != control.outcome || assignment.Task != (TriageTask{}) {
+				t.Fatalf("%s control is not the expected no-work outcome with a full zero Task: %+v", control.outcome, assignment)
+			}
+			t.Run("explicit-zero", func(t *testing.T) {
+				if _, e := OpenTriage(dir); e != nil {
+					t.Fatal("explicit zero-valued no-work Task rejected", e)
+				}
+			})
+			// Missing/null zero bindings must normalize to the original typed state.
+			// Otherwise ordinary digest rejection could mask a missing schema guard.
+			for _, field := range []string{"ID", "Revision", "Kind", "Report", "Pair", "Left", "Right", "Report.ID", "Report.Bytes", "Generation", "Candidate"} {
+				for _, value := range []string{"missing", "null"} {
+					t.Run(field+"/"+value, func(t *testing.T) {
+						changed := repairSnapshotField(t, original, "Assignments", index, field, value)
+						var normalized triageEnvelope
+						if e := json.Unmarshal(changed, &normalized); e != nil {
+							t.Fatal("zero-binding mutation failed typed decoding", e)
+						}
+						if normalized.Digest != triageIdentity(normalized.State) {
+							t.Fatal("zero-binding mutation changed the typed-state digest; schema guard would be masked")
+						}
+						reject(t, changed)
+					})
+				}
+			}
+		})
 	}
 	retry()
 }

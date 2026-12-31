@@ -66,6 +66,16 @@ failed, unavailable and partial sets are not empty. Connected families retain
 isolates and within-family gaps; they are not cliques or semantic abstractions.
 See [retained owner contracts and refactoring policy](docs/retained-owners.md).
 
+`refactor work` adds a passive investigation/review/correction loop over selected
+pairs from one frozen report v2. Triage v3 retains exact contribution bytes and
+independent-actor `approve|revise` decisions, historical feedback and superseded
+approvals in the same `triage.json` owner. Deliberate post-approval corrections use
+all three current selectors (`--task`, `--revision`, `--kind`); ordinary claims do
+not reopen approvals. Older jobs are refused, not migrated. Approval concerns the
+investigation record only—not code changes, semantic equivalence, authenticated
+independence or source-reading proof. See [native work and recovery](docs/refactoring-work.md)
+and `lsp-trace refactor work --help` for executable actions and exact retry rules.
+
 This is a clean break: previous combined-startup artifacts are unsupported and are
 not migrated, even when their outer inventory snapshot version is also 5. Provider
 and structural storage versions have separate validation contracts.

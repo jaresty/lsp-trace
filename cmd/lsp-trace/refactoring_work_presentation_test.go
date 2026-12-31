@@ -65,10 +65,10 @@ func TestTriageHandoffPresentation(t *testing.T) {
 	}
 	t.Run("active", func(t *testing.T) {
 		check(t, active.Actions, "ReplayClaim", append([]string{binary, "refactor", "work"}, claim...)...)
-		check(t, active.Actions, "ReadNext", binary, "refactor", "work", "read", dir, "--task", active.Assignment.Task.ID, "--after", active.Reading.Next, "--size", "1")
+		check(t, active.Actions, "ReadNext", binary, "refactor", "work", "read", dir, "--task", active.Assignment.Task.ID, "--revision", active.Assignment.Task.Revision, "--kind", active.Assignment.Task.Kind, "--after", active.Reading.Next, "--size", "1")
 		check(t, active.Actions, "Release", binary, "refactor", "work", "release", dir, "--assignment", active.Assignment.ID, "--worker", "worker with spaces")
 		check(t, active.Actions, "Submit", binary, "refactor", "work", "submit", dir, "<ANSWER_JSON_PATH>")
-		if active.Actions["MoreWork"] != nil || active.Example.Disposition == "insufficient-evidence" || active.Example.Disposition == "investigate-further" {
+		if active.Actions["MoreWork"] != nil || !strings.Contains(string(active.Example.Contribution), "REPLACE") {
 			t.Error("active handoff guesses disposition or invites another claim")
 		}
 		for _, s := range []string{"Unread", "selected pair", "endpoint", "release", "identical answer", "NEW request"} {
@@ -83,12 +83,12 @@ func TestTriageHandoffPresentation(t *testing.T) {
 			Guidance string
 			Actions  map[string][]string
 		}
-		if err := json.Unmarshal(call(0, "read", dir, "--task", active.Assignment.Task.ID, "--after", active.Reading.Next), &page); err != nil {
+		if err := json.Unmarshal(call(0, "read", dir, "--task", active.Assignment.Task.ID, "--revision", active.Assignment.Task.Revision, "--kind", active.Assignment.Task.Kind, "--after", active.Reading.Next), &page); err != nil {
 			t.Fatal(err)
 		}
-		check(t, page.Actions, "ReplayRead", binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--after", page.Replay, "--size", "1")
+		check(t, page.Actions, "ReplayRead", binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--revision", page.Task.Revision, "--kind", page.Task.Kind, "--after", page.Replay, "--size", "1")
 		if page.Next != "" {
-			check(t, page.Actions, "ReadNext", binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--after", page.Next, "--size", "1")
+			check(t, page.Actions, "ReadNext", binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--revision", page.Task.Revision, "--kind", page.Task.Kind, "--after", page.Next, "--size", "1")
 		}
 		if page.Actions["Submit"] != nil || page.Actions["Release"] != nil {
 			t.Error("unowned read offers mutation")
@@ -97,7 +97,7 @@ func TestTriageHandoffPresentation(t *testing.T) {
 			refactoring.TriagePage
 			Actions map[string][]string
 		}
-		if err := json.Unmarshal(call(0, "read", dir, "--task", active.Assignment.Task.ID, "--size", "1000"), &end); err != nil {
+		if err := json.Unmarshal(call(0, "read", dir, "--task", active.Assignment.Task.ID, "--revision", active.Assignment.Task.Revision, "--kind", active.Assignment.Task.Kind, "--size", "1000"), &end); err != nil {
 			t.Fatal(err)
 		}
 		if !end.End || end.Actions["ReadNext"] != nil {
@@ -135,7 +135,7 @@ func TestTriageHandoffPresentation(t *testing.T) {
 			t.Fatal("missing committed assignment")
 		}
 		check(t, failed.Actions, "ReplayClaim", binary, "refactor", "work", "claim", dir, "--worker", "worker with spaces", "--request", "new request")
-		check(t, failed.Actions, "ReadStart", binary, "refactor", "work", "read", dir, "--task", failed.Assignment.Task.ID, "--size", "1")
+		check(t, failed.Actions, "ReadStart", binary, "refactor", "work", "read", dir, "--task", failed.Assignment.Task.ID, "--revision", failed.Assignment.Task.Revision, "--kind", failed.Assignment.Task.Kind, "--size", "1")
 		if failed.Actions["Submit"] != nil || failed.Actions["MoreWork"] != nil || failed.Actions["Release"] == nil {
 			t.Error("misleading postassignment actions")
 		}

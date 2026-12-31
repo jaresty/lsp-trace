@@ -119,8 +119,7 @@ func TestPairTriageRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	answer := *a.Example
-	answer.Disposition = "insufficient-evidence"
-	answer.Rationale = "The reported evidence is insufficient."
+	answer.Contribution = []byte(`{"Disposition":"insufficient-evidence","Rationale":"The reported evidence is insufficient."}`)
 	// Discard the initial acknowledgement, reopen and retry exactly.
 	if receipt, e := reopen().Submit(ctx, answer); e != nil || !receipt.Accepted || receipt.Duplicate {
 		t.Fatal(receipt, e)
@@ -130,7 +129,7 @@ func TestPairTriageRecovery(t *testing.T) {
 		t.Fatal("lost acknowledgement recovery", receipt, e)
 	}
 	changed := answer
-	changed.Rationale = "different"
+	changed.Contribution = []byte(`{"Disposition":"insufficient-evidence","Rationale":"different"}`)
 	if _, e = reopen().Submit(ctx, changed); e == nil {
 		t.Fatal("changed answer retry accepted")
 	}
@@ -142,8 +141,8 @@ func TestPairTriageRecovery(t *testing.T) {
 	if e != nil || more.Assignment.Task != b.Assignment.Task {
 		t.Fatal("new request did not obtain next task", e)
 	}
-	if _, e = reopen().Read(ctx, a.Assignment.Task.ID, page.Replay, 1); e != nil {
-		t.Fatal("response invalidated immutable reading", e)
+	if _, e = reopen().Read(ctx, a.Assignment.Task.ID, page.Replay, 1); e == nil {
+		t.Fatal("response did not invalidate history-bound reading")
 	}
 	reportPath := filepath.Join(dir, triagePrefix+job.state.Report.ID+".json")
 	raw, e := os.ReadFile(reportPath)

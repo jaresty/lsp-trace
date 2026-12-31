@@ -128,9 +128,21 @@ approval is not external semantic acceptance. This guidance does not establish t
 native-only delivery or all-role qualification is complete. Report any missing
 launch/native delivery and unresolved qualification for separate adjudication.
 
-For triage, assess evidence-grounded `investigate-further` or `insufficient-evidence`
-dispositions under native guidance. There is no invented inventory-style approval stage.
-Do not authorize source changes, equivalence or abstractions from completion.
+For triage v3, authors submit evidence-grounded `investigate-further` or
+`insufficient-evidence` contributions; a different actor reviews the exact candidate
+with `approve` or `revise`. Use native `SubmissionExample` and save its exact bytes
+before sending. Approval concerns the investigation record against frozen report v2,
+not code changes, equivalence or authenticated independence. Revision returns ordinary
+authoring; post-approval correction requires an explicit authorized current target
+(`--task ID --revision REV --kind pair-triage`) and a new request. Latest-approved
+remains visible during correction; replacement approval preserves all prior history.
+The prior reviewer may review a new candidate unless its author. Native actor separation
+is procedural only. Use returned full current selectors, lossless payload/history
+reading and report-locator/occurrence source actions, never raw snapshots. Source
+unavailability blocks fresh source reading, not report-content review; partial reading
+is not whole-report insufficiency. Exact old retries recover current state even after
+later corrections or missing report bytes. Workers independently pull the next claim;
+there is no parent-per-assignment dispatch.
 
 ## 7. Report disposition
 

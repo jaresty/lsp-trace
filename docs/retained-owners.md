@@ -208,9 +208,19 @@ and do not restart acquisition. Existing inventory task/candidate fences remain.
 Slice08 added `refactor work` for explicitly selected retained-report pairs.
 Slice12 admission requires a self-bound v2 report from a completed capture; historical reports/jobs are not rewritten. Both production domains use `internal/workcoordination` decision helpers;
 each domain retains its own snapshot, eligibility, identities and completion.
+Slice13 extends the same triage owner to strict v3 contribution/review/correction
+history, without changing report v2 or the shared coordination algorithms. Initial
+pair bindings and submission history replay to current tasks, pending candidates,
+latest approvals and feedback; historical claim eligibility is rechecked at its
+submission prefix. Exact payload bytes survive persistence and retry. Old jobs
+reject rather than migrate. Explicit targeted corrections preserve prior approval
+until replacement approval, while ordinary claims leave approved pairs settled.
 The triage owner validates report content, not old census/graph admission or source
-truth. See [refactoring-work.md](refactoring-work.md) for the passive claim/read/
-submit/retry loop and its non-approving qualification ceiling.
+truth. Review approves only the exact investigation record, never code changes,
+equivalence, authenticated independence or source-reading credit. Source unavailability
+can block the separate slice12 reader without preventing report-content review.
+See [refactoring-work.md](refactoring-work.md) for native selectors, lossless history
+reading, passive worker-driven claim/read/submit/release and current-state retries.
 
 ## Capture symbol observations and selected reading (slice 04)
 

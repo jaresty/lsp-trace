@@ -13,14 +13,15 @@ import (
 	"strings"
 )
 
-const refactoringWorkUsage = "refactor work start REPORT_JSON DIRECTORY --pair N [--pair N ...] | claim DIRECTORY --worker ID --request ID [--size N] | read DIRECTORY --task ID [--after TOKEN] [--size N] | submit DIRECTORY ANSWER_JSON | release DIRECTORY --assignment ID --worker ID"
+const refactoringWorkUsage = "refactor work start REPORT_JSON DIRECTORY --pair N [--pair N ...] | claim DIRECTORY --worker ID --request ID [--task ID --revision REV --kind pair-triage|pair-review] [--size N] | read DIRECTORY --task ID --revision REV --kind pair-triage|pair-review [--after TOKEN] [--size N] | submit DIRECTORY ANSWER_JSON | release DIRECTORY --assignment ID --worker ID"
 
-const triageWorkGuidance = "Read enough selected pair and endpoint evidence in Reading.Parts[].Text (or Parts[].Text for read) before choosing a supported disposition. Unread pages are not missing or insufficient evidence in the full report. Continue with ReadNext; if you cannot finish, release the active assignment. Pair and endpoints precede Header, but large records may span pages; retain qualifications and consult later Header/provenance as needed. Only investigate-further or insufficient-evidence are allowed; neither approves refactoring. Replace both Example.Disposition and Example.Rationale using evidence, preserving all binding fields. Save the exact answer to your own file before Submit; replace <ANSWER_JSON_PATH>. On lost acknowledgement retry the identical answer, not an edited answer. ReplayClaim uses the original worker/request to recover its disposition, not allocate more work. After completion or release, use a NEW request for more work; replace <NEW_REQUEST_ID> with a new identifier. Release is explicit, not repeatable; recover its outcome with ReplayClaim. Actions are argv arrays, not shell strings; do not execute placeholders literally. Reading grants no completion credit."
+const triageWorkGuidance = "Read enough selected pair and endpoint evidence in Reading.Parts[].Text (or Parts[].Text for read) before choosing a supported disposition. Unread pages are not missing or insufficient evidence in the full report. Continue with ReadNext; if you cannot finish, release the active assignment. Pair and endpoints precede Header, but large records may span pages; retain qualifications and consult later Header/provenance as needed. Author contributions use investigate-further or insufficient-evidence. Independent review decisions use approve or revise and bind the exact Candidate. Approval approves an investigation record only, never code changes or semantic equivalence. Distinct actor labels are procedural, not authenticated independence. Edit SubmissionExample's nested Contribution or Decision using evidence; preserve all binding fields. Example retains base64 payload bytes for machines, not the editable submission. LatestApproved remains visible while a correction is pending. Target correction using Current.Task selectors; ordinary claims do not reopen approvals. Save the exact answer to your own file before Submit; replace <ANSWER_JSON_PATH>. On lost acknowledgement retry the identical answer, not an edited answer. ReplayClaim uses the original worker/request to recover its disposition, not allocate more work. After completion or release, use a NEW request for more work; replace <NEW_REQUEST_ID> with a new identifier. Release is explicit, not repeatable; recover its outcome with ReplayClaim. Actions are argv arrays, not shell strings; do not execute placeholders literally. Reading grants no completion credit."
 
 // These envelopes add CLI guidance only; they are never persisted in the job.
 type triageWorkPresentation struct {
-	Guidance string
-	Actions  map[string][]string
+	Guidance          string
+	Actions           map[string][]string
+	SubmissionExample any
 	refactoring.TriageWork
 }
 
@@ -32,9 +33,12 @@ type triageReadPresentation struct {
 
 func triageReadActions(binary, dir string, page refactoring.TriagePage, size int) map[string][]string {
 	args := func(token string) []string {
-		return []string{binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--after", token, "--size", strconv.Itoa(size)}
+		return []string{binary, "refactor", "work", "read", dir, "--task", page.Task.ID, "--revision", page.Task.Revision, "--kind", page.Task.Kind, "--after", token, "--size", strconv.Itoa(size)}
 	}
 	actions := map[string][]string{"ReplayRead": args(page.Replay)}
+	for _, token := range page.Occurrences {
+		actions["ReadSource:"+token] = []string{binary, "refactor", "read", page.ReportLocator, "--occurrence", token, "--size", "1"}
+	}
 	if page.Next != "" {
 		actions["ReadNext"] = args(page.Next)
 	}
@@ -46,10 +50,13 @@ func presentTriageWork(binary, dir string, work refactoring.TriageWork, size int
 	actions := map[string][]string{
 		"ReplayClaim": {binary, "refactor", "work", "claim", dir, "--worker", a.Worker, "--request", a.Request},
 	}
+	if a.Target != nil {
+		actions["ReplayClaim"] = append(actions["ReplayClaim"], "--task", a.Target.ID, "--revision", a.Target.Revision, "--kind", a.Target.Kind)
+	}
 	if work.Disposition == "active" {
 		actions["Release"] = []string{binary, "refactor", "work", "release", dir, "--assignment", a.ID, "--worker", a.Worker}
 		if work.Reading == nil || work.PostAssignmentError != "" {
-			actions["ReadStart"] = []string{binary, "refactor", "work", "read", dir, "--task", a.Task.ID, "--size", strconv.Itoa(size)}
+			actions["ReadStart"] = []string{binary, "refactor", "work", "read", dir, "--task", a.Task.ID, "--revision", a.Task.Revision, "--kind", a.Task.Kind, "--size", strconv.Itoa(size)}
 		} else {
 			for key, argv := range triageReadActions(binary, dir, *work.Reading, size) {
 				actions[key] = argv
@@ -59,7 +66,7 @@ func presentTriageWork(binary, dir string, work refactoring.TriageWork, size int
 	} else {
 		actions["MoreWork"] = []string{binary, "refactor", "work", "claim", dir, "--worker", a.Worker, "--request", "<NEW_REQUEST_ID>"}
 	}
-	return triageWorkPresentation{triageWorkGuidance, actions, work}
+	return triageWorkPresentation{triageWorkGuidance, actions, refactoring.TriageAnswerExample(work.Example), work}
 }
 
 func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
@@ -101,8 +108,13 @@ func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) 
 		allowed["--worker"] = true
 		allowed["--request"] = true
 		allowed["--size"] = true
+		allowed["--task"] = true
+		allowed["--revision"] = true
+		allowed["--kind"] = true
 	case "read":
 		allowed["--task"] = true
+		allowed["--revision"] = true
+		allowed["--kind"] = true
 		allowed["--after"] = true
 		allowed["--size"] = true
 	case "release":
@@ -140,6 +152,18 @@ func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) 
 	if action == "start" && len(pairs) == 0 || action == "claim" && (flags["--worker"] == "" || flags["--request"] == "") || action == "read" && flags["--task"] == "" || action == "release" && (flags["--assignment"] == "" || flags["--worker"] == "") {
 		return usage()
 	}
+	selectors := 0
+	for _, key := range []string{"--task", "--revision", "--kind"} {
+		if flags[key] != "" {
+			selectors++
+		}
+	}
+	if selectors != 0 && selectors != 3 || action == "read" && selectors != 3 || selectors == 3 && flags["--kind"] != "pair-triage" && flags["--kind"] != "pair-review" {
+		return usage()
+	}
+	if e := ctx.Err(); e != nil {
+		return fail(e)
+	}
 	encode := func(value any) int {
 		if e := json.NewEncoder(out).Encode(value); e != nil {
 			return fail(e)
@@ -169,6 +193,10 @@ func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) 
 			return fail(errors.New("pair triage: executable path is not absolute"))
 		}
 	}
+	dir, e := filepath.Abs(dir)
+	if e != nil {
+		return fail(e)
+	}
 	presentationDir := dir
 	if action != "read" {
 		path, release, e := inventoryAdmit(filepath.Join(dir, "triage.json"))
@@ -182,14 +210,32 @@ func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) 
 			}
 		}()
 		dir = filepath.Dir(path)
+	} else {
+		path, e := inventorySnapshotPath(filepath.Join(dir, "triage.json"))
+		if e != nil {
+			return fail(e)
+		}
+		dir = filepath.Dir(path)
 	}
 	job, e := refactoring.OpenTriage(dir)
 	if e != nil {
 		return fail(e)
 	}
+	var target refactoring.TriageTask
+	if selectors == 3 {
+		target, e = job.ResolveTask(flags["--task"], flags["--revision"], flags["--kind"])
+		if e != nil {
+			return fail(e)
+		}
+	}
 	switch action {
 	case "claim":
-		work, e := job.Claim(ctx, flags["--worker"], flags["--request"])
+		var work refactoring.TriageWork
+		if selectors == 3 {
+			work, e = job.ClaimTask(ctx, flags["--worker"], flags["--request"], target)
+		} else {
+			work, e = job.Claim(ctx, flags["--worker"], flags["--request"])
+		}
 		if e != nil {
 			return fail(e)
 		}
@@ -212,7 +258,7 @@ func runRefactorWork(ctx context.Context, args []string, out, stderr io.Writer) 
 		if e != nil {
 			return fail(e)
 		}
-		return encode(triageReadPresentation{triageWorkGuidance, triageReadActions(binary, dir, page, size), page})
+		return encode(triageReadPresentation{triageWorkGuidance, triageReadActions(binary, presentationDir, page, size), page})
 	case "release":
 		work, e := job.Release(ctx, flags["--assignment"], flags["--worker"])
 		if e != nil {

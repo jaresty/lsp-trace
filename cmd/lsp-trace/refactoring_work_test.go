@@ -75,16 +75,15 @@ func TestPairTriageCLI(t *testing.T) {
 	if a.Assignment.Task == b.Assignment.Task {
 		t.Fatal("competing worker got active task")
 	}
-	command(true, "read", dir, "--task", a.Assignment.Task.ID, "--after", a.Reading.Next)
+	command(true, "read", dir, "--task", a.Assignment.Task.ID, "--revision", a.Assignment.Task.Revision, "--kind", a.Assignment.Task.Kind, "--after", a.Reading.Next)
 	var page refactoring.TriagePage
-	if e = json.Unmarshal(command(true, "read", dir, "--task", a.Assignment.Task.ID, "--after", a.Reading.Replay), &page); e != nil || !reflect.DeepEqual(page, *a.Reading) {
+	if e = json.Unmarshal(command(true, "read", dir, "--task", a.Assignment.Task.ID, "--revision", a.Assignment.Task.Revision, "--kind", a.Assignment.Task.Kind, "--after", a.Reading.Replay), &page); e != nil || !reflect.DeepEqual(page, *a.Reading) {
 		t.Fatal("replay after unrelated claim", e)
 	}
 	command(true, "release", dir, "--assignment", b.Assignment.ID, "--worker", "B")
 	answer := *a.Example
-	answer.Disposition = "investigate-further"
-	answer.Rationale = "Reported evidence needs investigation."
-	raw, e = json.Marshal(answer)
+	answer.Contribution = []byte(`{"Disposition":"investigate-further","Rationale":"Reported evidence needs investigation."}`)
+	raw, e = json.Marshal(refactoring.TriageAnswerExample(&answer))
 	if e != nil {
 		t.Fatal(e)
 	}

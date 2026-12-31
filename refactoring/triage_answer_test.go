@@ -19,8 +19,7 @@ func checkTriageAnswerBindings(t *testing.T) {
 		t.Fatal(e)
 	}
 	answer := *work.Example
-	answer.Disposition = "insufficient-evidence"
-	answer.Rationale = "Insufficient reported evidence."
+	answer.Contribution = []byte(`{"Disposition":"insufficient-evidence","Rationale":"Insufficient reported evidence."}`)
 	changes := map[string]func(*TriageAnswer){
 		"actor":         func(a *TriageAnswer) { a.Actor = "other" },
 		"assignment":    func(a *TriageAnswer) { a.Assignment = "other" },
@@ -31,9 +30,11 @@ func checkTriageAnswerBindings(t *testing.T) {
 		"report length": func(a *TriageAnswer) { a.Task.Report.Bytes++ },
 		"endpoint":      func(a *TriageAnswer) { a.Task.Left = "other" },
 		"kind":          func(a *TriageAnswer) { a.Task.Kind = "approve" },
-		"disposition":   func(a *TriageAnswer) { a.Disposition = "approved" },
-		"blank":         func(a *TriageAnswer) { a.Rationale = " \t\r\n" },
-		"utf8":          func(a *TriageAnswer) { a.Rationale = string([]byte{0xff}) },
+		"disposition":   func(a *TriageAnswer) { a.Contribution = []byte(`{"Disposition":"approved","Rationale":"x"}`) },
+		"blank": func(a *TriageAnswer) {
+			a.Contribution = []byte(`{"Disposition":"investigate-further","Rationale":"  "}`)
+		},
+		"utf8": func(a *TriageAnswer) { a.Contribution = []byte{0xff} },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -47,7 +48,7 @@ func checkTriageAnswerBindings(t *testing.T) {
 			}
 		})
 	}
-	raw, e := json.Marshal(answer)
+	raw, e := json.Marshal(TriageAnswerExample(&answer))
 	if e != nil {
 		t.Fatal(e)
 	}
