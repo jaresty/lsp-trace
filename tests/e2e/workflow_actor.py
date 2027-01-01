@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 from workflow_receipts import ChildRecorder, evidence_directory
 from workflow_partition import full_pages, check_packet
@@ -30,7 +31,8 @@ def digest(raw):
     return 'sha256:' + hashlib.sha256(raw).hexdigest()
 def b64(raw):
     return base64.b64encode(raw).decode()
-actor = 'controlled-' + role + '-pid-' + str(os.getpid())
+# One invocation identity; a recycled PID must not replay another actor's request.
+actor = 'controlled-' + role + '-' + uuid.uuid4().hex
 pull = task is None
 assert not pull or (role == 'author' and variant == 'pull')
 acquire_args = [binary, 'inventory', 'read', directory, '--worker', actor, '--request', actor, '--size', '1']
