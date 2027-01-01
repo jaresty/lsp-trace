@@ -23,6 +23,12 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Batch regression selection — accepted eight-root addition
+
+Select all eight actual roots in internal/capturegit/batch_test.go, including TestBlobBatchClassification added by the final correction. The earlier seven-root recommendation was stale; none is omitted. Portable manifest39->47; unique names234->242; actual discovered nonlive package/root pairs241->249, with live242->250 per OS (750 three-OS obligations). Existing lane assignments, fingerprints and timeouts remain; stability guards retain19->29->39 and add39->47.
+
+Evidence `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/ci-batch-eight-20261231-C2Nb5l/REPORT.md`: clean HEAD plus two-script overlay passed87 native guards,63 support tests and8/8 new Go roots (51 subtest passes). Parent inspected full diff and independently passed87 guards in4.500s. No production or paused-file changes. Hosted qualification and scale study remain pending. Commit subject: `ci: select all Git batch regression roots`.
+
 ## Stateless Git consolidation — accepted bounded implementation
 
 Base `b2eb50dcf693c73faddd25c18a277286e4121563` has GitHub-reported successful run 53058687043; individual hosted receipts have not yet been reconciled by the parent. This is not hosted qualification of the following change.
