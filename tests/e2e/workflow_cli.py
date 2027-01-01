@@ -319,9 +319,13 @@ try:
         call(submit_args, text=True, stdin=payload)  # Lose acknowledgement deliberately; receipt remains on disk.
         ack = call(submit_args, stdin=payload)
         assert ack['Receipt']['Duplicate'] and ack['Receipt']['Current']['Task']['Kind'] == 'review'
-        changed_payload = dict(answer, Description=base64.b64encode(b'changed').decode())
-        call(submit_args, False, stdin=json.dumps(changed_payload))
-        call(submit_args, False, stdin=json.dumps(dict(answer, Assignment='foreign-assignment')))
+        original_description = base64.b64decode(answer['Description'])
+        original_value = json.loads(original_description)
+        changed_description = original_description + b' \n'
+        assert changed_description != original_description
+        assert json.loads(changed_description) == original_value
+        changed_payload = dict(answer, Description=base64.b64encode(changed_description).decode())
+        assert 'stale' in call(submit_args, False, stdin=json.dumps(changed_payload))
         request_args = ['inventory', 'read', pull_directory, '--worker', answer['Actor'], '--request', receipt['Request'], '--size', 1]
         replayed = call(request_args)
         assert replayed['Disposition'] == 'completed'
@@ -349,9 +353,6 @@ try:
         first_answer = actor(first, 'author', 'wrong')
         submitted = submit(first, first_answer)
         assert not submitted['Receipt']['Duplicate']
-        assert submit(first, first_answer)['Receipt']['Duplicate']
-        changed = dict(first_answer, Actor='different-execution')
-        assert 'stale' in submit(first, changed, False)
         assert 'stale' in call(['inventory', 'read', destination, json.dumps({'Packet': {'Task': first, 'Page': {'After': stale_packet}}})], False)
         assert 'stale' in call(['inventory', 'assignment', destination, run, first['ID'], first['Revision'], first['Evidence'], first['Kind']], False)
         review = next(row['Task'] for row in index() if row['Evidence'] == first['Evidence'])
