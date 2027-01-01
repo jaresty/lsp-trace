@@ -2,6 +2,9 @@ package census
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -9,15 +12,51 @@ import (
 
 func TestCaptureReferenceIndependentOfManifest(t *testing.T) {
 	d, manifest, _ := captureSymbolFixture(t, symbolBody, relationCaps, true, symbolResponses())
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Independent expected token: exact manifest bytes, not re-encoded fields
+	// or the production CaptureSnapshotToken/identity helpers.
+	expectedToken := func(raw []byte) string {
+		identity := fmt.Sprintf(`{"ID":"%x","Bytes":%d}`, sha256.Sum256(raw), len(raw))
+		return base64.RawURLEncoding.EncodeToString([]byte(identity))
+	}
 	view, err := InspectCapture(context.Background(), manifest, d)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if view.SnapshotToken == "" || view.SnapshotToken != expectedToken(raw) {
+		t.Fatalf("P1 exact raw manifest token: %q", view.SnapshotToken)
+	}
+	// Whitespace is valid manifest JSON but changes its exact-byte identity.
+	formatted := append([]byte("\n "), raw...)
+	formatted = append(formatted, '\n')
+	if err := os.WriteFile(manifest, formatted, 0600); err != nil {
+		t.Fatal(err)
+	}
+	formattedView, err := InspectCapture(context.Background(), manifest, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if formattedView.SnapshotToken != expectedToken(formatted) || formattedView.SnapshotToken == view.SnapshotToken {
+		t.Fatalf("P1 differently formatted manifest token: %q", formattedView.SnapshotToken)
 	}
 	if err = os.Remove(manifest); err != nil {
 		t.Fatal(err)
 	}
 	got, err := InspectCaptureReference(context.Background(), *view.Manifest.Evidence, d)
-	if err != nil || !reflect.DeepEqual(got, view) {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SnapshotToken != "" || got.Successor != nil {
+		t.Fatalf("P1 reference invented manifest metadata: token=%q successor=%+v", got.SnapshotToken, got.Successor)
+	}
+	// Only path-specific tokens differ. Never normalize the reference view or
+	// omit any other field (including Successor) from the comparison.
+	view.SnapshotToken = ""
+	formattedView.SnapshotToken = ""
+	if !reflect.DeepEqual(got, view) || !reflect.DeepEqual(got, formattedView) {
 		t.Fatalf("P1 exact immutable reference: %v", err)
 	}
 	projection, err := ProjectCaptureReference(context.Background(), *view.Manifest.Evidence, d)

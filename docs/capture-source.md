@@ -1,4 +1,4 @@
-# Experimental capture v2 and exact source ranges
+# Experimental capture v3 and exact source ranges
 
 ```sh
 lsp-trace census capture /existing/repository-or-subdirectory /new/capture
@@ -11,8 +11,61 @@ The normal user profile still chooses the provider and artifact store. Capture u
 one owned provider lifetime, with cleanup before final publication. Inspect and
 source require only the existing artifact-store selector, not a provider profile.
 `source` additionally requires the recorded local Git repository and Git executable.
-The experimental provider/census schemas are v2. V1 is refused with an unsupported
-version diagnostic; there is no migration or legacy source-object fallback.
+The experimental provider/census capture schemas are v3. Older capture versions are
+refused; there is no migration or legacy source-object fallback. Query plans retain
+their existing v2 schema.
+
+## Fresh successor and read-only recovery
+
+```sh
+lsp-trace census inspect PREVIOUS_DIRECTORY
+lsp-trace census restart PREVIOUS_DIRECTORY NEW_DIRECTORY --request ID --previous SNAPSHOT_TOKEN --authorize-fresh
+lsp-trace census restart PREVIOUS_DIRECTORY NEW_DIRECTORY --request ID --previous SNAPSHOT_TOKEN --authorize-fresh --fresh-scope SCOPE --queries PLAN
+lsp-trace census restart PREVIOUS_DIRECTORY NEW_DIRECTORY --request ID --previous SNAPSHOT_TOKEN --authorize-fresh --fresh-scope SCOPE --symbols-only
+lsp-trace census restart --recover NEW_DIRECTORY --request ID
+```
+
+Copy the exact `SnapshotToken` from predecessor inspection. It identifies manifest
+bytes, not permission to acquire. `--authorize-fresh` explicitly starts a new
+provider lifetime. Without `--fresh-scope`, the predecessor's selection and plan
+are freshly prepared and must have identical Git/source pins. No observations or
+old transport are reused. A new selection requires `--fresh-scope` and exactly one
+of `--queries` or `--symbols-only`; depths and exploration remain in the query plan.
+An acquiring predecessor has no usable invocation, so requires this explicit fresh
+selection. Ordinary capture still creates a separate capture-v3 directory.
+
+For a successor with a valid restart sidecar, `inspect` and `restart --recover`
+read its recorded store without provider configuration, workspace or Git access.
+Repeating execution with an existing request is refused, not redispatched. Recover
+using the **same request ID and destination**; do not generate a new ID for each
+retry. Deliberately starting another acquisition requires a new request, new
+destination and fresh authorization.
+
+Recovery returns a retained or reconstructed deterministic receipt without writing
+one. Repeated recovery produces identical CLI receipt bytes while dependencies
+validate. Stored receipt JSON has no trailing newline; CLI JSON adds one newline.
+Failed and canceled outcomes remain failures and return nonzero. A valid incomplete
+reservation with no capture reports `UNKNOWN` and possible prior consumption;
+recovery returns nonzero, while inspection can return zero for that readable
+unknown disposition. Absent capture inspection retains a zero-valued manifest,
+no snapshot token, invocation, state or evidence, and the explicit qualifications
+`SourceVerification=DEFERRED` and `ConsumerReadiness=NOT_EVALUATED / NOT_ADMITTED`.
+`Successor.Status=UNKNOWN` is not a terminal acquisition claim. Corrupt or missing
+required retained dependencies fail instead of becoming a successful unknown view.
+Before the restart sidecar exists, recovery can be unavailable; absence alone does
+not prove that an earlier provider consumed nothing.
+
+Execution holds both the new destination writer guard and the store-wide request
+guard. It never locks, takes over or removes the predecessor's guard. Recovery does
+not remove stale guards or infer takeover permission from age or a PID. Cleanup
+covers owned transport/readers, not arbitrary grandchildren. These are process-crash
+recovery guarantees, not power-loss durability guarantees.
+
+Recovery does not verify all old source bodies or make them available. Source
+reading remains lazy and selected-only and still needs the recorded local Git
+objects. All existing qualifications remain: `ANALYZED_VERSION_UNVERIFIED`,
+`authority=0`, `accepted=false`, `completeness=UNKNOWN`, `absence=PROHIBITED`.
+Acquisition recovery is separate from reading and inventory/refactoring continuation.
 
 ## Git admission and source custody
 
@@ -175,6 +228,7 @@ qualification measurements there remain historical.
 
 Repository owners control object retention and garbage collection. Keep the local
 objects and locators available; captures do not guarantee their lifetime. Relocation
-is not guessed. Self-contained export, multi-repository expansion, acquisition
-restart and semantic consumers remain deferred. Local controlled tests are not live
-provider, hosted-platform or production acceptance evidence.
+is not guessed. Self-contained export and multi-repository expansion remain
+deferred; fresh acquisition does not restore missing old source objects. Local
+controlled tests are not live-provider, hosted-platform or production acceptance
+evidence.

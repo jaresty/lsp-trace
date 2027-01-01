@@ -196,6 +196,20 @@ func PrepareCapture(ctx context.Context, scope Scope, plan *CapturePlan, publish
 	return s, nil
 }
 
+// PreparedInvocation returns a detached snapshot before transport startup. Context
+// remains a caller label: restart supplies its binding through Scope at preparation.
+func (s *CaptureSession) PreparedInvocation() (CaptureInvocation, error) {
+	var out CaptureInvocation
+	if s == nil || s.finished != nil || s.state.Phase != "" {
+		return out, errors.New("capture: prepared unexecuted session required")
+	}
+	raw, err := json.Marshal(s.invocation)
+	if err == nil {
+		err = json.Unmarshal(raw, &out)
+	}
+	return out, err
+}
+
 func (s *CaptureSession) Execute(ctx context.Context, client *lsp.Client, init lsp.InitializationObservation) (err error) {
 	if s == nil || ctx == nil || client == nil {
 		return errors.New("capture: session, client and context required")
@@ -363,6 +377,91 @@ func captureOutcome(a CaptureAttempt) string {
 	return "nonempty"
 }
 
+// ValidatePreparedCaptureInvocation validates the shape and bindings of a successful
+// detached preparation. It performs no I/O, creates no execution observations and
+// does not verify source contents or the current workspace. It grants no dispatch
+// authority; the caller must separately validate its retained intent.
+func ValidatePreparedCaptureInvocation(inv CaptureInvocation) error {
+	if inv.Refusal != "" || inv.GitBefore.Status != "clean" {
+		return errors.New("capture: successful preparation required")
+	}
+	if err := captureGitInvocation(inv); err != nil {
+		return err
+	}
+	return captureInvocation(inv)
+}
+
+// captureInvocation is shared by successful preparation admission and replay.
+// Refused preparations may retain partial selections; their failure and absence
+// of execution evidence are checked separately by ReplayCapture.
+func captureInvocation(inv CaptureInvocation) error {
+	if inv.Version != CaptureVersion {
+		return errors.New("capture: unsupported capture version (v3 required; incompatible carriers are not migrated)")
+	}
+	if inv.Plan == nil {
+		if inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
+			return errors.New("capture: recursive scope without plan")
+		}
+	} else if inv.Scope.DownDepth != inv.Plan.DownDepth || inv.Scope.UpDepth != inv.Plan.UpDepth || !slices.Equal(inv.Scope.ExplorationRoots, inv.Plan.ExplorationRoots) {
+		return errors.New("capture: recursive plan/scope mismatch")
+	}
+	if err := captureScope(inv); err != nil {
+		return err
+	}
+	if inv.Scope.Limits.MaxRequests != nil && *inv.Scope.Limits.MaxRequests < 0 && inv.Refusal == "" {
+		return errors.New("capture: negative request budget")
+	}
+	if err := ValidateExplorationPolicy(inv.Scope); err != nil {
+		return err
+	}
+	if err := validateLanguagePolicy(inv.Scope.LanguagePolicy, inv.Files); err != nil {
+		return err
+	}
+	selected, err := censusacquisition.SelectedSourceFiles(inv.Scope.Workspace, inv.Files, inv.Scope.Filters)
+	if err != nil {
+		return err
+	}
+	if len(selected) != len(inv.Sources) && inv.Refusal == "" {
+		return errors.New("capture: missing selected source")
+	}
+	for i, s := range inv.Sources {
+		if s.RetentionError != "" && inv.Refusal == "" {
+			return errors.New("capture: retention failure without failed preparation")
+		}
+		if i >= len(selected) || !reflect.DeepEqual(s.File, selected[i]) || (s.Object == nil) != (s.RetentionError != "") {
+			return errors.New("capture: source correspondence")
+		}
+		if s.Object != nil && !captureDigest(s.Object.Digest) {
+			return errors.New("capture: invalid source identity")
+		}
+	}
+	if inv.Plan != nil {
+		raw, _ := json.Marshal(inv.Plan)
+		if _, err := DecodeCapturePlan(raw); err != nil {
+			return err
+		}
+		for qi, q := range inv.Plan.Queries {
+			matched := false
+			for _, s := range inv.Sources {
+				if len(s.PositionChecks) != len(inv.Plan.Queries) {
+					return errors.New("capture: coordinate receipt count")
+				}
+				binding := s.File.Path == q.Path && s.Object != nil && s.Object.Digest == q.Digest && s.Object.ByteLength == q.ByteLength
+				if s.PositionChecks[qi] && !binding {
+					return errors.New("capture: position receipt outside source binding")
+				}
+				if binding && s.PositionChecks[qi] {
+					matched = true
+				}
+			}
+			if !matched && inv.Refusal == "" {
+				return errors.New("capture: plan binding")
+			}
+		}
+	}
+	return nil
+}
+
 // ReplayCapture re-derives exact expected traffic, dependency IDs, original item
 // parameters and method outcomes without reading source bodies or a workspace.
 // It does not authenticate origin or verify source-content position receipts.
@@ -390,21 +489,11 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	if err := captureValidateSupport(inv, state); err != nil {
 		return fail(err)
 	}
-	if inv.Plan == nil {
-		if inv.Scope.DownDepth != 0 || inv.Scope.UpDepth != 0 || len(inv.Scope.ExplorationRoots) != 0 {
-			return fail(errors.New("capture: recursive scope without plan"))
-		}
-	} else if inv.Scope.DownDepth != inv.Plan.DownDepth || inv.Scope.UpDepth != inv.Plan.UpDepth || !slices.Equal(inv.Scope.ExplorationRoots, inv.Plan.ExplorationRoots) {
-		return fail(errors.New("capture: recursive plan/scope mismatch"))
-	}
-	if err := captureScope(inv); err != nil {
+	if err := captureInvocation(inv); err != nil {
 		return fail(err)
 	}
 	if state.Phase != "querying" && state.Phase != "queried" && (len(state.Traversals) != 0 || len(state.Anchors) != 0 || len(state.SupportSources) != 0) {
 		return fail(errors.New("capture: recursive evidence outside query phase"))
-	}
-	if inv.Scope.Limits.MaxRequests != nil && *inv.Scope.Limits.MaxRequests < 0 && inv.Refusal == "" {
-		return fail(errors.New("capture: negative request budget"))
 	}
 	if state.ContextBoundary != nil && (state.ContextStop == "" || state.Phase != "querying") {
 		return fail(errors.New("capture: context boundary outside stopped query"))
@@ -418,52 +507,9 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	if state.ContextStop != "" && !slices.Contains(state.FinalContextStops, state.ContextStop) {
 		return fail(errors.New("capture: execution stop absent from final context causes"))
 	}
-	if err := ValidateExplorationPolicy(inv.Scope); err != nil {
-		return fail(err)
-	}
-	if err := validateLanguagePolicy(inv.Scope.LanguagePolicy, inv.Files); err != nil {
-		return fail(err)
-	}
-	selected, err := censusacquisition.SelectedSourceFiles(inv.Scope.Workspace, inv.Files, inv.Scope.Filters)
-	if err != nil {
-		return fail(err)
-	}
-	if len(selected) != len(inv.Sources) && inv.Refusal == "" {
-		return fail(errors.New("capture: missing selected source"))
-	}
-	for i, s := range inv.Sources {
-		if s.RetentionError != "" && (inv.Refusal == "" || state.Failure == "") {
+	for _, s := range inv.Sources {
+		if s.RetentionError != "" && state.Failure == "" {
 			return fail(errors.New("capture: retention failure without failed preparation"))
-		}
-		if i >= len(selected) || !reflect.DeepEqual(s.File, selected[i]) || (s.Object == nil) != (s.RetentionError != "") {
-			return fail(errors.New("capture: source correspondence"))
-		}
-		if s.Object != nil && !captureDigest(s.Object.Digest) {
-			return fail(errors.New("capture: invalid source identity"))
-		}
-	}
-	if inv.Plan != nil {
-		raw, _ := json.Marshal(inv.Plan)
-		if _, err := DecodeCapturePlan(raw); err != nil {
-			return fail(err)
-		}
-		for qi, q := range inv.Plan.Queries {
-			matched := false
-			for _, s := range inv.Sources {
-				if len(s.PositionChecks) != len(inv.Plan.Queries) {
-					return fail(errors.New("capture: coordinate receipt count"))
-				}
-				binding := s.File.Path == q.Path && s.Object != nil && s.Object.Digest == q.Digest && s.Object.ByteLength == q.ByteLength
-				if s.PositionChecks[qi] && !binding {
-					return fail(errors.New("capture: position receipt outside source binding"))
-				}
-				if binding && s.PositionChecks[qi] {
-					matched = true
-				}
-			}
-			if !matched && inv.Refusal == "" {
-				return fail(errors.New("capture: plan binding"))
-			}
 		}
 	}
 	if inv.Refusal != "" {
@@ -578,7 +624,7 @@ func ReplayCapture(invRaw, stateRaw []byte) (CaptureInvocation, CaptureState, er
 	derived.Traversals = nil
 	anchorIndex := 0
 	resolver := captureReplayResolver(inv, state, &anchorIndex)
-	err = captureRecursiveWalk(inv, &derived, func(want CaptureAttempt) (CaptureAttempt, error) {
+	err := captureRecursiveWalk(inv, &derived, func(want CaptureAttempt) (CaptureAttempt, error) {
 		if n >= len(state.Attempts) {
 			return want, errors.New("capture: missing observation")
 		}

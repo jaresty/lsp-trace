@@ -81,27 +81,19 @@ func captureGitObservation(o capturegit.Observation) error {
 	}
 	return nil
 }
-func captureGitCorrespondence(inv CaptureInvocation, state CaptureState) error {
+
+// captureGitInvocation checks only retained pre-admission facts. Both prepared
+// admission and terminal replay use these rules without reobserving Git.
+func captureGitInvocation(inv CaptureInvocation) error {
 	if e := captureGitObservation(inv.GitBefore); e != nil {
 		return e
 	}
-	if e := captureGitObservation(state.GitAfter); e != nil {
-		return e
-	}
 	before := inv.GitBefore
-	if before.Status != "clean" {
-		if inv.Refusal == "" || len(inv.Sources) != 0 || len(inv.Files) != 0 || state.GitAfter.Status != "not-run" {
-			return errors.New("capture: failed Git admission dispatched")
-		}
+	if before.Status != "clean" && (inv.Refusal == "" || len(inv.Sources) != 0 || len(inv.Files) != 0) {
+		return errors.New("capture: failed Git admission dispatched")
 	}
 	if before.Repository != nil && before.Repository.RequestedWorkspace != filepath.Clean(inv.Scope.Workspace) {
 		return errors.New("capture: Git workspace binding")
-	}
-	if state.GitAfter.Status == "clean" && (before.Status != "clean" || !reflect.DeepEqual(before.Repository, state.GitAfter.Repository)) {
-		return errors.New("capture: changed postcheck repository")
-	}
-	if state.GitAfter.Status != "clean" && state.Failure == "" {
-		return errors.New("capture: Git postcheck failure reported success")
 	}
 	for _, src := range inv.Sources {
 		if (src.Git == nil) != (src.Object == nil) {
@@ -118,6 +110,26 @@ func captureGitCorrespondence(inv CaptureInvocation, state CaptureState) error {
 				return errors.New("capture: changed Git source identity")
 			}
 		}
+	}
+	return nil
+}
+
+func captureGitCorrespondence(inv CaptureInvocation, state CaptureState) error {
+	if e := captureGitInvocation(inv); e != nil {
+		return e
+	}
+	if e := captureGitObservation(state.GitAfter); e != nil {
+		return e
+	}
+	before := inv.GitBefore
+	if before.Status != "clean" && state.GitAfter.Status != "not-run" {
+		return errors.New("capture: failed Git admission dispatched")
+	}
+	if state.GitAfter.Status == "clean" && (before.Status != "clean" || !reflect.DeepEqual(before.Repository, state.GitAfter.Repository)) {
+		return errors.New("capture: changed postcheck repository")
+	}
+	if state.GitAfter.Status != "clean" && state.Failure == "" {
+		return errors.New("capture: Git postcheck failure reported success")
 	}
 	return nil
 }

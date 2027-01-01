@@ -5,6 +5,32 @@ and semantic work. Everything remains **provisional, not an accepted semantic
 inventory**. No MCP, native Trace, legacy combined startup, hidden baseline dependency,
 provider fallback, automatic refactor, or automatic semantic approval is exposed.
 
+## Recover an interrupted fresh capture
+
+The experimental capture-v3 commands distinguish **read-only recovery** from
+**starting a new acquisition**:
+
+```sh
+lsp-trace census inspect PREVIOUS_DIRECTORY
+lsp-trace census restart PREVIOUS_DIRECTORY NEW_DIRECTORY --request ID --previous SNAPSHOT_TOKEN --authorize-fresh
+lsp-trace census restart --recover NEW_DIRECTORY --request ID
+```
+
+Copy `SnapshotToken` from inspection. A fresh restart starts a new provider and
+reuses selection/plan intent only; it freshly checks the same Git/source pins and
+never continues an old transport or inherits observations. A different selection
+requires `--fresh-scope SCOPE` and exactly one of `--queries PLAN` or `--symbols-only`.
+
+Recovery uses the same request ID and destination, reads retained results without
+provider configuration, workspace or Git, and never dispatches again. Repeating
+execution with an existing request is refused: recover instead. A deliberately new
+acquisition needs a new request, new destination and explicit fresh authorization.
+`UNKNOWN`, failed and canceled recovery return nonzero; inspection may successfully
+show an `UNKNOWN` disposition without claiming a completed capture. These commands
+are separate from reading or inventory/refactoring work continuation. See
+[fresh capture and recovery](docs/capture-source.md#fresh-successor-and-read-only-recovery)
+for limits, receipt framing and retained-source requirements.
+
 ## Capture once; derive and continue offline
 
 ```sh

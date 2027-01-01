@@ -25,7 +25,7 @@ const censusRelationshipsUsage = "census relationships DIRECTORY [--method defin
 
 const censusSymbolsUsage = "census symbols DIRECTORY [--path PATH] [--name EXACT_NAME] | census symbol DIRECTORY --occurrence TOKEN"
 
-const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json (v2: explicit downDepth/upDepth, optional explorationRoots)] | census inspect DIRECTORY | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage + " | " + censusRelationshipsUsage
+const censusCaptureUsage = "usage: lsp-trace census capture SCOPE DIRECTORY [--queries PLAN.json (v2: explicit downDepth/upDepth, optional explorationRoots)] | census inspect DIRECTORY | " + censusRestartUsage + " | " + censusSourceUsage + " | " + censusReadingUsage + " | " + censusSymbolsUsage + " | " + censusRelationshipsUsage
 
 // finishCaptureOffline closes the owned store before any successful JSON output.
 // Reading and symbol routes share this small failure boundary; it does not open
@@ -188,6 +188,9 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 	if ctx == nil {
 		return fail(errors.New("capture: context required"))
 	}
+	if len(args) > 0 && args[0] == "restart" {
+		return runCaptureRestart(ctx, args[1:], out, stderr)
+	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 		_, err := fmt.Fprintln(out, censusCaptureUsage)
 		if err == nil {
@@ -258,6 +261,11 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
 			fmt.Fprintln(stderr, censusCaptureUsage)
 			return 2
+		}
+		if _, err := os.Lstat(filepath.Join(args[1], census.RestartSidecar)); err == nil {
+			return runRestartInspection(ctx, args[1], out, stderr)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fail(err)
 		}
 		deps, close, err := captureOfflineDependencies()
 		if err != nil {
@@ -342,13 +350,20 @@ func runCapture(ctx context.Context, args []string, out, stderr io.Writer) (code
 	return emit(manifest)
 }
 
+func captureSourceScope(c inventorySourceConfig) provider.Scope {
+	return provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, LanguagePolicy: c.LanguagePolicy.Clone()}
+}
+
 func captureSourceAcquire(ctx context.Context, c inventorySourceConfig, plan *provider.CapturePlan, publish func([]byte) (sourceobject.Identity, error)) (provider.CaptureResult, error) {
-	scope := provider.Scope{Workspace: c.Workspace, Roots: c.Roots, Filters: c.Filters, PrunedDirectories: c.PrunedDirectories, LanguagePolicy: c.LanguagePolicy.Clone()}
-	session, err := provider.PrepareCapture(ctx, scope, plan, publish)
+	session, err := provider.PrepareCapture(ctx, captureSourceScope(c), plan, publish)
 	if err != nil {
 		return session.Finish(err), err
 	}
-	err = withServerTransport(ctx, c.Command, c.Args, c.Env, func(active context.Context, conn *jsonrpc.Conn) error {
+	return captureSourceExecute(ctx, c, session)
+}
+
+func captureSourceExecute(ctx context.Context, c inventorySourceConfig, session *provider.CaptureSession) (provider.CaptureResult, error) {
+	err := withServerTransport(ctx, c.Command, c.Args, c.Env, func(active context.Context, conn *jsonrpc.Conn) error {
 		client := lsp.NewClient(conn)
 		initialization, initErr := client.InitializeObserved(active, fileuri.FromPath(c.Workspace))
 		acquireErr := session.Execute(active, client, initialization)

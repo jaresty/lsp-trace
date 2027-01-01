@@ -35,6 +35,8 @@ type CaptureCarrier struct {
 	Originals  CaptureOriginals
 }
 type CaptureInspection struct {
+	SnapshotToken      string           `json:",omitempty"`
+	Successor          *RestartRecovery `json:",omitempty"`
 	Manifest           CaptureManifest
 	Invocation         *provider.CaptureInvocation
 	State              *provider.CaptureState
@@ -178,6 +180,7 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 	if err != nil {
 		return out, err
 	}
+	out.SnapshotToken = CaptureSnapshotToken(raw)
 	if err := decode(raw, &out.Manifest); err != nil {
 		return out, err
 	}
@@ -217,6 +220,7 @@ func InspectCapture(ctx context.Context, path string, d Dependencies) (CaptureIn
 	if verified.Manifest.Version != m.Version || verified.Manifest.Status != m.Status || verified.Manifest.Failure != m.Failure || verified.Manifest.Qualification != m.Qualification {
 		return out, ErrInvalid
 	}
+	verified.SnapshotToken = out.SnapshotToken
 	return verified, nil
 }
 
