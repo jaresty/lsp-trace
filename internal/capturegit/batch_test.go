@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -296,73 +297,92 @@ func TestCombinedLocator(t *testing.T) {
 func TestBatchNativeCompatibility(t *testing.T) {
 	for _, format := range []string{"sha1", "sha256"} {
 		t.Run(format, func(t *testing.T) {
-			base := t.TempDir()
-			dir := filepath.Join(base, "repo\nnewline")
-			if err := os.Mkdir(dir, 0700); err != nil {
-				t.Skipf("filesystem cannot represent newline directory: %v", err)
-			}
-			fixtureGit(t, dir, "init", "-q", "--object-format="+format)
-			body := []byte("\x00binary\r\nmissing\n\xff\x00")
-			for name, raw := range map[string][]byte{"space tab\tline\nname": body, "empty": {}} {
-				if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			fixtureGit(t, dir, "add", ".")
-			fixtureGit(t, dir, "commit", "-qm", "batch fixture")
-			o, err := Observe(context.Background(), dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := *o.Repository
-			entries, err := Entries(context.Background(), r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, entry := range entries {
-				got, err := Blob(context.Background(), r, entry)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := body
-				if entry.Path == "empty" {
-					want = []byte{}
-				}
-				src := Source{entry.Path, entry.Mode, entry.OID, Digest(want), uint64(len(want))}
-				resolved, err := Resolve(context.Background(), r, src)
-				if err != nil || !bytes.Equal(got, want) || !bytes.Equal(resolved, want) {
-					t.Fatal("native bytes", err)
-				}
-			}
-			for _, tc := range []struct{ name, oid, want string }{
-				{"commit", r.Commit, "capturegit: expected blob object"},
-				{"tree", fixtureGit(t, dir, "rev-parse", "HEAD^{tree}"), "capturegit: expected blob object"},
-				{"missing", strings.Repeat("0", len(r.Commit)), "capturegit: missing blob object"},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					got, err := Blob(context.Background(), r, Entry{"empty", "100644", tc.oid, "blob"})
-					if got != nil || err == nil || err.Error() != tc.want {
-						t.Fatalf("bytes=%q err=%v want=%q", got, err, tc.want)
-					}
+			t.Run("portable", func(t *testing.T) {
+				testBatchNativeCompatibility(t, format, "repo with spaces", "file with spaces")
+			})
+			// Windows disallows control characters in directory and file names.
+			// Keep this extra pathname coverage without skipping portable coverage.
+			if runtime.GOOS != "windows" {
+				t.Run("posix-special-paths", func(t *testing.T) {
+					testBatchNativeCompatibility(t, format, "repo\nnewline", "space tab\tline\nname")
 				})
 			}
-			fixtureGit(t, dir, "-c", "tag.gpgsign=false", "tag", "-a", "blob-tag", entries[0].OID, "-m", "tag of blob")
-			tag := fixtureGit(t, dir, "rev-parse", "blob-tag")
-			if got, err := Blob(context.Background(), r, Entry{"empty", "100644", tag, "blob"}); got != nil || err == nil || err.Error() != "capturegit: expected blob object" {
-				t.Fatalf("annotated tag: bytes=%q err=%v", got, err)
-			}
-			linked := filepath.Join(base, "linked")
-			fixtureGit(t, dir, "worktree", "add", "-q", "--detach", linked, r.Commit)
-			lo, err := Observe(context.Background(), linked)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = verifyReadLocator(context.Background(), *lo.Repository); err != nil {
-				t.Fatal("linked locator", err)
-			}
-			t.Logf("NATIVE format=%s binary/empty/newline-path/worktree/wrong-type/missing passed", format)
 		})
 	}
+}
+
+func testBatchNativeCompatibility(t *testing.T, format, dirname, filename string) {
+	t.Helper()
+	base := t.TempDir()
+	dir := filepath.Join(base, dirname)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, dir, "init", "-q", "--object-format="+format)
+	body := []byte("\x00binary\r\nmissing\n\xff\x00")
+	files := map[string][]byte{filename: body, "empty": {}}
+	for name, raw := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixtureGit(t, dir, "add", ".")
+	fixtureGit(t, dir, "commit", "-qm", "batch fixture")
+	o, err := Observe(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := *o.Repository
+	entries, err := Entries(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(files) {
+		t.Fatalf("entries=%d want=%d", len(entries), len(files))
+	}
+	for _, entry := range entries {
+		got, err := Blob(context.Background(), r, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, ok := files[entry.Path]
+		if !ok {
+			t.Fatalf("unexpected entry path %q", entry.Path)
+		}
+		delete(files, entry.Path)
+		src := Source{entry.Path, entry.Mode, entry.OID, Digest(want), uint64(len(want))}
+		resolved, err := Resolve(context.Background(), r, src)
+		if err != nil || !bytes.Equal(got, want) || !bytes.Equal(resolved, want) {
+			t.Fatal("native bytes", err)
+		}
+	}
+	for _, tc := range []struct{ name, oid, want string }{
+		{"commit", r.Commit, "capturegit: expected blob object"},
+		{"tree", fixtureGit(t, dir, "rev-parse", "HEAD^{tree}"), "capturegit: expected blob object"},
+		{"missing", strings.Repeat("0", len(r.Commit)), "capturegit: missing blob object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Blob(context.Background(), r, Entry{"empty", "100644", tc.oid, "blob"})
+			if got != nil || err == nil || err.Error() != tc.want {
+				t.Fatalf("bytes=%q err=%v want=%q", got, err, tc.want)
+			}
+		})
+	}
+	fixtureGit(t, dir, "-c", "tag.gpgsign=false", "tag", "-a", "blob-tag", entries[0].OID, "-m", "tag of blob")
+	tag := fixtureGit(t, dir, "rev-parse", "blob-tag")
+	if got, err := Blob(context.Background(), r, Entry{"empty", "100644", tag, "blob"}); got != nil || err == nil || err.Error() != "capturegit: expected blob object" {
+		t.Fatalf("annotated tag: bytes=%q err=%v", got, err)
+	}
+	linked := filepath.Join(base, "linked")
+	fixtureGit(t, dir, "worktree", "add", "-q", "--detach", linked, r.Commit)
+	lo, err := Observe(context.Background(), linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = verifyReadLocator(context.Background(), *lo.Repository); err != nil {
+		t.Fatal("linked locator", err)
+	}
+	t.Logf("NATIVE format=%s directory=%q file=%q binary/empty/worktree/wrong-type/missing passed", format, dirname, filename)
 }
 
 func TestStatelessBindingCounts(t *testing.T) {
