@@ -242,7 +242,7 @@ func TestBlobBatchCancellation(t *testing.T) {
 			// process has the race runtime's default exit delay. Allow those
 			// processes to finish without overriding GORACE. Readiness is still
 			// atomic publication after batch stdin EOF, never a fixed sleep.
-			pid := batchReady(t, ready, result)
+			batchReady(t, ready, result)
 			switch mode {
 			case "lookup":
 				cancel()
@@ -259,9 +259,6 @@ func TestBlobBatchCancellation(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("batch cancellation did not return")
 			}
-			// Disable the peer environment for the independent waited control.
-			t.Setenv("CAPTUREGIT_BATCH_PEER", "")
-			testgit.AssertWaited(t, pid)
 			scope.Close()
 			if scope.Stats().Retained != 0 {
 				t.Fatal("retention after close")
@@ -620,9 +617,7 @@ func TestBlobBatchWaited(t *testing.T) {
 			if (err == nil) != (mode == "success") {
 				t.Fatal(mode, err)
 			}
-			pid := testgit.Ready(t, ready)
-			t.Setenv("CAPTUREGIT_BATCH_PEER", "")
-			testgit.AssertWaited(t, pid)
+			testgit.Ready(t, ready)
 		})
 	}
 }

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	dr "lsp-trace/internal/describerequest"
+	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func invariantDescription(t *testing.T, fields string) []byte {
@@ -146,5 +148,100 @@ func TestInvariantPacketRoundTrip(t *testing.T) {
 	}
 	if items[0].Reviewed == nil || !bytes.Equal(items[0].Reviewed.Description, raw) {
 		t.Fatal("reopened bytes changed")
+	}
+}
+
+// Direct semantic boundaries supplement, not replace, packet/CLI capture tests.
+// In particular, JSON decoding may normalize invalid UTF-8 in a string; apply
+// must reject the original bytes before accepting that normalized semantic value.
+func TestInvariantSemanticApplyBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		raw       []byte
+		parseErr  error
+		applyGood bool
+	}{
+		{"controlled", bytes.Clone(controlledDescription), nil, true},
+		{"trailing-whitespace", append(bytes.Clone(controlledDescription), ' ', '\n', '\t'), nil, true},
+		{"replacement-character", bytes.Replace(controlledDescription, []byte("Controlled community"), []byte("\uFFFD"), 1), nil, true},
+		{"empty", nil, dr.ErrSemanticSyntaxV2, false},
+		{"malformed-json", []byte("{"), dr.ErrSemanticSyntaxV2, false},
+		{"trailing-json", append(bytes.Clone(controlledDescription), []byte("{}")...), dr.ErrSemanticSyntaxV2, false},
+		{"missing-fields", []byte("{}"), dr.ErrSemanticSchemaV2, false},
+		{"invalid-verdict", bytes.Replace(controlledDescription, []byte("COMPLETE"), []byte("UNKNOWN"), 1), dr.ErrSemanticValueV2, false},
+		{"invalid-utf8-json-string", bytes.Replace(controlledDescription, []byte("Controlled community"), []byte{0xff}, 1), nil, false},
+		{"invalid-utf8-non-json", []byte{0xff}, dr.ErrSemanticSyntaxV2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := bytes.Clone(tc.raw)
+			semantic, canonical, parseErr := dr.ParseSemanticResponseV2Unbounded(tc.raw)
+			if !errors.Is(parseErr, tc.parseErr) {
+				t.Fatalf("parser error = %v; want %v", parseErr, tc.parseErr)
+			}
+			if !utf8.Valid(tc.raw) && parseErr == nil && (semantic.TargetRole != "\uFFFD" || !utf8.Valid(canonical)) {
+				t.Fatal("invalid-original control did not expose JSON string normalization")
+			}
+			if !bytes.Equal(tc.raw, original) {
+				t.Fatal("parser changed original bytes")
+			}
+			o, selected, answer := submissionValidationFixture(t)
+			answer.Description, answer.ReferenceMembers = tc.raw, nil
+			items := initial(o.state)
+			beforeItems, beforeState := clone(items), clone(o.state)
+			r := submission{selected.ID, selected.Revision, answer}
+			err := apply(o.state, items, r)
+			if !bytes.Equal(tc.raw, original) || !reflect.DeepEqual(o.state, beforeState) {
+				t.Fatal("apply changed original bytes or snapshot")
+			}
+			if !tc.applyGood {
+				if !errors.Is(err, ErrInvalid) || !reflect.DeepEqual(items, beforeItems) {
+					t.Fatalf("invalid semantic apply = %v; items=%+v", err, items)
+				}
+				if utf8.Valid(tc.raw) && parseErr != nil && !strings.Contains(err.Error(), parseErr.Error()) {
+					t.Fatalf("parser diagnostic not adapted to ErrInvalid: %v", err)
+				}
+				return
+			}
+			if err != nil || len(items) != 1 || items[0].Candidate == nil {
+				t.Fatalf("valid semantic apply = %v; items=%+v", err, items)
+			}
+			candidate := items[0].Candidate
+			if !bytes.Equal(candidate.Description, original) || candidate.Author != answer.Actor || candidate.Revision != selected.Revision ||
+				items[0].Task != task(o.state.Run, selected.Evidence, selected.Revision, "review") {
+				t.Fatal("valid semantic transition rewrote bytes or mapped the wrong task")
+			}
+		})
+	}
+}
+
+// This establishes a future CLI conflict representative without deleting any
+// CLI case: equivalent semantic JSON remains a distinct byte-bearing response.
+func TestInvariantSemanticWhitespaceIdentity(t *testing.T) {
+	raws := [][]byte{bytes.Clone(controlledDescription), append(bytes.Clone(controlledDescription), ' ', '\n')}
+	var semantics []dr.SemanticResponseV2
+	var canonical [][]byte
+	var candidates []Candidate
+	for _, raw := range raws {
+		semantic, encoded, err := dr.ParseSemanticResponseV2Unbounded(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		semantics, canonical = append(semantics, semantic), append(canonical, encoded)
+		o, selected, answer := submissionValidationFixture(t)
+		answer.Description, answer.ReferenceMembers = raw, nil
+		items := initial(o.state)
+		if err := apply(o.state, items, submission{selected.ID, selected.Revision, answer}); err != nil {
+			t.Fatal(err)
+		}
+		if items[0].Candidate == nil || !bytes.Equal(items[0].Candidate.Description, raw) {
+			t.Fatal("semantic apply did not retain exact whitespace")
+		}
+		candidates = append(candidates, *items[0].Candidate)
+	}
+	if !reflect.DeepEqual(semantics[0], semantics[1]) || !bytes.Equal(canonical[0], canonical[1]) {
+		t.Fatal("trailing whitespace changed semantic meaning")
+	}
+	if bytes.Equal(candidates[0].Description, candidates[1].Description) || candidates[0].ID == candidates[1].ID {
+		t.Fatal("distinct domain bytes collapsed to one candidate")
 	}
 }

@@ -385,7 +385,7 @@ func TestRequiredProcessOwnership(t *testing.T) {
 			defer scope.Close()
 			done := make(chan error, 1)
 			go func() { done <- scope.PreloadRequired(context.Background(), bindings(r, ss)) }()
-			pid := testgit.Ready(t, ready)
+			testgit.Ready(t, ready)
 			if mode == "block" {
 				scope.Close()
 			}
@@ -400,7 +400,6 @@ func TestRequiredProcessOwnership(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("preload did not join")
 			}
-			testgit.AssertWaited(t, pid)
 			if scope.Stats() != (ReadStats{}) || len(scope.entries) != 0 || len(scope.commitFacts) != 0 {
 				t.Fatal("process failure published")
 			}

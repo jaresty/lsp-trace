@@ -84,29 +84,65 @@ func TestOwnedAdjacencyOverlay(t *testing.T) {
 				"test", "-overlay", overlay, "-p", "1", "-count=1", "-timeout=45s",
 				"-run", "^TestOwnedOverlayChildFixture$", "-json", "./internal/acquisition")
 			cmd.Dir = root
-			// Preserve OS/temp/cache configuration; prohibit downloads and inherited
-			// Go build flags/overlays. Environment matching is Windows-safe.
-			overrides := map[string]string{
-				ownedOverlayChild: mode, "GOENV": "off", "GOPROXY": "off", "GOSUMDB": "off",
-				"GOTOOLCHAIN": "local", "GOWORK": "off", "GOTELEMETRY": "off",
-				"GOPACKAGESDRIVER": "off", "GOFLAGS": "-mod=readonly",
-			}
-			for _, entry := range os.Environ() {
-				key, _, _ := strings.Cut(entry, "=")
-				upper := strings.ToUpper(key)
-				if _, ok := overrides[upper]; !ok && upper != "GORACE" && upper != "GOOS" && upper != "GOARCH" {
-					cmd.Env = append(cmd.Env, entry)
-				}
-			}
-			for k, v := range overrides {
-				cmd.Env = append(cmd.Env, k+"="+v)
-			}
+			cmd.Env = ownedOverlayEnv(os.Environ(), cmd.Dir, mode)
 			out, err := cmd.CombinedOutput()
 			if err := ownedChildPassed(out, err); err != nil {
 				t.Fatalf("%s overlay child: %v (context: %v)\n%s", mode, err, ctx.Err(), out)
 			}
 			t.Logf("%s", out)
 		})
+	}
+}
+
+// ownedOverlayEnv preserves OS/temp/cache configuration, but prohibits downloads
+// and inherited Go build flags/overlays. PWD must match the child directory so
+// Go discovers the same logical paths used by the overlay. Matching is case-folded.
+func ownedOverlayEnv(inherited []string, root, mode string) []string {
+	overrides := map[string]string{
+		ownedOverlayChild: mode, "GOENV": "off", "GOPROXY": "off", "GOSUMDB": "off",
+		"GOTOOLCHAIN": "local", "GOWORK": "off", "GOTELEMETRY": "off",
+		"GOPACKAGESDRIVER": "off", "GOFLAGS": "-mod=readonly", "PWD": root,
+	}
+	var env []string
+	for _, entry := range inherited {
+		key, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(key)
+		if _, ok := overrides[upper]; !ok && upper != "GORACE" && upper != "GOOS" && upper != "GOARCH" {
+			env = append(env, entry)
+		}
+	}
+	for k, v := range overrides {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+func TestOwnedOverlayEnvironment(t *testing.T) {
+	root := t.TempDir()
+	inherited := []string{
+		"PWD=stale", "pwd=other", "PwD=duplicate",
+		"gOeNv=on", "GoPrOxY=network", "GoSuMdB=network", "GoToOlChAiN=auto",
+		"GoWoRk=other", "GoTeLeMeTrY=on", "GoPaCkAgEsDrIvEr=other",
+		"GOFLAGS=-overlay=stale.json", "goflags=-race",
+		"lsp_trace_owned_overlay_child=stale",
+		"GORACE=halt_on_error=1", "gorace=other", "goos=other", "GoArCh=other",
+		"PATH=unchanged", "TMPDIR=unchanged", "GOCACHE=unchanged", "mixedKeep=a=b", "EMPTY=",
+	}
+	want := map[string]string{
+		"PWD": root, ownedOverlayChild: "count",
+		"GOENV": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOTOOLCHAIN": "local",
+		"GOWORK": "off", "GOTELEMETRY": "off", "GOPACKAGESDRIVER": "off", "GOFLAGS": "-mod=readonly",
+		"PATH": "unchanged", "TMPDIR": "unchanged", "GOCACHE": "unchanged", "mixedKeep": "a=b", "EMPTY": "",
+	}
+	for _, entry := range ownedOverlayEnv(inherited, root, "count") {
+		key, value, ok := strings.Cut(entry, "=")
+		if expected, exists := want[key]; !ok || !exists || value != expected {
+			t.Fatalf("unexpected, duplicate or incorrect child environment entry %q", entry)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing child environment entries: %v", want)
 	}
 }
 

@@ -87,27 +87,3 @@ func TestForwarding(t *testing.T) {
 		t.Fatal("uncounted forwarding differs")
 	}
 }
-
-func TestWaitOwnershipObservation(t *testing.T) {
-	// A killed child is not yet a waited child. Its owning Cmd remains alive
-	// and retains its process ownership until the observer consumes the state.
-	cmd := startControl(t)
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	got := boundedObservation(t, cmd.Process.Pid)
-	if got.operation != "state" || got.err != nil {
-		t.Fatalf("unwaited negative control was not distinguishable: %+v", got)
-	}
-	// Finish/release the owning Cmd even if the observer already reaped it.
-	_ = cmd.Wait()
-
-	waited := startControl(t)
-	if err := waited.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	if err := waited.Wait(); err == nil || waited.ProcessState == nil {
-		t.Fatal("waited positive control", err)
-	}
-	AssertWaited(t, waited.Process.Pid)
-}

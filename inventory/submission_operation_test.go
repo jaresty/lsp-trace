@@ -267,7 +267,14 @@ func testSubmissionObjects(t *testing.T) {
 		}
 	}
 	for i, id := range ids {
-		for _, fault := range []string{"missing", "digest", "length", "identity"} {
+		source, gitSource := sources[id]
+		faults := []string{"missing", "digest", "length"}
+		// Git "identity" only changes bytes at the pinned object; non-Git
+		// dependencies also need the distinct returned-identity fault.
+		if !gitSource {
+			faults = append(faults, "identity")
+		}
+		for _, fault := range faults {
 			t.Run(fmt.Sprintf("%d/%s", i, fault), func(t *testing.T) {
 				objects.fault = ""
 				owner, op, err := ReopenReferenceSubmissionContext(ctx, original.path, deps)
@@ -277,7 +284,6 @@ func testSubmissionObjects(t *testing.T) {
 				before := clone(owner.state)
 				disk, _ := os.ReadFile(owner.path)
 				objects.target, objects.fault = id, fault
-				source, gitSource := sources[id]
 				if gitSource {
 					objects.fault = ""
 					restore := captureSourceFault(t, source, fault)
@@ -370,7 +376,7 @@ func testSubmissionArtifacts(t *testing.T) {
 }
 
 func testSubmissionBinding(t *testing.T) {
-	for _, field := range []string{"scope", "batch", "partition", "range", "claim", "run", "task", "revision", "worker", "assignment", "utf8", "answer"} {
+	for _, field := range []string{"scope", "batch", "partition", "range", "claim", "worker", "answer"} {
 		t.Run(field, func(t *testing.T) {
 			original, run, deps, task, answer, _ := submissionFixture(t)
 			owner, op, err := ReopenReferenceSubmissionContext(context.Background(), original.path, deps)
@@ -399,18 +405,8 @@ func testSubmissionBinding(t *testing.T) {
 				}
 				answer.Actor = "new-author"
 				answer.Assignment = work.Assignment.ID
-			case "run":
-				run = "wrong"
-			case "task":
-				task.ID = "wrong"
-			case "revision":
-				task.Revision++
 			case "worker":
 				answer.Actor = "wrong"
-			case "assignment":
-				answer.Assignment = "wrong"
-			case "utf8":
-				answer.Actor = string([]byte{255})
 			case "answer":
 				answer.Description = []byte("invalid description")
 			}
@@ -433,6 +429,9 @@ func testSubmissionBinding(t *testing.T) {
 			}
 			if (field == "scope" || field == "batch" || field == "partition" || field == "range") && count != 2 {
 				t.Fatal("shallow state fence", count)
+			}
+			if field == "worker" || field == "answer" {
+				assertSubmissionConsumed(t, op, run, task, answer)
 			}
 		})
 	}

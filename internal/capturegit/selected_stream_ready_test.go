@@ -118,7 +118,7 @@ func TestSelectedReadyCleanup(t *testing.T) {
 	if os.Getenv("CAPTUREGIT_READY_REGRESSION") != "cleanup" {
 		out := selectedReadyFailure(t, "TestSelectedReadyCleanup", "cleanup")
 		if !bytes.Contains(out, []byte(`invalid ready PID "broken"`)) ||
-			!bytes.Contains(out, []byte("cleanup joined and reaped owned child")) ||
+			!bytes.Contains(out, []byte("cleanup joined; owned wait completed")) ||
 			bytes.Contains(out, []byte("cleanup did not join")) {
 			t.Fatalf("readiness-fatal cleanup contract failed:\n%s", out)
 		}
@@ -166,8 +166,10 @@ func TestSelectedReadyCleanup(t *testing.T) {
 			if waitErr == nil {
 				t.Error("controlled child unexpectedly exited successfully")
 			}
-			testgit.AssertWaited(t, pid)
-			t.Log("cleanup joined and reaped owned child")
+			if cmd.ProcessState == nil || cmd.ProcessState.Pid() != pid {
+				t.Fatal("owned wait did not return the exact child state", cmd.ProcessState)
+			}
+			t.Log("cleanup joined; owned wait completed")
 		})
 		registerStreamCleanup(t, cancel, finished)
 		if got := testgit.Ready(t, ready); got != pid {
@@ -176,7 +178,7 @@ func TestSelectedReadyCleanup(t *testing.T) {
 		if err := os.WriteFile(ready, []byte("broken"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		testgit.Ready(t, ready) // Genuine Fatal/Goexit must still cancel, join and reap.
+		testgit.Ready(t, ready) // Genuine Fatal/Goexit must still cancel and join the owned wait.
 		t.Fatal("malformed publication accepted")
 	})
 }
