@@ -14,7 +14,7 @@ from workflow_binary import resolve_binary
 from workflow_receipts import ChildRecorder, evidence_directory
 from workflow_partition import full_pages, collect_structure, collect_packet, collect_capture_reading, check_partition, check_packet, packet_sections, preserve_owner_fixture, EXPECTED_BODIES, native_range
 from workflow_owners import initialize_owners, query_plan
-from workflow_readable import prepare_bridge, native_json
+from workflow_readable import prepare_bridge, native_json, codec_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
 GOPLS = os.environ.get('MINIMAL_LIVE_GOPLS', '')
@@ -154,6 +154,21 @@ try:
         assert root['Status'] == 'COMPLETE' and root['Total'] == len(content)
         assert root['SHA256'] == 'sha256:' + hashlib.sha256(content).hexdigest()
         assert [m['ID'] for m in native_json(content)] == p['Roots']
+        # Export genuine canonical native bytes only after the complete section's
+        # membership, digest and length checks. Never Python-reserialize it.
+        retained_input = env.get('LSP_TRACE_READABLE_INPUT')
+        if retained_input:
+            native = codec_bytes(content, 'restore', env)
+            assert native, 'empty native root section'
+            target = Path(retained_input)
+            assert target.is_absolute(), 'native section export must be absolute'
+            target.write_bytes(native)
+            target.with_suffix('.receipt.json').write_text(json.dumps({
+                'binary_sha256': hashlib.sha256(BINARY.read_bytes()).hexdigest(),
+                'section': 'root', 'member_id': '-', 'section_sha256': root['SHA256'],
+                'section_bytes': root['Total'], 'roots': p['Roots'],
+                'native_sha256': hashlib.sha256(native).hexdigest(), 'native_bytes': len(native),
+            }, indent=2), encoding='utf-8')
         bodies, _ = check_packet(p, export['References'], packet_sections(p['Parts']))
         # Additional context may come from another community; it is not a root
         # impersonation and must retain its own source identity/body.

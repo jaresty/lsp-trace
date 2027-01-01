@@ -74,6 +74,11 @@ func TestInventoryPreciseSelection(t *testing.T) {
 			if code != 0 {
 				t.Fatal(stderr)
 			}
+			// Use the actual captured native part, not a reserialized or invented View.
+			part := v.Packet.Parts[0]
+			if len(part.Content) == 0 || !bytes.Contains(text, []byte(inventoryBrowseBody(string(part.Content)))) {
+				t.Fatal("terminal omitted or altered exact captured part")
+			}
 			for _, falsePromise := range []string{"later manifest section", "full metadata follows the source sections", "default reaches the first small member body"} {
 				if bytes.Contains(text, []byte(falsePromise)) {
 					t.Fatal("false promise", falsePromise)

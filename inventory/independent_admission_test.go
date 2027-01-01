@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"lsp-trace/census"
+	"lsp-trace/internal/publication"
 	"lsp-trace/internal/sourceobject"
 	sg "lsp-trace/internal/structuralgrouping"
 	"lsp-trace/refactoring"
@@ -16,12 +17,16 @@ type changedDependency struct {
 	base   census.Objects
 	target sourceobject.Identity
 	mode   string
+	hits   *int
 }
 
 func (d changedDependency) Publish(raw []byte) (sourceobject.Identity, error) {
 	return d.base.Publish(raw)
 }
 func (d changedDependency) Get(id sourceobject.Identity) (sourceobject.Object, error) {
+	if id == d.target && d.hits != nil {
+		*d.hits++
+	}
 	if id == d.target && d.mode == "missing" {
 		return sourceobject.Object{}, errors.New("fixture missing")
 	}
@@ -52,21 +57,46 @@ func TestIndependentDependencyFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = refactoring.Analyze(ctx, b.Reference.Acquisition, "incoming", nil, cd); err != nil {
+	modernDeps, modernRef, _, _ := projectionFixture(t, projectionOptions{pairedRoots: true})
+	if _, err = refactoring.Analyze(ctx, modernRef, "incoming", nil, modernDeps); err != nil {
+		t.Fatal("modern positive control", err)
+	}
+	raw, err := publication.ReadObjectExactContext(ctx, modernDeps.Artifacts, census.CaptureArtifactPrefix, modernRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var carrier census.CaptureCarrier
+	if err := json.Unmarshal(raw, &carrier); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"missing", "changed", "length", "identity"} {
 		t.Run(mode, func(t *testing.T) {
 			bad := cd
-			bad.Objects = changedDependency{d.Objects, retained.State, mode}
+			bad.Objects = changedDependency{base: d.Objects, target: retained.State, mode: mode}
 			if _, _, err := census.Open(ctx, b.Reference.Acquisition, bad); err == nil {
 				t.Error("census cached global admission")
 			}
 			if _, err := structure.Open(ctx, s, bad); err == nil {
 				t.Error("structure cached global admission")
 			}
-			if _, err := refactoring.Analyze(ctx, b.Reference.Acquisition, "incoming", nil, bad); err == nil {
-				t.Error("refactoring cached global admission")
+			modernBad := modernDeps
+			hits := 0
+			modernBad.Objects = changedDependency{base: modernDeps.Objects, target: carrier.State, mode: mode, hits: &hits}
+			check := func(label string, operation func() error) {
+				t.Helper()
+				before := hits
+				if err := operation(); err == nil {
+					t.Error(label, "cached global admission")
+				}
+				if hits <= before {
+					t.Fatal(label, "did not reach actual modern State identity")
+				}
+			}
+			check("inspect", func() error { _, err := census.InspectCaptureReference(ctx, modernRef, modernBad); return err })
+			check("projection", func() error { _, err := census.ProjectCaptureReference(ctx, modernRef, modernBad); return err })
+			check("refactoring", func() error { _, err := refactoring.Analyze(ctx, modernRef, "incoming", nil, modernBad); return err })
+			if _, err := refactoring.Analyze(ctx, modernRef, "incoming", nil, modernDeps); err != nil {
+				t.Fatal("restored positive control", err)
 			}
 		})
 	}

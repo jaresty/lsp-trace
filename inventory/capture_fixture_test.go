@@ -28,7 +28,10 @@ import (
 const projectionBody = "package p\nfunc a() {}\nfunc b() {}\nfunc c() {}\nfunc extra() {}\n// unresolved\n"
 const projectionSupport = "package p\nfunc e() {}\nfunc f() {}\nfunc g() {}\n"
 
-type projectionOptions struct{ nested, beforeExecution, selectionOnly, emptyRange, largeBody, lifecycle, pairedRoots, conflict, ambiguous, noUnits, flat, supportOnly, incoming, duplicateRows, hostile, link, noPlan, crossSelected, originConflict bool }
+type projectionOptions struct {
+	nested, beforeExecution, selectionOnly, emptyRange, largeBody, lifecycle, pairedRoots, conflict, ambiguous, noUnits, flat, supportOnly, incoming, duplicateRows, hostile, link, noPlan, crossSelected, originConflict bool
+	terminal                                                                                                                                                                                                              string
+}
 
 // Real retained capture, shared Git qualification, in-memory fake provider; never
 // feeds invented mixed carriers or a precomputed partition into the service.
@@ -249,12 +252,21 @@ func projectionFixture(t *testing.T, options projectionOptions) (census.Dependen
 	}()
 	defer func() { _ = left.Close(); _ = right.Close(); <-conn.Done(); <-done }()
 	manifest := filepath.Join(t.TempDir(), "capture.json")
-	m, err := census.CaptureIndependent(context.Background(), manifest, deps, func(ctx context.Context) (provider.CaptureResult, error) {
+	captureContext, cancelCapture := context.WithCancel(context.Background())
+	defer cancelCapture()
+	cleanupFailure := errors.New("controlled transport cleanup failed")
+	m, err := census.CaptureIndependent(captureContext, manifest, deps, func(ctx context.Context) (provider.CaptureResult, error) {
 		roots := []string{"x.go"}
 		if options.crossSelected {
 			roots = append(roots, "y.go")
 		}
-		session, e := provider.PrepareCapture(ctx, provider.Scope{Workspace: root, Roots: roots}, plan, deps.Objects.Publish)
+		// The completed provider acquisition owns its final Git check. Cancel
+		// the outer capture separately so diagnostic source bindings remain real.
+		providerContext := ctx
+		if options.terminal == "canceled" {
+			providerContext = context.WithoutCancel(ctx)
+		}
+		session, e := provider.PrepareCapture(providerContext, provider.Scope{Workspace: root, Roots: roots}, plan, deps.Objects.Publish)
 		if e != nil {
 			return session.Finish(e), e
 		}
@@ -266,9 +278,33 @@ func projectionFixture(t *testing.T, options projectionOptions) (census.Dependen
 		init, ie := client.InitializeObserved(ctx, fileuri.FromPath(root))
 		run := session.Execute(ctx, client, init)
 		e = errors.Join(ie, run)
+		if options.terminal != "" {
+			if e != nil {
+				t.Fatal("provider failed before terminal injection", e)
+			}
+			if options.terminal != "failed" && options.terminal != "canceled" {
+				t.Fatal("unknown terminal fixture", options.terminal)
+			}
+			e = errors.Join(e, cleanupFailure)
+			if options.terminal == "canceled" {
+				cancelCapture()
+				e = errors.Join(e, captureContext.Err())
+			}
+		}
 		return session.Finish(e), e
 	})
-	if options.beforeExecution {
+	if options.terminal != "" {
+		if !errors.Is(err, cleanupFailure) || m.Status != options.terminal || m.Evidence == nil {
+			t.Fatal("terminal injection lost", m, err)
+		}
+		if options.terminal == "canceled" && !errors.Is(err, context.Canceled) {
+			t.Fatal("capture cancellation lost", err)
+		}
+		inspected, inspectErr := census.InspectCapture(context.Background(), manifest, deps)
+		if inspectErr != nil || inspected.Manifest.Status != options.terminal || inspected.Manifest.Evidence == nil || *inspected.Manifest.Evidence != *m.Evidence {
+			t.Fatal("fresh terminal inspection", inspected, inspectErr)
+		}
+	} else if options.beforeExecution {
 		if err == nil || m.Status != "failed" || m.Evidence == nil {
 			t.Fatal("failed capture control", m, err)
 		}

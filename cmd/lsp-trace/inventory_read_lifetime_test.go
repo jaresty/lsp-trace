@@ -11,15 +11,19 @@ import (
 	"time"
 
 	"lsp-trace/internal/testgit"
+	inv "lsp-trace/inventory"
 )
 
-// This bounded native proof is opt-in and requires the exact externally built
-// candidate and comparison executables. It never builds or invokes a provider.
+// Mandatory current-native composition, not a historical two-binary benchmark.
+// TestReadLifetimePairedMetrics separately requires ordinary > scoped Git calls
+// and exact Views in all four modes; this test proves fresh CLI composition and
+// full-output parity. Historical binary/count claims remain archived, not rerun.
 func TestInventoryReadLifetimeNative(t *testing.T) {
-	candidate, baseline := os.Getenv("INVENTORY_LIFETIME_CANDIDATE"), os.Getenv("INVENTORY_LIFETIME_BASELINE")
-	if candidate == "" || baseline == "" {
-		t.Skip("exact candidate and baseline binaries required")
+	candidate := os.Getenv("TRIAGE_REVIEW_BINARY")
+	if candidate == "" {
+		t.Fatal("required current native binary missing: TRIAGE_REVIEW_BINARY; run python scripts/check_native_contracts.py")
 	}
+	baseline := candidate // Equivalent current operations, never a no-reuse baseline.
 	dir, _ := workCLIFixture(t)
 	snapshotPath := filepath.Join(dir, "inventory.json")
 	initial, err := os.ReadFile(snapshotPath)
@@ -32,6 +36,30 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 	}
 	counter := filepath.Join(t.TempDir(), "calls")
 	testgit.Install(t, testgit.Config{Git: realGit, Counter: counter})
+	// Fixture-owned snapshot descriptors bind each selected ID to its known text.
+	var frozen struct {
+		State struct {
+			Partition struct{ Members []inv.ReferenceMember } `json:"Preparation"`
+		}
+	}
+	if err := json.Unmarshal(initial, &frozen); err != nil || len(frozen.State.Partition.Members) == 0 {
+		t.Fatal("fixture member oracle", err)
+	}
+	bodies := map[string]string{}
+	for _, member := range frozen.State.Partition.Members {
+		if member.Provenance == nil {
+			t.Fatal("fixture provenance missing")
+		}
+		if member.Provenance.Name == "Context" {
+			bodies[member.ID] = "func Context() {}"
+			continue
+		}
+		var n int
+		if _, err := fmt.Sscanf(member.Provenance.Name, "F%d", &n); err != nil || n < 0 || n >= 8 {
+			t.Fatal("unexpected fixture member")
+		}
+		bodies[member.ID] = fmt.Sprintf("func F%d() { F%d() }", n, n^1)
+	}
 	artifacts := os.Getenv("INVENTORY_LIFETIME_ARTIFACTS")
 	run := func(binary, label string, args []string) ([]byte, time.Duration, int) {
 		t.Helper()
@@ -59,7 +87,11 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s native error: %v %s", label, err, stderr.String())
 		}
-		return raw, elapsed, bytes.Count(calls, []byte("git\n"))
+		count := bytes.Count(calls, []byte("git\n"))
+		if count == 0 {
+			t.Fatal("fresh native operation performed no observed Git checks", label)
+		}
+		return raw, elapsed, count
 	}
 	claim := []string{"read", dir, "--worker", "native-lifetime", "--request", "one"}
 	before, oldTime, oldGit := run(baseline, "native-first-baseline", claim)
@@ -82,9 +114,10 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 	if !bytes.Equal(normalizedOld, normalizedNew) {
 		t.Fatal("P3 first claim differs beyond assignment ID/nonce")
 	}
-	t.Logf("NATIVE first-claim baseline_git=%d candidate_git=%d baseline_wall=%s candidate_wall=%s normalization=assignment.ID,assignment.Nonce", oldGit, newGit, oldTime, newTime)
-	if newGit >= oldGit {
-		t.Fatal("native first claim not reduced")
+	t.Logf("CURRENT NATIVE first-claim equivalent_a_git=%d equivalent_b_git=%d a_wall=%s b_wall=%s normalization=assignment.ID,assignment.Nonce; strict cost oracle=TestReadLifetimePairedMetrics", oldGit, newGit, oldTime, newTime)
+	claimed, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, mode := range []string{"retry", "continuation", "explicit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -118,10 +151,26 @@ func TestInventoryReadLifetimeNative(t *testing.T) {
 			if !bytes.Equal(a, b) {
 				t.Fatal("P3 native exact output differs", mode)
 			}
-			if bc >= ac {
-				t.Fatal("native Git calls not reduced", ac, bc)
+			unchanged, err := os.ReadFile(snapshotPath)
+			if err != nil || !bytes.Equal(unchanged, claimed) {
+				t.Fatal("native read changed claimed snapshot", mode, err)
 			}
-			t.Logf("NATIVE mode=%s baseline_git=%d candidate_git=%d baseline_wall=%s candidate_wall=%s output_bytes=%d exact=true", mode, ac, bc, at, bt, len(a))
+			if mode == "retry" && !bytes.Equal(b, after) {
+				t.Fatal("retry changed claim identity or output")
+			}
+			if mode == "explicit" {
+				var view inv.View
+				id := newWork.View.Packet.Members[0]
+				if json.Unmarshal(b, &view) != nil || view.Packet == nil || len(view.Packet.Parts) != 1 {
+					t.Fatal("explicit native body shape")
+				}
+				part := view.Packet.Parts[0]
+				want, ok := bodies[id]
+				if !ok || part.MemberID != id || part.Section != "member" || part.Offset != 0 || part.Total != len(want) || string(part.Content) != want {
+					t.Fatal("selected native body differs from fixture-owned exact bytes")
+				}
+			}
+			t.Logf("CURRENT NATIVE mode=%s equivalent_a_git=%d equivalent_b_git=%d a_wall=%s b_wall=%s output_bytes=%d exact=true; strict cost oracle=TestReadLifetimePairedMetrics", mode, ac, bc, at, bt, len(a))
 		})
 	}
 }

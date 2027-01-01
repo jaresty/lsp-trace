@@ -19,7 +19,7 @@ import (
 func TestTriageReviewNativeLifecycle(t *testing.T) {
 	binary := os.Getenv("TRIAGE_REVIEW_BINARY")
 	if binary == "" {
-		t.Skip("set TRIAGE_REVIEW_BINARY to the ordinary built binary")
+		t.Fatal("required prerequisite: TRIAGE_REVIEW_BINARY; run python scripts/check_native_contracts.py")
 	}
 	scope, capture, _ := captureCLISetup(t)
 	if e := os.WriteFile(filepath.Join(scope, "x.go"), []byte("package p\nfunc F() {}\nfunc G() {}\n"), 0600); e != nil {

@@ -117,6 +117,10 @@ func capturePreparation(result structure.CaptureResult) (Batch, preparationDocum
 }
 
 func (r *referenceReader) captureBody(m ReferenceMember) (string, error) {
+	return r.captureBodyRequired(m, nil)
+}
+
+func (r *referenceReader) captureBodyRequired(m ReferenceMember, required []census.CaptureRequiredOccurrence) (string, error) {
 	if m.Status == "UNAVAILABLE" {
 		return "", nil
 	}
@@ -127,7 +131,12 @@ func (r *referenceReader) captureBody(m ReferenceMember) (string, error) {
 	var symbol census.CaptureSymbol
 	var source census.CaptureSourceRange
 	var err error
-	if r.bodyScope != nil {
+	if len(required) > 0 {
+		if r.bodyScope == nil {
+			return "", ErrInvalid
+		}
+		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRequiredSet(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, census.CaptureRequiredOccurrence{Occurrence: m.Occurrence, Support: m.Support}, required, r.bodyScope)
+	} else if r.bodyScope != nil {
 		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRead(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, m.Occurrence, m.Support, r.bodyScope)
 	} else if scope := inventoryReadScope(r.ctx); scope != nil {
 		symbol, source, err = census.ReadCaptureOccurrenceReferenceForInventoryRead(withoutInventoryReadScope(r.ctx), r.capture.Capture, deps, m.Occurrence, m.Support, scope)

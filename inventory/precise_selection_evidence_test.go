@@ -10,6 +10,7 @@ import (
 	"lsp-trace/structure"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -185,7 +186,11 @@ func TestPreciseSelectionEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		large := []byte(sourceBody)
+		// Fixture-owned construction, not returned source or fragment metadata.
+		large := []byte("func a() { /*" + strings.Repeat("λ captured bytes ", 1700) + "*/ }")
+		if !bytes.Equal([]byte(sourceBody), large) {
+			t.Fatal("captured large body differs from fixture literal")
+		}
 		if len(large) < 16000 {
 			t.Fatal("fixture does not require fragmentation")
 		}

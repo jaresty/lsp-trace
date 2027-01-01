@@ -28,7 +28,7 @@ import (
 func TestLiveCensusRetainedWorkflow(t *testing.T) {
 	gopls := os.Getenv("MINIMAL_LIVE_GOPLS")
 	if gopls == "" {
-		t.Skip("set MINIMAL_LIVE_GOPLS to the already installed executable")
+		t.Fatal("required prerequisite: MINIMAL_LIVE_GOPLS; run python scripts/check_native_contracts.py with installed pinned gopls")
 	}
 	if !filepath.IsAbs(gopls) {
 		t.Fatal("absolute installed gopls required")

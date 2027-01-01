@@ -158,7 +158,7 @@ func TestEncodedDepthBound(t *testing.T) {
 func TestRetainedInput(t *testing.T) {
 	path := os.Getenv("LSP_TRACE_READABLE_INPUT")
 	if path == "" {
-		t.Skip("optional retained input not supplied")
+		t.Fatal("required native section prerequisite: LSP_TRACE_READABLE_INPUT; run python scripts/check_native_contracts.py")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

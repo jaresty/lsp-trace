@@ -420,83 +420,58 @@ child, not a process tree; successful shutdown gets one second of cooperative gr
 
 ## Repeat acceptance
 
-The current independent-owner acceptance command is:
+The supported full-test command is:
 
 ```sh
-env -u GORACE -u GOOS -u GOARCH -u MINIMAL_LIVE_GOPLS \
-  GOENV=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off \
-  GOTELEMETRY=off GOPACKAGESDRIVER=off GOFLAGS=-mod=readonly \
-  go test ./census ./structure ./refactoring ./inventory ./cmd/lsp-trace \
-  ./internal/inventoryconsumer ./internal/acquisition/provider \
-  ./internal/publication ./internal/sourceobject
+# Python 3.12+, Git, native Go 1.27.4, cached modules,
+# and installed gopls v0.23.0 (on PATH or absolute MINIMAL_LIVE_GOPLS).
+python3 scripts/check_native_contracts.py
 ```
 
-The external Python/native-runner procedures below describe the earlier combined
-startup harness, not qualification of this clean-break API. They require their own
-explicitly authorized adaptation before use; no live provider run is implied by the
-controlled checks above. `TestLiveCensusRetainedWorkflow` is adapted but opt-in only.
+**All tests are required.** This single command runs all Go tests, Python tests
+and the real native workflow automatically; no test-selection flag is needed in
+local or CI use. The owner explicitly retired two dataset-specific historical
+proof roots, not product requirements or current coverage. They were not moved to
+an optional suite. Existing capture-v3 guards are strengthened; the current native
+comparison remains required. See [native qualification](NATIVE-QUALIFICATION.md)
+and the [coverage ledger](docs/qualification/required-test-coverage.md) for the
+exact retirement, historical provenance and verification limits. Local results do
+not establish hosted-CI success.
 
-The current grouped path has controlled, dependency-free `TestGrouped*` fixtures
-in `inventory/group_workflow_test.go`. These cover the fresh owner, exact persisted
-partition, complete member delivery, offline continuation, rejection/correction,
-last-approved visibility, unsupported old snapshots, failed preparation, and
-cancellation. Controlled actors are not real independent semantic acceptance.
-Current native/external consumers explicitly collect all community/root pages and
-all detail/evidence parts before the original exact partition/root checks. Compact
-packet metadata is restored with the shared Go codec; source/candidate bytes are
-not decoded as metadata. The Python harness builds a test-only Go codec bridge
-with the existing native build helper before clearing PATH and passes its absolute
-path to its controlled actors. It adds no public CLI command or Python codec.
-`TestCurrentFormatOfflineConsumer` exercises current-format collection and the
-controlled lifecycle against the maintained isolated Go fixture. Historical v2
-fixtures remain historical checks, not current-format producer qualification.
-Live native-runner activation still requires the parent's final coordination.
-The external workflow consumer now expects plural community evidence; its live
-execution remains a later authorized gate. Historical root-oriented fixture
-results do not qualify this new contract.
+The one entrypoint checks custody, native target and the zero-exemption platform
+guard; fresh-builds a CLI; runs all Python script and e2e support tests, including
+genuine native codec IPC; and executes the real external workflow once. It exports
+a checked native root section through the Go codec as exact canonical bytes,
+then supplies `LSP_TRACE_READABLE_INPUT` to Go. It supplies the same fresh binary
+as `MINIMAL_CLI_BINARY` and `TRIAGE_REVIEW_BINARY`, and resolves/version-pins the
+installed genuine provider as `MINIMAL_LIVE_GOPLS`.
 
-```sh
-# From the candidate checkout; Python 3.12+, Go 1.27.4, cached modules,
-# and installed gopls v0.23.0 are prerequisites.
-python -m unittest discover -s scripts -p test_native_contracts.py -v
-python -m unittest discover -s tests/e2e -p "test_*.py" -v
-# Set MINIMAL_LIVE_GOPLS to the absolute installed gopls path, then:
-python scripts/check_native_contracts.py
-```
+After fixture generation it discovers all packages and roots with native Go, then
+runs exactly `go test -json -count=1 -timeout=10m ./...`. No package/root allowlist,
+shards, `-run`, `--lane`, or `--offline-only` remains. Every root must run and
+terminate; actual skips, malformed records, missing coverage and nonzero exits fail.
+No-test package terminal records are accounted for separately. Python failures are
+retained and do not suppress the full Go execution. Bare Go tests without setup may
+fail for missing prerequisites; the full command prepares the supported current
+fixtures automatically. No historical archive, old executable pair or source
+fixture bundle is required.
 
-The shared executable path is **`evidence/('lsp-trace' + GOEXE)`**, using the
-standard toolchain's `go env GOEXE` convention, not an OS-specific implementation.
-The runner checks target/host toolchain agreement (cross-compilation is not native),
-removes stale output before building, then injects absolute `MINIMAL_CLI_BINARY`.
-The direct harness queries the toolchain before clearing PATH; actor processes use
-only the supplied absolute path. `tests/e2e/test_workflow_binary.py` checks suffix
-alignment, offline injection, cross-target refusal and stale-binary removal.
-Local and three-OS CI use the same commands above. The single execution owner is
-`scripts/check_native_contracts.py`; `scripts/check_checkpoint.py` only forwards
-arguments to it. Default qualification requires the pinned provider, named Go
-root run/pass events, and both live Go and external CLI workflows. Missing roots,
-skips, failures, malformed events, or missing providers fail rather than downgrade.
-Runtime checks use strict offline module resolution, local dependency custody and
-the unchanged zero-exemption platform guard. The default rejects all untracked Go,
-including ignored Go; stage admitted source and move generated Go outside the
-checkout first. Local checks never install or download.
+Local execution never installs/downloads. Native GOOS/GOARCH must match the host;
+offline dependency policy is unchanged. Default custody requires all Go source to
+be tracked and rejects ignored/untracked Go. Move prior generated Go evidence out
+of the checkout before a default rerun, retaining its records. Local external
+archives may use `--include-untracked-go` to guard every on-disk Go file; this does
+not omit any tests and is rejected in CI. The three-OS workflow invokes this same
+full command once per OS with existing explicit prerequisite provisioning,
+20-minute jobs and 10-minute Go-package timeouts.
 
-For deliberate partial local checks:
-
-```sh
-python scripts/check_native_contracts.py --offline-only
-```
-
-This reports **NOT-FULL-QUALIFICATION** and does not run either live gate. During development only, `--include-untracked-go` guards
-all on-disk Go files rather than requiring index equality. Both flags are rejected
-in GitHub Actions; neither substitutes for the final default tracked/live gate.
-
-Each invocation creates a unique `evidence/native/run-*` directory; no manual
-cleanup is required. The binary remains outside that run directory. The real
-`tests/e2e/workflow_cli.py` process and its separate actors retain raw child
-stdout/stderr, inputs and exit statuses at their own process boundaries. The outer
-runner captures the harness process, not unobserved grandchildren. CI uploads
-run evidence even on failure. See `NATIVE-QUALIFICATION.md` for provenance and limits.
+The shared native executable path is `evidence/('lsp-trace' + GOEXE)`; stale output
+is removed before build. Each attempt retains a unique `evidence/native/run-*`
+directory, raw command receipts and truthful phase/test counts. The external
+workflow and its separate actors retain their own raw child stdout/stderr, inputs
+and exit statuses. The outer runner captures its immediate child, not unobserved
+grandchildren. CI uploads evidence on failure. Controlled capture/lifecycle tests
+and actors do not establish real semantic acceptance.
 
 The external harness uses two disposable two-function modules outside the candidate
 (one exercises calls and one same-name ambiguity). It removes provider config,
@@ -509,7 +484,7 @@ not genuine semantic acceptance of arbitrary repositories**. Pure named classifi
 controls cover unavailable/empty/partial distinctions; the live gopls fixture does
 not force provider UNSUPPORTED. Named race gates cover acquisition/cleanup/owner
 and classifier paths in historical expansion evidence; the consolidated default
-does not add a race, full-suite, fuzz or stress run.
+does not add a race, fuzz or stress run.
 
 `ADMISSION.tsv` records source/declaration correspondence; `ADMISSION.md` explains
 admitted support and deltas. Ignored `evidence/` contains logs and extraction aids,

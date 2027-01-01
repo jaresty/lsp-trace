@@ -11,11 +11,18 @@ import (
 	"lsp-trace/structure"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
 func TestCurrentFormatOfflineConsumer(t *testing.T) {
 	cd, ref, _, _ := projectionFixture(t, projectionOptions{})
+	// Derive the oracle from the retained capture, independently of the packet
+	// context builder. A consistently dropped/reordered dependency must not pass.
+	captured, err := structure.DeriveCapture(context.Background(), ref, cd, structure.CaptureRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	deps := ReferenceDependencies{Artifacts: cd.Artifacts, Objects: cd.Objects}
 	b, err := BatchFromCensus(context.Background(), ref, deps)
 	if err != nil {
@@ -102,14 +109,32 @@ func TestCurrentFormatOfflineConsumer(t *testing.T) {
 		if err != nil || !bytes.Equal(rootRaw, expectedRoots) {
 			t.Fatal("root metadata changed", err)
 		}
-		wantContext, err := reader.groupContext(selected)
-		if err != nil {
-			t.Fatal(err)
+		wantContext := groupPacketContext{
+			Qualification:            referenceQualification,
+			RelationshipAvailability: captured.RelationshipAvailability,
+			SymbolAvailability:       captured.SymbolAvailability,
+		}
+		for _, unit := range captured.Units {
+			if slices.Contains(selected.Members, unit.From) || slices.Contains(selected.Members, unit.To) {
+				wantContext.CaptureUnits = append(wantContext.CaptureUnits, unit)
+			}
+		}
+		for _, root := range captured.Roots {
+			if slices.Contains(selected.Members, root.Subject) {
+				wantContext.CaptureRoots = append(wantContext.CaptureRoots, root)
+			}
+		}
+		if len(wantContext.CaptureUnits) < 2 || len(wantContext.CaptureRoots) == 0 || len(wantContext.RelationshipAvailability) == 0 || len(wantContext.SymbolAvailability) == 0 {
+			t.Fatal("dependency oracle fixture is vacuous")
+		}
+		decoded, err := readablejson.Restore(context.Background(), sections["dependencies/-"])
+		var gotContext groupPacketContext
+		if err != nil || json.Unmarshal(decoded, &gotContext) != nil || !reflect.DeepEqual(gotContext, wantContext) {
+			t.Fatal("consumer lost ordered capture dependencies/roots/availability", err)
 		}
 		expected, _ := json.Marshal(wantContext)
-		decoded, err := readablejson.Restore(context.Background(), sections["dependencies/-"])
-		if err != nil || !bytes.Equal(expected, decoded) {
-			t.Fatal("consumer lost scoped occurrences/facets/endpoints", err)
+		if !bytes.Equal(expected, decoded) {
+			t.Fatal("consumer lost exact dependency serialization")
 		}
 		manifestRaw, err := readablejson.Restore(context.Background(), sections["manifest/-"])
 		if err != nil {

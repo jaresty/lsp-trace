@@ -51,6 +51,10 @@ func (r *referenceReader) validateGroupSources(ref EvidenceRef, extra []string) 
 	for _, id := range t.Roots {
 		required[id] = true
 	}
+	// Freeze the existing mandatory-member/validated-extra iteration once. This
+	// is not a deduplication of observations or same-binding qualification.
+	var members []ReferenceMember
+	var selections []census.CaptureRequiredOccurrence
 	for id := range seen {
 		m, err := r.member(id)
 		if err != nil {
@@ -62,7 +66,20 @@ func (r *referenceReader) validateGroupSources(ref EvidenceRef, extra []string) 
 			}
 			continue
 		}
-		if _, err = r.body(m); err != nil {
+		// Preserve the ordinary unavailable disposition without acquiring bytes.
+		if r.capture != nil && m.Status == "UNAVAILABLE" {
+			continue
+		}
+		members = append(members, m)
+		selections = append(selections, census.CaptureRequiredOccurrence{Occurrence: m.Occurrence, Support: m.Support})
+	}
+	for i, m := range members {
+		if i == 0 && r.capture != nil && r.bodyScope != nil {
+			_, err = r.captureBodyRequired(m, selections)
+		} else {
+			_, err = r.body(m)
+		}
+		if err != nil {
 			return err
 		}
 	}

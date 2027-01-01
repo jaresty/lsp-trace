@@ -77,6 +77,11 @@ func TestCensusIndependentCapture(t *testing.T) {
 	}
 }
 func TestCensusCleanupFailureAndCancellation(t *testing.T) {
+	goodDeps, goodRef, _, _ := projectionFixture(t, projectionOptions{pairedRoots: true})
+	good, err := refactoring.Analyze(context.Background(), goodRef, "outgoing", nil, goodDeps)
+	if err != nil || good.CensusStatus != "completed" || len(good.Pairs) == 0 {
+		t.Fatal("modern positive control", good, err)
+	}
 	_, d, r := sourceBatch(t)
 	deps := census.Dependencies{Artifacts: d.Artifacts, Objects: d.Objects}
 	for _, cancelWork := range []bool{false, true} {
@@ -111,12 +116,16 @@ func TestCensusCleanupFailureAndCancellation(t *testing.T) {
 			}
 		})
 		t.Run(want+"-refactoring", func(t *testing.T) {
-			report, err := refactoring.Analyze(context.Background(), *m.Evidence, "outgoing", nil, deps)
+			modernDeps, modernRef, _, _ := projectionFixture(t, projectionOptions{pairedRoots: true, terminal: want})
+			report, err := refactoring.Analyze(context.Background(), modernRef, "outgoing", nil, modernDeps)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if report.CensusStatus != want || report.Availability != "PARTIAL" {
 				t.Fatal("terminal qualification lost")
+			}
+			if len(report.Pairs) == 0 {
+				t.Fatal("terminal no-score check is vacuous")
 			}
 			for _, p := range report.Pairs {
 				if p.Score != nil || p.Admitted {
