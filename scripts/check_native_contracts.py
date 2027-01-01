@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """All native tests are required. Optional exhaustive partition, never selection lanes."""
 from pathlib import Path
+from contextlib import contextmanager
+from datetime import datetime, timezone
 import argparse
 import hashlib
 import io
@@ -12,6 +14,7 @@ import shutil
 import tempfile
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / 'evidence' / 'native'
@@ -130,7 +133,23 @@ def atomic_json(path, value):
             temporary.unlink(missing_ok=True)
 
 
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def start_timing():
+    # UTC labels are descriptive only: clock adjustment never changes elapsed time.
+    start = time.monotonic_ns()
+    return {'version': 1, 'start_utc': utc_now(), 'end_utc': None, 'elapsed_ns': None}, start
+
+
+def finish_timing(timing, start):
+    elapsed = time.monotonic_ns() - start
+    timing.update(end_utc=utc_now(), elapsed_ns=elapsed)
+
+
 def persist_status(recorder, status):
+    status['timing'] = recorder.timing
     atomic_json(recorder.directory / 'status.json', status)
 
 
@@ -138,6 +157,37 @@ class Recorder:
     def __init__(self, directory, env):
         self.directory, self.env, self.sequence = directory, env, 0
         self.real_run = subprocess.run
+        self.timing = {'version': 1, 'stages': {}}
+        self.active_stage = None
+
+    @contextmanager
+    def stage(self, status, name, *, kind='stage'):
+        # Inclusive parent stages overlap their nested commands/phases: never sum
+        # across levels. A phase is in-process work, not another command receipt.
+        require(name not in self.timing['stages'], 'duplicate timing stage: ' + name)
+        timing, start = start_timing()
+        parent = self.active_stage
+        timing.update(parent=parent, kind=kind, status='started')
+        self.timing['stages'][name] = timing
+        persist_status(self, status)  # durable start before work, including on kill
+        self.active_stage = name
+        primary = None
+        try:
+            yield
+        except BaseException as exc:
+            primary = exc
+            timing['status'] = 'failed' if isinstance(exc, Exception) else 'interrupted'
+            raise
+        finally:
+            self.active_stage = parent
+            try:
+                if primary is None or isinstance(primary, Exception):
+                    finish_timing(timing, start)
+                    if primary is None: timing['status'] = 'completed'
+                persist_status(self, status)
+            except BaseException as persistence_error:
+                if primary is None: raise
+                primary.add_note('timing persistence failed: ' + repr(persistence_error))
 
     def capture(self, args, **kwargs):
         # This recorder requires separate capture of both streams. Reject redirection,
@@ -158,8 +208,10 @@ class Recorder:
         self.sequence += 1
         stem = self.directory / ('%03d' % self.sequence)
         receipt = stem.with_suffix('.json')
+        timing, start = start_timing()
+        timing['stage'] = self.active_stage
         record = {'argv': list(map(str, args)), 'cwd': str(kwargs.get('cwd') or Path.cwd()),
-                  'status': 'started', 'returncode': None}
+                  'status': 'started', 'returncode': None, 'timing': timing}
         primary = None
         try:
             # Unbuffered binary handles go directly to the child. A runner kill can
@@ -169,6 +221,9 @@ class Recorder:
                 atomic_json(receipt, record)
                 result = self.real_run(args, **dict(kwargs, stdout=stdout, stderr=stderr))
                 record['returncode'] = result.returncode
+                # Only an observed process completion has a terminal duration.
+                # Decode/check errors retain it; interruption/timeout leaves nulls.
+                finish_timing(timing, start)
             for label in ('stdout', 'stderr'):
                 raw = stem.with_suffix('.' + label).read_bytes()
                 if text_mode:
@@ -309,13 +364,15 @@ def validate_tests(text, expected, packages, *, allow_empty=False, root_packages
 
 
 def run_full_tests(recorder, expected, packages, status):
-    result = recorder.capture(['go', 'test', '-json', '-count=1', '-timeout=10m', './...'],
-                              cwd=ROOT, env=recorder.env, text=True, encoding='utf-8', capture_output=True)
-    status['go_returncode'] = result.returncode
-    status['tests'] = validate_tests(result.stdout, expected, packages)
-    persist_status(recorder, status)
-    require(result.returncode == 0 and not status['tests']['errors'],
-            'all tests required; full Go suite failed: ' + json.dumps(status['tests']))
+    with recorder.stage(status, 'go-tests'):
+        result = recorder.capture(['go', 'test', '-json', '-count=1', '-timeout=10m', './...'],
+                                  cwd=ROOT, env=recorder.env, text=True, encoding='utf-8', capture_output=True)
+        status['go_returncode'] = result.returncode
+        with recorder.stage(status, 'test-validation', kind='phase'):
+            status['tests'] = validate_tests(result.stdout, expected, packages)
+        persist_status(recorder, status)
+        require(result.returncode == 0 and not status['tests']['errors'],
+                'all tests required; full Go suite failed: ' + json.dumps(status['tests']))
 
 
 def validate_native_fixture(path, binary_digest):
@@ -333,28 +390,29 @@ def validate_native_fixture(path, binary_digest):
 
 
 def run_python_checks(recorder, status):
-    for label, args in (
-        ('python-scripts', [sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py', '-v']),
-        ('python-e2e-support', [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests/e2e', '-p', 'test_*.py', '-v']),
-        ('python-workflow', [sys.executable, str(E2E / 'workflow_cli.py')]),
-    ):
-        try:
-            result = recorder.capture(args, cwd=ROOT, env=recorder.env, text=True,
-                                      encoding='utf-8', capture_output=True)
-            status.setdefault('python_receipts', {})[label] = '%03d' % recorder.sequence
-            require(result.returncode == 0, label + ' failed: ' + str(result.returncode))
-            if label != 'python-workflow':
-                summary = result.stderr + result.stdout
-                counts = re.findall(r'^Ran (\d+) tests? in ', summary, re.MULTILINE)
-                require(len(counts) == 1 and int(counts[0]) > 0
-                        and re.search(r'^OK\s*$', summary, re.MULTILINE) is not None
-                        and not re.search(r'^OK \(', summary, re.MULTILINE),
-                        label + ' must run nonempty tests with no skips or expected failures')
-                status.setdefault('python_test_counts', {})[label] = int(counts[0])
-            status['phases'][label] = 'passed'
-        except Exception as exc:
-            status['phases'][label] = repr(exc)
-        persist_status(recorder, status)
+    with recorder.stage(status, 'python-checks'):
+        for label, args in (
+            ('python-scripts', [sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py', '-v']),
+            ('python-e2e-support', [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests/e2e', '-p', 'test_*.py', '-v']),
+            ('python-workflow', [sys.executable, str(E2E / 'workflow_cli.py')]),
+        ):
+            try:
+                result = recorder.capture(args, cwd=ROOT, env=recorder.env, text=True,
+                                          encoding='utf-8', capture_output=True)
+                status.setdefault('python_receipts', {})[label] = '%03d' % recorder.sequence
+                require(result.returncode == 0, label + ' failed: ' + str(result.returncode))
+                if label != 'python-workflow':
+                    summary = result.stderr + result.stdout
+                    counts = re.findall(r'^Ran (\d+) tests? in ', summary, re.MULTILINE)
+                    require(len(counts) == 1 and int(counts[0]) > 0
+                            and re.search(r'^OK\s*$', summary, re.MULTILINE) is not None
+                            and not re.search(r'^OK \(', summary, re.MULTILINE),
+                            label + ' must run nonempty tests with no skips or expected failures')
+                    status.setdefault('python_test_counts', {})[label] = int(counts[0])
+                status['phases'][label] = 'passed'
+            except Exception as exc:
+                status['phases'][label] = repr(exc)
+            persist_status(recorder, status)
 
 
 def main(argv=None):
@@ -386,61 +444,67 @@ def main(argv=None):
     primary = None
     persist_status(recorder, status)
     try:
-        preflight('git-version', ['git', '--version'])
-        if not args.include_untracked_go:
-            status['revision'] = preflight('git-revision', ['git', 'rev-parse', 'HEAD']).strip()
-            status['worktree_status'] = preflight('git-status', ['git', 'status', '--porcelain=v1', '--untracked-files=all'])
-            preflight('git-diff', ['git', 'diff', '--binary', 'HEAD'])
-        present_go = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*.go')}
-        if not args.include_untracked_go:
-            tracked = preflight('git-files', ['git', 'ls-files', '-z']).split('\0')
-            validate_tracking({p for p in tracked if p.endswith('.go')}, present_go)
-        for p in ROOT.rglob('*'):
-            if '.git' in p.relative_to(ROOT).parts:
-                continue
-            require(not p.is_symlink() and (not p.is_file() or p.stat().st_nlink == 1),
-                    'source custody: link refused: ' + str(p))
-        status['source_sha256'] = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sorted(present_go)}
-        if args.shard_count is not None:
-            from native_partition import source_manifest
-            status['candidate_sources'] = source_manifest(ROOT, None if args.include_untracked_go else tracked)
-            require(not os.environ.get('GITHUB_ACTIONS') or not status.get('worktree_status'),
-                    'CI partition requires clean candidate source before generation')
-        qualification_files = [*sorted((ROOT / 'scripts').glob('*.py')), *sorted(E2E.glob('*.py')),
-                               ROOT / '.github/workflows/minimal-contracts.yml', ROOT / 'NATIVE-QUALIFICATION.md']
-        status['qualification_files'] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                                         for p in qualification_files}
-        require(not re.search(r'^\s*replace\b', (ROOT / 'go.mod').read_text(), re.MULTILINE),
-                'source custody: replace refused')
-        if args.shard_count is not None:
-            from native_partition import PYTHON_IDENTITY
-            preflight('python-identity', [sys.executable, '-c', PYTHON_IDENTITY])
-        gopls = provider_path(env)
-        env['MINIMAL_LIVE_GOPLS'] = gopls
-        status['provider'] = {'path': gopls, 'version': preflight('provider-version', [gopls, 'version']).strip(),
-                              'sha256': hashlib.sha256(Path(gopls).read_bytes()).hexdigest()}
-        validate_provider(status['provider']['version'])
-        goenv = json.loads(preflight('go-env', ['go', 'env', '-json', 'GOMOD', 'GOOS', 'GOARCH',
-                                           'GOHOSTOS', 'GOHOSTARCH', 'GOVERSION', 'GOEXE']), object_pairs_hook=unique_object)
-        status['go'] = goenv
-        require(Path(goenv['GOMOD']).resolve() == ROOT / 'go.mod', 'unexpected GOMOD')
-        require(goenv['GOOS'] == goenv['GOHOSTOS'] and goenv['GOARCH'] == goenv['GOHOSTARCH'],
-                'cross compilation is not native qualification')
-        validate_dependencies(json_stream(preflight('dependencies', ['go', 'list', '-deps', '-test', '-json', './...'])), ROOT)
-        guard_files = sorted(str(ROOT / p) for p in present_go) if args.include_untracked_go else []
-        preflight('platformguard', ['go', 'run', './scripts/platformguard', str(ROOT), *guard_files])
-        status['phases']['platformguard'] = 'passed'
-        binary = resolve_binary(ROOT, env, allow_override=False, query=recorder.capture)
-        status['prerequisite_receipts']['binary-env'] = '%03d' % recorder.sequence
-        env['MINIMAL_CLI_BINARY'] = env['TRIAGE_REVIEW_BINARY'] = str(binary)
-        fresh_build(binary, lambda target: preflight('build', ['go', 'build', '-o', str(target), './cmd/lsp-trace']))
-        status['binary'], status['binary_sha256'] = str(binary), hashlib.sha256(binary.read_bytes()).hexdigest()
-        if args.shard_count is not None:
-            shutil.copyfile(binary, evidence / 'native-binary')
-        persist_status(recorder, status)
+        with recorder.stage(status, 'preparation'):
+            preflight('git-version', ['git', '--version'])
+            if not args.include_untracked_go:
+                status['revision'] = preflight('git-revision', ['git', 'rev-parse', 'HEAD']).strip()
+                status['worktree_status'] = preflight('git-status', ['git', 'status', '--porcelain=v1', '--untracked-files=all'])
+                preflight('git-diff', ['git', 'diff', '--binary', 'HEAD'])
+            with recorder.stage(status, 'source-enumeration', kind='phase'):
+                present_go = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*.go')}
+            if not args.include_untracked_go:
+                tracked = preflight('git-files', ['git', 'ls-files', '-z']).split('\0')
+                validate_tracking({p for p in tracked if p.endswith('.go')}, present_go)
+            with recorder.stage(status, 'source-hash', kind='phase'):
+                for p in ROOT.rglob('*'):
+                    if '.git' in p.relative_to(ROOT).parts:
+                        continue
+                    require(not p.is_symlink() and (not p.is_file() or p.stat().st_nlink == 1),
+                            'source custody: link refused: ' + str(p))
+                status['source_sha256'] = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sorted(present_go)}
+                if args.shard_count is not None:
+                    from native_partition import source_manifest
+                    status['candidate_sources'] = source_manifest(ROOT, None if args.include_untracked_go else tracked)
+                    require(not os.environ.get('GITHUB_ACTIONS') or not status.get('worktree_status'),
+                            'CI partition requires clean candidate source before generation')
+                qualification_files = [*sorted((ROOT / 'scripts').glob('*.py')), *sorted(E2E.glob('*.py')),
+                                       ROOT / '.github/workflows/minimal-contracts.yml', ROOT / 'NATIVE-QUALIFICATION.md']
+                status['qualification_files'] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                                                 for p in qualification_files}
+                require(not re.search(r'^\s*replace\b', (ROOT / 'go.mod').read_text(), re.MULTILINE),
+                        'source custody: replace refused')
+            if args.shard_count is not None:
+                from native_partition import PYTHON_IDENTITY
+                preflight('python-identity', [sys.executable, '-c', PYTHON_IDENTITY])
+            gopls = provider_path(env)
+            env['MINIMAL_LIVE_GOPLS'] = gopls
+            status['provider'] = {'path': gopls, 'version': preflight('provider-version', [gopls, 'version']).strip(),
+                                  'sha256': hashlib.sha256(Path(gopls).read_bytes()).hexdigest()}
+            validate_provider(status['provider']['version'])
+            goenv = json.loads(preflight('go-env', ['go', 'env', '-json', 'GOMOD', 'GOOS', 'GOARCH',
+                                               'GOHOSTOS', 'GOHOSTARCH', 'GOVERSION', 'GOEXE']), object_pairs_hook=unique_object)
+            status['go'] = goenv
+            require(Path(goenv['GOMOD']).resolve() == ROOT / 'go.mod', 'unexpected GOMOD')
+            require(goenv['GOOS'] == goenv['GOHOSTOS'] and goenv['GOARCH'] == goenv['GOHOSTARCH'],
+                    'cross compilation is not native qualification')
+            dependencies = preflight('dependencies', ['go', 'list', '-deps', '-test', '-json', './...'])
+            with recorder.stage(status, 'dependency-validation', kind='phase'):
+                validate_dependencies(json_stream(dependencies), ROOT)
+            guard_files = sorted(str(ROOT / p) for p in present_go) if args.include_untracked_go else []
+            preflight('platformguard', ['go', 'run', './scripts/platformguard', str(ROOT), *guard_files])
+            status['phases']['platformguard'] = 'passed'
+            binary = resolve_binary(ROOT, env, allow_override=False, query=recorder.capture)
+            status['prerequisite_receipts']['binary-env'] = '%03d' % recorder.sequence
+            env['MINIMAL_CLI_BINARY'] = env['TRIAGE_REVIEW_BINARY'] = str(binary)
+            fresh_build(binary, lambda target: preflight('build', ['go', 'build', '-o', str(target), './cmd/lsp-trace']))
+            status['binary'], status['binary_sha256'] = str(binary), hashlib.sha256(binary.read_bytes()).hexdigest()
+            if args.shard_count is not None:
+                shutil.copyfile(binary, evidence / 'native-binary')
+            persist_status(recorder, status)
         run_python_checks(recorder, status)
         try:
-            status['native_fixture'] = validate_native_fixture(fixture, status['binary_sha256'])
+            with recorder.stage(status, 'fixture-validation', kind='phase'):
+                status['native_fixture'] = validate_native_fixture(fixture, status['binary_sha256'])
             status['phases']['native-fixture'] = 'passed'
         except Exception as exc:
             status['phases']['native-fixture'] = repr(exc)
@@ -448,22 +512,29 @@ def main(argv=None):
         # ./... has exactly the same package denominator during execution.
         if args.shard_count is not None:
             from native_partition import snapshot_generated
-            status['generated_discovery_sources'] = snapshot_generated(evidence)
-        records = json_stream(recorder.command(['go', 'list', '-json', './...']))
-        status['package_discovery_receipt'] = '%03d' % recorder.sequence
-        packages = {item['ImportPath'] for item in records}
-        require(len(packages) == len(records) and bool(packages), 'invalid package discovery')
-        expected = discover_tests(packages, recorder.command(['go', 'test', '-list', '.', '-json', './...']))
-        status['root_discovery_receipt'] = '%03d' % recorder.sequence
-        status['discovered_packages'], status['discovered_roots'] = sorted(packages), sorted(expected)
-        persist_status(recorder, status)
+            with recorder.stage(status, 'generated-snapshot', kind='phase'):
+                status['generated_discovery_sources'] = snapshot_generated(evidence)
+        with recorder.stage(status, 'discovery'):
+            package_output = recorder.command(['go', 'list', '-json', './...'])
+            status['package_discovery_receipt'] = '%03d' % recorder.sequence
+            with recorder.stage(status, 'package-discovery-validation', kind='phase'):
+                records = json_stream(package_output)
+                packages = {item['ImportPath'] for item in records}
+                require(len(packages) == len(records) and bool(packages), 'invalid package discovery')
+            root_output = recorder.command(['go', 'test', '-list', '.', '-json', './...'])
+            status['root_discovery_receipt'] = '%03d' % recorder.sequence
+            with recorder.stage(status, 'root-discovery-validation', kind='phase'):
+                expected = discover_tests(packages, root_output)
+            status['discovered_packages'], status['discovered_roots'] = sorted(packages), sorted(expected)
+            persist_status(recorder, status)
         # Every discovered Go root must execute; no historical prerequisite
         # or root selection remains.
         if args.shard_count is None:
             run_full_tests(recorder, expected, packages, status)
         else:
             from native_partition import run_partition
-            run_partition(recorder, expected, packages, status, args.shard_index, args.shard_count, ROOT)
+            with recorder.stage(status, 'go-tests'):
+                run_partition(recorder, expected, packages, status, args.shard_index, args.shard_count, ROOT)
         require(all(value == 'passed' for value in status['phases'].values()), 'required Python/fixture phase failed')
         status['status'] = 'passed' if not args.include_untracked_go else 'all-tests-passed-untracked-source'
     except BaseException as exc:

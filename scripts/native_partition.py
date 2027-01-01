@@ -1,5 +1,6 @@
 """Exhaustive native partitions and closed, independently bound receipt verification."""
 from pathlib import Path, PurePosixPath
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -180,12 +181,47 @@ def load(path):
     return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
 
 
+def validate_timing(value, extra=()):
+    """Completed observation shape, never a speed/deadline acceptance threshold."""
+    require(isinstance(value, dict) and set(value) ==
+            {'version', 'start_utc', 'end_utc', 'elapsed_ns'} | set(extra), 'invalid timing fields')
+    require(type(value['version']) is int and value['version'] == 1, 'invalid timing version')
+    require(type(value['elapsed_ns']) is int and value['elapsed_ns'] >= 0, 'invalid elapsed nanoseconds')
+    for key in ('start_utc', 'end_utc'):
+        label = value[key]
+        require(isinstance(label, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z', label),
+                'invalid UTC timing label')
+        try:
+            datetime.strptime(label, '%Y-%m-%dT%H:%M:%S.%fZ')
+        except ValueError as exc:
+            raise RuntimeError('invalid UTC timing label') from exc
+    # Do not compare UTC order or subtract labels: wall time can move backwards.
+
+
+def validate_stage_timings(value):
+    require(isinstance(value, dict) and set(value) == {'version', 'stages'}
+            and type(value['version']) is int and value['version'] == 1
+            and isinstance(value['stages'], dict), 'invalid stage timing metadata')
+    seen = {}
+    for name, timing in value['stages'].items():
+        require(isinstance(name, str) and re.fullmatch(r'[a-z][a-z0-9-]*', name), 'invalid timing stage name')
+        validate_timing(timing, ('parent', 'kind', 'status'))
+        require(timing['kind'] in ('stage', 'phase') and timing['status'] == 'completed', 'unfinished timing stage')
+        parent = timing['parent']
+        require(parent is None or (isinstance(parent, str) and parent in seen and seen[parent]['kind'] == 'stage'),
+                'invalid timing parent')
+        seen[name] = timing
+
+
 def receipt(directory, stem, argv=None):
     require(isinstance(stem, str) and re.fullmatch(r'[0-9]{3,}', stem), 'invalid receipt reference')
     record = load(directory / (stem + '.json'))
-    require(set(record) == {'argv', 'cwd', 'status', 'returncode'}
+    require(set(record) == {'argv', 'cwd', 'status', 'returncode', 'timing'}
             and record['status'] == 'completed' and type(record['returncode']) is int and record['returncode'] == 0,
             'incomplete or failed command receipt')
+    validate_timing(record['timing'], ('stage',))
+    require(record['timing']['stage'] is None or (isinstance(record['timing']['stage'], str)
+            and re.fullmatch(r'[a-z][a-z0-9-]*', record['timing']['stage'])), 'invalid command timing stage')
     require(isinstance(record['argv'], list) and record['argv']
             and all(isinstance(a, str) and a for a in record['argv']), 'malformed command argv')
     native_path(record['cwd'])
@@ -253,6 +289,9 @@ def verify_commands(directory, status, sources, packages, selected, revision):
     outputs = {}
     for stem, label, argv, paths in ordered:
         record, output = receipt(directory, stem)
+        stage = record['timing']['stage']
+        require(stage is None or (stage in status['timing']['stages']
+                and status['timing']['stages'][stage]['kind'] == 'stage'), 'unknown command timing stage')
         require(native_path(record['cwd']) == root, 'wrong command working directory')
         expect_command(record, argv, paths)
         outputs[label] = output
@@ -333,6 +372,7 @@ def verify_generated(directory, status, records, sources):
 def verify_worker(directory, count, revision, allow_archive, expected):
     from check_native_contracts import discover_tests, json_stream, validate_tests, validate_native_fixture
     status = load(directory / 'status.json')
+    validate_stage_timings(status.get('timing'))
     archive = status.get('include_untracked_go')
     require(type(archive) is bool and archive == allow_archive, 'source custody mode mismatch')
     require(status.get('status') == ('all-tests-passed-untracked-source' if archive else 'passed'), 'worker did not pass')

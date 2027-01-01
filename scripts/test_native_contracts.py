@@ -366,6 +366,14 @@ class MainContracts(unittest.TestCase):
         self.assertIn(['go','test','-list','.','-json','./...'],calls)
         self.assertEqual(status['tests']['discovered_roots'],len(self.ROOTS))
         self.assertEqual(status['mode'],'all-tests-required')
+        import native_partition as partition
+        partition.validate_stage_timings(status['timing'])
+        stages = status['timing']['stages']
+        self.assertEqual(set(stages), {'preparation', 'source-enumeration', 'source-hash',
+            'dependency-validation', 'python-checks', 'fixture-validation', 'discovery',
+            'package-discovery-validation', 'root-discovery-validation', 'go-tests', 'test-validation'})
+        self.assertEqual(stages['dependency-validation']['parent'], 'preparation')
+        self.assertEqual(stages['test-validation']['parent'], 'go-tests')
 
     def test_main_requires_exact_workflow_before_discovery(self):
         for fault in ('missing', 'late', 'wrong-command', 'wrong-path'):
@@ -393,13 +401,14 @@ class MainContracts(unittest.TestCase):
             primary=RuntimeError('controlled first command failure'); attempts=[]; real=check.persist_status
             def persist(recorder,status):
                 attempts.append(status['status'])
-                if len(attempts)>1: raise OSError('controlled status persistence failure')
+                if status['status'] == 'failed': raise OSError('controlled status persistence failure')
                 real(recorder,status)
             with patch.object(check,'new_evidence',return_value=Path(tmp)),patch.object(check,'persist_status',side_effect=persist),patch.object(check.Recorder,'command',side_effect=primary),contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError) as caught: check.main([])
             self.assertIs(caught.exception,primary)
             self.assertIn('controlled status persistence failure',str(primary.__notes__))
-            self.assertEqual(attempts,['started','failed'])
+            self.assertEqual(attempts,['started','started','started','failed'])
+            self.assertEqual(json.loads((Path(tmp)/'status.json').read_text())['timing']['stages']['preparation']['status'], 'failed')
 
 
 class PartitionContracts(unittest.TestCase):
@@ -423,7 +432,7 @@ class PartitionContracts(unittest.TestCase):
         self.assertEqual(partition.command('lsp-trace/no-tests', roots)[-2:], ['^$', 'lsp-trace/no-tests'])
         self.assertEqual(partition.command('p', {('p', 'TestA+B'), ('q', 'TestOther')})[-2], '^(TestA\\+B)$')
 
-    def fixture(self, root, new_root=False):
+    def fixture(self, root, new_root=False, real_go=False):
         import native_partition as partition
         paths = []
         trusted = root/'expected'; trusted.mkdir()
@@ -432,9 +441,24 @@ class PartitionContracts(unittest.TestCase):
                  'tests/e2e/helper.py': '# fixture'}
         files.update({p.removeprefix('lsp-trace/')+'/fixture.go': 'package fixture\n'
                       for p in FullSuiteContracts.PACKAGES})
+        if real_go:
+            for package in sorted({p for p, _ in FullSuiteContracts.ROOTS}):
+                tests = []
+                for _, name in sorted((p, n) for p, n in FullSuiteContracts.ROOTS if p == package):
+                    if name.startswith('Fuzz'):
+                        tests.append('func '+name+'(f *testing.F) { f.Add("seed"); f.Fuzz(func(t *testing.T, s string) {}) }')
+                    elif name.startswith('Example'):
+                        tests.append('func Example() {}\nfunc '+name+'() { fmt.Println("ok")\n// Output: ok\n}')
+                    else: tests.append('func '+name+'(t *testing.T) {}')
+                imports = 'import "testing"\n' + ('import "fmt"\n' if any('fmt.' in t for t in tests) else '')
+                files[package.removeprefix('lsp-trace/')+'/fixture_test.go'] = 'package fixture\n'+imports+'\n'.join(tests)+'\n'
         for name, body in files.items():
             target = trusted/name; target.parent.mkdir(parents=True, exist_ok=True); target.write_text(body)
         sources = partition.source_manifest(trusted)
+        if real_go:
+            for name in sources:
+                target = root/name; target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((trusted/name).read_bytes())
         for index in range(4):
             directory = root / 'evidence' / 'native' / ('run-' + str(index)); directory.mkdir(parents=True)
             paths.append(directory)
@@ -486,10 +510,12 @@ class PartitionContracts(unittest.TestCase):
                 'roots': ['root'], 'section_bytes': 1, 'section_sha256': 'sha256:'+'a'*64,
                 'native_bytes': len(raw), 'native_sha256': check.hashlib.sha256(raw).hexdigest()}
             fixture.with_suffix('.receipt.json').write_text(json.dumps(status['native_fixture']))
-            status['generated_discovery_sources'] = partition.snapshot_generated(directory)
+            with recorder.stage(status, 'generated-snapshot', kind='phase'):
+                status['generated_discovery_sources'] = partition.snapshot_generated(directory)
             records = [{'ImportPath': p, 'Dir': str(root/p.removeprefix('lsp-trace/')),
                         'GoFiles': ['tiny.go'] if p == generated_package else ['fixture.go'],
-                        'TestGoFiles': ['tiny_test.go'] if p == generated_package else []} for p in sorted(packages)]
+                        'TestGoFiles': ['tiny_test.go'] if p == generated_package else
+                            (['fixture_test.go'] if real_go and any(q == p for q, _ in roots) else [])} for p in sorted(packages)]
             status['package_discovery_receipt'] = capture(['go', 'list', '-json', './...'], encoded(records))
             discovery = []
             for p in sorted(packages):
@@ -501,6 +527,8 @@ class PartitionContracts(unittest.TestCase):
             def launch(argv, **kwargs):
                 p = argv[-1]
                 self.assertEqual(argv, partition.command(p, selected))
+                if real_go:
+                    return check.subprocess.run(argv, **dict(kwargs, env=dict(check.os.environ, **check.OFFLINE)))
                 chosen = {(q, n) for q, n in selected if q == p}
                 events = events_for(chosen, () if chosen else [p])
                 # No selected roots in a test-bearing package is a passing build,
@@ -514,7 +542,8 @@ class PartitionContracts(unittest.TestCase):
                 kwargs['stdout'].write(encoded(events).encode())
                 return check.subprocess.CompletedProcess(argv, 0)
             recorder.real_run = launch
-            partition.run_partition(recorder, roots, packages, status, index, 4, root)
+            with recorder.stage(status, 'go-tests'):
+                partition.run_partition(recorder, roots, packages, status, index, 4, root)
         return paths
 
     def aggregate_fixture(self, root):
@@ -552,6 +581,43 @@ class PartitionContracts(unittest.TestCase):
             self.assertEqual(sum(result['platforms']['native']['selected_counts']), 7)
             self.assertEqual(result['platforms']['native']['packages_built_per_shard'], 5)
             self.assertIn(('lsp-trace/evidence/native/$RUN/workflow', 'TestGenerated'), result['platforms']['native']['roots_manifest'])
+
+    def test_real_go_partition_receipts_aggregate_with_timing(self):
+        import native_partition as partition
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); paths = self.fixture(root, real_go=True)
+            result = self.aggregate_fixture(root)
+            self.assertEqual(result['platforms']['native']['roots'], 6)
+            for directory in paths:
+                status = partition.load(directory/'status.json')
+                partition.validate_stage_timings(status['timing'])
+                for stem in status['partition']['package_receipts'].values():
+                    record, output = partition.receipt(directory, stem)
+                    self.assertEqual(record['timing']['stage'], 'go-tests')
+                    self.assertIn('Time', check.json_stream(output)[0])
+                    self.assertGreaterEqual(record['timing']['elapsed_ns'], 0)
+
+    def test_aggregate_timing_mutations_fail_closed(self):
+        import native_partition as partition
+        for fault in ('missing', 'negative', 'nonfinite', 'unfinished', 'stage-missing-terminal',
+                      'stage-interrupted', 'parent-cycle', 'unknown-parent', 'command-phase'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); directory = self.fixture(root)[0]
+                self.aggregate_fixture(root)
+                status = partition.load(directory/'status.json')
+                stem = next(iter(status['partition']['package_receipts'].values()))
+                path = directory/(stem+'.json'); record = partition.load(path)
+                if fault == 'missing': del record['timing']
+                elif fault == 'negative': record['timing']['elapsed_ns'] = -1
+                elif fault == 'nonfinite': record['timing']['elapsed_ns'] = float('nan')
+                elif fault == 'unfinished': record['timing'].update(end_utc=None, elapsed_ns=None)
+                elif fault == 'stage-missing-terminal': status['timing']['stages']['go-tests']['end_utc'] = None
+                elif fault == 'stage-interrupted': status['timing']['stages']['go-tests']['status'] = 'interrupted'
+                elif fault == 'parent-cycle': status['timing']['stages']['go-tests']['parent'] = 'go-tests'
+                elif fault == 'unknown-parent': record['timing']['stage'] = 'absent'
+                elif fault == 'command-phase': record['timing']['stage'] = 'generated-snapshot'
+                check.atomic_json(path, record); check.atomic_json(directory/'status.json', status)
+                with self.assertRaises(RuntimeError): self.aggregate_fixture(root)
 
     def test_receipt_mutations_fail_closed(self):
         import native_partition as partition
@@ -725,6 +791,114 @@ class AggregateAcceptanceContracts(unittest.TestCase):
             with self.assertRaises(RuntimeError): partition.expected_sources(Path('.'),None,Path('.'),True)
         with self.assertRaises(RuntimeError):
             check.options(['--aggregate','artifacts','--shard-count','8','--expect-platform','darwin','--include-untracked-go'])
+
+
+class TimingContracts(unittest.TestCase):
+    def test_monotonic_units_and_reversed_utc_labels(self):
+        with patch.object(check.time, 'monotonic_ns', side_effect=[10, 2_000_000_010]), \
+                patch.object(check, 'utc_now', side_effect=['2027-01-02T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z']):
+            timing, start = check.start_timing()
+            self.assertEqual(timing, {'version': 1, 'start_utc': '2027-01-02T00:00:00.000000Z',
+                                     'end_utc': None, 'elapsed_ns': None})
+            check.finish_timing(timing, start)
+        self.assertEqual(timing['elapsed_ns'], 2_000_000_000)
+        self.assertEqual(timing['end_utc'], '2027-01-01T00:00:00.000000Z')
+        import native_partition as partition
+        partition.validate_timing(timing)
+
+    def test_command_start_terminal_failure_and_interruption(self):
+        import native_partition as partition
+        for outcome in (0, 7, KeyboardInterrupt(), check.subprocess.TimeoutExpired(['controlled'], 1)):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); recorder = check.Recorder(root, {})
+                def launch(argv, **kwargs):
+                    record = partition.load(root/'001.json')
+                    self.assertEqual(record['timing']['version'], 1)
+                    self.assertIsNone(record['timing']['elapsed_ns'])
+                    self.assertIsNone(record['timing']['end_utc'])
+                    with self.assertRaises(RuntimeError): partition.receipt(root, '001')
+                    kwargs['stdout'].write(b'raw\xff\r\n')
+                    if isinstance(outcome, BaseException): raise outcome
+                    return check.subprocess.CompletedProcess(argv, outcome)
+                recorder.real_run = launch
+                with patch.object(check.time, 'monotonic_ns', side_effect=[100, 125]):
+                    if outcome != 0:
+                        with self.assertRaises(type(outcome) if isinstance(outcome, BaseException) else check.subprocess.CalledProcessError):
+                            recorder.capture(['controlled'], capture_output=True, check=True)
+                    else: recorder.capture(['controlled'], capture_output=True, check=True)
+                record = partition.load(root/'001.json')
+                self.assertEqual((root/'001.stdout').read_bytes(), b'raw\xff\r\n')
+                self.assertIsNone(record['timing']['stage'])
+                if isinstance(outcome, BaseException):
+                    self.assertIsNone(record['returncode'])
+                    self.assertIsNone(record['timing']['end_utc'])
+                    self.assertIsNone(record['timing']['elapsed_ns'])
+                else:
+                    self.assertEqual(record['returncode'], outcome)
+                    self.assertEqual(record['timing']['elapsed_ns'], 25)
+                    self.assertIsNotNone(record['timing']['end_utc'])
+                if outcome != 0:
+                    with self.assertRaises(RuntimeError): partition.receipt(root, '001')
+
+    def test_phase_parent_and_persisted_transitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); recorder = check.Recorder(root, {}); status = {}
+            with patch.object(check.time, 'monotonic_ns', side_effect=[10, 20, 50, 90]):
+                with recorder.stage(status, 'preparation'):
+                    with recorder.stage(status, 'source-hash', kind='phase'):
+                        saved = json.loads((root/'status.json').read_text())['timing']['stages']
+                        self.assertEqual(saved['source-hash']['status'], 'started')
+                        self.assertIsNone(saved['source-hash']['elapsed_ns'])
+                        self.assertEqual(saved['source-hash']['parent'], 'preparation')
+            stages = json.loads((root/'status.json').read_text())['timing']['stages']
+            self.assertEqual(stages['source-hash']['elapsed_ns'], 30)
+            self.assertEqual(stages['preparation']['elapsed_ns'], 80)
+            self.assertEqual(stages['source-hash']['kind'], 'phase')
+            self.assertEqual(stages['preparation']['status'], 'completed')
+            self.assertIsNone(recorder.active_stage)
+
+    def test_phase_failed_interrupted_and_primary_persistence(self):
+        for primary in (RuntimeError('phase failed'), KeyboardInterrupt()):
+            with self.subTest(primary=type(primary)), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); recorder = check.Recorder(root, {}); status = {}
+                with self.assertRaises(type(primary)) as caught:
+                    with recorder.stage(status, 'fixture-validation', kind='phase'):
+                        raise primary
+                self.assertIs(caught.exception, primary)
+                stage = json.loads((root/'status.json').read_text())['timing']['stages']['fixture-validation']
+                self.assertEqual(stage['status'], 'failed' if isinstance(primary, Exception) else 'interrupted')
+                self.assertEqual(stage['elapsed_ns'] is None, not isinstance(primary, Exception))
+            with tempfile.TemporaryDirectory() as tmp:
+                recorder = check.Recorder(Path(tmp), {})
+                real = check.persist_status
+                def persist(recorder, status):
+                    if recorder.timing['stages']['phase']['status'] != 'started':
+                        raise OSError('timing persistence failed')
+                    real(recorder, status)
+                with patch.object(check, 'persist_status', side_effect=persist):
+                    with self.assertRaises(type(primary)) as caught:
+                        with recorder.stage({}, 'phase', kind='phase'): raise primary
+                self.assertIs(caught.exception, primary)
+                self.assertIn('timing persistence failed', str(primary.__notes__))
+
+    def test_strict_timing_types_and_unknown_completion(self):
+        import native_partition as partition
+        base = {'version': 1, 'start_utc': '2027-01-02T00:00:00.000000Z',
+                'end_utc': '2027-01-01T00:00:00.000000Z', 'elapsed_ns': 3}
+        partition.validate_timing(base)
+        for elapsed in (0, 10**30):
+            partition.validate_timing(dict(base, elapsed_ns=elapsed))  # no performance ceiling
+        for key, bad in [('version', True), ('version', 2), ('elapsed_ns', -1), ('elapsed_ns', True),
+                         ('elapsed_ns', 1.5), ('elapsed_ns', float('inf')), ('elapsed_ns', float('nan')),
+                         ('elapsed_ns', '3'), ('elapsed_ns', None), ('end_utc', None), ('end_utc', 1),
+                         ('start_utc', '2027-02-31T00:00:00.000000Z'), ('start_utc', '2027-01-01T00:00:00+01:00')]:
+            with self.subTest(key=key, bad=bad), self.assertRaises(RuntimeError):
+                partition.validate_timing(dict(base, **{key: bad}))
+        for key in base:
+            broken = base.copy(); del broken[key]
+            with self.subTest(missing=key), self.assertRaises(RuntimeError): partition.validate_timing(broken)
+        for bad in (None, [], 1, dict(base, extra=True)):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError): partition.validate_timing(bad)
 
 
 class DurableRecorderContracts(unittest.TestCase):
