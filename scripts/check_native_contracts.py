@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""All native tests are required. No selection lanes, installs or OS branches."""
+"""All native tests are required. Optional exhaustive partition, never selection lanes."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -33,7 +33,27 @@ def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--include-untracked-go', action='store_true',
                         help='local archive/development custody: guard every Go file; all tests still required')
+    parser.add_argument('--shard-index', type=int, help='zero-based exhaustive execution partition')
+    parser.add_argument('--shard-count', type=int, help='total exhaustive partitions; all must pass aggregation')
+    parser.add_argument('--aggregate', type=Path, help='verify downloaded native shard receipts, without running tests')
+    parser.add_argument('--expect-platform', action='append', default=[], help='required native GOOS in aggregation')
+    parser.add_argument('--expect-revision', help='required checkout commit in aggregation')
+    parser.add_argument('--expected-source-root', type=Path,
+                        help='local archive aggregation only: independently trusted source directory')
     args = parser.parse_args(argv)
+    if args.aggregate is not None:
+        require(args.shard_index is None and args.shard_count is not None and args.shard_count > 0
+                and bool(args.expect_platform) and len(set(args.expect_platform)) == len(args.expect_platform)
+                and ((args.expect_revision is not None and not args.include_untracked_go
+                      and args.expected_source_root is None)
+                     or (args.expect_revision is None and args.include_untracked_go
+                         and args.expected_source_root is not None)), 'invalid aggregate parameters')
+    else:
+        require(not args.expect_platform and args.expect_revision is None
+                and args.expected_source_root is None, 'aggregate-only expectations')
+        require((args.shard_index is None) == (args.shard_count is None), 'both shard parameters required')
+        if args.shard_count is not None:
+            require(args.shard_count > 0 and 0 <= args.shard_index < args.shard_count, 'invalid shard parameters')
     require(not os.environ.get('GITHUB_ACTIONS') or not args.include_untracked_go,
             'CI requires the default tracked source guard')
     return args
@@ -191,7 +211,7 @@ class Recorder:
 
 def discover_tests(packages, text):
     """Unfiltered native discovery; package identity is never inferred from names."""
-    roots, terminal = set(), {}
+    roots, terminal, starts = set(), {}, set()
     for event in json_stream(text):
         require(isinstance(event, dict), 'malformed discovery event')
         action, package = event.get('Action'), event.get('Package')
@@ -203,6 +223,11 @@ def discover_tests(packages, text):
         require(package in packages and action in ('start', 'output', 'pass', 'skip'),
                 'invalid discovery event: ' + repr(event))
         require('Test' not in event, 'discovery unexpectedly executed a test')
+        if action == 'start':
+            require(package not in starts and package not in terminal, 'duplicate or late discovery start')
+            starts.add(package)
+        else:
+            require(package in starts and package not in terminal, 'discovery event outside package lifetime')
         if action in ('pass', 'skip'):
             require(package not in terminal, 'duplicate discovery package terminal')
             terminal[package] = action
@@ -212,17 +237,19 @@ def discover_tests(packages, text):
                 if re.fullmatch(r'(?:Test|Example|Fuzz)\S*', name):
                     require((package, name) not in roots, 'duplicate discovered root')
                     roots.add((package, name))
-    require(set(terminal) == set(packages), 'discovery missing package coverage')
+    require(starts == set(packages) == set(terminal), 'discovery missing package coverage')
     require(not any(terminal[p] == 'skip' for p, _ in roots),
             'discovery skipped package containing discovered roots')
     require(bool(roots), 'no discovered roots')
     return roots
 
 
-def validate_tests(text, expected, packages):
+def validate_tests(text, expected, packages, *, allow_empty=False, root_packages=None):
     """Account for the entire stream even on failure; no test skip is excused."""
     expected, packages = set(expected), set(packages)
-    require(bool(expected) and {p for p, _ in expected} <= packages, 'invalid discovery denominator')
+    require((bool(expected) or allow_empty) and bool(packages)
+            and {p for p, _ in expected} <= packages, 'invalid discovery denominator')
+    root_packages = {p for p, _ in expected} if root_packages is None else set(root_packages)
     runs, terminals, package_starts, package_terminals, errors = set(), {}, set(), {}, []
     for event in json_stream(text):
         if not isinstance(event, dict):
@@ -264,7 +291,7 @@ def validate_tests(text, expected, packages):
             if action in ('pass', 'skip', 'fail'):
                 if package in package_terminals: errors.append('duplicate package terminal: ' + package)
                 package_terminals[package] = action
-                if action == 'fail' or (action == 'skip' and any(p == package for p, _ in expected)):
+                if action == 'fail' or (action == 'skip' and package in root_packages):
                     errors.append('package failed or skipped discovered tests: ' + package)
     root_runs = {key for key in runs if '/' not in key[1]}
     root_terminals = {key: value for key, value in terminals.items() if '/' not in key[1]}
@@ -277,7 +304,7 @@ def validate_tests(text, expected, packages):
             'subtest_counts': {a: sum(v == a and '/' in k[1] for k, v in terminals.items()) for a in ('pass', 'fail', 'skip')},
             'failed_roots': sorted(k for k, v in root_terminals.items() if v == 'fail'),
             'skipped_tests': sorted(k for k, v in terminals.items() if v == 'skip'),
-            'no_test_packages': sorted(p for p, a in package_terminals.items() if a == 'skip' and not any(q == p for q, _ in expected)),
+            'no_test_packages': sorted(p for p, a in package_terminals.items() if a == 'skip' and p not in root_packages),
             'package_terminals': package_terminals, 'errors': errors}
 
 
@@ -314,6 +341,7 @@ def run_python_checks(recorder, status):
         try:
             result = recorder.capture(args, cwd=ROOT, env=recorder.env, text=True,
                                       encoding='utf-8', capture_output=True)
+            status.setdefault('python_receipts', {})[label] = '%03d' % recorder.sequence
             require(result.returncode == 0, label + ' failed: ' + str(result.returncode))
             if label != 'python-workflow':
                 summary = result.stderr + result.stdout
@@ -331,6 +359,13 @@ def run_python_checks(recorder, status):
 
 def main(argv=None):
     args = options(argv)
+    if args.aggregate is not None:
+        from native_partition import aggregate
+        result = aggregate(args.aggregate, args.shard_count, args.expect_platform,
+                           args.expect_revision, args.include_untracked_go,
+                           expected_root=args.expected_source_root, checkout=ROOT)
+        print(json.dumps(result, indent=2))
+        return result
     evidence = new_evidence()
     env = os.environ.copy()
     env.pop('GORACE', None)
@@ -341,18 +376,24 @@ def main(argv=None):
     recorder = Recorder(evidence, env)
     status = {'status': 'started', 'host': platform.platform(), 'python': sys.version,
               'offline': OFFLINE, 'mode': 'all-tests-required', 'evidence': str(evidence),
-              'include_untracked_go': args.include_untracked_go, 'phases': {}}
+              'include_untracked_go': args.include_untracked_go, 'phases': {},
+              'source_root': str(ROOT), 'python_executable': sys.executable,
+              'prerequisite_receipts': {}}
+    def preflight(label, command):
+        output = recorder.command(command)
+        status['prerequisite_receipts'][label] = '%03d' % recorder.sequence
+        return output
     primary = None
     persist_status(recorder, status)
     try:
-        recorder.command(['git', '--version'])
+        preflight('git-version', ['git', '--version'])
         if not args.include_untracked_go:
-            status['revision'] = recorder.command(['git', 'rev-parse', 'HEAD']).strip()
-            status['worktree_status'] = recorder.command(['git', 'status', '--porcelain=v1', '--untracked-files=all'])
-            recorder.command(['git', 'diff', '--binary', 'HEAD'])
+            status['revision'] = preflight('git-revision', ['git', 'rev-parse', 'HEAD']).strip()
+            status['worktree_status'] = preflight('git-status', ['git', 'status', '--porcelain=v1', '--untracked-files=all'])
+            preflight('git-diff', ['git', 'diff', '--binary', 'HEAD'])
         present_go = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*.go')}
         if not args.include_untracked_go:
-            tracked = recorder.command(['git', 'ls-files', '-z']).split('\0')
+            tracked = preflight('git-files', ['git', 'ls-files', '-z']).split('\0')
             validate_tracking({p for p in tracked if p.endswith('.go')}, present_go)
         for p in ROOT.rglob('*'):
             if '.git' in p.relative_to(ROOT).parts:
@@ -360,31 +401,42 @@ def main(argv=None):
             require(not p.is_symlink() and (not p.is_file() or p.stat().st_nlink == 1),
                     'source custody: link refused: ' + str(p))
         status['source_sha256'] = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sorted(present_go)}
+        if args.shard_count is not None:
+            from native_partition import source_manifest
+            status['candidate_sources'] = source_manifest(ROOT, None if args.include_untracked_go else tracked)
+            require(not os.environ.get('GITHUB_ACTIONS') or not status.get('worktree_status'),
+                    'CI partition requires clean candidate source before generation')
         qualification_files = [*sorted((ROOT / 'scripts').glob('*.py')), *sorted(E2E.glob('*.py')),
                                ROOT / '.github/workflows/minimal-contracts.yml', ROOT / 'NATIVE-QUALIFICATION.md']
-        status['qualification_files'] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+        status['qualification_files'] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                                          for p in qualification_files}
         require(not re.search(r'^\s*replace\b', (ROOT / 'go.mod').read_text(), re.MULTILINE),
                 'source custody: replace refused')
+        if args.shard_count is not None:
+            from native_partition import PYTHON_IDENTITY
+            preflight('python-identity', [sys.executable, '-c', PYTHON_IDENTITY])
         gopls = provider_path(env)
         env['MINIMAL_LIVE_GOPLS'] = gopls
-        status['provider'] = {'path': gopls, 'version': recorder.command([gopls, 'version']).strip(),
+        status['provider'] = {'path': gopls, 'version': preflight('provider-version', [gopls, 'version']).strip(),
                               'sha256': hashlib.sha256(Path(gopls).read_bytes()).hexdigest()}
         validate_provider(status['provider']['version'])
-        goenv = json.loads(recorder.command(['go', 'env', '-json', 'GOMOD', 'GOOS', 'GOARCH',
+        goenv = json.loads(preflight('go-env', ['go', 'env', '-json', 'GOMOD', 'GOOS', 'GOARCH',
                                            'GOHOSTOS', 'GOHOSTARCH', 'GOVERSION', 'GOEXE']), object_pairs_hook=unique_object)
         status['go'] = goenv
         require(Path(goenv['GOMOD']).resolve() == ROOT / 'go.mod', 'unexpected GOMOD')
         require(goenv['GOOS'] == goenv['GOHOSTOS'] and goenv['GOARCH'] == goenv['GOHOSTARCH'],
                 'cross compilation is not native qualification')
-        validate_dependencies(json_stream(recorder.command(['go', 'list', '-deps', '-test', '-json', './...'])), ROOT)
+        validate_dependencies(json_stream(preflight('dependencies', ['go', 'list', '-deps', '-test', '-json', './...'])), ROOT)
         guard_files = sorted(str(ROOT / p) for p in present_go) if args.include_untracked_go else []
-        recorder.command(['go', 'run', './scripts/platformguard', str(ROOT), *guard_files])
+        preflight('platformguard', ['go', 'run', './scripts/platformguard', str(ROOT), *guard_files])
         status['phases']['platformguard'] = 'passed'
         binary = resolve_binary(ROOT, env, allow_override=False, query=recorder.capture)
+        status['prerequisite_receipts']['binary-env'] = '%03d' % recorder.sequence
         env['MINIMAL_CLI_BINARY'] = env['TRIAGE_REVIEW_BINARY'] = str(binary)
-        fresh_build(binary, lambda target: recorder.command(['go', 'build', '-o', str(target), './cmd/lsp-trace']))
+        fresh_build(binary, lambda target: preflight('build', ['go', 'build', '-o', str(target), './cmd/lsp-trace']))
         status['binary'], status['binary_sha256'] = str(binary), hashlib.sha256(binary.read_bytes()).hexdigest()
+        if args.shard_count is not None:
+            shutil.copyfile(binary, evidence / 'native-binary')
         persist_status(recorder, status)
         run_python_checks(recorder, status)
         try:
@@ -394,15 +446,24 @@ def main(argv=None):
             status['phases']['native-fixture'] = repr(exc)
         # Workflow evidence may contain Go files. Discover after generation so
         # ./... has exactly the same package denominator during execution.
+        if args.shard_count is not None:
+            from native_partition import snapshot_generated
+            status['generated_discovery_sources'] = snapshot_generated(evidence)
         records = json_stream(recorder.command(['go', 'list', '-json', './...']))
+        status['package_discovery_receipt'] = '%03d' % recorder.sequence
         packages = {item['ImportPath'] for item in records}
         require(len(packages) == len(records) and bool(packages), 'invalid package discovery')
         expected = discover_tests(packages, recorder.command(['go', 'test', '-list', '.', '-json', './...']))
+        status['root_discovery_receipt'] = '%03d' % recorder.sequence
         status['discovered_packages'], status['discovered_roots'] = sorted(packages), sorted(expected)
         persist_status(recorder, status)
         # Every discovered Go root must execute; no historical prerequisite
         # or root selection remains.
-        run_full_tests(recorder, expected, packages, status)
+        if args.shard_count is None:
+            run_full_tests(recorder, expected, packages, status)
+        else:
+            from native_partition import run_partition
+            run_partition(recorder, expected, packages, status, args.shard_index, args.shard_count, ROOT)
         require(all(value == 'passed' for value in status['phases'].values()), 'required Python/fixture phase failed')
         status['status'] = 'passed' if not args.include_untracked_go else 'all-tests-passed-untracked-source'
     except BaseException as exc:

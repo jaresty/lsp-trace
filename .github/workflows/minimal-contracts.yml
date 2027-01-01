@@ -7,14 +7,19 @@ permissions:
   contents: read
 jobs:
   native:
-    name: native (${{ matrix.os }})
+    name: native (${{ matrix.os }}, shard ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -38,12 +43,12 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
               f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
       - name: Run all required native tests
-        run: python3 scripts/check_native_contracts.py
+        run: python3 scripts/check_native_contracts.py --shard-index ${{ matrix.shard }} --shard-count 8
       - name: Retain raw native qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minimal-contracts-${{ matrix.os }}
+          name: minimal-contracts-${{ matrix.os }}-${{ matrix.shard }}
           path: evidence/native/
           if-no-files-found: error
   native-qualified:
@@ -52,6 +57,23 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: minimal-contracts-*
+          path: native-artifacts
+      - name: Verify exhaustive native union
+        run: >-
+          python3 scripts/check_native_contracts.py --aggregate native-artifacts
+          --shard-count 8 --expect-platform linux --expect-platform darwin
+          --expect-platform windows --expect-revision ${{ github.sha }}
       - name: Require entire native matrix
         shell: python {0}
         env:

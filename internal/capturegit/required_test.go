@@ -20,24 +20,58 @@ import (
 
 func requiredFixture(t *testing.T) (Repository, []Source) {
 	t.Helper()
-	dir, _, first, second := commitFixture(t)
-	for _, p := range []string{"star*name", "tab\tline\nfile"} {
-		if err := os.WriteFile(filepath.Join(dir, p), []byte("shared\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fixtureGit(t, dir, "add", "--all")
-	fixtureGit(t, dir, "commit", "-qm", "literal paths")
-	o, err := Observe(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir, r, first, second := commitFixture(t)
+	// Preserve the complete existing tree and source identities. Special paths
+	// belong only to native Git objects, never to the host filesystem.
+	rows := streamGit(t, dir, nil, "ls-tree", "-z", r.Commit)
+	body := []byte("shared\n")
+	blob := streamGit(t, dir, body, "hash-object", "-w", "--stdin")
 	sources := []Source{first, second}
 	for _, p := range []string{"star*name", "tab\tline\nfile"} {
-		sources = append(sources, Source{p, "100644", fixtureGit(t, dir, "rev-parse", "HEAD:"+p), Digest([]byte("shared\n")), 7})
+		rows += "100644 blob " + blob + "\t" + p + "\x00"
+		sources = append(sources, Source{p, "100644", blob, Digest(body), uint64(len(body))})
 	}
-	return *o.Repository, sources
+	tree := streamGit(t, dir, []byte(rows), "mktree", "-z")
+	r.Commit = streamGit(t, dir, nil, "-c", "commit.gpgsign=false", "commit-tree", tree, "-p", r.Commit, "-m", "literal paths")
+	return r, sources
 }
+func TestRequiredFixtureNativeLiteralPaths(t *testing.T) {
+	r, ss := requiredFixture(t)
+	base := fixtureGit(t, r.Root, "rev-parse", r.Commit+"^")
+	if fixtureGit(t, r.Root, "rev-parse", "HEAD") != base || fixtureGit(t, r.Root, "status", "--porcelain=v1", "--untracked-files=all") != "" {
+		t.Fatal("literal object fixture changed HEAD/worktree")
+	}
+	if len(ss) != 4 || ss[2].Path != "star*name" || ss[3].Path != "tab\tline\nfile" || ss[2].Blob != ss[3].Blob {
+		t.Fatal("literal source identities changed")
+	}
+	rows := strings.Split(streamGit(t, r.Root, nil, "ls-tree", "-r", "-z", r.Commit), "\x00")
+	if len(rows) != len(ss)+1 || rows[len(rows)-1] != "" {
+		t.Fatal("literal tree framing/count")
+	}
+	for _, s := range ss {
+		want := s.Mode + " blob " + s.Blob + "\t" + s.Path
+		count := 0
+		for _, row := range rows[:len(rows)-1] {
+			if row == want {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("literal tree mapping %q: count=%d", s.Path, count)
+		}
+		raw, err := Blob(context.Background(), r, Entry{s.Path, s.Mode, s.Blob, "blob"})
+		if err != nil || Digest(raw) != s.Digest || uint64(len(raw)) != s.ByteLength {
+			t.Fatalf("native source payload %q: %v", s.Path, err)
+		}
+	}
+	for _, s := range ss[:2] {
+		if fixtureGit(t, r.Root, "rev-parse", base+":"+s.Path) != s.Blob {
+			t.Fatalf("existing blob changed: %q", s.Path)
+		}
+	}
+	t.Log("ASSERT exact native literal tree, source payloads, and unchanged HEAD/worktree")
+}
+
 func bindings(r Repository, ss []Source) []Binding {
 	out := make([]Binding, len(ss))
 	for i, s := range ss {

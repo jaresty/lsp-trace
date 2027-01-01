@@ -247,6 +247,15 @@ class FullSuiteContracts(unittest.TestCase):
         self.assertIn('run: go mod download', workflow)
         self.assertIn('if-no-files-found: error', workflow)
         self.assertIn('needs: native', workflow)
+        self.assertIn('shard: [0, 1, 2, 3, 4, 5, 6, 7]', workflow)
+        self.assertIn('--shard-index ${{ matrix.shard }} --shard-count 8', workflow)
+        self.assertIn('uses: actions/download-artifact@v4', workflow)
+        self.assertEqual(workflow.count('git config --global core.autocrlf false'), 2)
+        self.assertEqual(workflow.count('git config --global core.eol lf'), 2)
+        self.assertIn('--shard-count 8 --expect-platform', workflow)
+        self.assertIn('--aggregate native-artifacts', workflow)
+        self.assertIn('--expect-platform linux --expect-platform darwin', workflow)
+        self.assertIn('--expect-platform windows --expect-revision ${{ github.sha }}', workflow)
         lines = workflow.splitlines()
         start = lines.index('      - name: Require entire native matrix')
         run = lines.index('        run: |', start)
@@ -271,7 +280,7 @@ class FullSuiteContracts(unittest.TestCase):
 class MainContracts(unittest.TestCase):
     ROOTS, PACKAGES, discovery = FullSuiteContracts.ROOTS, FullSuiteContracts.PACKAGES, FullSuiteContracts.discovery
     # Reuse arbitrary discovery bindings, not a source-root allowlist.
-    def exercise(self, fault=None):
+    def exercise(self, fault=None, workflow_fault=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve(); (root / 'go.mod').write_text('module lsp-trace\n')
             (root / 'fixture.go').write_text('package fixture\n')
@@ -294,9 +303,19 @@ class MainContracts(unittest.TestCase):
                 elif command[:2] == ['go', 'list']:
                     if '-deps' in command:
                         out = json.dumps({'ImportPath':'lsp-trace/new', 'Dir':str(root), 'Module': {'Main':fault!='dependency','Dir':str(root)}})
-                    else: out = encoded([{'ImportPath':p} for p in sorted(self.PACKAGES)])
+                    else:
+                        self.assertTrue(any(c == [check.sys.executable, str(check.E2E/'workflow_cli.py')] for c in calls[:-1]), 'discovery must follow generated workflow evidence')
+                        out = encoded([{'ImportPath':p} for p in sorted(self.PACKAGES)])
                 elif command[:3] == ['go','test','-list']:
-                    self.assertTrue(any(str(c[-1]).endswith('/workflow_cli.py') for c in calls[:-1]), 'discovery must follow generated workflow evidence')
+                    expected = [check.sys.executable, str(check.E2E/'workflow_cli.py')]
+                    if workflow_fault:
+                        index = calls.index(expected)
+                        if workflow_fault == 'missing': del calls[index]
+                        elif workflow_fault == 'late': calls.append(calls.pop(index))
+                        elif workflow_fault == 'wrong-command': calls[index] = ['not-python', expected[-1]]
+                        elif workflow_fault == 'wrong-path': calls[index] = [expected[0], str(root/'other'/'workflow_cli.py')]
+                        else: raise AssertionError(workflow_fault)
+                    self.assertTrue(any(c == expected for c in calls[:-1]), 'discovery must follow generated workflow evidence')
                     out = encoded(self.discovery()[:-1] if fault=='discovery' else self.discovery())
                 elif command[:2] == ['go','run']:
                     if fault=='guard': code=1
@@ -304,7 +323,7 @@ class MainContracts(unittest.TestCase):
                     if fault=='build': code=1
                     else: Path(command[command.index('-o')+1]).write_bytes(b'binary')
                 elif command[:3] == ['go','test','-json']:
-                    self.assertTrue(any(c[-1] == str(check.E2E/'workflow_cli.py') for c in calls[:-1]))
+                    self.assertTrue(any(c == [check.sys.executable, str(check.E2E/'workflow_cli.py')] for c in calls[:-1]))
                     self.assertEqual(kwargs['env']['TRIAGE_REVIEW_BINARY'], str(binary))
                     self.assertEqual(kwargs['env']['MINIMAL_CLI_BINARY'], str(binary))
                     self.assertEqual(kwargs['env']['MINIMAL_LIVE_GOPLS'], str(provider))
@@ -315,7 +334,7 @@ class MainContracts(unittest.TestCase):
                     out=encoded(events)
                 elif command[0] == check.sys.executable:
                     out = 'Ran 2 tests in 0.001s\n\nOK\n'
-                    if command[-1] == str(check.E2E/'workflow_cli.py'):
+                    if command == [check.sys.executable, str(check.E2E/'workflow_cli.py')]:
                         self.assertFalse(any(c[:3]==['go','test','-json'] for c in calls))
                         p=Path(kwargs['env']['LSP_TRACE_READABLE_INPUT']); raw=b'[{"ID":"root"}]'; p.write_bytes(raw)
                         p.with_suffix('.receipt.json').write_text(json.dumps({'binary_sha256':check.hashlib.sha256(binary.read_bytes()).hexdigest(),'section':'root','member_id':'-','roots':['root'],'section_bytes':42,'section_sha256':'sha256:'+'a'*64,'native_bytes':len(raw),'native_sha256':check.hashlib.sha256(raw).hexdigest()}))
@@ -333,6 +352,8 @@ class MainContracts(unittest.TestCase):
                 if fault:
                     with self.assertRaises(RuntimeError): check.main([])
                 else: check.main([])
+                if fault in ('go-failure','python','fixture'):
+                    self.assertEqual(sum(c == [check.sys.executable, str(check.E2E/'workflow_cli.py')] for c in calls), 1)
             status=json.loads((evidence/'status.json').read_text())
             return status,calls
 
@@ -345,6 +366,12 @@ class MainContracts(unittest.TestCase):
         self.assertIn(['go','test','-list','.','-json','./...'],calls)
         self.assertEqual(status['tests']['discovered_roots'],len(self.ROOTS))
         self.assertEqual(status['mode'],'all-tests-required')
+
+    def test_main_requires_exact_workflow_before_discovery(self):
+        for fault in ('missing', 'late', 'wrong-command', 'wrong-path'):
+            with self.subTest(fault=fault):
+                with self.assertRaisesRegex(AssertionError, 'discovery must follow generated workflow evidence'):
+                    self.exercise(workflow_fault=fault)
 
     def test_main_preflight_refusals(self):
         for fault in ('provider','native','dependency','guard','build','discovery','tracking','custody'):
@@ -360,7 +387,6 @@ class MainContracts(unittest.TestCase):
                 self.assertEqual(status['status'],'failed')
                 self.assertEqual(sum(c[:3]==['go','test','-json'] for c in calls),1)
                 self.assertEqual(status['tests']['attempted_roots'],len(self.ROOTS))
-                self.assertEqual(sum(str(c[-1]).endswith('/workflow_cli.py') for c in calls),1)
 
     def test_main_status_persistence_keeps_primary_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -374,6 +400,331 @@ class MainContracts(unittest.TestCase):
             self.assertIs(caught.exception,primary)
             self.assertIn('controlled status persistence failure',str(primary.__notes__))
             self.assertEqual(attempts,['started','failed'])
+
+
+class PartitionContracts(unittest.TestCase):
+    def test_parameters_and_new_roots_are_exhaustive(self):
+        import native_partition as partition
+        for argv in (['--shard-index', '0'], ['--shard-count', '4'],
+                     ['--shard-index', '-1', '--shard-count', '4'],
+                     ['--shard-index', '4', '--shard-count', '4'],
+                     ['--shard-index', '0', '--shard-count', '0']):
+            with self.assertRaises(RuntimeError): check.options(argv)
+        roots = FullSuiteContracts.ROOTS | {('lsp-trace/new-package', 'TestNeverRegistered')}
+        shards = [partition.selection(roots, i, 4) for i in range(4)]
+        self.assertEqual(set.union(*shards), roots)
+        self.assertEqual(sum(map(len, shards)), len(roots))
+        for i in range(4):
+            self.assertEqual(shards[i], partition.selection(set(reversed(sorted(roots))), i, 4))
+        for package in FullSuiteContracts.PACKAGES:
+            names = sorted(n for p, n in roots if p == package)
+            for i in range(4):
+                self.assertEqual({n for p, n in shards[i] if p == package}, set(names[i::4]))
+        self.assertEqual(partition.command('lsp-trace/no-tests', roots)[-2:], ['^$', 'lsp-trace/no-tests'])
+        self.assertEqual(partition.command('p', {('p', 'TestA+B'), ('q', 'TestOther')})[-2], '^(TestA\\+B)$')
+
+    def fixture(self, root, new_root=False):
+        import native_partition as partition
+        paths = []
+        trusted = root/'expected'; trusted.mkdir()
+        files = {'go.mod': 'module lsp-trace\n\ngo 1.27.4\n', 'NATIVE-QUALIFICATION.md': 'fixture',
+                 '.github/workflows/minimal-contracts.yml': 'fixture', 'scripts/guard.py': '# fixture',
+                 'tests/e2e/helper.py': '# fixture'}
+        files.update({p.removeprefix('lsp-trace/')+'/fixture.go': 'package fixture\n'
+                      for p in FullSuiteContracts.PACKAGES})
+        for name, body in files.items():
+            target = trusted/name; target.parent.mkdir(parents=True, exist_ok=True); target.write_text(body)
+        sources = partition.source_manifest(trusted)
+        for index in range(4):
+            directory = root / 'evidence' / 'native' / ('run-' + str(index)); directory.mkdir(parents=True)
+            paths.append(directory)
+            generated = directory / 'workflow'; generated.mkdir()
+            (generated / 'tiny.go').write_text('package tiny\n')
+            (generated / 'tiny_test.go').write_text('package tiny\nimport "testing"\nfunc TestGenerated(t *testing.T) {}\n')
+            generated_package = 'lsp-trace/' + generated.relative_to(root).as_posix()
+            roots = FullSuiteContracts.ROOTS | {(generated_package, 'TestGenerated')}
+            if new_root: roots |= {('lsp-trace/new-package', 'TestAddedAfterLastRun')}
+            packages = {p for p, _ in roots} | {'lsp-trace/no-tests'}
+            recorder = check.Recorder(directory, {})
+            def capture(argv, output):
+                def launch(args, **kwargs):
+                    kwargs['stdout'].write(output.encode())
+                    return check.subprocess.CompletedProcess(args, 0)
+                recorder.real_run = launch
+                recorder.capture(argv, cwd=root, capture_output=True)
+                return '%03d' % recorder.sequence
+            binary_bytes = b'controlled native binary'; (directory/'native-binary').write_bytes(binary_bytes)
+            binary_digest = check.hashlib.sha256(binary_bytes).hexdigest()
+            go = dict(GOMOD=str(root/'go.mod'), GOOS='native', GOHOSTOS='native', GOARCH='arch', GOHOSTARCH='arch', GOVERSION='go1.27.4', GOEXE='')
+            status = {'status': 'all-tests-passed-untracked-source', 'worktree_status': '', 'include_untracked_go': True,
+                      'source_root': str(root), 'evidence': str(directory), 'python': check.sys.version,
+                      'python_executable': check.sys.executable, 'offline': check.OFFLINE,
+                      'provider': {'path': str(root/'gopls'), 'version': check.GOPLS_VERSION, 'sha256': 'e'*64},
+                      'binary': str(root/'evidence/lsp-trace'), 'prerequisite_receipts': {}, 'go': go,
+                      'candidate_sources': sources, 'source_sha256': {p:h for p,h in sources.items() if p.endswith('.go')},
+                      'qualification_files': partition.qualification_view(sources), 'binary_sha256': binary_digest,
+                      'phases': dict.fromkeys(('platformguard', 'native-fixture', 'python-scripts', 'python-e2e-support', 'python-workflow'), 'passed'),
+                      'python_receipts': {}, 'python_test_counts': {'python-scripts': 2, 'python-e2e-support': 2},
+                      'discovered_packages': sorted(packages), 'discovered_roots': sorted(roots)}
+            for label, argv, output in (
+                ('git-version', ['git', '--version'], 'git version fixture\n'),
+                ('python-identity', [check.sys.executable, '-c', partition.PYTHON_IDENTITY], json.dumps({'executable': check.sys.executable, 'version': check.sys.version})),
+                ('provider-version', [str(root/'gopls'), 'version'], check.GOPLS_VERSION),
+                ('go-env', ['go', 'env', '-json', *partition.GO_KEYS], json.dumps(go)),
+                ('dependencies', ['go', 'list', '-deps', '-test', '-json', './...'], json.dumps({'ImportPath':'lsp-trace/new-package', 'Dir':str(root/'new-package'), 'Module':{'Main':True, 'Dir':str(root)}})),
+                ('platformguard', ['go', 'run', './scripts/platformguard', str(root), *[str(root/p) for p in sorted(sources) if p.endswith('.go')]], ''),
+                ('binary-env', ['go', 'env', '-json', *partition.BINARY_KEYS], json.dumps({k:go[k] for k in partition.BINARY_KEYS})),
+                ('build', ['go', 'build', '-o', status['binary'], './cmd/lsp-trace'], '')):
+                status['prerequisite_receipts'][label] = capture(argv, output)
+            for label, argv in (
+                    ('python-scripts', [check.sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py', '-v']),
+                    ('python-e2e-support', [check.sys.executable, '-m', 'unittest', 'discover', '-s', 'tests/e2e', '-p', 'test_*.py', '-v']),
+                    ('python-workflow', [check.sys.executable, str(root/'tests/e2e/workflow_cli.py')])):
+                status['python_receipts'][label] = capture(argv, 'Ran 2 tests in 0s\n\nOK\n')
+            raw = b'[]'; fixture = directory/'native-root.json'; fixture.write_bytes(raw)
+            status['native_fixture'] = {'binary_sha256': binary_digest, 'section': 'root', 'member_id': '-',
+                'roots': ['root'], 'section_bytes': 1, 'section_sha256': 'sha256:'+'a'*64,
+                'native_bytes': len(raw), 'native_sha256': check.hashlib.sha256(raw).hexdigest()}
+            fixture.with_suffix('.receipt.json').write_text(json.dumps(status['native_fixture']))
+            status['generated_discovery_sources'] = partition.snapshot_generated(directory)
+            records = [{'ImportPath': p, 'Dir': str(root/p.removeprefix('lsp-trace/')),
+                        'GoFiles': ['tiny.go'] if p == generated_package else ['fixture.go'],
+                        'TestGoFiles': ['tiny_test.go'] if p == generated_package else []} for p in sorted(packages)]
+            status['package_discovery_receipt'] = capture(['go', 'list', '-json', './...'], encoded(records))
+            discovery = []
+            for p in sorted(packages):
+                discovery += [{'Action': 'start', 'Package': p}]
+                discovery += [{'Action': 'output', 'Package': p, 'Output': n+'\n'} for q, n in sorted(roots) if q == p]
+                discovery += [{'Action': 'pass' if any(q == p for q, _ in roots) else 'skip', 'Package': p}]
+            status['root_discovery_receipt'] = capture(['go', 'test', '-list', '.', '-json', './...'], encoded(discovery))
+            selected = partition.selection(roots, index, 4)
+            def launch(argv, **kwargs):
+                p = argv[-1]
+                self.assertEqual(argv, partition.command(p, selected))
+                chosen = {(q, n) for q, n in selected if q == p}
+                events = events_for(chosen, () if chosen else [p])
+                # No selected roots in a test-bearing package is a passing build,
+                # not Go's [no test files] package-level skip.
+                if any(q == p for q, _ in roots):
+                    events = [dict(e, Action='pass') if e['Action'] == 'skip' else e for e in events]
+                if chosen and index % 2:
+                    late = directory/'workflow'/('native-fixture-' + str(index))
+                    late.mkdir(exist_ok=True)
+                    (late/'tiny.go').write_text('package later\n')
+                kwargs['stdout'].write(encoded(events).encode())
+                return check.subprocess.CompletedProcess(argv, 0)
+            recorder.real_run = launch
+            partition.run_partition(recorder, roots, packages, status, index, 4, root)
+        return paths
+
+    def aggregate_fixture(self, root):
+        import native_partition as partition
+        with patch.dict(check.os.environ, {}, clear=True):
+            return partition.aggregate(root/'evidence/native', 4, ['native'], None, True, expected_root=root/'expected')
+
+    def test_real_go_regex_example_fuzz_and_empty_build(self):
+        import native_partition as partition
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'go.mod').write_text('module example.invalid/partition\n\ngo 1.27.4\n')
+            (root/'fixture_test.go').write_text('package partition\nimport ("testing"; "fmt")\n'
+                'func TestSame(t *testing.T) { t.Run("child", func(t *testing.T) {}) }\n'
+                'func TestSamePrefix(t *testing.T) {}\n'
+                'func FuzzSeed(f *testing.F) { f.Add("seed"); f.Fuzz(func(t *testing.T, s string) {}) }\n'
+                'func Example() { fmt.Println("ok")\n// Output: ok\n}\n')
+            env = dict(check.os.environ, **check.OFFLINE)
+            packages = {'example.invalid/partition'}
+            discover = check.subprocess.run(['go', 'test', '-list', '.', '-json', './...'], cwd=root, env=env, text=True, capture_output=True, check=True)
+            roots = check.discover_tests(packages, discover.stdout)
+            self.assertEqual(len(roots), 4)
+            for i in range(5):
+                selected = partition.selection(roots, i, 5)
+                result = check.subprocess.run(partition.command(next(iter(packages)), selected), cwd=root, env=env, text=True, capture_output=True, check=True)
+                self.assertEqual(check.validate_tests(result.stdout, selected, packages, allow_empty=True, root_packages=packages)['errors'], [])
+
+    def test_worker_receipts_and_disjoint_union(self):
+        import native_partition as partition
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root, new_root=True)
+            result = self.aggregate_fixture(root)
+            self.assertEqual(result['platforms']['native']['roots'], 7)
+            self.assertEqual(sum(result['platforms']['native']['selected_counts']), 7)
+            self.assertEqual(result['platforms']['native']['packages_built_per_shard'], 5)
+            self.assertIn(('lsp-trace/evidence/native/$RUN/workflow', 'TestGenerated'), result['platforms']['native']['roots_manifest'])
+
+    def test_receipt_mutations_fail_closed(self):
+        import native_partition as partition
+        mutations = ('missing-root', 'duplicate-root', 'extra-root', 'source', 'catalog', 'index', 'count',
+                     'missing-shard', 'missing-package', 'wrong-command', 'missing-start', 'descendant-skip',
+                     'duplicate-action', 'build-only-run', 'test-package-skip', 'python-skip', 'generated-source',
+                     'missing-discovery', 'raw-root-missing', 'raw-root-duplicate', 'raw-root-extra', 'revision', 'unrecorded-generated')
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); paths = self.fixture(root); directory = paths[0]
+                status = partition.load(directory/'status.json'); part = status['partition']
+                package = 'lsp-trace/new-package'; stem = part['package_receipts'][package]
+                raw_path = directory/(stem+'.stdout'); events = check.json_stream(raw_path.read_text())
+                if mutation == 'missing-root': part['selected_roots'].pop()
+                elif mutation == 'duplicate-root': part['selected_roots'].append(part['selected_roots'][0])
+                elif mutation == 'extra-root': part['selected_roots'].append([package, 'TestUnknown'])
+                elif mutation == 'source': status['candidate_sources']['fixture.go'] = 'e'*64
+                elif mutation == 'catalog': status['discovered_roots'].pop()
+                elif mutation == 'index': part['index'] = 1
+                elif mutation == 'count': part['count'] = 5
+                elif mutation == 'revision': status['revision'] = 'f'*40
+                elif mutation == 'missing-shard': (paths[3]/'status.json').unlink()
+                elif mutation == 'missing-package': part['package_receipts'].pop('lsp-trace/no-tests')
+                elif mutation == 'wrong-command':
+                    record = partition.load(directory/(stem+'.json')); record['argv'][-2] = '.*'
+                    check.atomic_json(directory/(stem+'.json'), record)
+                elif mutation == 'missing-start': events = [e for e in events if e['Action'] != 'start']
+                elif mutation == 'descendant-skip':
+                    name = next(n for p, n in part['selected_roots'] if p == package) + '/child'
+                    events += [{'Action': a, 'Package': package, 'Test': name} for a in ('run', 'skip')]
+                elif mutation == 'duplicate-action':
+                    raw_path.write_text(raw_path.read_text()+'\n{"Action":"pass","Action":"skip","Package":"'+package+'"}')
+                elif mutation == 'build-only-run':
+                    empty_stem = part['package_receipts']['lsp-trace/no-tests']
+                    p = directory/(empty_stem+'.stdout'); p.write_text(p.read_text()+'\n'+encoded(events_for({('lsp-trace/no-tests', 'TestUnexpected')})))
+                elif mutation == 'test-package-skip': events = [dict(e, Action='skip') if e['Action']=='pass' and not e.get('Test') else e for e in events]
+                elif mutation == 'python-skip': (directory/(status['python_receipts']['python-scripts']+'.stdout')).write_text('Ran 2 tests in 0s\n\nOK (skipped=1)\n')
+                elif mutation == 'generated-source': (directory/'workflow/tiny.go').write_text('package changed\n')
+                elif mutation == 'unrecorded-generated': (directory/'workflow/extra.go').write_text('package extra\n')
+                elif mutation == 'missing-discovery': (directory/(status['root_discovery_receipt']+'.stdout')).unlink()
+                elif mutation == 'raw-root-missing': events = [e for e in events if not e.get('Test')]
+                elif mutation == 'raw-root-duplicate': events += [e for e in events if e.get('Test')]
+                elif mutation == 'raw-root-extra': events += [{'Action': a, 'Package': package, 'Test': 'TestUnknown'} for a in ('run', 'pass')]
+                if mutation != 'duplicate-action': raw_path.write_text(encoded(events))
+                check.atomic_json(directory/'status.json', status)
+                with self.assertRaises((RuntimeError, ValueError, OSError)):
+                    self.aggregate_fixture(root)
+
+
+class AggregateAcceptanceContracts(unittest.TestCase):
+    fixture = PartitionContracts.fixture
+    aggregate_fixture = PartitionContracts.aggregate_fixture
+    def test_independent_source_binding(self):
+        import native_partition as partition
+        for mutation in ('all-source', 'traversal', 'go-view', 'qualification-view', 'empty-discovery',
+                         'missing-snapshot-file', 'missing-package-file', 'unknown-package-file'):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); paths = self.fixture(root)
+                self.aggregate_fixture(root)  # healthy control with independent expected bytes
+                for directory in paths:
+                    status = partition.load(directory/'status.json')
+                    if mutation == 'all-source': status['candidate_sources']['go.mod'] = 'e'*64
+                    elif mutation == 'traversal': status['candidate_sources']['../foreign.go'] = 'e'*64
+                    elif mutation == 'go-view': status['source_sha256'] = {}
+                    elif mutation == 'qualification-view': status['qualification_files'] = {}
+                    elif mutation == 'empty-discovery':
+                        status['generated_discovery_sources'] = {}; status['partition']['generated_go_sources'] = {}
+                    elif mutation == 'missing-snapshot-file': (directory/partition.SNAPSHOT/'workflow/tiny_test.go').unlink()
+                    else:
+                        path = directory/(status['package_discovery_receipt']+'.stdout')
+                        records = check.json_stream(path.read_text())
+                        record = next(r for r in records if '/evidence/' in r['ImportPath'])
+                        if mutation == 'missing-package-file': record['TestGoFiles'] = []
+                        else: record['TestGoFiles'].append('unrecorded_test.go')
+                        path.write_text(encoded(records))
+                    check.atomic_json(directory/'status.json', status)
+                with self.assertRaises(RuntimeError): self.aggregate_fixture(root)
+
+    def test_all_prerequisites_and_unknown_commands(self):
+        import native_partition as partition
+        faults = ['git-version', 'python-identity', 'provider-version', 'go-env', 'dependencies', 'platformguard', 'binary-env', 'build',
+                  'missing-guard', 'unknown-command', 'orphan-stream', 'binary-bytes', 'go-version-output', 'dependency-output', 'python-identity-output']
+        for fault in faults:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); directory = self.fixture(root)[0]; self.aggregate_fixture(root)
+                status = partition.load(directory/'status.json'); refs = status['prerequisite_receipts']
+                if fault in refs:
+                    path = directory/(refs[fault]+'.json'); record = partition.load(path)
+                    record['returncode'] = 1; check.atomic_json(path, record)
+                elif fault == 'missing-guard': (directory/(refs['platformguard']+'.json')).unlink()
+                elif fault == 'unknown-command':
+                    check.atomic_json(directory/'999.json', {'argv':['go','test','./...'], 'cwd':str(root), 'status':'completed', 'returncode':1})
+                    (directory/'999.stdout').write_text(''); (directory/'999.stderr').write_text('failed')
+                elif fault == 'orphan-stream': (directory/'999.stdout').write_text('unowned')
+                elif fault == 'binary-bytes': (directory/'native-binary').write_bytes(b'changed')
+                elif fault == 'go-version-output':
+                    path = directory/(refs['go-env']+'.stdout'); v=json.loads(path.read_text()); v['GOVERSION']='go0.0'; path.write_text(json.dumps(v))
+                elif fault == 'dependency-output': (directory/(refs['dependencies']+'.stdout')).write_text('{}')
+                elif fault == 'python-identity-output':
+                    path = directory/(refs['python-identity']+'.stdout'); v=json.loads(path.read_text()); v['executable']='/wrong/python'; path.write_text(json.dumps(v))
+                with self.assertRaises((RuntimeError, OSError)): self.aggregate_fixture(root)
+
+    def test_package_interpreter_and_order_boundaries(self):
+        import native_partition as partition
+        for fault in ('swap-streams', 'wrong-interpreter', 'extra-argument', 'late-workflow', 'missing-discovery-start'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); directory=self.fixture(root)[0]; self.aggregate_fixture(root)
+                status=partition.load(directory/'status.json'); py=status['python_receipts']['python-workflow']
+                if fault == 'swap-streams':
+                    a,b=list(status['partition']['package_receipts'].values())[:2]
+                    a,b=directory/(a+'.stdout'),directory/(b+'.stdout'); av,bv=a.read_bytes(),b.read_bytes(); a.write_bytes(bv); b.write_bytes(av)
+                elif fault in ('wrong-interpreter', 'extra-argument'):
+                    path=directory/(py+'.json'); v=partition.load(path)
+                    if fault=='wrong-interpreter': v['argv'][0]='/not-python'
+                    else: v['argv'].append('extra')
+                    check.atomic_json(path,v)
+                elif fault=='late-workflow':
+                    other=status['package_discovery_receipt']
+                    for ext in ('.json','.stdout','.stderr'):
+                        a,b=directory/(py+ext),directory/(other+ext); av,bv=a.read_bytes(),b.read_bytes(); a.write_bytes(bv); b.write_bytes(av)
+                    status['python_receipts']['python-workflow']=other; status['package_discovery_receipt']=py
+                    check.atomic_json(directory/'status.json',status)
+                else:
+                    path=directory/(status['root_discovery_receipt']+'.stdout')
+                    path.write_text(encoded([e for e in check.json_stream(path.read_text()) if e['Action']!='start']))
+                with self.assertRaises(RuntimeError): self.aggregate_fixture(root)
+
+    def test_windows_native_paths_preserve_full_command_identity(self):
+        import native_partition as partition
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); paths=self.fixture(root)
+            self.aggregate_fixture(root)
+            def convert(value):
+                if isinstance(value, dict): return {k:convert(v) for k,v in value.items()}
+                if isinstance(value, list): return [convert(v) for v in value]
+                if isinstance(value, str):
+                    if value == check.sys.executable: return 'C:\\Python\\python.exe'
+                    if value.startswith(str(root)): return ('D:\\checkout\\fixture'+value[len(str(root)):]).replace('/', '\\')
+                return value
+            for directory in paths:
+                for path in directory.glob('*.json'):
+                    check.atomic_json(path, convert(partition.load(path)))
+                for path in directory.glob('[0-9]*.stdout'):
+                    try: values=check.json_stream(path.read_text())
+                    except (ValueError, json.JSONDecodeError): continue
+                    if values: path.write_text(encoded([convert(v) for v in values]))
+            self.assertEqual(self.aggregate_fixture(root)['platforms']['native']['roots'],6)
+
+    def test_git_object_bytes_and_canonical_paths(self):
+        import native_partition as partition
+        revision='a'*40; data={'source.py':b'x\n', 'binary.dat':b'\x00\r\n\xff'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for p,b in data.items(): (root/p).write_bytes(b)
+            def git(argv, **kwargs):
+                self.assertEqual(kwargs['cwd'],root)
+                if argv[1:] == ['rev-parse','HEAD']: return (revision+'\n').encode()
+                if argv[1:] == ['ls-tree','-r','-z','--full-tree',revision]:
+                    return b''.join(('100644 blob '+('b'*40)+'\t'+p+'\0').encode() for p in data)
+                self.assertEqual(argv[:2],['git','show']); self.assertTrue(argv[2].startswith(revision+':'))
+                return data[argv[2].split(':',1)[1]]
+            with patch.object(partition.subprocess,'check_output',side_effect=git):
+                manifest,binding=partition.expected_sources(root,revision,None,False)
+                self.assertEqual(manifest,{p:check.hashlib.sha256(b).hexdigest() for p,b in data.items()})
+                self.assertEqual(binding['kind'],'git-objects')
+                (root/'source.py').write_bytes(b'x\r\n')
+                with self.assertRaisesRegex(RuntimeError,'checkout bytes'): partition.expected_sources(root,revision,None,False)
+        for name in ('','.', '../foreign.go', '/absolute', 'C:/absolute', 'dir//x', 'dir\\x', 'dir/../x', 'dir/./x'):
+            with self.subTest(name=name), self.assertRaises(RuntimeError): partition.valid_manifest({name:'a'*64})
+        with patch.dict(check.os.environ, {'GITHUB_ACTIONS':'true'}):
+            with self.assertRaises(RuntimeError): partition.expected_sources(Path('.'),None,Path('.'),True)
+        with self.assertRaises(RuntimeError):
+            check.options(['--aggregate','artifacts','--shard-count','8','--expect-platform','darwin','--include-untracked-go'])
 
 
 class DurableRecorderContracts(unittest.TestCase):

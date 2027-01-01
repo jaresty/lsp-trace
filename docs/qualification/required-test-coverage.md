@@ -53,22 +53,93 @@ its proposed historical splits were explicitly rejected.
 | Unknown, unavailable and empty distinctions | Existing `TestPreciseSelectionEvidence`, `TestPreciseSelection`, `TestSourceFirstPresentation` and external unknown-member refusal; unavailable companions are controlled injection, zero-width/identifier ranges genuinely captured. No unavailable/unknown state is silently empty. |
 | Nonmutation and current lifecycle | `TestGroupedDescribeWorkflow`, `TestCaptureNestedInventoryReading`, `TestSourceFirstPresentation`, `TestInventoryWorkCLI` preserve named retained acquisition/snapshot/claim observations. This does not claim an exhaustive byte census of all Git/storage files. |
 
-No new Go root is added: the expected change is 423−2=421, but the runner discovers
-its actual denominator rather than trusting this arithmetic. All remaining Go,
-Python and real-workflow checks always run.
+The historical retirement changed 423−2=421 roots. The separately reviewed native
+literal-path portability fixture adds one guard; the partition change adds no Go
+roots. The runner discovers its actual denominator rather than trusting arithmetic.
+All remaining Go, Python and real-workflow checks remain mandatory.
 
 ## Runner guard transition mapping
 
 | Previous guard concern | New committed guard / preserved coverage |
 |---|---|
 | Named root/package selector membership, exact old cardinality, added regression tuple manifests, capture selector generated methods | `FullSuiteContracts` exercises unfiltered native discovery across arbitrary/new packages, duplicate names in different packages, Example and Fuzz roots; every discovered binding must have one run and terminal. Only the two explicitly authorized dataset roots above are retired. Current counts come from discovery, not stale constants. |
-| Six/seven shards, alternation, additive lane membership, regex anchoring and empty-lane refusal | Replaced intentionally by exact one-command assertion `go test -json -count=1 -timeout=10m ./...`; old selection options/constants are refused/absent. No name regex selects execution. |
+| Six/seven shards, alternation, additive lane membership, regex anchoring and empty-lane refusal | The default retains exact `go test -json -count=1 -timeout=10m ./...`; old selection options/constants remain refused/absent. CI partitions the entire dynamic discovery with generic index/count flags, package-local exact regexes and explicit build-only commands. No root register or allowlist exists. |
 | Missing/misplaced/duplicate roots, malformed events, skipped/failed subtests, missing package passes | Each arbitrary discovered tuple is faulted independently; run/terminal omissions, duplicates, wrong packages, unknown roots/actions, bad output, build failure, unfinished subtests and package failures are rejected. No-test package skips require an empty discovered root set. Full failure counts persist before the runner raises. |
 | Every lane's provider/native/custody/build/discovery preflight | `MainContracts` exercises those same refusal classes for the single entrypoint. Genuine installed provider version and digest, full dependency custody, target/host match, fresh shared binary and source guards remain. |
 | Live Go followed by Python workflow | Workflow is required before Go to generate the native fixture; discovery follows generation so new evidence packages cannot escape accounting. Go live and triage roots execute inside the one full command. Python failure does not suppress Go. |
 | CI Python preflight wrapper propagation/raw receipts | Both discoveries and the real workflow move inside the runner, with durable `Recorder.capture` receipts. Empty Python suites, skips, expected failures and nonzero exits cannot qualify. Main guards assert all stages and continued Go execution after Python/fixture failures. |
-| 24-worker matrix and aggregate | Three OS jobs, one full entrypoint each; unchanged budgets/provisioning, always-upload evidence and aggregate rejection of failure/cancel/skip/unknown. |
+| 24-worker matrix and aggregate | Eight dynamic partitions per OS (24 workers), same full-setup entrypoint; unchanged budgets/provisioning, always-upload evidence, and raw-receipt exact union verification in addition to matrix-result rejection. |
 | Raw bytes, started receipts, encoding/newlines, input/check semantics, launch/timeout/decoding failure, primary-error preservation, large output, live blocked child evidence, native resolver capture | The entire `DurableRecorderContracts` class is retained unchanged. Main-status failure preservation and unrelated-CWD e2e import/refusal checks also remain. |
+
+## Automatic exhaustive partition qualification — DRAFT
+
+Input: `b8384e6e4906f51a574de1e90023498abce98c83` plus separate portability patch
+SHA256 `7345cdbc3b802e0d277eb867a8e2c90702498f6f9de8547fd55f5eb0abbce5b0`.
+No production behavior changes. Eight package-local sorted-root round-robin shards
+per OS are a bounded response to measured native Windows cumulative runtime, not
+an optional suite, hand-maintained partition, OS exception or timeout increase.
+
+Retained hosted run `53116075160`, attempt 1, is incomplete on Windows: census
+completed 44 roots totaling 574.85s and CLI completed 42 totaling 589.74s before
+10-minute package alarms. The 20-minute job cancellation prevented the complete
+inventory tail from executing. The interrupted census root was 25s old in native
+Git process wait, and CLI coordination was 10s old in its child wait; these stacks
+do not establish deadlock. The existing diagnosis and raw events remain external
+under `lsp-trace-recovery-_prtiepf/hosted-53116075160-attempt1`.
+
+Completed cohorts alone cannot predict the unobserved tail or maximum unobserved
+root. Package-local round-robin reduces accumulated package work but does not split
+an individual root, promise a balanced runtime, or guarantee the 20-minute job cap.
+Every shard repeats prerequisite/workflow/Python overhead and all package builds.
+Real Linux/macOS/Windows receipts and all 24 artifacts with per-OS unions are still required
+before hosted qualification. Local archive verification must not be relabeled as
+hosted success. Exact local counts, timing projections and source hashes belong in
+the external delivery report, so this DRAFT ledger does not presume a future result.
+
+Committed `PartitionContracts` covers new-root inclusion, same names across packages,
+Example/Fuzz seed selection with a real temporary Go module, exact root ownership,
+empty build coverage, and synthetic worker mutations for missing/duplicate/extra
+roots, raw terminals, missing shards/packages, catalogs/source/revision mismatch,
+generated source custody, Python skips and malformed duplicate JSON action keys.
+Portable ordering guards and the durable recorder class remain preserved.
+
+### Aggregate acceptance repair (v2, still DRAFT)
+
+Independent review of the four-shard candidate held aggregate acceptance: mutually
+agreeing source hashes were not bound to expected Git objects (F1), raw failed or
+missing prerequisites could be ignored (F2), and concatenation erased package
+receipt/interpreter/order boundaries (F3). The prior local 422-root/2,817-descendant
+execution remains supported; it is not retroactively invalidated or relabeled.
+
+The v2 checker independently binds all source paths and bytes to the aggregate's
+exact Git commit; CI checks out unconverted Git bytes uniformly on every OS. Local
+archive checking instead requires an explicit trusted source root outside artifacts
+and is forbidden from claiming CI custody. Go and qualification views must match
+the independent source manifest. A retained recursive discovery snapshot is matched
+against raw generated package file inventory; an empty source report cannot satisfy
+a test-bearing generated package. Later fixture files remain separately recorded.
+
+All top-level numbered records now belong to the fixed successful prerequisite,
+Python, discovery and package sequence. Missing guards, failed commands, unowned
+records and orphan streams refuse. Raw Python identity, full interpreter argv,
+Go/native environment, dependency custody, provider version and fresh binary digest
+are verified. Each package stdout is checked against its own command and assigned
+roots before union; workflow-before-discovery ordering is mandatory in aggregation.
+Committed `AggregateAcceptanceContracts` retains healthy controls and F1/F2/F3
+counterexamples, including uniformly wrong hashes, path traversal, source-view and
+snapshot omissions, prerequisite failures, unknown commands, binary corruption,
+wrong interpreter, swapped streams and moved workflow receipts.
+
+The actual retained Windows maximum root is provider `TestCaptureExact`: **330.16s**.
+The CLI's 185.40s maximum is not the global maximum. Across all packages the 280
+completed roots total 2,764.43s; 142 of the new 422 roots have no completed Windows
+measurement. Sorted modulo-eight ownership gives observed shard sums
+488.16/540.98/259.59/235.91/461.64/197.84/437.54/142.77 seconds, versus a four-shard
+maximum of 949.80s. Eight is the smallest alternative evaluated with materially more
+headroom, not proof that all smaller counts fail or that eight meets deadlines.
+The indivisible maximum root, unmeasured tail, repeated workflow/Python setup,
+53 package invocations per worker and changed contention still require hosted
+qualification. The 10-minute package and 20-minute job limits remain unchanged.
 
 ## Prior verification (historical, not rewritten)
 

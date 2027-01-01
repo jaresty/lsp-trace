@@ -42,7 +42,7 @@ The command:
    Discovery follows generation because saved workflow evidence can itself contain
    Go files. No generated package is silently excluded. Test, Example and Fuzz seed
    roots are included; benchmarks are not default `go test` executions.
-6. Executes exactly one unfiltered command:
+6. By default, executes exactly one unfiltered command:
 
    ```sh
    go test -json -count=1 -timeout=10m ./...
@@ -104,14 +104,72 @@ There is no Python codec or new product CLI codec command.
 
 ## CI and evidence
 
-`.github/workflows/minimal-contracts.yml` runs one full-entrypoint job on each of
-Ubuntu, macOS and Windows, with `fail-fast: false`, unchanged 20-minute job and
-10-minute Go-package budgets. Existing hosted toolchain/provider installation and
-module download remain explicit prerequisite provisioning; local runtime remains
-offline. The stable `minimal-contracts / native-qualified` aggregate depends on
-all three jobs and refuses failure, cancellation, skips and unknown results.
-Repository policy must require that aggregate; this patch does not configure
-branch protection. Any current test failure or skip must keep CI red.
+`.github/workflows/minimal-contracts.yml` runs eight exhaustive execution partitions
+on each of Ubuntu, macOS and Windows (24 workers), with `fail-fast: false`, unchanged
+20-minute job and 10-minute Go-package budgets. All use the same entrypoint with
+`--shard-index 0 --shard-count 8` (indices 0–7); neither flag selects a test family.
+The default command above remains unfiltered. Every worker performs all native
+prerequisites, both complete Python suites, and the real workflow before discovery.
+
+Each package's discovered root names are sorted and assigned round-robin. Each
+worker invokes every discovered package with an escaped, anchored regex containing
+only that package's assigned roots. A package with no assigned roots is built with
+explicit `-run '^$'`, never an omitted filter. All-package build coverage is repeated
+and disclosed, not counted as test execution. Package-level no-test skips remain
+distinct from test/subtest skips; a test-bearing package may not skip even when its
+assigned root subset is empty. New roots enter the next discovery automatically.
+
+The stable `minimal-contracts / native-qualified` aggregate downloads all 24
+artifacts and reruns the receipt checker through the same entrypoint's `--aggregate`
+mode. It requires the exact candidate commit, all expected OS/shard indices,
+identical per-OS source and discovery catalogs, actual command receipts and raw Go
+starts/terminals, exact disjoint root union, all package builds, Python summaries,
+and the native export receipt. Missing, duplicate, unknown, skipped or failed work
+fails qualification; successful job status alone is insufficient. Clean tracked CI
+source is hashed before generation. The aggregate independently enumerates the exact
+commit with `git ls-tree` and hashes each `git show REV:path` byte payload. It requires
+all worker source paths/digests, Go-source views and qualification-source views to
+match those bytes, not merely one another. Both worker and aggregate checkout steps
+set `core.autocrlf=false` and `core.eol=lf` before checkout on every OS; the checker
+performs no text or binary newline transformation. Dirty or nonidentical aggregate
+checkout bytes fail. These Git settings are confined to hosted job environments.
+
+Local archive verification must explicitly provide an independent source directory:
+
+```sh
+python3 scripts/check_native_contracts.py --aggregate /outside/artifacts \
+  --shard-count 8 --expect-platform darwin --include-untracked-go \
+  --expected-source-root /trusted/candidate/source
+```
+
+The explicit local source root is forbidden in CI, must be outside the artifact
+set, and cannot claim a Git revision. It is an input trusted by the caller, never
+a path selected from worker reports. Local archive custody stays separately labeled.
+
+Every top-level numbered command is required, uniquely owned and checked against
+the fixed runner sequence, including Git, Python identity, provider version, native
+Go environment, dependencies, platformguard, binary resolver and fresh build. No
+unreferenced failed/successful command or orphan stream is ignored. Full interpreter
+paths and argument lists are checked; workflow must precede discovery and tests.
+Each Go package stream is validated independently against its package assignment
+before union. The freshly built binary is retained inside the native artifact and
+rehash-bound to the native export receipt; artifacts therefore include that binary.
+
+Only the current `evidence/native/run-*` prefix is canonicalized. Generated packages
+and roots remain in discovery. Before discovery, generated Go bytes are recursively
+copied into `_discovery-go`, a directory Go excludes from `./...` but artifact upload
+retains. Its complete file inventory must equal the manifest and the generated
+package Dir/GoFiles/CgoFiles/TestGoFiles/XTestGoFiles/ignored-Go inventory from raw
+`go list` evidence. Additional fixtures created by tests have a separate final
+manifest; they do not silently enlarge or shrink the discovery denominator. Native
+fixture JSON remains per-run evidence, not a byte-equality claim across workers.
+
+Existing hosted toolchain/provider installation and module download remain explicit
+prerequisite provisioning; local runtime remains offline. Repository policy must
+require the aggregate; this patch does not configure branch protection. Any current
+test failure or skip must keep CI red. Eight shards are a measured-runtime
+response, not a demonstrated deadline guarantee; hosted qualification remains DRAFT.
+See the required-test coverage ledger for the retained Windows timing limits.
 
 Each admitted attempt creates `evidence/native/run-*`. Initial status is persisted
 before commands; phase results, discovery, native fixture receipt, Go return code,
@@ -126,7 +184,7 @@ partial-output semantics and rejects incompatible redirection. This is not a dis
 quota, power-loss guarantee, child-buffer flush guarantee, or observation of
 unrecorded grandchildren. The workflow and each actor independently record their
 own child boundaries. CI uploads evidence on failure when Actions can run the
-upload step; the built CLI is not uploaded. Counts and raw records, not exit zero
+upload step; sharded native evidence now includes the built CLI for digest checking. Counts and raw records, not exit zero
 alone, determine qualification.
 
 ## Qualification limits
