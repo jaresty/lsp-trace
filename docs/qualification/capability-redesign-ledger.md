@@ -23,6 +23,16 @@ Every LSP method is optional. Preserve source digest AND byte length, original o
 
 Qualification levels must remain distinct: named tests, affected-package acceptance, native offline-only qualification, development live qualification, tracked live qualification, and hosted platform qualification are not interchangeable. No earlier-revision pass qualifies a new revision. Missing prerequisites are blockers, not permission to install or weaken checks.
 
+## Stateless Git consolidation — accepted bounded implementation
+
+Base `b2eb50dcf693c73faddd25c18a277286e4121563` has GitHub-reported successful run 53058687043; individual hosted receipts have not yet been reconciled by the parent. This is not hosted qualification of the following change.
+
+Combine repository format/common-directory rev-parse queries and replace blob type/content calls with one finite cat-file --batch request. Preserve repository safety, commit type, tree/path/mode/OID correspondence and digest/length verification. Strict response framing checks exact OID, known type, decimal size, payload and terminator; reject trailing/truncated data before classifying nonblob responses. Valid nonblob objects retain expected-blob classification; native missing-object output now reports `capturegit: missing blob object`, not a fabricated exit status. Five census diagnostic assertions and one failure message are aligned without relaxing unreadable/unavailable/empty-page/restoration checks. No shared repository cache, persistent Git process, quotas or lifetime changes.
+
+Independent six-file review `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/independent-native-six-20261231-b739/REPORT.md` passed package/focused-race/four census roots, inspected caller/OID-injection/cancellation/custody and source-bound counts; its nonblob diagnostic finding was corrected. Final correction `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/nonblob-correction-20261231-a82e/REPORT.md` includes executed classification RED/GREEN, final package/focused race/census and bounded provider/inventory/structure/CLI caller gates on literal HEAD and candidate. These caller commands cover four packages, not four individual test roots. Parent inspected final decoder, report and attributable reconstruction receipt. Final patch SHA256 `ceb3ab0cf1d7bb3dd9d7d0df617b07574f2668429dafae51d8864bc70ad88dad`.
+
+Measured resolver counts: cold7->5, two bindings14->10, warm0->0, fresh7->5. No scale or production-latency claim; output is buffered and payload copied. Native verification is Darwin/arm64 only; no descendant-process guarantee. Seven new batch/locator/count roots still need explicit CI selection. Eleven paused files remain unchanged and excluded. Commit subject: `perf: consolidate stateless Git source verification`. Scale study and hosted exact-revision qualification remain pending.
+
 ## Submission reuse fixture — accepted test-only repair
 
 Hosted run 53053445402 at `8ce5901420c351e0c1360925bf4e6c0715ff93c3` ran all 726 selected roots: 725 passed, Ubuntu TestSubmissionBodyScope/reuse failed with occurrence extent unavailable. No missing runners, skipped roots or timeouts; all thirty new-test/OS combinations, three Go live runs and three fourteen-milestone Python lifecycles passed. Evidence: `/Users/schwa/dev/lsp-trace-recovery-_prtiepf/hosted-8ce590142-53053445402-qualification-20261231/`.

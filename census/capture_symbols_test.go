@@ -461,11 +461,11 @@ func TestCaptureSymbolFreshIdentity(t *testing.T) {
 		t.Fatal(e)
 	}
 	got := symbolList(t, d, m, CaptureSymbolsRequest{}).Occurrences[0]
-	if got.Readable || got.SourceResolution != "unavailable" || !strings.Contains(strings.Join(got.Limitations, ";"), "failed: exit status 128") {
-		t.Fatalf("P1 removed blob must report resolver exit 128, not missing Git: %+v", got)
+	if got.Readable || got.SourceResolution != "unavailable" || !strings.Contains(strings.Join(got.Limitations, ";"), "capturegit: missing blob object") {
+		t.Fatalf("P1 removed blob must report missing blob object, not missing Git: %+v", got)
 	}
 	t.Logf("P1 removed blob cause (Git available): %s", strings.Join(got.Limitations, ";"))
-	if page, e := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{Selection: &CaptureReadingSelection{Mode: "symbol", Symbol: row.Occurrence}}); e == nil || !strings.Contains(e.Error(), "failed: exit status 128") || !reflect.DeepEqual(page, CaptureReadingPage{}) {
+	if page, e := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{Selection: &CaptureReadingSelection{Mode: "symbol", Symbol: row.Occurrence}}); e == nil || !strings.Contains(e.Error(), "capturegit: missing blob object") || !reflect.DeepEqual(page, CaptureReadingPage{}) {
 		t.Fatal("P3 missing blob must return its cause and no page", e)
 	}
 	if e = os.WriteFile(blob, saved, 0600); e != nil {

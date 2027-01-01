@@ -71,7 +71,7 @@ func TestCaptureRecursiveRelationshipReading(t *testing.T) {
 				t.Fatal(e)
 			}
 			failed, e := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{After: page.Replay})
-			if e == nil || len(failed.Parts) != 0 || !strings.Contains(e.Error(), "failed: exit status 128") {
+			if e == nil || len(failed.Parts) != 0 || !strings.Contains(e.Error(), "capturegit: missing blob object") {
 				t.Fatal("P3 missing support blob not explicit", e)
 			}
 			if e = os.WriteFile(blob, raw, 0600); e != nil {

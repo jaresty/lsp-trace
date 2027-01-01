@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"lsp-trace/internal/fileuri"
@@ -81,6 +83,12 @@ func Environment() []string {
 	return append(out, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_PROTOCOL_FROM_USER=0", "GIT_ALLOW_PROTOCOL=", "GIT_LITERAL_PATHSPECS=1")
 }
 func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runInput(ctx, dir, nil, args...)
+}
+
+// runInput owns one finite command. Output closes the input copy and completes
+// Wait before returning, including on cancellation; no batch process is retained.
+func runInput(ctx context.Context, dir string, input io.Reader, args ...string) ([]byte, error) {
 	if ctx == nil {
 		return nil, errors.New("capturegit: context required")
 	}
@@ -94,6 +102,7 @@ func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	prefix := []string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "protocol.allow=never", "-c", "core.pager=cat", "-C", dir}
 	cmd := exec.CommandContext(ctx, command, append(prefix, args...)...)
 	cmd.Env = Environment()
+	cmd.Stdin = input
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	raw, err := cmd.Output()
@@ -306,14 +315,47 @@ func Blob(ctx context.Context, r Repository, e Entry) ([]byte, error) {
 	if !OID(r.ObjectFormat, e.OID) || (e.Mode != "100644" && e.Mode != "100755") || e.Kind != "blob" {
 		return nil, errors.New("capturegit: unsupported source mode/type")
 	}
-	typeRaw, err := readRepository(ctx, r, "cat-file", "-t", e.OID)
+	raw, err := runInput(ctx, r.GitDir, strings.NewReader(e.OID+"\n"), "--git-dir="+r.GitDir, "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(string(typeRaw)) != "blob" {
+	return decodeBlobBatch(raw, e.OID)
+}
+
+func decodeBlobBatch(raw []byte, oid string) ([]byte, error) {
+	header, body, ok := bytes.Cut(raw, []byte{'\n'})
+	if ok && string(header) == oid+" missing" && len(body) == 0 {
+		return nil, errors.New("capturegit: missing blob object")
+	}
+	fields := bytes.Split(header, []byte{' '})
+	if !ok || len(fields) != 3 || string(fields[0]) != oid {
+		return nil, errors.New("capturegit: invalid blob batch header")
+	}
+	switch string(fields[1]) {
+	case "blob", "commit", "tree", "tag":
+	default:
+		return nil, errors.New("capturegit: invalid blob batch header")
+	}
+	// Accept decimal digits only, not a sign or whitespace. ParseUint rejects
+	// overflow; compare against the received length before any int conversion
+	// or allocation. The received buffer, not an arbitrary quota, is the bound.
+	for _, c := range fields[2] {
+		if c < '0' || c > '9' {
+			return nil, errors.New("capturegit: invalid blob batch size")
+		}
+	}
+	size, err := strconv.ParseUint(string(fields[2]), 10, 64)
+	if err != nil || len(body) == 0 || size != uint64(len(body)-1) || body[len(body)-1] != '\n' {
+		return nil, errors.New("capturegit: invalid blob batch framing")
+	}
+	// Classify known non-blob objects only after validating the complete frame.
+	if string(fields[1]) != "blob" {
 		return nil, errors.New("capturegit: expected blob object")
 	}
-	return readRepository(ctx, r, "cat-file", "blob", e.OID)
+	// Do not retain the frame/header backing allocation as source payload.
+	out := make([]byte, len(body)-1)
+	copy(out, body[:len(body)-1])
+	return out, nil
 }
 func Resolve(ctx context.Context, r Repository, s Source) ([]byte, error) {
 	if err := ValidateSource(r, s); err != nil {

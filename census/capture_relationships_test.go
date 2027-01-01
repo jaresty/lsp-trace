@@ -372,10 +372,10 @@ func TestCaptureRelationshipsSourceBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	unavailable := relationshipList(t, d, m, CaptureRelationshipsRequest{}).Occurrences[0].Components[0]
-	if unavailable.Readable || !strings.Contains(strings.Join(unavailable.Limitations, ";"), "failed: exit status 128") {
+	if unavailable.Readable || !strings.Contains(strings.Join(unavailable.Limitations, ";"), "capturegit: missing blob object") {
 		t.Fatalf("P4 missing blob specific cause: %+v", unavailable)
 	}
-	if p, e := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{After: page.Replay}); e == nil || !strings.Contains(e.Error(), "failed: exit status 128") || len(p.Parts) != 0 {
+	if p, e := ReadCaptureReading(context.Background(), m, d, CaptureReadingRequest{After: page.Replay}); e == nil || !strings.Contains(e.Error(), "capturegit: missing blob object") || len(p.Parts) != 0 {
 		t.Fatal("P4 fresh replay ignored missing blob", e)
 	}
 	if e = os.WriteFile(blob, saved, 0600); e != nil {

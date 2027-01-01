@@ -36,19 +36,21 @@ func verifyReadLocator(ctx context.Context, r Repository) error {
 			return errors.New("capturegit: linked worktree root binding")
 		}
 	}
-	raw, e := readRepository(ctx, r, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	raw, e := readRepository(ctx, r, "rev-parse", "--show-object-format", "--path-format=absolute", "--git-common-dir")
 	if e != nil {
 		return e
 	}
-	actual, e := canonical(strings.TrimSpace(string(raw)))
+	// Only the first LF separates the two answers. Common-directory paths may
+	// themselves contain newlines; retain the original TrimSpace/canonical rules.
+	format, commonPath, ok := strings.Cut(string(raw), "\n")
+	if !ok {
+		return errors.New("capturegit: invalid repository locator response")
+	}
+	actual, e := canonical(strings.TrimSpace(commonPath))
 	if e != nil || actual != common {
 		return errors.New("capturegit: common directory binding")
 	}
-	raw, e = readRepository(ctx, r, "rev-parse", "--show-object-format")
-	if e != nil {
-		return e
-	}
-	if strings.TrimSpace(string(raw)) != r.ObjectFormat {
+	if strings.TrimSpace(format) != r.ObjectFormat {
 		return errors.New("capturegit: object format changed")
 	}
 	return safe(ctx, gitdir, common)
