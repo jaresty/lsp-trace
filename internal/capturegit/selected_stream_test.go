@@ -236,12 +236,40 @@ func TestSelectedCapacity(t *testing.T) {
 	t.Logf("ASSERT P1 capacity exact bindings=%d path_arg_bytes=%d duration=%s", len(ss), pathBytes, time.Since(start))
 }
 
+// publishStreamReady exposes the PID only after the staging file is fully
+// written and closed. Each fixture has its own directory and absent ready path.
+// beforePublish is a test-only checkpoint; the child fixture passes nil.
+func publishStreamReady(path string, pid int, beforePublish func()) error {
+	staging := path + ".tmp"
+	if err := os.WriteFile(staging, []byte(fmt.Sprint(pid)), 0600); err != nil {
+		return err
+	}
+	if beforePublish != nil {
+		beforePublish()
+	}
+	return os.Rename(staging, path)
+}
+
+// registerStreamCleanup runs even when Ready calls Fatal/Goexit. Completion is
+// separate from the result channel, so cleanup never consumes a diagnostic.
+func registerStreamCleanup(t *testing.T, cancel context.CancelFunc, finished <-chan struct{}) {
+	t.Helper()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Error("stream cleanup did not join")
+		}
+	})
+}
+
 func init() {
 	mode := os.Getenv("CAPTUREGIT_STREAM_CHILD")
 	if mode == "" {
 		return
 	}
-	if err := os.WriteFile(os.Getenv("CAPTUREGIT_STREAM_READY"), []byte(fmt.Sprint(os.Getpid())), 0600); err != nil {
+	if err := publishStreamReady(os.Getenv("CAPTUREGIT_STREAM_READY"), os.Getpid(), nil); err != nil {
 		os.Exit(101)
 	}
 	switch mode {
@@ -284,9 +312,11 @@ func TestSelectedStreamProcess(t *testing.T) {
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
 			done := make(chan error, 1)
+			finished := make(chan struct{})
+			registerStreamCleanup(t, cancel, finished)
 			go func() {
+				defer close(finished)
 				done <- requiredStream(ctx, Repository{GitDir: dir}, strings.NewReader(strings.Repeat("a\n", 1<<20)), func(r io.Reader) error {
 					if mode == "backpressure" {
 						n, err := io.Copy(io.Discard, r)
