@@ -189,7 +189,7 @@ func TestReadScopeCanceledInsert(t *testing.T) {
 	if _, err := scope.Resolve(lookup, r, src); !errors.Is(err, context.Canceled) {
 		t.Fatal("P4 final cancellation seam", err, lookup.checks.Load())
 	}
-	if scope.Stats().Retained != 0 || len(scope.entries) != 0 {
+	if scope.Stats().Retained != 0 || len(scope.entries) != 0 || len(scope.commitFacts) != 0 {
 		t.Fatal("P1 canceled lookup cached a success")
 	}
 	if _, err := scope.Resolve(ctx, r, src); err != nil || scope.Stats().Misses != 2 {
@@ -245,7 +245,7 @@ func TestReadScopeAccounting(t *testing.T) {
 		t.Fatal("real overflow wrapped")
 	}
 	s.stats.Retained = math.MaxUint64
-	if _, err := s.Resolve(ctx, r, src); !errors.Is(err, errReadAccountingOverflow) || len(s.entries) != 0 {
+	if _, err := s.Resolve(ctx, r, src); !errors.Is(err, errReadAccountingOverflow) || len(s.entries) != 0 || len(s.commitFacts) != 0 {
 		t.Fatal("accounting overflow", err)
 	}
 	s.stats.Retained = 0
@@ -259,12 +259,12 @@ func TestReadScopeAccounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := s.Stats()
-	if got.Bindings != 2 || got.UniquePayloads != 1 || got.PayloadBytes != 2*src.ByteLength || got.UniquePayloadBytes != src.ByteLength || got.KeyBytes <= first.KeyBytes || got.EntryBytes != 2*logicalBindingEntryBytes+logicalPayloadEntryBytes || got.PayloadCapacityBytes < got.PayloadBytes || got.Retained != got.PayloadCapacityBytes+got.KeyBytes+got.EntryBytes {
+	if got.Bindings != 2 || got.UniquePayloads != 1 || got.PayloadBytes != 2*src.ByteLength || got.UniquePayloadBytes != src.ByteLength || got.KeyBytes <= first.KeyBytes || got.EntryBytes != 2*logicalBindingEntryBytes+logicalPayloadEntryBytes+2*logicalCommitFactEntryBytes || got.PayloadCapacityBytes < got.PayloadBytes || got.Retained != got.PayloadCapacityBytes+got.KeyBytes+got.EntryBytes {
 		t.Fatalf("logical accounting: %+v", got)
 	}
 	t.Logf("RETENTION bindings=%d unique_payloads=%d payload_bytes=%d payload_capacity=%d unique_payload_bytes=%d key_bytes=%d inline_entry_bytes=%d peak_logical_bytes=%d", got.Bindings, got.UniquePayloads, got.PayloadBytes, got.PayloadCapacityBytes, got.UniquePayloadBytes, got.KeyBytes, got.EntryBytes, got.PeakRetained)
 	s.Close()
-	if s.Stats().Retained != 0 || s.entries != nil || s.payloads != nil {
+	if s.Stats().Retained != 0 || s.entries != nil || s.payloads != nil || s.commitFacts != nil {
 		t.Fatal("close retained owned allocations")
 	}
 }

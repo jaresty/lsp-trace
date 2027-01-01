@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -300,15 +299,112 @@ func TestBatchNativeCompatibility(t *testing.T) {
 			t.Run("portable", func(t *testing.T) {
 				testBatchNativeCompatibility(t, format, "repo with spaces", "file with spaces")
 			})
-			// Windows disallows control characters in directory and file names.
-			// Keep this extra pathname coverage without skipping portable coverage.
-			if runtime.GOOS != "windows" {
-				t.Run("posix-special-paths", func(t *testing.T) {
-					testBatchNativeCompatibility(t, format, "repo\nnewline", "space tab\tline\nname")
-				})
-			}
+			t.Run("special-tree-paths", func(t *testing.T) {
+				testBatchNativeSpecialTree(t, format)
+			})
 		})
 	}
+}
+
+// These are real Git tree paths, not filesystem capability probes. Neither the
+// special filenames nor a newline-containing repository directory is checked out.
+func testBatchNativeSpecialTree(t *testing.T, format string) {
+	t.Helper()
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "-q", "--object-format="+format)
+	fixtureGit(t, dir, "commit", "--allow-empty", "-qm", "portable initial commit")
+	o, err := Observe(context.Background(), dir)
+	if err != nil || o.Repository == nil {
+		t.Fatal("initial portable repository", err)
+	}
+	r := *o.Repository
+	initial := r.Commit
+	// A finite bytes.Reader supplies binary-safe stdin directly to installed Git.
+	gitInput := func(input []byte, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "-C", dir}, args...)...)
+		cmd.Env = Environment()
+		cmd.Stdin = bytes.NewReader(input)
+		raw, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %v: %s", args, err, raw)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	files := []struct {
+		path, mode string
+		body       []byte
+	}{
+		{"space tab\tline\nname", "100644", []byte("\x00binary\r\nmissing\n\xff\x00")},
+		{"empty\nwith\ttab", "100755", []byte{}},
+	}
+	want := make(map[string]Entry)
+	var input bytes.Buffer
+	for _, file := range files {
+		oid := gitInput(file.body, "hash-object", "-w", "--stdin")
+		if !OID(format, oid) {
+			t.Fatalf("invalid %s blob oid %q", format, oid)
+		}
+		want[file.path] = Entry{file.path, file.mode, oid, "blob"}
+		input.WriteString(file.mode + " blob " + oid + "\t" + file.path + "\x00")
+	}
+	tree := gitInput(input.Bytes(), "mktree", "-z")
+	r.Commit = gitInput([]byte("special tree fixture\n"), "commit-tree", tree, "-p", initial)
+	if err := ValidateRepository(r); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureGit(t, dir, "cat-file", "-t", r.Commit) != "commit" || fixtureGit(t, dir, "cat-file", "-t", tree) != "tree" || fixtureGit(t, dir, "rev-parse", r.Commit+"^{tree}") != tree {
+		t.Fatal("constructed commit/tree binding")
+	}
+	entries, err := Entries(context.Background(), r)
+	if err != nil || len(entries) != len(want) {
+		t.Fatalf("special tree entries=%v err=%v", entries, err)
+	}
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		expected, ok := want[entry.Path]
+		if !ok || entry != expected || seen[entry.Path] {
+			t.Fatalf("special tree entry=%+v expected=%+v duplicate=%t", entry, expected, seen[entry.Path])
+		}
+		seen[entry.Path] = true
+	}
+	for _, file := range files {
+		entry := want[file.path]
+		got, err := Blob(context.Background(), r, entry)
+		if err != nil || !bytes.Equal(got, file.body) {
+			t.Fatalf("special blob %q: bytes=%q err=%v", file.path, got, err)
+		}
+		src := Source{file.path, file.mode, entry.OID, Digest(file.body), uint64(len(file.body))}
+		resolved, err := Resolve(context.Background(), r, src)
+		if err != nil || !bytes.Equal(resolved, file.body) {
+			t.Fatalf("special resolve %q: bytes=%q err=%v", file.path, resolved, err)
+		}
+	}
+	if fixtureGit(t, dir, "rev-parse", "HEAD") != initial || fixtureGit(t, dir, "status", "--porcelain=v1", "--untracked-files=all") != "" {
+		t.Fatal("special tree changed portable HEAD/worktree")
+	}
+	t.Logf("NATIVE TREE format=%s exact tab/newline paths, modes, blob types, binary/empty Entries/Blob/Resolve passed without checkout", format)
+	t.Run("locator-response", func(t *testing.T) {
+		batchPeer(t, strings.Repeat("0", len(r.Commit)))
+		for _, tc := range []struct{ name, response, want string }{
+			{"valid", format + "\n" + r.CommonDir + "\n", ""},
+			// This exercises the production first-LF parser and canonical binding
+			// refusal, not successful physical newline-directory support.
+			{"embedded-newline-suffix", format + "\n" + r.CommonDir + "\nunexpected-component\n", "capturegit: common directory binding"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("CAPTUREGIT_LOCATOR_HEX", hex.EncodeToString([]byte(tc.response)))
+				err := verifyReadLocator(context.Background(), r)
+				if tc.want == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if err == nil || err.Error() != tc.want {
+					t.Fatalf("locator response err=%v want=%q", err, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func testBatchNativeCompatibility(t *testing.T, format, dirname, filename string) {
@@ -440,8 +536,8 @@ func TestStatelessBindingCounts(t *testing.T) {
 	}
 	check("cold-one", scope, s, calls)
 	check("warm", scope, s, 0)
-	check("second-binding", scope, second, calls)
-	if count() != 2*calls {
+	check("second-binding", scope, second, calls-1)
+	if count() != 2*calls-1 {
 		t.Fatal("two-binding total", count())
 	}
 	t.Logf("MEASURE cold-two-total calls=%d", count())

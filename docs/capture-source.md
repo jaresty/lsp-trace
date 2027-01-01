@@ -130,9 +130,10 @@ path, with no absolute path or traversal. Start/end are unsigned zero-based
 `line:character` coordinates, half-open. Encoding is explicitly `utf-8`, `utf-16` or
 `utf-32`; there is no guessing, clipping, normalization or whole-file default.
 
-The reader first revalidates all global capture/original references, then requires
-clean recorded Git admission/postcheck. It freshly verifies the pinned commit type,
-selected path-to-blob/mode, blob type, content digest and length. Only that selected
+The standalone reader first revalidates all global capture/original references,
+then requires clean recorded Git admission/postcheck. Its unscoped Git resolution
+freshly verifies the pinned commit type, selected path-to-blob/mode, blob type,
+batch framing, content digest and length. Only that selected
 path is resolved: unrelated tree/blob availability is not a dependency. Whole-body
 UTF-8 must be valid even for an empty requested range. Coordinate conversion uses
 `internal/sourceposition.Offsets`, including surrogate/code-unit boundaries, CRLF,
@@ -150,6 +151,27 @@ source if retained Git checks passed. Failed/unavailable Git checks do prevent i
 Later dirty, changed or deleted workspace source is not consulted. Missing local
 repository/commit/tree/blob, corrupt identity, unavailable Git or cancellation fails
 explicitly—there is no workspace, network, provider or recapture fallback.
+
+### Operation-local historical commit type (2026-12-31)
+
+An explicitly supplied internal `capturegit.ReadScope` has a narrower freshness
+contract than standalone resolution. After a full fourteen-field repository/source
+binding succeeds, passes checked accounting and cloning, and passes the final
+cancellation check, it may retain the historical native commit-type observation
+under the exact nine-field `Repository` key. A new binding under that same key may
+omit only the repeated commit-type query: locator/linked-worktree routing, object
+format, configuration, alternates, selected path/mode/blob mapping, actual blob
+type/framing, digest and length checks still run freshly. An already successful
+full binding returns cloned retained bytes for that operation's lifetime.
+
+The fact is not current object immutability or a cached safety/authority verdict.
+Unscoped `Resolve`, capture's `Entries` enumeration and independent operations
+still establish commit type freshly. Failed/canceled attempts do not publish new
+facts or byte entries; Close/origin cancellation dispose of retained state. No
+persistent cache or fallback is introduced. See
+[the inventory read-lifetime qualification](qualification/inventory-read-lifetime.md)
+for ownership, exact accounting and bounded current test evidence; the original
+qualification measurements there remain historical.
 
 Repository owners control object retention and garbage collection. Keep the local
 objects and locators available; captures do not guarantee their lifetime. Relocation

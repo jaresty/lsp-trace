@@ -167,6 +167,11 @@ PORTABLE_REGRESSION_ROOTS = (
     ('lsp-trace/internal/capturegit', 'TestStatelessBindingCounts'),
     ('lsp-trace/internal/capturegit', 'TestBlobBatchWaited'),
     ('lsp-trace/internal/capturegit', 'TestBlobBatchPreCanceled'),
+    ('lsp-trace/internal/capturegit', 'TestCommitScopeNativeCounts'),
+    ('lsp-trace/internal/capturegit', 'TestCommitScopeFreshRefusals'),
+    ('lsp-trace/internal/capturegit', 'TestCommitScopeHistoricalType'),
+    ('lsp-trace/internal/capturegit', 'TestCommitScopeSuccessPublication'),
+    ('lsp-trace/internal/capturegit', 'TestCommitScopeFactOwnership'),
 )
 TEST_NAMES += tuple(name for _, name in PORTABLE_REGRESSION_ROOTS)
 TEST_PATTERN = '^(' + '|'.join(re.escape(name) for name in TEST_NAMES) + ')$'

@@ -280,14 +280,25 @@ func entriesAt(ctx context.Context, r Repository, paths []string) ([]Entry, erro
 	if err := ValidateRepository(r); err != nil {
 		return nil, err
 	}
-	typeRaw, err := readRepository(ctx, r, "cat-file", "-t", r.Commit)
-	typ := strings.TrimSpace(string(typeRaw))
-	if err != nil {
+	if err := verifyCommitType(ctx, r); err != nil {
 		return nil, err
 	}
-	if typ != "commit" {
-		return nil, errors.New("capturegit: expected commit object")
+	return treeEntriesAt(ctx, r, paths)
+}
+func verifyCommitType(ctx context.Context, r Repository) error {
+	typeRaw, err := readRepository(ctx, r, "cat-file", "-t", r.Commit)
+	if err != nil {
+		return err
 	}
+	if strings.TrimSpace(string(typeRaw)) != "commit" {
+		return errors.New("capturegit: expected commit object")
+	}
+	return nil
+}
+
+// treeEntriesAt requires a validated repository and a commit-type observation.
+// ReadScope may supply its historical observation; entriesAt always checks anew.
+func treeEntriesAt(ctx context.Context, r Repository, paths []string) ([]Entry, error) {
 	args := []string{"ls-tree", "-r", "-z", "--full-tree", r.Commit}
 	if len(paths) != 0 {
 		args = append(args, "--")
@@ -358,6 +369,13 @@ func decodeBlobBatch(raw []byte, oid string) ([]byte, error) {
 	return out, nil
 }
 func Resolve(ctx context.Context, r Repository, s Source) ([]byte, error) {
+	return resolve(ctx, r, s, false)
+}
+
+// commitTypeObserved is private to the operation-owned ReadScope. It records
+// historical native type evidence only, not current object immutability or a
+// safety verdict. Every new binding still observes its own mapping and bytes.
+func resolve(ctx context.Context, r Repository, s Source, commitTypeObserved bool) ([]byte, error) {
 	if err := ValidateSource(r, s); err != nil {
 		return nil, err
 	}
@@ -365,7 +383,12 @@ func Resolve(ctx context.Context, r Repository, s Source) ([]byte, error) {
 	if err := verifyReadLocator(ctx, r); err != nil {
 		return nil, err
 	}
-	entries, err := entriesAt(ctx, r, []string{s.Path})
+	if !commitTypeObserved {
+		if err := verifyCommitType(ctx, r); err != nil {
+			return nil, err
+		}
+	}
+	entries, err := treeEntriesAt(ctx, r, []string{s.Path})
 	if err != nil {
 		return nil, err
 	}

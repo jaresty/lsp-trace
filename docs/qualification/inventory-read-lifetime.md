@@ -6,8 +6,9 @@ One user-facing inventory evidence read owns one temporary Git-byte resolver.
 A complete repository/source binding is verified on its first successful lookup;
 those bytes remain usable until that read ends even if the repository's config,
 blob or locator changes afterward. This is **not an atomic filesystem snapshot**.
-A different unverified binding must still resolve through ordinary Git checks.
-Each retry, continuation and independent `Owner.ReadContext` starts fresh.
+A different unverified binding must still pass fresh Git safety, mapping and
+content checks; the operation-local historical commit-type exception is described
+below. Each retry, continuation and independent `Owner.ReadContext` starts fresh.
 
 This optimization introduces **no arbitrary resource quotas**. An earlier
 candidate's source/retention/request/work/metadata limits and terminal budget
@@ -67,11 +68,44 @@ are cloned. Failed or canceled misses do not seed entries, so repair can be
 observed by a later lookup. Successful entries are never evicted/reloaded during
 the lifetime.
 
+**Historical implementation note (original read-lifetime qualification):** the
+following paragraph records that earlier baseline comparison, not the current
+implementation. The later batch/locator and commit-fact changes mean its
+byte-identical-file and ordinary-`Resolve` statements no longer describe the
+current scoped path.
+
 `internal/capturegit/git.go` and `read.go` are restored byte-for-byte to the
 pre-change baseline. The ordinary Git integrity, environment/configuration,
 subprocess cancellation/waiting and auxiliary-read behavior is unchanged. The
 new resolver merges its owning cancellation with each lookup context, then calls
 ordinary `Resolve`. There is no new subprocess output cap or WaitDelay.
+
+## Current commit-type fact boundary (2026-12-31)
+
+`ReadScope` retains a historical native observation that the pinned object was a
+commit, keyed by the exact nine-field `capturegit.Repository` value: `Version`,
+`Root`, `GitDir`, `CommonDir`, `Workspace`, `RequestedWorkspace`, `Prefix`,
+`ObjectFormat` and `Commit`. The fact is published only with a successful complete
+repository/source binding, after checked accounting, key/result cloning and the
+final cancellation check. A failed or canceled attempt publishes neither bytes nor
+a new fact and does not remove earlier successful facts.
+
+For a new full binding under that same repository key, the private scoped resolver
+may omit only the repeated native commit-type query. It still validates the source
+binding and freshly checks the locator (including linked-worktree routing), object
+format, configuration and alternates, selected path/mode/blob mapping, actual blob
+type and batch framing, content digest and byte length. This fact is not current
+object immutability, authority or a cached repository-safety verdict. Native mapping
+or content checks can still refuse a changed or unavailable object. A different
+repository key must establish its own type fact.
+
+Unscoped `capturegit.Resolve` and capture's `Entries` path still check commit type
+freshly. An independent operation starts with no facts. Within one operation, an
+already successful full fourteen-field repository/source binding still returns
+cloned retained bytes; fact reuse does not broaden that byte-cache key. Owning and
+lookup cancellation remain combined, and Close/origin cancellation drop byte,
+payload-accounting and commit-fact maps. There is no persistent cache, fallback,
+eviction or new resource quota.
 
 ## Memory accounting and scaling
 
@@ -85,10 +119,15 @@ to prevent real integer wraparound. No numeric policy threshold controls them.
 - `PayloadBytes`: sum of actual source lengths retained by binding.
 - `PayloadCapacityBytes`: sum of retained source slice capacities. This can
   substantially exceed payload length because ordinary Git output buffers grow.
-- `KeyBytes`: lengths of the explicitly cloned strings in complete keys.
-- `EntryBytes`: platform-dependent inline map key/value sizes, including the
-  unique-payload identity accounting entries. `unsafe.Sizeof` is used only for
-  size measurement, not memory access.
+- `KeyBytes`: lengths of the explicitly cloned strings in complete binding keys.
+  Historical commit-fact keys share the owned repository strings from the first
+  successful binding for that exact repository; they do not clone or charge those
+  strings a second time. The payload-identity key likewise shares its owned digest.
+- `EntryBytes`: platform-dependent inline map key/value sizes, including each
+  binding, unique payload identity and unique nine-field repository commit fact.
+  A new fact adds `unsafe.Sizeof(Repository{})`; later bindings under that same
+  repository key add no further fact entry charge. `unsafe.Sizeof` is used only
+  for size measurement, not memory access.
 - `Retained`: current logical retained capacity + key strings + inline entries.
   `PeakRetained` is its lifetime maximum. Other totals remain as historical
   observations after closure; maps and payload references are dropped and
@@ -103,7 +142,12 @@ body. Full admission may resolve sources not ultimately delivered. Caller-owned
 output can outlive resolver cleanup. Resource policy for larger workloads remains
 deferred rather than hidden in this optimization.
 
-## Bounded qualification
+## Historical bounded read-lifetime qualification
+
+The observations below belong to the original read-lifetime candidate/comparison,
+not a rerun of the current batch/locator or commit-fact implementation. In particular,
+the Git command counts, timings and inline-entry totals are historical; current
+accounting additionally includes unique commit-fact entries as described above.
 
 All qualification is offline with controlled fake-provider temporary Git fixtures.
 No live provider, network, installation or repository-wide test campaign is used.
@@ -152,3 +196,37 @@ authority/artifact guards, and `TestReadLifetimePairedMetrics`. Native proof use
 those inputs are absent. The handoff retains exact commands, overlays, hashes,
 raw outputs and logs. The earlier capped implementation and its test logs remain
 superseded historical evidence, not qualification of this revision.
+
+## Current bounded CI qualification (2026-12-31)
+
+The portable selector adds these five package-qualified roots, all in
+`lsp-trace/internal/capturegit`, from `commit_scope_test.go`:
+
+- `TestCommitScopeNativeCounts`
+- `TestCommitScopeFreshRefusals`
+- `TestCommitScopeHistoricalType`
+- `TestCommitScopeSuccessPublication`
+- `TestCommitScopeFactOwnership`
+
+The portable lane grows from 47 to 52 roots. The independently pinned transitions
+19→29→39→47 remain guarded, with 47→52 added; all prior lane memberships and
+10-minute process timeouts remain unchanged. The eight batch/locator roots remain
+the same eight roots. Native discovery on a clean `ccd7fd1b0b115d9185f4d8a01ba096f70efdf787`
+archive with exactly the five current capturegit Go-file overlays and the authorized
+CI/docs overlays found 254 offline package-qualified roots plus one separately
+discovered live root: 255, versus 249+1=250 before the five additions. Discovery
+is not execution or full qualification.
+
+In that offline macOS archive, the actual platformguard passed, 87 native Python
+guards and 63 support tests passed, and all five new Go roots passed normally with
+`-count=1 -timeout=3m`. No provider/live test, network installation, race rerun or
+repository-wide Go suite was run for this documentation/CI update. The eleven
+paused slice-14 changes were excluded. External command receipts, selection and
+custody evidence are retained at
+`/Users/schwa/recovery/commit-doc-ci-20261231-mdkdp8iy/`.
+
+The batch compatibility fixture now separately exercises tab/newline **Git tree
+paths** without checkout. The removed physical newline-directory/filesystem-path
+fixture is not equivalently covered by that test or by locator-response parsing.
+This is a coverage distinction, not a new source-policy claim or hosted-platform
+acceptance.

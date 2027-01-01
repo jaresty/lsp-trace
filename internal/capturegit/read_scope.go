@@ -45,21 +45,25 @@ type payloadKey struct {
 
 const logicalBindingEntryBytes = uint64(unsafe.Sizeof(sourceKey{}) + unsafe.Sizeof([]byte{}))
 const logicalPayloadEntryBytes = uint64(unsafe.Sizeof(payloadKey{}))
+const logicalCommitFactEntryBytes = uint64(unsafe.Sizeof(Repository{}))
 
 // ReadScope is an internal-package capability passed by explicit inventory
-// bridges. It retains only successfully verified Git bytes, never authority.
+// bridges. It retains successfully verified Git bytes and historical commit-type
+// observations, never authority or mutable safety verdicts. Each new binding
+// checks current locator/config/alternates, mapping, and actual blob identity.
 // There is no resource policy, eviction, reload, spill, or persistent cache.
 // Calls serialize; Close cancels in-flight resolution before waiting for it.
 type ReadScope struct {
-	mu       sync.Mutex
-	self     *ReadScope
-	origin   context.Context
-	cancel   context.CancelFunc
-	stop     func() bool
-	entries  map[sourceKey][]byte
-	payloads map[payloadKey]struct{}
-	stats    ReadStats
-	closed   bool
+	mu          sync.Mutex
+	self        *ReadScope
+	origin      context.Context
+	cancel      context.CancelFunc
+	stop        func() bool
+	entries     map[sourceKey][]byte
+	payloads    map[payloadKey]struct{}
+	commitFacts map[Repository]struct{}
+	stats       ReadStats
+	closed      bool
 }
 
 func NewReadScope(ctx context.Context) *ReadScope {
@@ -67,7 +71,7 @@ func NewReadScope(ctx context.Context) *ReadScope {
 		return &ReadScope{closed: true}
 	}
 	origin, cancel := context.WithCancel(ctx)
-	s := &ReadScope{origin: origin, cancel: cancel, entries: make(map[sourceKey][]byte), payloads: make(map[payloadKey]struct{})}
+	s := &ReadScope{origin: origin, cancel: cancel, entries: make(map[sourceKey][]byte), payloads: make(map[payloadKey]struct{}), commitFacts: make(map[Repository]struct{})}
 	s.self = s
 	// An uncanceled operation abandoned by its caller must explicitly Close.
 	s.mu.Lock()
@@ -88,6 +92,7 @@ func (s *ReadScope) Close() {
 	s.closed = true
 	s.entries = nil
 	s.payloads = nil
+	s.commitFacts = nil
 	s.stats.Retained = 0
 }
 func (s *ReadScope) check(ctx context.Context) error {
@@ -179,9 +184,10 @@ func (s *ReadScope) Resolve(ctx context.Context, r Repository, source Source) ([
 	active, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.origin, cancel)
 	defer func() { stop(); cancel() }()
-	// Use exactly the ordinary integrity and subprocess path. The resolver adds
-	// no source-size, request-count, output, allocation or cumulative-work cap.
-	raw, e := Resolve(active, r, source)
+	// Reuse only a successful historical commit-type observation for this exact
+	// repository key. No source-size, request-count, output or work cap is added.
+	_, commitObserved := s.commitFacts[r]
+	raw, e := resolve(active, r, source, commitObserved)
 	if e != nil {
 		return nil, e
 	}
@@ -214,6 +220,17 @@ func (s *ReadScope) Resolve(ctx context.Context, r Repository, source Source) ([
 			amount uint64
 		}{&next.Retained, logicalPayloadEntryBytes})
 	}
+	if !commitObserved {
+		// Strings alias the cloned binding key below; only the inline repository
+		// entry is additional retention, not a second copy of its strings.
+		charges = append(charges, struct {
+			target *uint64
+			amount uint64
+		}{&next.EntryBytes, logicalCommitFactEntryBytes}, struct {
+			target *uint64
+			amount uint64
+		}{&next.Retained, logicalCommitFactEntryBytes})
+	}
 	for _, c := range charges {
 		if e := addReadCount(c.target, c.amount); e != nil {
 			return nil, e
@@ -226,6 +243,9 @@ func (s *ReadScope) Resolve(ctx context.Context, r Repository, source Source) ([
 	// Commit only after the final cancellation check. A failed attempt never
 	// seeds an entry; no previously successful entry is evicted or reloaded.
 	s.entries[ownedKey] = raw
+	if !commitObserved {
+		s.commitFacts[ownedKey.Repository] = struct{}{}
+	}
 	if !seen {
 		s.payloads[payloadKey{ownedKey.Source.Digest, ownedKey.Source.ByteLength}] = struct{}{}
 	}
