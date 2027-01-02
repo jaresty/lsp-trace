@@ -117,7 +117,8 @@ class NestedTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.raw=Path(self.temp.name)
         self.old='/producer/evidence/native/run-one'
-        self.status={'evidence':self.old,'source_root':'/producer','binary':'/producer/evidence/lsp-trace','python_executable':'/python'}
+        self.status={'evidence':self.old,'source_root':'/producer','binary':'/producer/evidence/lsp-trace',
+                     'python_executable':'/python','go':{'GOOS':'darwin','GOHOSTOS':'darwin'}}
         self.cli=self.raw/'workflow/cli-one';self.actor=self.raw/'workflow/actor-author-one'
         self.cli.mkdir(parents=True);self.actor.mkdir()
         self.record(self.cli,1,['/git','init'])
@@ -145,6 +146,58 @@ class NestedTests(unittest.TestCase):
         self.assertEqual(result['actor_references'],['actor-author-one'])
         self.assertIn('workflow/cli-one/003.stdin',result['files'])
         self.assertIn('unrecorded',result['coverage'])
+
+    def test_windows_git_basename_case_uses_producer_not_reviewer(self):
+        self.status['go'] = {'GOOS':'windows','GOHOSTOS':'windows'}
+        for executable in (r'C:\Program Files\Git\ucrt64\bin\git.EXE',
+                           r'C:\Program Files\Git\bin\Git.Exe', 'C:/tools/GIT', 'C:/tools/git.exe'):
+            with self.subTest(executable=executable):
+                self.record(self.cli,1,[executable,'init'])
+                before=(self.cli/'001.json').read_bytes()
+                prep.nested(self.raw,self.status)
+                self.assertEqual((self.cli/'001.json').read_bytes(),before)
+
+    def test_nonwindows_git_case_remains_exact(self):
+        for osname in ('darwin','linux'):
+            self.status['go']={'GOOS':osname,'GOHOSTOS':osname}
+            for executable in ('/tools/git.EXE','/tools/Git.Exe','/tools/GIT'):
+                with self.subTest(osname=osname,executable=executable):
+                    self.record(self.cli,1,[executable,'init'])
+                    with self.assertRaisesRegex(RuntimeError,'unknown nested executable'):
+                        prep.nested(self.raw,self.status)
+            for executable in ('/tools/git','/tools/git.exe'):
+                self.record(self.cli,1,[executable,'init'])
+                prep.nested(self.raw,self.status)
+
+    def test_windows_closed_names_traversal_and_actor_git_rejected(self):
+        self.status['go']={'GOOS':'windows','GOHOSTOS':'windows'}
+        for executable in ('C:/tools/git.exe.evil','C:/tools/notgit.EXE','C:/tools/cmd.exe',
+                           'C:/tools/powershell.exe','C:/tools/sh','C:/tools/python.EXE',
+                           'C:/tools/lsp-trace.EXE','C:/tools/../git.EXE','C:/tools/./git.EXE'):
+            with self.subTest(executable=executable):
+                self.record(self.cli,1,[executable,'init'])
+                with self.assertRaises(RuntimeError):prep.nested(self.raw,self.status)
+        self.record(self.cli,1,['C:/tools/git.EXE','init'])
+        self.record(self.actor,1,['C:/tools/git.EXE','init'])
+        with self.assertRaisesRegex(RuntimeError,'unknown nested executable'):
+            prep.nested(self.raw,self.status)
+
+    def test_windows_python_and_binary_keep_exact_bound_identity(self):
+        self.status['go']={'GOOS':'windows','GOHOSTOS':'windows'}
+        self.status['python_executable']='C:/Python/Python.EXE'
+        self.status['binary']='C:/build/lsp-trace.EXE'
+        argv=[self.status['python_executable'],'/producer/tests/e2e/workflow_actor.py',
+              self.status['binary'],self.old+'/workflow/lsp-minimal-live-one/inventory','run','{}','author','valid']
+        self.record(self.cli,2,argv,output={'Evidence':{'RawReceipts':self.old+'/workflow/actor-author-one'}})
+        self.record(self.actor,1,[self.status['binary'],'inventory','read'])
+        prep.nested(self.raw,self.status)
+        for executable in ('C:/wrong/Python.EXE','C:/Python/python.exe'):
+            self.record(self.cli,2,[executable,*argv[1:]])
+            with self.assertRaisesRegex(RuntimeError,'bad actor invocation'):prep.nested(self.raw,self.status)
+        self.record(self.cli,2,argv,output={'Evidence':{'RawReceipts':self.old+'/workflow/actor-author-one'}})
+        for executable in ('C:/wrong/lsp-trace.EXE','C:/build/lsp-trace.exe'):
+            self.record(self.actor,1,[executable,'inventory','read'])
+            with self.assertRaisesRegex(RuntimeError,'unknown nested executable'):prep.nested(self.raw,self.status)
 
     def test_unexpected_exit_and_missing_expectation(self):
         path=self.actor/'001.json'
@@ -407,6 +460,34 @@ class PreparedAggregateTests(unittest.TestCase):
             self.assertEqual(result['platforms'][osname]['roots'],6)
             self.assertEqual(sum(result['platforms'][osname]['selected_counts']),6)
             self.assertEqual(result['platforms'][osname]['shards'],8)
+
+    def test_windows_git_case_admission_requires_verified_producer_platform(self):
+        # Synthetic Windows producer on any reviewer OS, not native execution.
+        original=self.fixture['preparations']['windows']['data']
+        for mutation in ('none','declared-only','cross-compiled','unknown-name'):
+            with self.subTest(mutation=mutation),tempfile.TemporaryDirectory(dir=self.root) as temporary:
+                data=dict(original);status=json.loads(data['raw/status.json'])
+                path='raw/workflow/cli-fixture/001.json';record=json.loads(data[path])
+                record['argv']=[r'C:\Program Files\Git\ucrt64\bin\git.EXE','init']
+                if mutation=='unknown-name':record['argv'][0]='C:/tools/git.exe.evil'
+                data[path]=json.dumps(record).encode()
+                if mutation=='declared-only':
+                    # A Windows declaration cannot override the recorded environment.
+                    go=dict(status['go'],GOOS='linux',GOHOSTOS='linux')
+                    data['raw/'+status['prerequisite_receipts']['go-env']+'.stdout']=json.dumps(go).encode()
+                if mutation=='cross-compiled':
+                    status['go']['GOHOSTOS']='linux'
+                    data['raw/'+status['prerequisite_receipts']['go-env']+'.stdout']=json.dumps(status['go']).encode()
+                data['raw/status.json']=json.dumps(status).encode()
+                directory=Path(temporary);digest,_=fixture_archive(directory/'input.tar',data)
+                prep.unpack(directory/'input.tar',digest,directory/'payload')
+                if mutation=='none':
+                    admitted=prep.verify_preparation(directory/'payload',status['candidate_sources'])
+                    self.assertEqual(admitted['go']['GOOS'],'windows')
+                    self.assertEqual((directory/'payload'/path).read_bytes(),data[path])
+                else:
+                    error='unknown nested executable' if mutation=='unknown-name' else 'native Go environment mismatch'
+                    with self.assertRaisesRegex(RuntimeError,error):prep.verify_preparation(directory/'payload')
 
     def test_full_archive_typed_identity_admission(self):
         original=self.fixture['preparations']['darwin']['data']

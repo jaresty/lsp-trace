@@ -165,7 +165,11 @@ def nested(raw, status):
                         'missing, duplicate or wrong actor reference')
                 refs.add(child)
             else:
-                require(executable == binary or (directory == cli[0] and executable.rsplit('/',1)[-1] in ('git','git.exe')),
+                # Producer GOOS is checked by preflight / verify_commands, not the reviewer host.
+                # Fold only this closed name class; bound Python/binary paths remain exact.
+                basename = executable.rsplit('/',1)[-1]
+                if status['go']['GOOS'] == 'windows': basename = basename.lower()
+                require(executable == binary or (directory == cli[0] and basename in ('git','git.exe')),
                         'unknown nested executable/interpreter')
         require(len(pids) == 1, 'recorder writer changed')
         require({p.name for p in directory.iterdir()} == owned, 'orphan or missing nested stream')
