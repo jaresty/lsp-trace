@@ -51,7 +51,8 @@ try:
             selected_directory = Path(args[2]) if len(args) > 2 and args[0] == 'inventory' else destination
             snapshot = selected_directory / 'inventory.json'
             before = snapshot.read_bytes() if not success and snapshot.exists() else None
-            result = recorder.run([str(BINARY), *map(str, args)], cwd=base, env=env, stdin=stdin)
+            result = recorder.run([str(BINARY), *map(str, args)], cwd=base, env=env, stdin=stdin,
+                                  expected_success=success)
             preserve_owner_fixture(evidence, args, store)
             log.append('$ lsp-trace ' + ' '.join(map(str, args)))
             log.append('exit=' + str(result.returncode))

@@ -238,33 +238,40 @@ class FullSuiteContracts(unittest.TestCase):
 
     def test_three_os_one_entrypoint_and_aggregate(self):
         workflow = (check.ROOT / '.github/workflows/minimal-contracts.yml').read_text()
-        self.assertIn('os: [ubuntu-latest, macos-latest, windows-latest]', workflow)
+        for runner in ('ubuntu-latest', 'macos-latest', 'windows-latest'):
+            self.assertIn('runs-on: ' + runner, workflow)
         self.assertNotIn('matrix.lane', workflow)
         self.assertNotIn('lane:', workflow)
-        self.assertEqual(workflow.count('run: python3 scripts/check_native_contracts.py'), 1)
+        self.assertEqual(workflow.count('python scripts/check_native_contracts.py --prepare-output'), 3)
+        self.assertEqual(workflow.count('python scripts/check_native_contracts.py --prepared-artifact'), 3)
         self.assertIn('timeout-minutes: 20', workflow)
         self.assertIn('go install golang.org/x/tools/gopls@v0.23.0', workflow)
         self.assertIn('run: go mod download', workflow)
         self.assertIn('if-no-files-found: error', workflow)
-        self.assertIn('needs: native', workflow)
+        for platform in ('darwin', 'linux', 'windows'):
+            self.assertIn('needs: prepare-' + platform, workflow)
         self.assertIn('shard: [0, 1, 2, 3, 4, 5, 6, 7]', workflow)
-        self.assertIn('--shard-index ${{ matrix.shard }} --shard-count 8', workflow)
+        self.assertIn('--shard-count 8 --shard-index "$INDEX"', workflow)
         self.assertIn('uses: actions/download-artifact@v4', workflow)
-        self.assertEqual(workflow.count('git config --global core.autocrlf false'), 2)
-        self.assertEqual(workflow.count('git config --global core.eol lf'), 2)
+        self.assertEqual(workflow.count('git config --global core.autocrlf false'), 7)
+        self.assertEqual(workflow.count('git config --global core.eol lf'), 7)
         self.assertIn('--shard-count 8 --expect-platform', workflow)
-        self.assertIn('--aggregate native-artifacts', workflow)
-        self.assertIn('--expect-platform linux --expect-platform darwin', workflow)
-        self.assertIn('--expect-platform windows --expect-revision ${{ github.sha }}', workflow)
-        lines = workflow.splitlines()
-        start = lines.index('      - name: Require entire native matrix')
-        run = lines.index('        run: |', start)
-        body = '\n'.join(line[10:] for line in lines[run+1:] if line.startswith('          '))
+        self.assertIn('--aggregate "$RUN_BASE/input" --aggregate-format prepared-v1', workflow)
+        self.assertIn('--expect-platform darwin --expect-platform linux', workflow)
+        self.assertIn('--expect-platform windows --expect-revision "$GITHUB_SHA"', workflow)
+        # The executable all-job result gate moved to the installed assembler.
+        from export_native_contracts import approvals_from_jobs
+        jobs = {}
+        for index, platform in enumerate(('darwin', 'linux', 'windows')):
+            jobs['prepare-' + platform] = {'result': 'success', 'outputs': {
+                'platform': platform, 'revision': 'a' * 40, 'sha256': 'b' * 64,
+                'artifact-id': str(index + 1), 'artifact-digest': 'c' * 64}}
+            jobs['workers-' + platform] = {'result': 'success'}
         for outcome in ('success', 'failure', 'cancelled', 'skipped', '', 'unknown'):
-            with patch.dict(check.os.environ, {'NATIVE_RESULT': outcome}, clear=True):
-                if outcome == 'success': exec(body, {})
-                else:
-                    with self.assertRaises(SystemExit): exec(body, {})
+            jobs['workers-darwin']['result'] = outcome
+            if outcome == 'success': approvals_from_jobs(jobs, 'a' * 40)
+            else:
+                with self.assertRaises(RuntimeError): approvals_from_jobs(jobs, 'a' * 40)
 
     def test_e2e_entrypoints_resolve_from_unrelated_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -248,7 +248,7 @@ def expect_command(record, argv, paths=()):
     require(actual == expected, 'command receipt argv mismatch: ' + repr(record['argv']))
 
 
-def verify_commands(directory, status, sources, packages, selected, revision):
+def verify_commands(directory, status, sources, packages, selected, revision, *, preparation=False, binary_file=None):
     """Fixed runner sequence, not a scheduler: every numbered file has one owner."""
     from check_native_contracts import OFFLINE, GOPLS_VERSION, json_stream, unique_object
     archive, root = status['include_untracked_go'], native_path(status['source_root'])
@@ -280,7 +280,8 @@ def verify_commands(directory, status, sources, packages, selected, revision):
     ordered += [(py['python-workflow'], 'python-workflow', [python, root + '/tests/e2e/workflow_cli.py'], (0, 1)),
                 (status['package_discovery_receipt'], 'packages', ['go', 'list', '-json', './...'], ()),
                 (status['root_discovery_receipt'], 'roots', ['go', 'test', '-list', '.', '-json', './...'], ())]
-    ordered += [(status['partition']['package_receipts'][p], p, command(p, selected), ()) for p in sorted(packages)]
+    if not preparation:
+        ordered += [(status['partition']['package_receipts'][p], p, command(p, selected), ()) for p in sorted(packages)]
     stems = ['%03d' % i for i in range(1, len(ordered) + 1)]
     require([stem for stem, _, _, _ in ordered] == stems, 'missing, duplicate or out-of-order command receipt')
     numbered = {p.name for p in directory.iterdir() if re.match(r'^\d', p.name)}
@@ -328,7 +329,7 @@ def verify_commands(directory, status, sources, packages, selected, revision):
             module = item['Module']
             require(module.get('Main') is True and native_path(module['Dir']) == root, 'wrong dependency source custody')
     require(main_seen, 'missing candidate dependency evidence')
-    require(digest(directory / 'native-binary') == status['binary_sha256'], 'native binary digest mismatch')
+    require(digest(binary_file or directory / 'native-binary') == status['binary_sha256'], 'native binary digest mismatch')
     return outputs
 
 
@@ -344,6 +345,15 @@ def verify_generated(directory, status, records, sources):
     require(all(p.endswith('.go') for p in snapshots), 'unexpected discovery snapshot file')
     manifest = valid_manifest(part['generated_go_sources'])
     require(snapshots == manifest == status['generated_discovery_sources'], 'discovery snapshot manifest mismatch')
+    verify_package_sources(records, sources, root, evidence_relative, snapshots)
+    final = go_inventory(directory)
+    require(final == valid_manifest(part['post_execution_go_sources']), 'final generated Go source mismatch')
+    require(all(final.get(p) == h for p, h in snapshots.items()), 'discovery generated source changed')
+    return manifest
+
+
+def verify_package_sources(records, sources, root, evidence_relative, snapshots):
+    """Same source-file custody for preparation and both worker formats."""
     listed = set()
     for item in records:
         require(not item.get('Error') and not item.get('DepsErrors'), 'invalid package discovery evidence')
@@ -363,16 +373,13 @@ def verify_generated(directory, status, records, sources):
                 else:
                     require(source in sources and source.endswith('.go'), 'package source missing from expected candidate')
     require(listed == set(snapshots), 'generated package file inventory differs from discovery snapshot')
-    final = go_inventory(directory)
-    require(final == valid_manifest(part['post_execution_go_sources']), 'final generated Go source mismatch')
-    require(all(final.get(p) == h for p, h in snapshots.items()), 'discovery generated source changed')
-    return manifest
 
 
 def verify_worker(directory, count, revision, allow_archive, expected):
     from check_native_contracts import discover_tests, json_stream, validate_tests, validate_native_fixture
     status = load(directory / 'status.json')
     validate_stage_timings(status.get('timing'))
+    require(status.get('mode', 'all-tests-required') == 'all-tests-required', 'not a legacy worker receipt')
     archive = status.get('include_untracked_go')
     require(type(archive) is bool and archive == allow_archive, 'source custody mode mismatch')
     require(status.get('status') == ('all-tests-passed-untracked-source' if archive else 'passed'), 'worker did not pass')
@@ -383,7 +390,8 @@ def verify_worker(directory, count, revision, allow_archive, expected):
             'Go source view mismatch')
     require(valid_manifest(status['qualification_files']) == qualification_view(expected), 'qualification source view mismatch')
     go, part = status['go'], status['partition']
-    require(part['version'] == 2 and type(part['count']) is int and part['count'] == count, 'partition version/count mismatch')
+    require(type(part['version']) is int and part['version'] == 2 and type(part['count']) is int
+            and part['count'] == count, 'partition version/count mismatch')
     index = part['index']
     require(type(index) is int and 0 <= index < count, 'invalid shard index')
     _, package_text = receipt(directory, status['package_discovery_receipt'], ['go', 'list', '-json', './...'])
@@ -425,8 +433,16 @@ def verify_worker(directory, count, revision, allow_archive, expected):
     return go['GOOS'], index, identity, {(canonical[p], n) for p, n in selected}, tests
 
 
-def aggregate(directory, count, platforms, revision, allow_archive=False, *, expected_root=None, checkout=None):
+def aggregate(directory, count, platforms, revision, allow_archive=False, *, expected_root=None, checkout=None,
+              format='legacy', approvals=None):
     from check_native_contracts import ROOT
+    require(format in ('legacy', 'prepared-v1', 'prepared-local-v1'), 'unsupported aggregate format')
+    if format != 'legacy':
+        from native_preparation import aggregate_prepared
+        return aggregate_prepared(directory, count, platforms, revision, allow_archive,
+                                  expected_root=expected_root, checkout=checkout or ROOT,
+                                  approvals=approvals, local=format == 'prepared-local-v1')
+    require(approvals is None, 'legacy aggregate cannot consume preparation approvals')
     require(type(count) is int and count > 0 and platforms and len(set(platforms)) == len(platforms), 'invalid aggregate expectations')
     if expected_root is not None:
         require(not Path(expected_root).resolve().is_relative_to(directory.resolve()), 'expected source must be independent of artifacts')

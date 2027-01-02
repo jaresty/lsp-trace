@@ -25,11 +25,14 @@ class ChildRecorder:
         self.directory = Path(tempfile.mkdtemp(prefix=role + '-', dir=directory))
         self.sequence = 0
 
-    def run(self, argv, *, env=None, cwd=None, stdin=None, check=False):
+    def run(self, argv, *, env=None, cwd=None, stdin=None, check=False, expected_success=True):
         self.sequence += 1
         stem = self.directory / ('%03d' % self.sequence)
         metadata = {'argv': list(map(str, argv)), 'cwd': str(cwd or Path.cwd()),
-                    'pid': os.getpid()}
+                    'pid': os.getpid(), 'version': 1,
+                    'expected_success': expected_success, 'stdin_present': stdin is not None}
+        if type(expected_success) is not bool:
+            raise ValueError('expected_success must be boolean')
         if stdin is not None:
             stem.with_suffix('.stdin').write_bytes(stdin.encode('utf-8'))
         try:

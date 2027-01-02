@@ -39,12 +39,27 @@ def options(argv=None):
     parser.add_argument('--shard-index', type=int, help='zero-based exhaustive execution partition')
     parser.add_argument('--shard-count', type=int, help='total exhaustive partitions; all must pass aggregation')
     parser.add_argument('--aggregate', type=Path, help='verify downloaded native shard receipts, without running tests')
+    parser.add_argument('--aggregate-format', choices=('legacy', 'prepared-v1', 'prepared-local-v1'), default='legacy',
+                        help='explicit receipt topology; prepared-local-v1 is one-platform local archive qualification only')
+    parser.add_argument('--preparation-approvals', type=Path, help='independent per-platform preparation archive digest approvals')
     parser.add_argument('--expect-platform', action='append', default=[], help='required native GOOS in aggregation')
     parser.add_argument('--expect-revision', help='required checkout commit in aggregation')
     parser.add_argument('--expected-source-root', type=Path,
                         help='local archive aggregation only: independently trusted source directory')
+    parser.add_argument('--prepare-output', type=Path, help='seal immutable preparation; no Go test execution')
+    parser.add_argument('--prepared-artifact', type=Path, help='consume approved preparation; never prepare on failure')
+    parser.add_argument('--prepared-sha256', help='independently approved preparation archive SHA256')
     args = parser.parse_args(argv)
+    sharing = args.prepare_output is not None or args.prepared_artifact is not None
+    require(not (args.prepare_output and args.prepared_artifact), 'preparation modes conflict')
+    require((args.prepared_artifact is not None) == (args.prepared_sha256 is not None), 'artifact and digest required together')
+    require(not sharing or args.aggregate is None, 'preparation cannot aggregate')
+    if sharing:
+        require(args.shard_count == 8, 'shared preparation requires eight partitions')
+        require((args.shard_index is None) == (args.prepare_output is not None), 'invalid preparation partition')
     if args.aggregate is not None:
+        require((args.aggregate_format == 'legacy') == (args.preparation_approvals is None),
+                'prepared aggregation requires explicit preparation approvals')
         require(args.shard_index is None and args.shard_count is not None and args.shard_count > 0
                 and bool(args.expect_platform) and len(set(args.expect_platform)) == len(args.expect_platform)
                 and ((args.expect_revision is not None and not args.include_untracked_go
@@ -53,9 +68,11 @@ def options(argv=None):
                          and args.expected_source_root is not None)), 'invalid aggregate parameters')
     else:
         require(not args.expect_platform and args.expect_revision is None
-                and args.expected_source_root is None, 'aggregate-only expectations')
-        require((args.shard_index is None) == (args.shard_count is None), 'both shard parameters required')
-        if args.shard_count is not None:
+                and args.expected_source_root is None and args.aggregate_format == 'legacy'
+                and args.preparation_approvals is None, 'aggregate-only expectations')
+        require(args.prepare_output is not None or (args.shard_index is None) == (args.shard_count is None),
+                'both shard parameters required')
+        if args.shard_count is not None and args.prepare_output is None:
             require(args.shard_count > 0 and 0 <= args.shard_index < args.shard_count, 'invalid shard parameters')
     require(not os.environ.get('GITHUB_ACTIONS') or not args.include_untracked_go,
             'CI requires the default tracked source guard')
@@ -421,9 +438,13 @@ def main(argv=None):
         from native_partition import aggregate
         result = aggregate(args.aggregate, args.shard_count, args.expect_platform,
                            args.expect_revision, args.include_untracked_go,
-                           expected_root=args.expected_source_root, checkout=ROOT)
+                           expected_root=args.expected_source_root, checkout=ROOT,
+                           format=args.aggregate_format, approvals=args.preparation_approvals)
         print(json.dumps(result, indent=2))
         return result
+    if args.prepared_artifact is not None:
+        from native_preparation import run_worker
+        return run_worker(args)
     evidence = new_evidence()
     env = os.environ.copy()
     env.pop('GORACE', None)
@@ -529,6 +550,15 @@ def main(argv=None):
             persist_status(recorder, status)
         # Every discovered Go root must execute; no historical prerequisite
         # or root selection remains.
+        if args.prepare_output is not None:
+            from native_preparation import seal_preparation
+            require(all(value == 'passed' for value in status['phases'].values()), 'required preparation phase failed')
+            status['status'] = 'preparation-passed'
+            status['preparation'] = {'version': 1, 'partitions': 8,
+                                     'generated_prefix': 'lsp-trace/' + evidence.relative_to(ROOT).as_posix()}
+            persist_status(recorder, status)
+            seal_preparation(evidence, status, args.prepare_output)
+            return status
         if args.shard_count is None:
             run_full_tests(recorder, expected, packages, status)
         else:

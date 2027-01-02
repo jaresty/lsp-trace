@@ -1,3 +1,5 @@
+# Three independent native chains: no all-OS preparation barrier.
+# TAR approvals come only from successful preparation jobs, never worker reports.
 name: minimal-contracts
 on:
   push:
@@ -6,21 +8,30 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
-    name: native (${{ matrix.os }}, shard ${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    runs-on: ${{ matrix.os }}
+  prepare-darwin:
+    outputs:
+      sha256: ${{ steps.export.outputs.sha256 }}
+      platform: ${{ steps.export.outputs.platform }}
+      revision: ${{ steps.export.outputs.revision }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    runs-on: macos-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-prepare-darwin
     steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -42,44 +53,560 @@ jobs:
               raise SystemExit('installed gopls missing from PATH')
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
               f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
-      - name: Run all required native tests
-        run: python3 scripts/check_native_contracts.py --shard-index ${{ matrix.shard }} --shard-count 8
-      - name: Retain raw native qualification evidence
+      - name: Prepare native source and fixture once
+        run: |
+          set +e
+          python scripts/check_native_contracts.py --prepare-output "$RUN_BASE/preparation.tar" --shard-count 8 > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        run: >-
+          python scripts/export_native_contracts.py preparation
+          --run-root evidence/native --archive "$RUN_BASE/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform darwin --revision "$GITHUB_SHA"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preparation-darwin-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minimal-contracts-${{ matrix.os }}-${{ matrix.shard }}
-          path: evidence/native/
+          name: native-diagnostics-prepare-darwin-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
           if-no-files-found: error
-  native-qualified:
-    name: native-qualified
-    needs: native
-    if: always()
-    runs-on: ubuntu-latest
+          include-hidden-files: true
+  workers-darwin:
+    needs: prepare-darwin
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-workers-darwin-${{ matrix.shard }}
     steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Require own preparation approval
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-darwin.outputs.sha256 }}
+          PREPARATION_ID: ${{ needs.prepare-darwin.outputs.artifact-id }}
+          PREPARATION_PLATFORM: ${{ needs.prepare-darwin.outputs.platform }}
+          PREPARATION_REVISION: ${{ needs.prepare-darwin.outputs.revision }}
+        run: |
+          [[ "$APPROVED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PREPARATION_ID" =~ ^[0-9]+$ ]]
+          [[ "$PREPARATION_PLATFORM" == darwin && "$PREPARATION_REVISION" == "$GITHUB_SHA" ]]
       - uses: actions/download-artifact@v4
         with:
-          pattern: minimal-contracts-*
-          path: native-artifacts
-      - name: Verify exhaustive native union
-        run: >-
-          python3 scripts/check_native_contracts.py --aggregate native-artifacts
-          --shard-count 8 --expect-platform linux --expect-platform darwin
-          --expect-platform windows --expect-revision ${{ github.sha }}
-      - name: Require entire native matrix
-        shell: python {0}
+          artifact-ids: ${{ needs.prepare-darwin.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/preparation
+          merge-multiple: true
+      - name: Run approved exhaustive partition
         env:
-          NATIVE_RESULT: ${{ needs.native.result }}
+          APPROVED_SHA256: ${{ needs.prepare-darwin.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
         run: |
-          import os
-          result = os.environ.get('NATIVE_RESULT', '')
-          if result != 'success':
-              raise SystemExit('native matrix did not succeed: ' + result)
+          set +e
+          python scripts/check_native_contracts.py --prepared-artifact "$RUN_BASE/preparation/preparation.tar" --prepared-sha256 "$APPROVED_SHA256" --shard-count 8 --shard-index "$INDEX" > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-darwin.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
+        run: >-
+          python scripts/export_native_contracts.py worker
+          --run-root evidence/native --archive "$RUN_BASE/preparation/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform darwin --revision "$GITHUB_SHA" --approved-sha256 "$APPROVED_SHA256" --index "$INDEX"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-worker-darwin-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-workers-darwin-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
+  prepare-linux:
+    outputs:
+      sha256: ${{ steps.export.outputs.sha256 }}
+      platform: ${{ steps.export.outputs.platform }}
+      revision: ${{ steps.export.outputs.revision }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-prepare-linux
+    steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Prepare native source and fixture once
+        run: |
+          set +e
+          python scripts/check_native_contracts.py --prepare-output "$RUN_BASE/preparation.tar" --shard-count 8 > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        run: >-
+          python scripts/export_native_contracts.py preparation
+          --run-root evidence/native --archive "$RUN_BASE/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform linux --revision "$GITHUB_SHA"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preparation-linux-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-prepare-linux-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
+  workers-linux:
+    needs: prepare-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-workers-linux-${{ matrix.shard }}
+    steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Require own preparation approval
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-linux.outputs.sha256 }}
+          PREPARATION_ID: ${{ needs.prepare-linux.outputs.artifact-id }}
+          PREPARATION_PLATFORM: ${{ needs.prepare-linux.outputs.platform }}
+          PREPARATION_REVISION: ${{ needs.prepare-linux.outputs.revision }}
+        run: |
+          [[ "$APPROVED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PREPARATION_ID" =~ ^[0-9]+$ ]]
+          [[ "$PREPARATION_PLATFORM" == linux && "$PREPARATION_REVISION" == "$GITHUB_SHA" ]]
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare-linux.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/preparation
+          merge-multiple: true
+      - name: Run approved exhaustive partition
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-linux.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
+        run: |
+          set +e
+          python scripts/check_native_contracts.py --prepared-artifact "$RUN_BASE/preparation/preparation.tar" --prepared-sha256 "$APPROVED_SHA256" --shard-count 8 --shard-index "$INDEX" > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-linux.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
+        run: >-
+          python scripts/export_native_contracts.py worker
+          --run-root evidence/native --archive "$RUN_BASE/preparation/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform linux --revision "$GITHUB_SHA" --approved-sha256 "$APPROVED_SHA256" --index "$INDEX"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-worker-linux-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-workers-linux-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
+  prepare-windows:
+    outputs:
+      sha256: ${{ steps.export.outputs.sha256 }}
+      platform: ${{ steps.export.outputs.platform }}
+      revision: ${{ steps.export.outputs.revision }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-prepare-windows
+    steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Prepare native source and fixture once
+        run: |
+          set +e
+          python scripts/check_native_contracts.py --prepare-output "$RUN_BASE/preparation.tar" --shard-count 8 > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        run: >-
+          python scripts/export_native_contracts.py preparation
+          --run-root evidence/native --archive "$RUN_BASE/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform windows --revision "$GITHUB_SHA"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preparation-windows-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-prepare-windows-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
+  workers-windows:
+    needs: prepare-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-workers-windows-${{ matrix.shard }}
+    steps:
+      - name: Initialize external diagnostics
+        run: mkdir -p "$RUN_BASE/diagnostics"
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # Network is allowed only for explicit hosted prerequisite setup.
+      - name: Install pinned provider
+        run: go install golang.org/x/tools/gopls@v0.23.0
+      - name: Cache module prerequisites
+        run: go mod download
+      - name: Resolve installed provider
+        shell: python {0}
+        run: |
+          import os, shutil
+          provider = shutil.which('gopls')
+          if not provider:
+              raise SystemExit('installed gopls missing from PATH')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write('MINIMAL_LIVE_GOPLS=' + os.path.abspath(provider) + '\n')
+      - name: Require own preparation approval
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-windows.outputs.sha256 }}
+          PREPARATION_ID: ${{ needs.prepare-windows.outputs.artifact-id }}
+          PREPARATION_PLATFORM: ${{ needs.prepare-windows.outputs.platform }}
+          PREPARATION_REVISION: ${{ needs.prepare-windows.outputs.revision }}
+        run: |
+          [[ "$APPROVED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PREPARATION_ID" =~ ^[0-9]+$ ]]
+          [[ "$PREPARATION_PLATFORM" == windows && "$PREPARATION_REVISION" == "$GITHUB_SHA" ]]
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare-windows.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/preparation
+          merge-multiple: true
+      - name: Run approved exhaustive partition
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-windows.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
+        run: |
+          set +e
+          python scripts/check_native_contracts.py --prepared-artifact "$RUN_BASE/preparation/preparation.tar" --prepared-sha256 "$APPROVED_SHA256" --shard-count 8 --shard-index "$INDEX" > "$RUN_BASE/diagnostics/runner.stdout" 2> "$RUN_BASE/diagnostics/runner.stderr"
+          code=$?
+          printf '%s\n' "$code" > "$RUN_BASE/diagnostics/exit-code"
+          exit "$code"
+      - name: Export closed bundle and separate diagnostics
+        id: export
+        if: always()
+        env:
+          APPROVED_SHA256: ${{ needs.prepare-windows.outputs.sha256 }}
+          INDEX: ${{ matrix.shard }}
+        run: >-
+          python scripts/export_native_contracts.py worker
+          --run-root evidence/native --archive "$RUN_BASE/preparation/preparation.tar"
+          --output "$RUN_BASE/bundle" --diagnostics "$RUN_BASE/diagnostics/export"
+          --platform windows --revision "$GITHUB_SHA" --approved-sha256 "$APPROVED_SHA256" --index "$INDEX"
+          --exit-code-file "$RUN_BASE/diagnostics/exit-code"
+          > "$RUN_BASE/diagnostics/export.stdout" 2> "$RUN_BASE/diagnostics/export.stderr"
+      - name: Upload strict payload only after successful export
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-worker-windows-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/bundle/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Always retain diagnostics separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-workers-windows-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
+  native-qualified:
+    needs: [prepare-darwin, workers-darwin, prepare-linux, workers-linux, prepare-windows, workers-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_BASE: ${{ runner.temp }}/native-aggregate
+      NATIVE_JOB_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Initialize external diagnostics
+        run: |
+          mkdir -p "$RUN_BASE/diagnostics"
+          printf '%s\n' "$NATIVE_JOB_RESULTS" > "$RUN_BASE/diagnostics/job-results.json"
+      - name: Preserve exact Git checkout bytes
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download approved darwin preparation by immutable artifact ID
+        if: ${{ always() && needs.prepare-darwin.result == 'success' && needs.prepare-darwin.outputs.artifact-id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare-darwin.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/downloads/native-preparation-darwin-${{ github.sha }}
+          merge-multiple: true
+      - name: Download approved linux preparation by immutable artifact ID
+        if: ${{ always() && needs.prepare-linux.result == 'success' && needs.prepare-linux.outputs.artifact-id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare-linux.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/downloads/native-preparation-linux-${{ github.sha }}
+          merge-multiple: true
+      - name: Download approved windows preparation by immutable artifact ID
+        if: ${{ always() && needs.prepare-windows.result == 'success' && needs.prepare-windows.outputs.artifact-id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare-windows.outputs.artifact-id }}
+          path: ${{ env.RUN_BASE }}/downloads/native-preparation-windows-${{ github.sha }}
+          merge-multiple: true
+      - name: Download only strict workers from this workflow run
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-worker-*-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/downloads
+          merge-multiple: false
+      - name: Bind independent approvals and assemble exact ingress
+        if: always()
+        run: >-
+          python scripts/export_native_contracts.py assemble
+          --downloads "$RUN_BASE/downloads" --output "$RUN_BASE/input"
+          --approvals "$RUN_BASE/approvals.json" --revision "$GITHUB_SHA"
+          > "$RUN_BASE/diagnostics/assemble.stdout" 2> "$RUN_BASE/diagnostics/assemble.stderr"
+      - name: Verify three preparations and twenty-four raw workers
+        if: always()
+        run: |
+          python scripts/check_native_contracts.py --aggregate "$RUN_BASE/input" --aggregate-format prepared-v1 --preparation-approvals "$RUN_BASE/approvals.json" --shard-count 8 --expect-platform darwin --expect-platform linux --expect-platform windows --expect-revision "$GITHUB_SHA" > "$RUN_BASE/diagnostics/aggregate.json" 2> "$RUN_BASE/diagnostics/aggregate.stderr"
+          python -c 'import json,os; from pathlib import Path; r=json.loads((Path(os.environ["RUN_BASE"])/"diagnostics/aggregate.json").read_text()); assert (r["schema"],r["status"],r["preparations"],r["workers"],r["revision"]) == ("native-prepared-aggregate/v1","all-native-prepared-shards-passed",3,24,os.environ["GITHUB_SHA"])'
+      - name: Always retain aggregate verdict and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diagnostics-aggregate-${{ github.sha }}
+          path: ${{ env.RUN_BASE }}/diagnostics/
+          if-no-files-found: error
+          include-hidden-files: true
