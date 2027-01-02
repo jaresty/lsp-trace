@@ -294,6 +294,109 @@ func TestCaptureMethodOutcomes(t *testing.T) {
 			}
 		})
 	}
+	for _, method := range []string{"textDocument/documentSymbol", "textDocument/references", "textDocument/prepareCallHierarchy"} {
+		t.Run(method+"/rpc-error", func(t *testing.T) {
+			scope, plan, raw := captureFixture(t)
+			selectedURI := fileuri.FromPath(filepath.Join(scope.Workspace, "x.go"))
+			prepared := captureItem(selectedURI)
+			f := &captureFake{
+				caps: `{"documentSymbolProvider":true,"definitionProvider":true,"referencesProvider":true,"callHierarchyProvider":true}`,
+				result: map[string]string{
+					"textDocument/documentSymbol":       "[" + symbol + "]",
+					"textDocument/definition":           location,
+					"textDocument/references":           "[]",
+					"textDocument/prepareCallHierarchy": "[" + prepared + "]",
+					"callHierarchy/incomingCalls":       "[]",
+					"callHierarchy/outgoingCalls":       "[]",
+				},
+				rpc: map[string]bool{method: true},
+			}
+			inv, st := runCaptureFixture(t, scope, plan, f)
+			// Build the expected wire object independently of the captured params.
+			wantParams := fmt.Sprintf(`{"textDocument":{"uri":%q},"position":{"line":1,"character":5}}`, selectedURI)
+			wantQuery := 0
+			if method == "textDocument/documentSymbol" {
+				wantParams = fmt.Sprintf(`{"textDocument":{"uri":%q}}`, selectedURI)
+				wantQuery = -1
+			} else if method == "textDocument/references" {
+				wantParams = fmt.Sprintf(`{"context":{"includeDeclaration":true},"position":{"line":1,"character":5},"textDocument":{"uri":%q}}`, selectedURI)
+			}
+			var failed CaptureAttempt
+			attempts := 0
+			for _, a := range st.Attempts {
+				if a.Method == method {
+					failed = a
+					attempts++
+				}
+			}
+			f.mu.Lock()
+			wireCount := make(map[string]int)
+			var wireParams []byte
+			for i, m := range f.methods {
+				wireCount[m]++
+				if m == method {
+					wireParams = append([]byte(nil), f.params[i]...)
+				}
+			}
+			f.mu.Unlock()
+			captureCheck(t, "P1-rpc-wire-once", func() bool { return wireCount[method] == 1 })
+			captureCheck(t, "P1-rpc-wire-exact-params", func() bool { return string(wireParams) == wantParams })
+			captureCheck(t, "P1-rpc-attempt-once", func() bool { return attempts == 1 })
+			captureCheck(t, "P1-rpc-attempt-scope", func() bool {
+				return failed.Attempted && failed.Reason == "" && failed.Path == "x.go" && failed.Query == wantQuery && string(failed.Params) == wantParams
+			})
+			captureCheck(t, "P4-rpc-error-outcome", func() bool { return failed.Outcome == "rpc-error" })
+			captureCheck(t, "P4-rpc-error-code", func() bool { return failed.ErrorCode != nil && *failed.ErrorCode == -32603 })
+			captureCheck(t, "P4-rpc-error-message", func() bool { return failed.Error == "json-rpc error -32603: controlled method error" })
+			captureCheck(t, "P4-rpc-not-transport-fatal", func() bool { return !failed.Fatal && failed.ContextStop == "" })
+			captureCheck(t, "P2-rpc-no-result", func() bool { return len(failed.Result) == 0 })
+			captureCheck(t, "P4-rpc-capture-completed", func() bool {
+				return st.Phase == "queried" && st.Failure == "" && st.ContextStop == "" && st.ContextBoundary == nil && len(st.FinalContextStops) == 0
+			})
+			captureCheck(t, "P1-rpc-retained-source", func() bool {
+				if len(inv.Sources) != 1 {
+					return false
+				}
+				src := inv.Sources[0]
+				return src.File.Path == "x.go" && src.File.URI == selectedURI && src.RetentionError == "" &&
+					src.Object != nil && src.Object.Digest == digest(raw) && src.Object.ByteLength == uint64(len(raw)) &&
+					src.Git != nil && src.Git.Path == "x.go" && src.Git.Blob != "" && src.Git.Mode == "100644" &&
+					src.Git.Digest == digest(raw) && src.Git.ByteLength == uint64(len(raw)) &&
+					inv.GitBefore.Status == "clean" && st.GitAfter.Status == "clean"
+			})
+			captureCheck(t, "P1-rpc-source-supplied", func() bool {
+				return len(st.OpenAttempted) == 1 && st.OpenAttempted[0] && len(st.OpenErrors) == 1 && st.OpenErrors[0] == ""
+			})
+			// Definition remains available independently of each failed method.
+			captureCheck(t, "P1-rpc-independent-definition", func() bool {
+				for _, a := range st.Attempts {
+					if a.Method == "textDocument/definition" {
+						return wireCount[a.Method] == 1 && a.Attempted && a.Reason == "" && a.Outcome == "nonempty" && string(a.Result) == location && a.Error == ""
+					}
+				}
+				return false
+			})
+			for _, direction := range []string{"callHierarchy/incomingCalls", "callHierarchy/outgoingCalls"} {
+				captureCheck(t, "P1-rpc-dependent-"+direction, func() bool {
+					count := 0
+					valid := false
+					for _, a := range st.Attempts {
+						if a.Method != direction {
+							continue
+						}
+						count++
+						if method == "textDocument/prepareCallHierarchy" {
+							valid = wireCount[direction] == 0 && !a.Attempted && a.Outcome == "unqueried" && a.Reason == "preparation-rpc-error" &&
+								a.Preparation == failed.ID && a.Item == -1 && string(a.Params) == "null" && len(a.Result) == 0 && a.Error == "" && a.ErrorCode == nil && !a.Fatal
+						} else {
+							valid = wireCount[direction] == 1 && a.Attempted && a.Outcome == "empty" && a.Reason == "" && string(a.Result) == "[]" && a.Error == ""
+						}
+					}
+					return count == 1 && valid
+				})
+			}
+		})
+	}
 	t.Run("opposite-directions", func(t *testing.T) {
 		for _, failed := range []string{"incomingCalls", "outgoingCalls"} {
 			t.Run(failed, func(t *testing.T) {
