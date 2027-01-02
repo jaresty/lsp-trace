@@ -6,7 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,23 +84,35 @@ func Ready(t *testing.T, path string) int {
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
+	pid, err := readyPID(path, os.ReadFile, deadline.C, ticker.C)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// readyPID shares Ready's polling logic with deterministic tests. The caller
+// owns a single deadline and ticker; read errors never restart either clock.
+func readyPID(path string, read func(string) ([]byte, error), deadline, ticks <-chan time.Time) (int, error) {
+	var lastErr error
 	for {
 		select {
-		case <-deadline.C:
-			t.Fatal("controlled Git child did not publish readiness")
-		case <-ticker.C:
-			raw, err := os.ReadFile(path)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
+		case <-deadline:
+			if lastErr != nil {
+				return 0, fmt.Errorf("controlled Git child did not publish readiness at %q: last read error: %w", path, lastErr)
 			}
+			return 0, fmt.Errorf("controlled Git child did not publish readiness at %q: no read completed", path)
+		case <-ticks:
+			raw, err := read(path)
 			if err != nil {
-				t.Fatal(err)
+				lastErr = err
+				continue
 			}
 			pid, err := strconv.Atoi(string(raw))
 			if err != nil || pid <= 0 {
-				t.Fatalf("invalid ready PID %q: %v", raw, err)
+				return 0, fmt.Errorf("invalid ready PID %q: %v", raw, err)
 			}
-			return pid
+			return pid, nil
 		}
 	}
 }

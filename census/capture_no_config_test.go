@@ -11,6 +11,7 @@ import (
 
 	"lsp-trace/internal/acquisition/provider"
 	"lsp-trace/internal/sourceposition"
+	"lsp-trace/internal/testgit"
 )
 
 func TestCaptureNoConfiguration(t *testing.T) {
@@ -46,10 +47,13 @@ func TestCaptureLanguageNeutral(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			bin := t.TempDir()
-			if e = os.Symlink(git, filepath.Join(bin, filepath.Base(git))); e != nil {
+			git, e = filepath.Abs(git)
+			if e != nil {
 				t.Fatal(e)
 			}
+			// Build before restricting PATH and invalidating Go configuration.
+			// Forward to Git in its original installation, not a relocated alias.
+			bin := testgit.Build(t, testgit.Config{Git: git})
 			t.Setenv("PATH", bin)
 			if name == "ignored.settings" {
 				if e := os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte(name+"\n"), 0600); e != nil {

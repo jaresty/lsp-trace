@@ -8,6 +8,57 @@ import (
 	"testing"
 )
 
+func TestForwardingRestrictedPATH(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err = filepath.Abs(realGit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both fixtures must be compiled while Go is still available on PATH.
+	dir := Build(t, Config{Git: realGit})
+	missingGit := filepath.Join(t.TempDir(), "missing-git")
+	invalid := Build(t, Config{Git: missingGit})
+	root := t.TempDir()
+	cmd := exec.Command(realGit, "init", root)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("target %q init: %v; output: %s", realGit, err, output)
+	}
+	t.Setenv("PATH", dir)
+	found, err := exec.LookPath("git")
+	if err != nil || filepath.Dir(found) != dir {
+		t.Fatalf("restricted PATH %q did not select compiled shim: %q, %v", dir, found, err)
+	}
+	t.Logf("original Git %q; selected shim %q; PATH %q", realGit, found, dir)
+	run := func(target string) (string, string, error) {
+		t.Helper()
+		cmd := exec.Command(target, "rev-parse", "--is-inside-work-tree")
+		cmd.Dir = root
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		return stdout.String(), stderr.String(), err
+	}
+	// This control distinguishes original-installation failure from forwarding
+	// failure under the same restricted PATH; neither restores ambient PATH.
+	want, stderr, err := run(realGit)
+	if err != nil || want != "true\n" {
+		t.Fatalf("target %q rev-parse: %v; stdout %q; stderr %q", realGit, err, want, stderr)
+	}
+	got, stderr, err := run(found)
+	if err != nil || got != want {
+		t.Fatalf("target %q forwarding to %q rev-parse: %v; stdout %q, want %q; stderr %q", found, realGit, err, got, want, stderr)
+	}
+	// A nonexistent absolute target must not accidentally resolve ambient Git.
+	badTarget := filepath.Join(invalid, filepath.Base(found))
+	got, stderr, err = run(badTarget)
+	if err == nil || got != "" || stderr == "" {
+		t.Fatalf("target %q forwarding to missing %q: %v; stdout %q; stderr %q", badTarget, missingGit, err, got, stderr)
+	}
+}
+
 func TestForwarding(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	if err != nil {
