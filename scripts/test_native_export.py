@@ -221,6 +221,38 @@ class CustodyTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_run_base_is_initialized_at_step_scope_and_persisted_for_all_jobs(self):
+        # Exact workflow-shape regression, not a general YAML/context validator.
+        text=(Path(__file__).resolve().parents[1]/'.github/workflows/minimal-contracts.yml').read_text()
+        sections=re.split(r'^  ([a-z][a-z-]+):\n',text.split('jobs:\n',1)[1],flags=re.M)
+        jobs=dict(zip(sections[1::2],sections[2::2]))
+        suffixes={kind+'-'+p: 'native-'+kind+'-'+p+('-${{ matrix.shard }}' if kind=='workers' else '')
+                  for kind in ('prepare','workers') for p in export.PLATFORMS}
+        suffixes.update({'native-qualified': 'native-aggregate'})
+        self.assertEqual(set(jobs),set(suffixes))
+        for job,suffix in suffixes.items():
+            with self.subTest(job=job):
+                header,steps=jobs[job].split('    steps:\n',1)
+                self.assertNotIn('RUN_BASE:',header)
+                self.assertNotIn('runner.',header)
+                expected_header_env=('    env:\n      NATIVE_JOB_RESULTS: ${{ toJSON(needs) }}\n'
+                                     if job=='native-qualified' else '')
+                self.assertEqual('    env:\n'+header.split('    env:\n',1)[1]
+                                 if '    env:\n' in header else '',expected_header_env)
+                first,*later=re.split(r'(?=^      - )',steps,flags=re.M)[1:]
+                expected=('      - name: Initialize external diagnostics\n'
+                          '        env:\n'
+                          '          RUN_BASE: ${{ runner.temp }}/'+suffix+'\n'
+                          '        run: |\n'
+                          '          printf \'RUN_BASE=%s\\n\' "$RUN_BASE" >> "$GITHUB_ENV"\n'
+                          '          mkdir -p "$RUN_BASE/diagnostics"\n')
+                if job=='native-qualified':
+                    expected+='          printf \'%s\\n\' "$NATIVE_JOB_RESULTS" > "$RUN_BASE/diagnostics/job-results.json"\n'
+                self.assertEqual(first,expected)
+                self.assertIn('${{ env.RUN_BASE }}',''.join(later))
+                self.assertIn('$RUN_BASE',''.join(later))
+                self.assertEqual(jobs[job].count('RUN_BASE:'),1)
+
     def test_independent_os_graph_pins_custody_limits_and_always_diagnostics(self):
         # Deliberately bounded structural check, not a general YAML parser or hosted execution.
         text=(Path(__file__).resolve().parents[1]/'.github/workflows/minimal-contracts.yml').read_text()

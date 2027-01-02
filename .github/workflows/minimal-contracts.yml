@@ -20,11 +20,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-prepare-darwin
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-prepare-darwin
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -97,11 +99,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-workers-darwin-${{ matrix.shard }}
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-workers-darwin-${{ matrix.shard }}
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -196,11 +200,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-prepare-linux
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-prepare-linux
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -273,11 +279,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-workers-linux-${{ matrix.shard }}
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-workers-linux-${{ matrix.shard }}
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -372,11 +380,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-prepare-windows
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-prepare-windows
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -449,11 +459,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUN_BASE: ${{ runner.temp }}/native-workers-windows-${{ matrix.shard }}
     steps:
       - name: Initialize external diagnostics
-        run: mkdir -p "$RUN_BASE/diagnostics"
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-workers-windows-${{ matrix.shard }}
+        run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_BASE/diagnostics"
       - name: Preserve exact Git checkout bytes
         run: |
           git config --global core.autocrlf false
@@ -545,11 +557,13 @@ jobs:
       run:
         shell: bash
     env:
-      RUN_BASE: ${{ runner.temp }}/native-aggregate
       NATIVE_JOB_RESULTS: ${{ toJSON(needs) }}
     steps:
       - name: Initialize external diagnostics
+        env:
+          RUN_BASE: ${{ runner.temp }}/native-aggregate
         run: |
+          printf 'RUN_BASE=%s\n' "$RUN_BASE" >> "$GITHUB_ENV"
           mkdir -p "$RUN_BASE/diagnostics"
           printf '%s\n' "$NATIVE_JOB_RESULTS" > "$RUN_BASE/diagnostics/job-results.json"
       - name: Preserve exact Git checkout bytes
