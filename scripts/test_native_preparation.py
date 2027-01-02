@@ -13,6 +13,28 @@ import native_preparation as prep
 import check_native_contracts as native
 
 
+def local_fixture_environment():
+    """Only synthetic local admission calls may opt out of the hosted guard."""
+    return patch.dict(os.environ, {'GITHUB_ACTIONS': ''})
+
+
+class FixtureEnvironmentTests(unittest.TestCase):
+    def test_nested_context_restores_hosted_environment_even_on_error(self):
+        original = dict(os.environ)
+        with patch.dict(os.environ, {'CI': 'true', 'GITHUB_ACTIONS': 'true'}):
+            hosted = dict(os.environ)
+            with self.assertRaisesRegex(RuntimeError, 'fixture failure'):
+                with local_fixture_environment():
+                    local = dict(os.environ)
+                    self.assertEqual(local, dict(hosted, GITHUB_ACTIONS=''))
+                    with local_fixture_environment():
+                        self.assertEqual(dict(os.environ), local)
+                    self.assertEqual(dict(os.environ), local)
+                    raise RuntimeError('fixture failure')
+            self.assertEqual(dict(os.environ), hosted)
+        self.assertEqual(dict(os.environ), original)
+
+
 class ArtifactTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -367,7 +389,8 @@ class PreparedAggregateTests(unittest.TestCase):
         import native_partition as part
         args=dict(expected_root=self.fixture['expected'],format='prepared-v1',approvals=self.fixture['approvals'])
         args.update(kwargs)
-        return part.aggregate(self.fixture['root'],8,['darwin','linux','windows'],None,True,**args)
+        with local_fixture_environment():
+            return part.aggregate(self.fixture['root'],8,['darwin','linux','windows'],None,True,**args)
 
     def worker(self,index=0,osname='darwin'):
         return self.fixture['root']/'workers'/osname/str(index)
@@ -508,19 +531,31 @@ class PreparedAggregateTests(unittest.TestCase):
             (self.fixture['root']/'workers'/osname).rename(self.root/osname)
         self.edit_json(self.fixture['approvals'],lambda a:a.update(preparations={'darwin':a['preparations']['darwin']}))
         args=dict(expected_root=self.fixture['expected'],approvals=self.fixture['approvals'])
-        result=part.aggregate(self.fixture['root'],8,['darwin'],None,True,format='prepared-local-v1',**args)
+        with local_fixture_environment():
+            result=part.aggregate(self.fixture['root'],8,['darwin'],None,True,format='prepared-local-v1',**args)
         self.assertEqual(result['schema'],'native-prepared-local-aggregate/v1')
         self.assertEqual((result['preparations'],result['workers']),(1,8))
         with self.assertRaises(RuntimeError):part.aggregate(self.fixture['root'],8,['darwin'],None,True,format='prepared-v1',**args)
-        with patch.dict(os.environ,{'GITHUB_ACTIONS':'true'}),self.assertRaises(RuntimeError):
-            part.aggregate(self.fixture['root'],8,['darwin'],None,True,format='prepared-local-v1',**args)
+
+    def test_ci_rejects_local_archive_and_prepared_local_modes(self):
+        import native_partition as part
+        with patch.dict(os.environ, {'CI': 'true', 'GITHUB_ACTIONS': 'true'}):
+            with self.assertRaisesRegex(RuntimeError, 'CI requires the default tracked source guard'):
+                native.options(['--include-untracked-go'])
+            with self.assertRaisesRegex(RuntimeError, 'forbidden in CI'):
+                part.expected_sources(self.fixture['expected'], None, self.fixture['expected'], True)
+            with self.assertRaisesRegex(RuntimeError, 'one-platform qualification is explicit and local-only'):
+                part.aggregate(self.fixture['root'], 8, ['darwin'], None, True,
+                               expected_root=self.fixture['expected'], format='prepared-local-v1',
+                               approvals=self.fixture['approvals'])
 
     def test_bad_digest_has_no_command_or_preparation_fallback(self):
         import contextlib
         evidence=self.root/'fresh-run';evidence.mkdir()
         argv=['--include-untracked-go','--prepared-artifact',str(self.fixture['root']/'preparations/darwin.tar'),
               '--prepared-sha256','0'*64,'--shard-count','8','--shard-index','0']
-        with patch.object(native,'new_evidence',return_value=evidence), \
+        with local_fixture_environment(), \
+             patch.object(native,'new_evidence',return_value=evidence), \
              patch.object(native.Recorder,'command',side_effect=AssertionError('command must not run')), \
              patch.object(native,'run_python_checks',side_effect=AssertionError('no fallback')), \
              contextlib.redirect_stdout(io.StringIO()):

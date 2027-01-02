@@ -7,11 +7,12 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import export_native_contracts as export
 import native_preparation as prep
 import native_partition as part
-from test_native_preparation import prepared_fixture
+from test_native_preparation import local_fixture_environment, prepared_fixture
 
 
 class ExportTests(unittest.TestCase):
@@ -33,11 +34,12 @@ class ExportTests(unittest.TestCase):
         out = self.root / ('export-' + str(self.serial))
         diag = self.root / ('diagnostics-' + str(self.serial))
         self.out, self.diag = out, diag
-        return export.export_run(root=self.fixture['expected'], run_root=run_root or self.worker(platform,index),
-            output=out, diagnostics=diag, kind=kind,
-            archive=self.fixture['root'] / 'preparations' / (platform + '.tar'),
-            approved=approved or self.fixture['preparations'][platform]['digest'],
-            platform=platform, revision=None, index=index, local=True, exit_code=exit_code)
+        with local_fixture_environment():
+            return export.export_run(root=self.fixture['expected'], run_root=run_root or self.worker(platform,index),
+                output=out, diagnostics=diag, kind=kind,
+                archive=self.fixture['root'] / 'preparations' / (platform + '.tar'),
+                approved=approved or self.fixture['preparations'][platform]['digest'],
+                platform=platform, revision=None, index=index, local=True, exit_code=exit_code)
 
     def test_contract_roundtrip_preserves_bytes_windows_goexe_and_spaces(self):
         assembled = self.root / 'exported topology'
@@ -51,8 +53,9 @@ class ExportTests(unittest.TestCase):
                 target = assembled / 'workers' / p / str(i)
                 target.parent.mkdir(parents=True,exist_ok=True)
                 self.out.rename(target)
-        result = part.aggregate(assembled,8,list(export.PLATFORMS),None,True,
-            expected_root=self.fixture['expected'],format='prepared-v1',approvals=self.fixture['approvals'])
+        with local_fixture_environment():
+            result = part.aggregate(assembled,8,list(export.PLATFORMS),None,True,
+                expected_root=self.fixture['expected'],format='prepared-v1',approvals=self.fixture['approvals'])
         self.assertEqual((result['preparations'],result['workers']),(3,24))
         self.assertEqual(result['status'],'local-archive-prepared-topology-passed')
 
@@ -67,8 +70,9 @@ class ExportTests(unittest.TestCase):
                 shutil.copytree(self.fixture['root']/'workers'/p/str(i),downloads/(f'native-worker-{p}-{i}-'+'a'*40))
         out=self.root/'assembled';approvals=self.root/'job-approvals.json'
         export.assemble(downloads,out,approvals,jobs,'a'*40)
-        result=part.aggregate(out,8,list(export.PLATFORMS),None,True,expected_root=self.fixture['expected'],
-                              format='prepared-v1',approvals=approvals)
+        with local_fixture_environment():
+            result=part.aggregate(out,8,list(export.PLATFORMS),None,True,expected_root=self.fixture['expected'],
+                                  format='prepared-v1',approvals=approvals)
         self.assertEqual(result['workers'],24)
         tar=downloads/('native-preparation-darwin-'+'a'*40)/'preparation.tar'
         tar.write_bytes(tar.read_bytes()+b'tampered')
@@ -149,7 +153,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual((self.diag/'raw/status.json').read_bytes(),status.read_bytes())
             self.assertEqual((self.diag/'raw/001.stdout').read_bytes(),(run/'001.stdout').read_bytes())
             self.assertEqual(part.load(self.diag/'inventory.json')['status'],'incomplete')
-            with self.assertRaises(RuntimeError):
+            with local_fixture_environment(), self.assertRaises(RuntimeError):
                 part.aggregate(self.diag,8,list(export.PLATFORMS),None,True,
                     expected_root=self.fixture['expected'],format='prepared-v1',approvals=self.fixture['approvals'])
         status.write_bytes(original);self.execute()
@@ -167,15 +171,34 @@ class ExportTests(unittest.TestCase):
 
     def test_unsafe_and_duplicate_run_refused(self):
         run=self.worker()/'run-fixture'
-        (run/'unsafe\\path').write_bytes(b'bad')
-        with self.assertRaises(RuntimeError):self.execute()
-        (run/'unsafe\\path').unlink()
+        # Corrupt only the declared path, never create a nonportable filename.
+        # Full export must reach worker_owned's path validator before publishing.
+        status=run/'status.json';original=status.read_bytes();value=part.load(status)
+        value['partition']['post_execution_go_sources']['unsafe\\path']='0'*64
+        status.write_text(json.dumps(value))
+        try:
+            with self.assertRaisesRegex(RuntimeError, r'noncanonical source path:.*unsafe'):
+                self.execute()
+            self.assertFalse(self.out.exists())
+        finally:
+            status.write_bytes(original)
         (run.parent/'run-extra').mkdir()
         with self.assertRaisesRegex(RuntimeError,'exactly one'):self.execute()
         (run.parent/'run-extra').rmdir()
         for name in ('../escape','C:/escape','raw/CON','x//y'):
             with self.subTest(name=name),self.assertRaises(RuntimeError):prep.name(name)
         self.execute()
+
+    def test_ci_rejects_local_export_before_admission(self):
+        argv=['worker', '--local', '--platform', 'darwin',
+              '--run-root', str(self.root/'runs'), '--archive', str(self.root/'input.tar'),
+              '--output', str(self.root/'out'), '--diagnostics', str(self.root/'diag'),
+              '--exit-code-file', str(self.root/'exit-code')]
+        with patch.dict(os.environ, {'CI': 'true', 'GITHUB_ACTIONS': 'true'}):
+            with self.assertRaisesRegex(RuntimeError, 'local export forbidden in CI'):
+                export.main(argv)
+        self.assertFalse((self.root/'out').exists())
+        self.assertFalse((self.root/'diag').exists())
 
     def test_no_run_still_exports_failure_inventory(self):
         empty=self.root/'empty-run-root';empty.mkdir()
